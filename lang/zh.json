@@ -10789,6 +10789,7 @@
     "admin.pricing_err_other": "更改未保存。请几秒后重试；若仍失败，请告知平台管理员。",
     "admin.pricing_err_held_subscription": "无法取消此预定价格：已有客户的订阅将按此价格续费。",
     "admin.pricing_err_held_checkout": "无法取消此预定价格：有待付款（或已付款）的订单正在使用该价格。请先取消该订单，然后重试。",
+    "admin.pricing_err_composition_plan": "自定义套餐按客户所选功能计价，因此没有可在此修改的自身价格、成本、功能或文字。请在“功能价格”标签页中修改各功能的价格。",
     "admin.pricing_err_conflict": "未保存：在你打开页面后，其他人修改了 :list。你输入的内容仍在；请点“放弃更改”查看新版本，然后重新输入。",
     "admin.pricing_err_busy": "未保存：有人同时进行了保存。你输入的内容仍在，再次保存即可。",
     "admin.pricing_err_not_composed": "未保存：套餐「:plan」使用自己的功能表，未从目录组建，因此附带的AI字数和图片数不会到达客户。尚无客户的套餐：请先为套餐选择功能，再重新设置AI。已有客户的套餐保持现有AI不变。",

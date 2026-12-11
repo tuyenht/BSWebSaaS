@@ -3,6 +3,7 @@
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingRefusal;
@@ -36,6 +37,12 @@ use PgSql\Connection;
  *   cancel that price: the renewal's lines hold the item and the price; the cancel waits on the item lock
  *   until the renewal commits, then the held-price guard refuses it with its reason. Once staff cancel the
  *   checkout, the price cancel passes.
+ * - Two custom plans for one website: the other session has written the website's pending custom plan,
+ *   its checkout and the set of features it holds, and not committed yet; ours is refused in plain words
+ *   (open_exists), leaving one checkout and one set.
+ * - Staff raising the price of a feature while a custom plan that holds it is opened: the opener's set line
+ *   holds the feature (FOR KEY SHARE); the rise waits on the item lock until the opener commits, then sees
+ *   the new holder and asks for notice, though no counter counts it yet.
  *
  * The other session commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only
  * once the other's insert is done (an advisory mark taken after it), so no sleep decides the order. Each
@@ -162,6 +169,82 @@ function corCheckoutSql(string $subUlid, string $purpose, int $itemId, int $pric
         SELECT id, {$itemId}, {$priceId}, 'Website doanh nghiệp, tổ chức', 1, {$vnd}, {$vnd}, 'vat', 1000 FROM billing_checkouts WHERE ulid = '{$ulid}'
         SQL;
 }
+
+/**
+ * The SQL that writes website 1's pending custom plan $subUlid with its checkout and a set in force holding
+ * one feature.intro at its price in force (229 000 ₫), as OpenCheckout::composition does.
+ */
+function corCustomSql(string $subUlid): string
+{
+    $custom = (int) DB::table('billing_items')->where('is_composition', true)->value('id');
+    $intro = (int) DB::table('billing_items')->where('code', 'feature.intro')->value('id');
+    $price = (int) DB::table('billing_item_prices')->where('item_id', $intro)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+
+    return <<<SQL
+        INSERT INTO subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status)
+        VALUES ('{$subUlid}', 1, 1, {$custom}, 'plan', 1, 'monthly', NULL, 'pending');
+        SQL.corCheckoutSql($subUlid, 'new', $intro, $price, 229_000).<<<SQL
+        ;
+        INSERT INTO subscription_item_sets (subscription_id, state, reason, checkout_id, ai_words, ai_images, current_from)
+        SELECT c.subscription_id, 'current', 'new', c.id, 5000, 5, now() FROM billing_checkouts c JOIN subscriptions s ON s.id = c.subscription_id
+        WHERE s.ulid = '{$subUlid}';
+        INSERT INTO subscription_items (subscription_id, set_id, feature_item_id, qty, price_id, unit_price_vnd, discount_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT st.subscription_id, st.id, {$intro}, 1, {$price}, 229000, 0, 229000, 'vat', 1000
+        FROM subscription_item_sets st JOIN subscriptions s ON s.id = st.subscription_id WHERE s.ulid = '{$subUlid}'
+        SQL;
+}
+
+it('refuses in plain words a second custom plan for a website another session is opening one for, leaving one set', function (): void {
+    $staff = corStaff();
+    $subUlid = (string) Str::ulid();
+    $rival = corSession();
+
+    try {
+        corRivalWrites($rival, corCustomSql($subUlid));
+
+        $refusal = null;
+        try {
+            app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1],
+                null, 'monthly', 'https://a.test/admin/thanh-toan');
+        } catch (CheckoutRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(CheckoutRefused::OPEN_EXISTS)
+        ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
+        ->and(DB::table('billing_checkouts')->count())->toBe(1)
+        ->and(DB::table('subscription_item_sets')->count())->toBe(1)
+        ->and(DB::table('subscription_items')->count())->toBe(1);
+});
+
+it('asks notice for a rise of a feature a custom plan being opened at that moment holds, once that plan commits', function (): void {
+    $staff = corStaff();
+    $rival = corSession();
+
+    try {
+        corRivalWrites($rival, corCustomSql((string) Str::ulid()));
+
+        $refusal = null;
+        try {
+            app(SchedulePrice::class)->handle($staff, 'feature.intro', ['price_vnd' => 249_000]);
+        } catch (CatalogChangeRejected $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe('notice')
+        ->and(DB::table('subscription_items')->count())->toBe(1)
+        ->and(DB::table('billing_item_prices')->where('price_vnd', 249_000)->count())->toBe(0);
+});
 
 it('refuses in plain words a second checkout for a website whose plan another session is opening, without a deadlock', function (): void {
     $staff = corStaff();

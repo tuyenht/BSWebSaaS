@@ -22,6 +22,9 @@ use DomainException;
  * plan_not_composed (a plan's included AI on a plan the catalog did not compose: `plan`) ·
  * component_coming_soon (a «Sắp có» component for a plan on sale: `codes`) · in_plans_on_sale (a
  * component of a plan on sale cannot become «Sắp có»: `plans`) ·
+ * one_base (a plan's features hold exactly one website base: one page or many pages) ·
+ * composition_plan (the custom plan is priced from its features: it takes no price, cost, features or
+ * text of its own: `code`) ·
  * same_moment (another row of the item or step starts at that very instant, written earlier in the
  * same transaction: never a schedule waiting, which is schedule_pending) ·
  * price_held_by_subscription, price_held_by_checkout (a scheduled price a subscription or a checkout holds

@@ -120,6 +120,7 @@ it('prices a custom plan at the retail total less its task discount, rounded dow
             'tasks' => 2,
             'discount_bp' => 500,
             'priced_as' => null,
+            'floor_raised' => false,
             'ai' => ['words' => 7_000, 'images' => 7],
         ]);
 });
@@ -316,9 +317,13 @@ it('raises a price under the floor to the floor when that still keeps a 60 % mar
     $p = app(QuoteSiteComposition::class)->price(SiteCatalog::at(CarbonImmutable::now()), $features);
     $quote = app(QuoteSiteComposition::class)->composition($features);
 
-    expect($p)->toMatchArray(['price' => 19_000, 'retail' => 30_000, 'tier_bp' => 5_000, 'cost' => 0, 'ai_cost' => 7_000, 'floor' => 19_000])
+    expect($p)->toMatchArray(['price' => 19_000, 'retail' => 30_000, 'tier_bp' => 5_000, 'cost' => 0, 'ai_cost' => 7_000, 'floor' => 19_000,
+        'floor_raised' => true])
         ->and(qsLines($quote))->toBe([['feature.lp', 1, 20_000, 7_333, 12_667], ['feature.news', 1, 10_000, 3_667, 6_333]])
-        ->and($quote->totals['net'])->toBe(19_000);
+        ->and($quote->totals['net'])->toBe(19_000)
+        // the bill shows what is paid, never a 50 % worked back from the step the floor overrode
+        ->and($quote->composition['floor_raised'])->toBeTrue()
+        ->and($quote->composition['discount_bp'])->toBe(5_000);
 });
 
 it('shows at checkout a price saved after the customer\'s quote, with a newer catalog version', function (): void {

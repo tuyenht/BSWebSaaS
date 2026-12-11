@@ -3,12 +3,14 @@
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -32,7 +34,8 @@ use Random\Randomizer;
 
 /*
  * Opening a checkout (OpenCheckout) and cancelling one (CancelCheckout): a ready plan for a website
- * (a pending subscription with it) and an order of services. One
+ * (a pending subscription with it), a custom plan put together from features (a pending subscription on
+ * the custom plan holding a set of them in force) and an order of services. One
  * transaction that locks the items, prices them under that lock, locks or creates the subscription and
  * writes the checkout with all its lines; the gateway after the commit. Every refusal is a plain reason
  * and leaves nothing behind. Run on the starting catalog the seeder copies from the canvas, with the plans
@@ -436,7 +439,7 @@ it('lets a member with billing.manage open a checkout for the website only while
     expect((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('created_by'))->toBe((int) $owner->getKey());
 });
 
-it('refuses who may not pay: a member without billing.manage, a member of another website, anyone else, and renewals by a customer', function (): void {
+it('refuses who may not pay: a member without billing.manage, a member of another website, anyone else, and a customer who cancels a checkout', function (): void {
     DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
     $editor = blockLibraryUser(1, 'editor');
     $otherOwner = blockLibraryUser(2, 'owner');
@@ -652,3 +655,292 @@ it('turns a payment the database refuses into a plain reason: less than due, or 
 it('has every refusal in plain words', function (string $reason): void {
     expect((new CheckoutRefused($reason))->text())->not->toBe('billing.refusal.'.$reason);
 })->with(array_values(array_filter((new ReflectionClass(CheckoutRefused::class))->getConstants(), is_string(...))));
+
+/*
+ * A custom plan: the website's features chosen one by one, priced by QuoteSiteComposition.
+ */
+
+const OC_CUSTOM = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];       // 377 000, 2 tasks → 349 000
+
+/** Opens OC_CUSTOM (or $features) for website A as $who. */
+function ocCustom(?User $who = null, ?array $features = null, ?int $commitment = null): OpenedCheckout
+{
+    return app(OpenCheckout::class)->composition($who ?? ocStaff(), 'SITEA000000000000000000001', $features ?? OC_CUSTOM, $commitment, 'monthly', OC_RETURN);
+}
+
+/** @return list<array{0: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: string, 7: int}> item, quantity, price row, unit, discount, net, tax code, rate */
+function ocSetLines(int $set): array
+{
+    return DB::table('subscription_items')->where('set_id', $set)->orderBy('feature_item_id')->get()
+        ->map(fn ($l): array => [(int) $l->feature_item_id, (int) $l->qty, (int) $l->price_id, (int) $l->unit_price_vnd, (int) $l->discount_vnd,
+            (int) $l->net_vnd, $l->tax_code, (int) $l->vat_rate_bp])->all();
+}
+
+/** @return list<array{0: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: string, 7: int}> the same, of checkout $ulid's lines */
+function ocCheckoutLines(string $ulid): array
+{
+    return DB::table('billing_checkout_lines as l')->join('billing_checkouts as c', 'c.id', '=', 'l.checkout_id')->where('c.ulid', $ulid)
+        ->orderBy('l.item_id')->get(['l.*'])
+        ->map(fn ($l): array => [(int) $l->item_id, (int) $l->quantity, (int) $l->price_id, (int) $l->unit_price_vnd, (int) $l->discount_vnd,
+            (int) $l->net_vnd, $l->tax_code, (int) $l->vat_rate_bp])->all();
+}
+
+/**
+ * Website 1's pending custom plan holding feature.intro, with the one checkout of it expired unpaid, written
+ * by hand: [subscription id, set id, checkout reference].
+ *
+ * @return array{0: int, 1: int, 2: string}
+ */
+function ocExpiredCustom(): array
+{
+    $ulid = (string) Str::ulid();
+    [$subscription, $set] = DB::transaction(function () use ($ulid): array {
+        $subscription = (int) DB::table('subscriptions')->insertGetId([
+            'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => ocItem('plan.custom'), 'kind' => 'plan', 'quantity' => 1,
+            'cycle' => 'monthly', 'price_id' => null, 'status' => 'pending',
+        ]);
+        $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $subscription,
+            'purpose' => 'new', 'cycle' => 'monthly', 'net_vnd' => 229_000, 'vat_vnd' => 22_900, 'amount_vnd' => 251_900, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw("now() + interval '1 millisecond'"),
+        ]);
+        $line = ['item_id' => ocItem('feature.intro'), 'price_id' => ocPriceNow('feature.intro'), 'quantity' => 1, 'unit_price_vnd' => 229_000,
+            'net_vnd' => 229_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000];
+        DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'label' => 'Giới thiệu', ...$line]);
+        $set = (int) DB::table('subscription_item_sets')->insertGetId([
+            'subscription_id' => $subscription, 'state' => 'current', 'reason' => 'new', 'checkout_id' => $checkout, 'ai_words' => 5_000,
+            'ai_images' => 5, 'current_from' => now(),
+        ]);
+        DB::table('subscription_items')->insert([
+            'subscription_id' => $subscription, 'set_id' => $set, 'feature_item_id' => $line['item_id'], 'price_id' => $line['price_id'], 'qty' => 1,
+            'unit_price_vnd' => 229_000, 'discount_vnd' => 0, 'net_vnd' => 229_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+
+        return [$subscription, $set];
+    });
+    for ($i = 0; $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where ulid = ?', [$ulid]); $i++) {
+        usleep(2_000);
+    }
+    DB::table('billing_checkouts')->where('ulid', $ulid)->update(['status' => 'expired']);
+
+    return [$subscription, $set, $ulid];
+}
+
+it('opens a custom plan: a pending subscription on the custom plan, holding in force the lines the checkout bills', function (): void {
+    $staff = ocStaff();
+    $opened = ocCustom($staff);
+
+    $checkout = DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first();
+    $subscription = DB::table('subscriptions')->first();
+    $set = DB::table('subscription_item_sets')->first();
+    $snapshot = json_decode($checkout->composition, true);
+
+    expect($opened->amountVnd)->toBe(383_900)
+        ->and([$checkout->purpose, $checkout->cycle, $checkout->status, (int) $checkout->subscription_id])->toBe(['new', 'monthly', 'open', (int) $subscription->id])
+        ->and([(int) $checkout->net_vnd, (int) $checkout->vat_vnd, (int) $checkout->amount_vnd])->toBe([349_000, 34_900, 383_900])
+        ->and((int) $checkout->pricing_version)->toBe(CatalogSettings::version())
+        ->and($snapshot)->toMatchArray(['kind' => 'custom', 'features' => OC_CUSTOM, 'commitment_months' => null, 'cycle' => 'monthly',
+            'priced_as' => null, 'floor_raised' => false, 'ai' => ['words' => 7_000, 'images' => 7], 'pending' => []])
+        // the custom plan names no price: what it pays is the set it holds
+        ->and([$subscription->status, (int) $subscription->item_id, $subscription->price_id, $subscription->cycle, $subscription->commitment_months])
+        ->toBe(['pending', ocItem('plan.custom'), null, 'monthly', null])
+        ->and(DB::table('subscription_item_sets')->count())->toBe(1)
+        ->and([$set->state, $set->reason, (int) $set->checkout_id, (int) $set->ai_words, (int) $set->ai_images, (int) $set->subscription_id])
+        ->toBe(['current', 'new', (int) $checkout->id, 7_000, 7, (int) $subscription->id])
+        ->and($set->current_from)->not->toBeNull()
+        ->and(ocSetLines((int) $set->id))->toBe(ocCheckoutLines($opened->ulid))->toHaveCount(3)
+        ->and(array_sum(array_column(ocSetLines((int) $set->id), 5)))->toBe(349_000)
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.opened')->count())->toBe(1);
+});
+
+it('keeps on the custom plan\'s subscription the commitment it was priced with', function (): void {
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+        'group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+    ]);
+    $opened = ocCustom(commitment: 12);
+
+    expect((int) DB::table('subscriptions')->value('commitment_months'))->toBe(12)
+        ->and(json_decode((string) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('composition'), true)['commitment_months'])->toBe(12)
+        ->and((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('net_vnd'))->toBe(339_000);   // 5 + 3 %
+});
+
+it('opens the ready plan a composition is exactly, with no set and no commitment', function (): void {
+    $opened = ocCustom(features: ['feature.lp' => 1]);
+    $subscription = DB::table('subscriptions')->first();
+
+    expect(ocCheckoutLines($opened->ulid))->toBe([[ocItem('plan.lpk'), 1, ocPriceNow('plan.lpk'), 129_000, 0, 129_000, 'vat', 1000]])
+        ->and([(int) $subscription->item_id, (int) $subscription->price_id, $subscription->commitment_months])
+        ->toBe([ocItem('plan.lpk'), ocPriceNow('plan.lpk'), null])
+        ->and(DB::table('subscription_item_sets')->count())->toBe(0)
+        ->and(json_decode((string) DB::table('billing_checkouts')->value('composition'), true)['priced_as'])->toBe('plan.lpk');
+});
+
+it('opens a custom plan priced through a ready plan it holds as the features it holds, with that plan\'s AI', function (): void {
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.jobs' => 1];
+    $opened = ocCustom(features: $features);
+    $set = DB::table('subscription_item_sets')->sole();
+
+    // «biz» 299 000 + jobs 39 000 = 329 000, shared over the five features; never a line of the ready plan
+    expect((int) DB::table('billing_checkouts')->value('net_vnd'))->toBe(329_000)
+        ->and(ocSetLines((int) $set->id))->toBe(ocCheckoutLines($opened->ulid))->toHaveCount(5)
+        ->and(array_column(ocSetLines((int) $set->id), 0))->not->toContain(ocItem('plan.biz'))
+        ->and([(int) $set->ai_words, (int) $set->ai_images])->toBe([10_000, 10])
+        ->and((int) DB::table('subscriptions')->value('item_id'))->toBe(ocItem('plan.custom'));
+});
+
+it('retires the set a pending custom plan held when the website buys a ready plan instead, and the other way round', function (): void {
+    [$subscription, $old, $expired] = ocExpiredCustom();
+
+    $plan = app(OpenCheckout::class)->plan(ocStaff(), 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(DB::table('subscription_item_sets')->where('id', $old)->first(['state', 'retired_at']))->toMatchArray(['state' => 'retired'])
+        ->and(DB::table('subscription_item_sets')->where('id', $old)->value('retired_at'))->not->toBeNull()
+        ->and(DB::table('billing_checkouts')->where('ulid', $expired)->value('status'))->toBe('cancelled')
+        ->and([(int) DB::table('subscriptions')->where('id', $subscription)->value('item_id'), DB::table('subscriptions')->count()])
+        ->toBe([ocItem('plan.biz'), 1]);
+
+    // the ready plan's checkout expires unpaid; the customer puts a custom plan together instead
+    app(CancelCheckout::class)->handle(ocStaff(), $plan->ulid);
+    [$second] = ocExpiredFirstPlan();
+    $custom = ocCustom();
+
+    expect(DB::table('subscriptions')->where('id', $second)->first(['item_id', 'price_id', 'status']))
+        ->toEqual((object) ['item_id' => ocItem('plan.custom'), 'price_id' => null, 'status' => 'pending'])
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $second)->where('state', 'current')->count())->toBe(1)
+        ->and(ocSetLines((int) DB::table('subscription_item_sets')->where('subscription_id', $second)->value('id')))->toBe(ocCheckoutLines($custom->ulid));
+});
+
+it('puts a pending custom plan on a new set when its checkout expired and the customer chooses again', function (): void {
+    [$subscription, $old] = ocExpiredCustom();
+
+    $opened = ocCustom();
+    $new = DB::table('subscription_item_sets')->where('subscription_id', $subscription)->where('state', 'current')->value('id');
+
+    expect(DB::table('subscription_item_sets')->where('id', $old)->value('state'))->toBe('retired')
+        ->and((int) $new)->not->toBe($old)
+        ->and(ocSetLines((int) $new))->toBe(ocCheckoutLines($opened->ulid))->toHaveCount(3);
+});
+
+it('tells the buyer the next scheduled price of each item bought, read in one query, and records it with the checkout', function (): void {
+    $news = ocPrice('feature.news', 109_000, 20);
+    ocPrice('feature.news', 119_000, 40);                                                    // a later one: only the next is told
+    $cancelled = ocPrice('feature.svc', 59_000, 10);
+    DB::connection('pgsql_admin')->table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_at' => now()]);
+    $reads = 0;
+    DB::listen(function ($q) use (&$reads): void {
+        $reads += str_contains($q->sql, 'effective_from > clock_timestamp()') ? 1 : 0;
+    });
+
+    $opened = ocCustom();
+    $from = CarbonImmutable::parse((string) DB::table('billing_item_prices')->where('id', $news)->value('effective_from'))->utc();
+    $told = [['code' => 'feature.news', 'price_vnd' => 109_000, 'yearly_months' => null, 'apply_to' => 'renewal',
+        'effective_from' => $from->format('Y-m-d\TH:i:s.uP')]];
+
+    expect($opened->pendingPrices)->toBe($told)
+        ->and($reads)->toBe(1)
+        ->and(json_decode((string) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('composition'), true)['pending'])->toEqual($told);           // jsonb keeps its own key order
+
+    // a ready plan's checkout tells it too; it keeps no snapshot
+    app(CancelCheckout::class)->handle(ocStaff(), $opened->ulid);
+    ocPrice('plan.biz', 319_000, 20);
+    $plan = app(OpenCheckout::class)->plan(ocStaff(), 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(array_column($plan->pendingPrices, 'price_vnd', 'code'))->toBe(['plan.biz' => 319_000])
+        ->and(DB::table('billing_checkouts')->where('ulid', $plan->ulid)->value('composition'))->toBeNull();
+});
+
+it('retires the custom plan\'s set with its subscription when its checkout is cancelled or withdrawn', function (): void {
+    $staff = ocStaff();
+    $opened = ocCustom($staff);
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+
+    expect(DB::table('subscriptions')->value('status'))->toBe('cancelled')
+        ->and(DB::table('subscription_item_sets')->pluck('state')->all())->toBe(['retired'])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->value('meta'), true))
+        ->toMatchArray(['subscription_cancelled' => true, 'sets_retired' => 1]);
+
+    ocGateway('self', new RuntimeException('the gateway broke'));
+    expect(fn () => ocCustom($staff))->toThrow(RuntimeException::class, 'the gateway broke')
+        ->and(DB::table('subscription_item_sets')->where('state', '<>', 'retired')->count())->toBe(0)
+        ->and(DB::table('subscription_item_sets')->count())->toBe(2);
+});
+
+it('retires an upgrade waiting on its checkout when that checkout is cancelled, and keeps the set in force', function (): void {
+    $intro = ['feature_item_id' => ocItem('feature.intro'), 'price_id' => ocPriceNow('feature.intro'), 'unit_price_vnd' => 229_000, 'net_vnd' => 229_000];
+    $news = ['feature_item_id' => ocItem('feature.news'), 'price_id' => ocPriceNow('feature.news'), 'unit_price_vnd' => 99_000, 'net_vnd' => 99_000];
+    $line = fn (int $sub, int $set, array $l): bool => DB::table('subscription_items')->insert([
+        'subscription_id' => $sub, 'set_id' => $set, 'qty' => 1, 'discount_vnd' => 0, 'tax_code' => 'vat', 'vat_rate_bp' => 1000, ...$l,
+    ]);
+    [$sub, $current] = DB::transaction(function () use ($intro, $line): array {
+        $sub = (int) DB::table('subscriptions')->insertGetId([
+            'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => ocItem('plan.custom'), 'kind' => 'plan', 'quantity' => 1,
+            'cycle' => 'monthly', 'price_id' => null, 'status' => 'active', 'current_period_start' => now()->subDays(5), 'current_period_end' => now()->addDays(25),
+        ]);
+        $set = (int) DB::table('subscription_item_sets')->insertGetId([
+            'subscription_id' => $sub, 'state' => 'current', 'reason' => 'manual', 'ai_words' => 0, 'ai_images' => 0, 'current_from' => now(),
+        ]);
+        $line($sub, $set, $intro);
+
+        return [$sub, $set];
+    });
+    $ulid = (string) Str::ulid();
+    $staged = DB::transaction(function () use ($sub, $ulid, $intro, $news, $line): int {
+        $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $sub,
+            'purpose' => 'upgrade', 'cycle' => 'monthly', 'net_vnd' => 99_000, 'vat_vnd' => 9_900, 'amount_vnd' => 108_900, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw("now() + interval '7 days'"),
+        ]);
+        DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $news['feature_item_id'], 'price_id' => $news['price_id'],
+            'label' => 'Tin tức', 'quantity' => 1, 'unit_price_vnd' => 99_000, 'net_vnd' => 99_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        $set = (int) DB::table('subscription_item_sets')->insertGetId([
+            'subscription_id' => $sub, 'state' => 'staged', 'reason' => 'upgrade', 'checkout_id' => $checkout, 'ai_words' => 0, 'ai_images' => 0,
+        ]);
+        $line($sub, $set, $intro);
+        $line($sub, $set, $news);
+
+        return $set;
+    });
+
+    app(CancelCheckout::class)->handle(ocStaff(), $ulid);
+
+    expect(DB::table('subscription_item_sets')->where('id', $staged)->value('state'))->toBe('retired')
+        ->and(DB::table('subscription_item_sets')->where('id', $current)->value('state'))->toBe('current')
+        ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active')
+        ->and(DB::table('billing_checkouts')->where('ulid', $ulid)->value('status'))->toBe('cancelled');
+});
+
+it('asks notice for a rise of a feature a custom plan holds before any nightly count, and none once that plan is cancelled', function (): void {
+    $staff = ocStaff();
+    $opened = ocCustom($staff);
+    $rise = fn (): ?string => (function () use ($staff): ?string {
+        try {
+            app(SchedulePrice::class)->handle($staff, 'feature.intro', ['price_vnd' => 249_000]);
+        } catch (CatalogChangeRejected $e) {
+            return $e->reason;
+        }
+
+        return null;
+    })();
+
+    expect(DB::table('billing_item_counters')->where('item_id', ocItem('feature.intro'))->value('active_count'))->toBe(0)
+        ->and($rise())->toBe('notice');
+
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+
+    expect($rise())->toBeNull();
+});
+
+it('refuses a custom plan to who may not pay, and in a support session, writing nothing', function (): void {
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $owner = blockLibraryUser(1, 'owner');
+
+    expect(fn () => ocCustom(blockLibraryUser(1, 'editor')))->toThrow(AuthorizationException::class)
+        ->and(fn () => ocCustom(blockLibraryUser(2, 'owner')))->toThrow(AuthorizationException::class);
+
+    ocSupportSession($owner);
+
+    expect(fn () => ocCustom($owner))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(ocCounts()['checkouts'])->toBe(0)
+        ->and(DB::table('subscription_item_sets')->count())->toBe(0);
+});
