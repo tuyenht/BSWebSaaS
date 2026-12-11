@@ -1001,6 +1001,6 @@ Kèm theo:
 
 **13.12 Owner duyệt 11/12/2026 19:51 — phí chuyển theo số mục và chương trình khuyến mại** (product-direction §4 cùng giờ; canvas 1796993575-6d50).
 - **Phí chuyển:** dòng dịch vụ `move` gồm phí khởi tạo 990.000 ₫ (đã gồm 100 mục) + đơn giá theo bậc số lượng: mục 101–1.000 giá 3.000 ₫, mục 1.001–5.000 giá 2.000 ₫, trên 5.000 báo giá; hệ số 2 cho website cũ không phải WordPress. Dùng chung cơ chế «đơn giá theo bậc số lượng» với ngôn ngữ thêm (§13.11, phòng TT việc 2) — một cơ chế, không làm hai.
-- **Miễn theo cam kết:** đơn chuyển gắn với `subscriptions.commitment_months ≥ 12` thì phí khởi tạo = 0 và 200 mục đầu = 0. Hủy trước `commitment_ends_at`: sinh một đơn «phí trả lại» = (12 − số tháng đã dùng) ÷ 12 × giá niêm yết của phần đã miễn, tính lúc hủy, lưu trên đơn để đối chiếu; không chặn xuất dữ liệu của khách.
+- **Miễn khi trả trước** (owner 11/12/2026 20:09, thay bản 19:51): đơn chuyển đi kèm kỳ thuê website trả trước 12 tháng (dòng gói có `yearly_months`, đã thu tiền) thì phí khởi tạo = 0 và 200 mục đầu = 0. Trả theo tháng, kể cả có `commitment_months`, tính đủ phí. Không có khoản trả lại khi hủy sớm.
 - **Khuyến mại** (issue COUNCIL riêng của phòng TT): bảng dùng chung toàn nền tảng (D6) cho chương trình, mã, lượt dùng; lượt dùng chỉ ghi thêm, chụp lại ưu đãi lúc dùng; đếm lượt và trừ ngân sách nguyên tử; một mã mỗi đơn; trần giảm giá cấu hình (mặc định 50%); quyền `platform.billing.manage`, mã lớn cần owner duyệt; nhật ký Audit. Không dùng chung bảng `coupons` của cửa hàng khách.
 
