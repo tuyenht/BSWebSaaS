@@ -66,7 +66,13 @@ declare -gA PGB_SKIP=()
 SCHEDULE_ADDED=()
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
-SCHEMA_REMOVED_OK=()
+# 2127 lets subscriptions.price_id be empty (a custom-plan subscription has no single price); 2129 drops the old
+# per-subscription UNIQUE for the per-set one (the index of the same name goes with it)
+SCHEMA_REMOVED_OK=(
+    'col|subscriptions|price_id|bigint|notnull'
+    'con|subscription_items|subscription_items_unique|u|validated'
+    'idx|subscription_items|subscription_items_unique|valid'
+)
 BUILD_DYNAMIC=()
 BUILD_MARKERS=()
 ONEOFFS_PRE=()
