@@ -22,7 +22,7 @@
     // a refusal from the write path, in the dialog's own words where it has them
     $failureText = match ($failure) {
         '' => null,
-        'wrong_kind', 'customer_wide' => __('admin.psites.feat_err_'.$failure),
+        'wrong_kind', 'customer_wide', 'bought_only' => __('admin.psites.feat_err_'.$failure),
         'reason_required' => __('admin.psites.feat_dlg_reason_error'),
         'reason_too_long' => __('entries.wf_note_too_long', ['max' => Features::REASON_MAX]),
         default => __('admin.psites.feat_err_unknown_feature'),
@@ -43,8 +43,8 @@
     $lowText = null;
     if ($low) {
         $used = (int) ($editing['used'] ?? 0);
-        // the limit the typed value gives: the language row adds the languages bought for the website
-        $cap = $isSwitch ? 0 : ($editing['extra'] > 0 ? Entitlement::localeLimitOf((int) $typed, $editing['extra']) : (int) $typed);
+        // the limit the typed value gives: the language row adds the languages bought for the website and given to it
+        $cap = $isSwitch ? 0 : ($editing['extra'] + $editing['gift'] > 0 ? Entitlement::localeLimitOf((int) $typed, $editing['extra'], $editing['gift']) : (int) $typed);
         $keeps = $used > 0 && ($isSwitch ? $typed === false : $cap < $used);
         $lowText = __($isSwitch ? 'admin.psites.feat_low_switch' : 'admin.psites.feat_low_limit', ['name' => $editing['name']]);
         if ($used > 0) {

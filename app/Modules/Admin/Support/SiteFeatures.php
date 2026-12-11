@@ -46,7 +46,7 @@ final readonly class SiteFeatures
      * @return bool|int|null the website's own value this replaced; null when it had none
      *
      * @throws AuthorizationException
-     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · reason_required · reason_too_long
+     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · bought_only · reason_required · reason_too_long
      */
     public function override(User $actor, Site $site, string $key, bool|int $value, string $reason = ''): bool|int|null
     {
@@ -60,7 +60,7 @@ final readonly class SiteFeatures
      *                                                          none) and its row's reason, who and when, for «Hoàn tác»
      *
      * @throws AuthorizationException
-     * @throws FeatureChangeRejectedException unknown_feature · customer_wide
+     * @throws FeatureChangeRejectedException unknown_feature · customer_wide · bought_only
      */
     public function clear(User $actor, Site $site, string $key): array
     {

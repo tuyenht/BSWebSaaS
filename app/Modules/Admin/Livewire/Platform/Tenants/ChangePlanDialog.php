@@ -62,7 +62,7 @@ final class ChangePlanDialog extends Component
     /**
      * What each live website already uses (PlanChangePreview::usage), once read; null = not yet.
      *
-     * @var list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>|null
+     * @var list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int, locales_gift: int}>|null
      */
     #[Locked]
     public ?array $usage = null;

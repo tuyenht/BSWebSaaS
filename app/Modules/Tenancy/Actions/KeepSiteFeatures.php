@@ -185,11 +185,12 @@ final readonly class KeepSiteFeatures
 
         $kept = [];
         foreach (Site::query()->withTrashed()->where('tenant_id', $customerId)->orderBy('id')->pluck('id', 'ulid') as $ulid => $siteId) {
-            // a key no longer one website's own (removed, or made customer-wide) is left: the override refuses it
+            // a key no longer one website's own (removed, or made customer-wide), or one that holds only what is
+            // paid, is left: the override refuses it
             $given = array_filter(
                 $last[Cast::string($ulid)] ?? [],
                 static fn (mixed $value, int|string $key): bool => (is_bool($value) || is_int($value))
-                    && (FeatureRegistry::all()[Cast::string($key)]['scope'] ?? null) === 'site',
+                    && (FeatureRegistry::all()[Cast::string($key)]['scope'] ?? null) === 'site' && ! FeatureRegistry::bought(Cast::string($key)),
                 ARRAY_FILTER_USE_BOTH,
             );
             if ($given !== []) {

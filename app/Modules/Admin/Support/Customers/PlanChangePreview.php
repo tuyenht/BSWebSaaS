@@ -29,7 +29,8 @@ use Illuminate\Support\Number;
  * - websites: the customer's live websites against `sites.max`;
  * - per live website, own domains (a name and its www. spelling count once, as AttachDomain does)
  *   against `custom_domains.max`, and switched-on languages against `locales.max` plus the
- *   languages bought for that website (`locales.extra`, which stays whatever the plan).
+ *   languages bought for that website and given to it (`locales.extra`, `locales.gift`, which stay
+ *   whatever the plan).
  * A website with its own value for a feature keeps it, so it is never over the plan's. Languages
  * and own values live in tenant tables (RLS): each website is read inside its own tenant context.
  */
@@ -97,7 +98,7 @@ final readonly class PlanChangePreview
      * the context's own setup: a few queries per website, the customer's handful of websites.
      *
      * @param  Collection<int, Site>  $liveSites  the customer's live websites (id, name)
-     * @return list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>
+     * @return list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int, locales_gift: int}>
      */
     public function usage(Collection $liveSites): array
     {
@@ -114,8 +115,9 @@ final readonly class PlanChangePreview
             $row = $this->tenancy->enter($site->id, fn (): ?object => DB::query()
                 ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_agg(feature_key), '[]'::json)"), 'own')
                 ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
-                // the languages bought for this website: added to whatever plan it moves to
+                // the languages bought for this website and given to it: added to whatever plan it moves to
                 ->selectSub(SiteFeature::query()->where('feature_key', Entitlement::LOCALES_EXTRA)->selectRaw("value #>> '{}'"), 'locales_extra')
+                ->selectSub(SiteFeature::query()->where('feature_key', Entitlement::LOCALES_GIFT)->selectRaw("value #>> '{}'"), 'locales_gift')
                 ->first());
             $own = json_decode(Cast::string($row->own ?? null, '[]'), true);
 
@@ -129,6 +131,7 @@ final readonly class PlanChangePreview
                 ))),
                 'locales' => Cast::int($row->locales ?? null),
                 'locales_extra' => Cast::int($row->locales_extra ?? null),
+                'locales_gift' => Cast::int($row->locales_gift ?? null),
             ];
         }
 
@@ -140,7 +143,7 @@ final readonly class PlanChangePreview
      * websites' usage comes from usage().
      *
      * @param  int  $sites  how many live websites the customer has
-     * @param  list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>  $usage
+     * @param  list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int, locales_gift: int}>  $usage
      * @param  array<string, bool|int>  $to
      * @return list<string>
      */
@@ -155,8 +158,8 @@ final readonly class PlanChangePreview
         foreach ($usage as $site) {
             $used = [
                 'custom_domains.max' => [$site['domains'], 'admin.customers_usage_domains', (int) ($to['custom_domains.max'] ?? 0)],
-                // the new plan's languages plus the ones bought for this website, as Entitlement counts them
-                'locales.max' => [$site['locales'], 'admin.customers_usage_locales', Entitlement::localeLimitOf((int) ($to['locales.max'] ?? 0), $site['locales_extra'])],
+                // the new plan's languages plus the ones bought for this website and given to it, as Entitlement counts them
+                'locales.max' => [$site['locales'], 'admin.customers_usage_locales', Entitlement::localeLimitOf((int) ($to['locales.max'] ?? 0), $site['locales_extra'], $site['locales_gift'])],
             ];
             foreach ($used as $key => [$n, $label, $limit]) {
                 if (! in_array($key, $site['own'], true) && $n > $limit) {

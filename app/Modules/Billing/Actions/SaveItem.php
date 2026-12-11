@@ -11,6 +11,7 @@ use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -38,7 +39,8 @@ use stdClass;
  *
  * What one unit grants (`grants`: FeatureRegistry key → switch or whole number, billing_item_grants,
  * §2.2 a2) is given whole: keys left out are no longer granted. On a plan item a grant is the plan's
- * fixed value. A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
+ * fixed value. A gift key (FeatureRegistry::isGift: what staff give one website for free beside what it
+ * bought) is never granted: staff set it on the website alone, so it is refused (gift_key, `key`). A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
  * Every composed plan whose table depends on what changed — its own grants or AI, a component's
  * grants, a feature in every plan, or that feature's «Sắp có» (a feature in every plan that is «Sắp
  * có» grants nothing yet) — gets it derived again in the same transaction (PlanComposition),
@@ -419,7 +421,7 @@ final readonly class SaveItem
      *
      * @return array<string, bool|int>
      *
-     * @throws CatalogChangeRejected invalid
+     * @throws CatalogChangeRejected invalid · gift_key
      */
     private static function grants(mixed $given): array
     {
@@ -431,6 +433,10 @@ final readonly class SaveItem
             if (! is_string($key) || preg_match('/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/', $key) !== 1 || strlen($key) > 64
                 || ! (is_bool($value) || (is_int($value) && $value >= 0 && $value <= 2_147_483_647))) {
                 throw new CatalogChangeRejected('invalid', ['field' => 'grants', 'key' => $key]);
+            }
+            // a paid plan would write it over what staff gave, and the website would lose what it bought
+            if (FeatureRegistry::isGift($key)) {
+                throw new CatalogChangeRejected('gift_key', ['key' => $key]);
             }
             $grants[$key] = $value;
         }

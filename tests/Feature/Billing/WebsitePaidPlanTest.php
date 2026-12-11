@@ -3,6 +3,7 @@
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\SiteComposition;
@@ -17,7 +18,9 @@ use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use Database\Seeders\BillingCatalogSeeder;
@@ -30,7 +33,7 @@ use Illuminate\Support\Str;
  * it, the storefront told), a staff change of the customer's plan leaves such a website on the plan it
  * pays for (ChangeCustomerPlan through SitePlanHolder, a subscription active or past due), and what a
  * custom plan's set in force gives one website is written as its own feature values (SiteComposition),
- * the languages bought on top added to what the plan gives. Run with the tenant assertion strict, on the
+ * the languages bought on top added to what the plan gives and to the ones staff gave (`locales.gift`). Run with the tenant assertion strict, on the
  * starting catalog with the plans lpk and biz open.
  */
 
@@ -260,12 +263,13 @@ it('writes what a running custom plan gives its website, the languages bought on
         ->and(TenantHistory::query()->count())->toBe($rows);
 });
 
-it('keeps a value staff gave by hand, a language given on top included, takes over one kept while the customer had no plan, and takes its own away when the plan stops', function (): void {
+it('keeps a value staff gave by hand, takes over one kept while the customer had no plan, adds the languages given to the ones bought, and keeps the gift when the plan stops', function (): void {
     $staff = wppStaff();
+    $planLanguages = wppLocaleLimit(1);
     app(Tenancy::class)->enter(1, function () use ($staff): void {
         app(OverrideSiteFeature::class)->handle('media.storage_mb', 100, (int) $staff->getKey(), 'Giới hạn theo hợp đồng riêng');
         app(OverrideSiteFeature::class)->handle('sections.news', true, null, KeepSiteFeatures::REASON);
-        app(OverrideSiteFeature::class)->handle('locales.extra', 3, (int) $staff->getKey(), 'Tặng ba ngôn ngữ');
+        app(OverrideSiteFeature::class)->handle('locales.gift', 3, (int) $staff->getKey(), 'Tặng ba ngôn ngữ');
     });
     $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
 
@@ -273,21 +277,110 @@ it('keeps a value staff gave by hand, a language given on top included, takes ov
 
     $own = wppOwn(1);
     $gift = [3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()];
-    expect($done['kept'])->toBe(['locales.extra', 'media.storage_mb'])
+    expect($done['kept'])->toBe(['media.storage_mb'])
         ->and($own['media.storage_mb'])->toBe([100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()])
         // the same value, now the plan's
         ->and($own['sections.news'])->toBe([true, SiteComposition::REASON, null])
-        // a paid write never changes a hand-given value, one bought on top included: the gift of three stays
-        ->and($own['locales.extra'])->toBe($gift);
+        // the one language bought is written beside the three given, never over them: gift 3 + bought 1 = 4
+        ->and($own['locales.extra'])->toBe([1, SiteComposition::REASON, null])
+        ->and($own['locales.gift'])->toBe($gift)
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 4);
 
     DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'cancelled']);
     $gone = app(SiteComposition::class)->run($subscription);
 
     expect($gone['written'])->toBe([])
-        ->and($gone['cleared'])->toContain('sections.news', 'site.pages_max')
-        ->and($gone['cleared'])->not->toContain('locales.extra')
-        // nor clears it once the plan stops
-        ->and(wppOwn(1))->toBe(['locales.extra' => $gift, 'media.storage_mb' => [100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()]]);
+        ->and($gone['cleared'])->toContain('sections.news', 'site.pages_max', 'locales.extra')
+        // the plan stops: the bought language goes, the three given stay
+        ->and(wppOwn(1))->toBe(['locales.gift' => $gift, 'media.storage_mb' => [100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()]])
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 3);
+});
+
+it('adds languages given after one was bought: bought 1 then given 2 makes 3 on top', function (): void {
+    $planLanguages = wppLocaleLimit(1);
+    $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.lang' => 1]);
+    app(SiteComposition::class)->run($subscription);
+    expect(wppLocaleLimit(1))->toBe($planLanguages + 1);
+
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.gift', 2, (int) wppStaff()->getKey(), 'Tặng hai ngôn ngữ'));
+
+    expect(wppLocaleLimit(1))->toBe($planLanguages + 3)
+        // the paid plan applied again leaves the gift as it is
+        ->and(app(SiteComposition::class)->run($subscription))->toBe(['written' => [], 'cleared' => [], 'kept' => []])
+        ->and(wppOwn(1)['locales.gift'][0])->toBe(2)
+        ->and(wppOwn(1)['locales.extra'])->toBe([1, SiteComposition::REASON, null]);
+});
+
+it('stops before writing anything when a language bought holds a value the paid plan did not write, until it is moved to the gift', function (): void {
+    $staff = wppStaff();
+    // a gift written to the bought key by hand before it held only what is paid
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
+        'feature_key' => 'locales.extra', 'value' => 3, 'reason' => 'Tặng ba ngôn ngữ', 'set_by' => (int) $staff->getKey(),
+    ]));
+    $opened = app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.lang' => 1], null, 'monthly', 'https://a.test/admin/thanh-toan');
+    $subscription = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
+    $history = TenantHistory::query()->count();
+
+    // the payment applied in one transaction with what it gives: the refusal rolls the payment back too
+    $pay = fn (): array => BillingLocks::run(function (BillingLocks $locks) use ($opened, $subscription): array {
+        $held = $locks->subscription($subscription) ?? throw new LogicException('no subscription');
+        DB::table('billing_checkouts')->where('ulid', $opened->ulid)->update([
+            'status' => 'paid', 'gateway_ref' => 'FT26345B', 'received_vnd' => $opened->amountVnd, 'paid_at' => now(), 'applied_at' => now(),
+        ]);
+        DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'active', 'current_period_start' => now(), 'current_period_end' => now()->addMonth()]);
+        $held->status = 'active';
+
+        return app(SiteComposition::class)->apply($locks, $held);
+    }, 1);
+    $refused = function (Closure $run): ?string {
+        try {
+            $run();
+        } catch (FeatureChangeRejectedException $e) {
+            return $e->reason;
+        }
+
+        return null;
+    };
+
+    expect($refused($pay))->toBe('bought_foreign')
+        ->and(DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first(['status', 'applied_at']))->toEqual((object) ['status' => 'open', 'applied_at' => null])
+        ->and(DB::table('subscriptions')->where('id', $subscription)->value('status'))->toBe('pending')
+        ->and(wppOwn(1))->toBe(['locales.extra' => [3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()]])
+        ->and(TenantHistory::query()->count())->toBe($history);
+
+    // whether the plan gives the key or not: a plan still waiting for its payment (it gives nothing) stops the same way
+    expect($refused(fn () => app(SiteComposition::class)->run($subscription)))->toBe('bought_foreign')
+        ->and(wppOwn(1))->toBe(['locales.extra' => [3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()]]);
+
+    // moved to the gift, the payment goes through: given 3 + bought 1
+    $planLanguages = wppLocaleLimit(1) - 3;
+    $this->artisan('billing:move-gift-languages')->expectsOutput('1')->assertSuccessful();
+    $done = $pay();
+
+    expect($done['written'])->toContain('locales.extra')
+        ->and(wppOwn(1))->toMatchArray(['locales.extra' => [1, SiteComposition::REASON, null], 'locales.gift' => [3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()]])
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 4);
+});
+
+it('never writes a gift key a sales item grants, so the languages staff gave and the ones bought both stay', function (): void {
+    $staff = wppStaff();
+    $planLanguages = wppLocaleLimit(1);
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.gift', 3, (int) $staff->getKey(), 'Tặng ba ngôn ngữ'));
+    // a grant of the gift key stored before the catalog refused one (SaveItem: gift_key)
+    DB::table('billing_item_grants')->insert([
+        'item_id' => (int) DB::table('billing_items')->where('code', 'feature.lang')->value('id'), 'feature_key' => 'locales.gift', 'value' => '1',
+    ]);
+    $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
+
+    expect(SiteComposition::values($subscription))->toHaveKey('locales.extra')->not->toHaveKey('locales.gift');
+
+    $done = app(SiteComposition::class)->run($subscription);
+
+    expect($done['kept'])->toBe([])
+        ->and($done['written'])->toContain('locales.extra')->not->toContain('locales.gift')
+        ->and(wppOwn(1)['locales.gift'])->toBe([3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()])
+        ->and(wppOwn(1)['locales.extra'])->toBe([1, SiteComposition::REASON, null])
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 4);
 });
 
 it('writes nothing for a custom plan still waiting for its first payment', function (): void {
