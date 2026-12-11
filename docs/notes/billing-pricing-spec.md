@@ -991,3 +991,11 @@ Kèm theo:
    - Gói giữ một tính năng chưa làm («Đặt hàng», «Mã giảm giá») thì «Sắp mở bán». Gói AI mua một lần không có tên trên canvas: tên tạm «20.000 từ AI», «50 lượt tạo ảnh».
    - Chưa chép: mô tả tính năng (`can`, `note`, dài tới 217 ký tự, quá cột `fit`) và đơn vị hiển thị của mức giá («/ bài»); PR 2 chốt chỗ lưu khi port màn. «Tên miền» (báo giá, «theo năm») ghi `monthly` vì schema chưa có chu kỳ năm (§13.4 mục 6).
 7. **PR 1 chưa có người ghi:** bộ đếm «Khách đang dùng» (chỉ đếm một lần lúc migrate), `is_sold`/`sort_order` của dòng gói khi `SavePlan`/`ReorderPlans` đổi, mặt hàng cho gói tạo sau khi deploy. PR 2 làm các Action đó **kèm lệnh đối soát** bộ đếm (§2.2 d) trước khi màn nào đọc chúng. Riêng «Hoàn tác» bản sao gói đã xóa cả mặt hàng trơn của bản sao (bản sao có giá thì báo đang dùng).
+
+**13.11 Owner duyệt 11/12/2026 17:20 — dữ liệu giá đổi (canvas 1796984631-7d8a; chi tiết product-direction §4 cùng ngày).**
+- **Giá bậc theo số lượng:** `locales.extra` đơn vị đầu 199.000 ₫, từ đơn vị thứ hai 149.000 ₫/tháng (canvas: `priceNext` + `PRICING.featPrice(f, n)`; `retail` và báo giá dùng hàm này). Trên `main`: báo giá máy chủ (#1476 `QuoteSiteComposition`) phải cho kết quả trùng canvas. Lưu ở đâu là việc của phòng TT: dùng lại `billing_discount_rules` (bậc) nếu biểu diễn được «từ đơn vị thứ hai» mà không đổi nghĩa luật giảm giá; nếu phải thêm cột vào `billing_item_prices` thì COUNCIL (#1312).
+- **Khóa grant của ngôn ngữ:** dịch AI lần đầu 50.000 chữ mỗi ngôn ngữ thêm (trước 20.000); 5.000 chữ/tháng giữ nguyên.
+- **Dịch vụ «Chuyển website cũ»:** mức 3,99 / 6,99 / 14,99 tr / báo giá; dòng «không phải WordPress +3 tr» và «trả trước 12 tháng −1 tr» là điều chỉnh của đơn dịch vụ, không phải mặt hàng con có giá riêng. Đang «sắp có». Ưu đãi khách cũ (miễn phí hoặc −50%, hạn 30/06/2027) không có trên bảng giá công khai: nhân viên áp khi lập đơn, ghi lý do.
+- **Dịch vụ «Thiết kế giao diện riêng»:** giá giữ từ 4,99 tr; mô tả đổi (2 phương án, 2 vòng sửa, làm bằng khối của nền tảng).
+- **Tuyển dụng, Thư viện tài liệu:** giá giữ; mô tả ghi rõ phần sắp có.
+
