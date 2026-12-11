@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Actions\ChangeSitePlan;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
@@ -26,7 +27,9 @@ use Symfony\Component\Process\Process;
  *  - another transfer on the same order: the money waits for staff as a transfer item; the order keeps the
  *    first transfer;
  *  - the same transfer on another order: refused in plain words naming the order it paid, never a raw
- *    23505.
+ *    23505;
+ *  - the same transfer on the same plan change: applied once; the second confirm, which read the plan
+ *    before the first moved it, reads it as applied, never as a failure to try again.
  *
  * The rival commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only once the
  * rival is about to commit (an advisory mark it takes then), so no sleep decides the order. Each side gives
@@ -216,5 +219,24 @@ it('refuses a transfer confirmed on two orders at the same moment on the second,
         ->and(DB::table('billing_checkouts')->where('ulid', $second->ulid)->value('status'))->toBe('open')
         ->and(DB::table('subscriptions')->where('site_id', 2)->value('status'))->toBe('pending')
         ->and(cprWritten())->toBe(['invoices' => 1, 'plan_changes' => 1, 'running' => 1, 'paid' => 1])
+        ->and(DB::table('billing_attention_items')->count())->toBe(0);
+});
+
+it('applies a plan change confirmed twice at once exactly once, the second reading it as applied', function (): void {
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'ind')->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    $staff = cprStaff();
+    $bought = cprOpen($staff, 'SITEA000000000000000000001');
+    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FT100')->result)->toBe(ConfirmedPayment::APPLIED);
+    $change = app(ChangeSitePlan::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'https://a.test/admin/thanh-toan');
+
+    $race = cprRace($staff, $change, 'FT778', $change, 'ft 778');
+
+    expect($race['rival'])->toBe(['result' => ConfirmedPayment::APPLIED, 'held' => true])
+        ->and($race['refused'])->toBeNull()
+        ->and($race['done']?->result)->toBe(ConfirmedPayment::ALREADY_APPLIED)
+        ->and(DB::table('subscriptions')->where('site_id', 1)->value('item_id'))->toBe(DB::table('billing_items')->where('code', 'plan.ind')->value('id'))
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->count())->toBe(1)
+        ->and(cprWritten())->toBe(['invoices' => 2, 'plan_changes' => 2, 'running' => 1, 'paid' => 2])
         ->and(DB::table('billing_attention_items')->count())->toBe(0);
 });

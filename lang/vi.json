@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "Giao dịch này đang chờ xử lý ở đơn :code. Chỉ chuyển được nó sang một đơn khác của cùng khách và đúng số tiền đã nhận; nếu không, hãy xử lý ở đơn :code.",
     "billing.refusal.reference_settled": "Giao dịch này đã được xử lý ở đơn :code (đã hoàn tiền hoặc đã chuyển sang đơn khác). Vui lòng kiểm tra lại mã giao dịch.",
     "billing.refusal.reference_dismissed": "Giao dịch này từng được ghi nhầm rồi bỏ đi. Muốn dùng lại mã này, vui lòng ghi chú lý do.",
-    "billing.refusal.not_payable_here": "Đơn gia hạn, nâng cấp hoặc mua thêm chưa ghi nhận tiền ở đây được. Vui lòng báo bộ phận kỹ thuật.",
+    "billing.refusal.not_payable_here": "Đơn gia hạn chưa ghi nhận tiền ở đây được. Vui lòng báo bộ phận kỹ thuật.",
     "billing.refusal.bought_foreign": "Chưa áp dụng được gói: số ngôn ngữ mua thêm của website này từng được ghi tay. Vui lòng báo bộ phận kỹ thuật chuyển phần đó sang «Ngôn ngữ tặng thêm» rồi bấm lại. Đơn vẫn chưa ghi là đã thanh toán.",
     "billing.refusal.not_applied": "Chưa ghi nhận được khoản tiền này: có lỗi khi áp dụng gói nên hệ thống không thay đổi gì. Vui lòng bấm lại; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
     "billing.refusal.paid_through_gateway": "Đơn này thu tiền qua hệ thống thanh toán bên ngoài, hệ thống đó tự ghi nhận tiền. Không cần xác nhận ở đây.",
@@ -10887,5 +10887,12 @@
     "billing.quote.refusal.below_minimum": "Dịch vụ này đặt tối thiểu :min mục mỗi lần. Vui lòng chọn thêm.",
     "billing.quote.refusal.below_floor": "Không bán được lựa chọn này với giá trực tuyến. Vui lòng liên hệ để được báo giá, hoặc chọn một gói có sẵn.",
     "billing.quote.refusal.catalog_changing": "Bảng giá đang được cập nhật. Vui lòng thử lại sau giây lát.",
-    "billing.quote.refusal.too_large": "Đơn này quá lớn để đặt trực tuyến. Vui lòng liên hệ với chúng tôi."
+    "billing.quote.refusal.too_large": "Đơn này quá lớn để đặt trực tuyến. Vui lòng liên hệ với chúng tôi.",
+    "billing.refusal.plan_not_running": "Website chưa có gói đang chạy trong kỳ đã trả để đổi. Hãy mua gói, hoặc trả tiền gia hạn trước.",
+    "billing.refusal.not_an_upgrade": "Gói chọn không đắt hơn gói đang dùng, hoặc bỏ bớt một phần của gói tự chọn. Việc hạ gói hay bỏ bớt sẽ áp dụng từ kỳ sau.",
+    "billing.refusal.two_tax_rates": "Hai gói này chịu hai mức thuế khác nhau nên không tính chênh lệch tự động được. Vui lòng nhờ bộ phận hỗ trợ đổi gói giúp.",
+    "billing.refusal.plan_changed": "Gói đang dùng vừa thay đổi trong lúc tạo đơn. Vui lòng bấm lại.",
+    "billing.refusal.nothing_added": "Gói tự chọn mới không thêm tính năng nào so với gói đang dùng. Hãy chọn thêm tính năng hoặc tăng số lượng.",
+    "billing.refusal.period_ending": "Kỳ hiện tại sắp hết nên không tính được phần chênh cho số ngày còn lại. Vui lòng đổi gói khi kỳ sau đã bắt đầu.",
+    "billing.change.line": "Nâng lên :plan (:left/:total ngày còn lại của kỳ)"
 }
