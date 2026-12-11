@@ -5,10 +5,14 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Services\ExternalImageFetcher;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Filesystem;
+use League\Flysystem\UnableToWriteFile;
 
 /*
  * ExternalImageFetcher — the SSRF choke point for the picker's "Ảnh từ URL" source. The admin
@@ -45,6 +49,20 @@ it('fetches a valid public image and stages it with a site-ownership record', fu
     // Register can later finalize it — the ownership cache is stamped to THIS site (register
     // reads it as numeric, so string|int both satisfy the cross-tenant guard).
     expect((int) Cache::get(PresignMediaUpload::ownershipKey($result['tempKey'])))->toBe(1);
+});
+
+it('logs the fetch step when storage does not keep the fetched image', function (): void {
+    Http::fake([PUBLIC_IMG => Http::response(externalPngBytes(), 200, ['Content-Type' => 'image/png'])]);
+    $fake = Storage::fake('r2');
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('write')->once()->andThrow(UnableToWriteFile::atLocation('_incoming/an-vinh/url.png'));
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+    Log::spy();
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn (): array => app(ExternalImageFetcher::class)->handle(PUBLIC_IMG, 'An Vinh')))
+        ->toThrow(MediaRejectedException::class, 'storage_failed');
+
+    Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', ['step' => 'fetch', 'site_id' => 1, 'disk' => 'r2'])->once();
 });
 
 it('rejects a non-image payload by sniffing magic bytes (HTML pretending to be a jpg)', function (): void {

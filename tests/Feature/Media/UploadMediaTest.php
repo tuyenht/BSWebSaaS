@@ -4,9 +4,12 @@ use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Filesystem;
+use League\Flysystem\UnableToWriteFile;
 
 /*
  * UploadMedia (Increment ②) — secure ingest (§2.5 / ADR-17). The real MIME is sniffed from magic
@@ -71,6 +74,26 @@ it('restores a trashed master and heals a missing object on re-upload by someone
 
     expect($secondId)->toBe($firstId)->and($stillTrashed)->toBeFalse();
     Storage::disk('r2')->assertExists($key);
+});
+
+it('logs the heal step when the missing object cannot be put back', function (): void {
+    $fake = Storage::fake('r2');
+    $key = app(Tenancy::class)->enter(1, function (): string {
+        $a = app(UploadMedia::class)->handle(UploadedFile::fake()->createWithContent('a.png', pngBytes()));
+        Storage::disk('r2')->delete($a->storage_key); // the row stays, its object vanishes
+
+        return $a->storage_key;
+    });
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('write')->once()->andThrow(UnableToWriteFile::atLocation($key));
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+    Log::spy();
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(UploadMedia::class)->handle(
+        UploadedFile::fake()->createWithContent('b.png', pngBytes()),
+    )))->toThrow(MediaRejectedException::class, 'storage_failed');
+
+    Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', ['step' => 'upload_heal', 'site_id' => 1, 'disk' => 'r2'])->once();
 });
 
 it('rejects a spoofed extension by sniffing magic bytes (PHP in a .jpg)', function (): void {
