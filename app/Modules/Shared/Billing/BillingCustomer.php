@@ -21,9 +21,9 @@ use InvalidArgumentException;
  * invoice cannot be made out to, the rules of the buyer_snapshot CHECK (2123): a blank name or invoice
  * e-mail, a company without a tax code and an address, and buyer data that toSnapshot() would write in
  * more than the 4 096 bytes the column keeps. So every snapshot the CHECK keeps loads, and so does every
- * billing_accounts row written from forEntry(); a row written another way may not, as 2121 has no
- * not-blank CHECK on the name, the e-mail or a company's address. A snapshot is written only from
- * toSnapshot().
+ * billing_accounts row written from forEntry(); a row written another way may not: 2124's not-blank
+ * CHECKs on the name, the e-mail and a company's address refuse only spaces, tabs and line breaks, not,
+ * for one, a name of control characters alone. A snapshot is written only from toSnapshot().
  */
 final readonly class BillingCustomer
 {

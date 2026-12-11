@@ -67,7 +67,8 @@ function eiCheckout(string $status = 'paid'): int
         $id = (int) DB::table('billing_checkouts')->insertGetId([
             'ulid' => (string) Str::ulid(), 'code' => Str::upper(Str::random(10)), 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
             'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
-            'created_at' => $past ? now()->subDays(4) : now(), 'expires_at' => $past ? now()->subDay() : now()->addDays(3),
+            // created_at is always the opening transaction's start (2124): an expired one gets a deadline 1 ms on
+            'expires_at' => $past ? DB::raw("now() + interval '1 millisecond'") : now()->addDays(3),
         ]);
         DB::table('billing_checkout_lines')->insert([
             'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000,
@@ -76,6 +77,9 @@ function eiCheckout(string $status = 'paid'): int
 
         return $id;
     });
+    for ($i = 0; $past && $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where id = ?', [$id]); $i++) {
+        usleep(2_000);
+    }
     match ($status) {
         'paid' => DB::update(
             "update billing_checkouts set status = 'paid', gateway_ref = ?, received_vnd = amount_vnd, paid_at = now(), applied_at = now() where id = ?",

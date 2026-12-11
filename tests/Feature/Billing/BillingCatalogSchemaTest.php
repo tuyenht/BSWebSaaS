@@ -301,7 +301,9 @@ it('rolls back and builds again', function (): void {
     $tables = fn (): int => (int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename like 'billing\\_%'");
 
     try {
-        // the invoices, checkouts and subscriptions hold catalog items and prices: they go first and come back last
+        // the invoices, checkouts and subscriptions hold catalog items and prices, and 2124 hardens their
+        // guards: they go first and come back last
+        $run('2124_01_01_000000_harden_billing_guards', 'down');
         $run('2123_01_01_000000_create_einvoices', 'down');
         $run('2122_01_01_000000_create_billing_checkouts', 'down');
         $run('2121_01_01_000000_create_billing_accounts_and_subscriptions', 'down');
@@ -317,6 +319,7 @@ it('rolls back and builds again', function (): void {
         $run('2121_01_01_000000_create_billing_accounts_and_subscriptions', 'up');
         $run('2122_01_01_000000_create_billing_checkouts', 'up');
         $run('2123_01_01_000000_create_einvoices', 'up');
+        $run('2124_01_01_000000_harden_billing_guards', 'up');
     }
 
     expect($tables())->toBe(12)                                                                      // the nine catalog tables, billing_accounts and the two checkout tables
