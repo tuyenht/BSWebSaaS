@@ -15,6 +15,7 @@ use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
@@ -31,7 +32,8 @@ use Throwable;
 
 /**
  * Staff confirm that a bank transfer came in for a checkout («Đã nhận tiền»): the amount received and the
- * transfer's bank reference. Staff only (platform.billing.manage). The reference is stored in one spelling
+ * transfer's bank reference. Staff only (platform.billing.manage), never in a support session: staff signed
+ * in as a customer do not move the customer's money. The reference is stored in one spelling
  * (every space and invisible mark dropped, upper case) and must then be printable ASCII of at most 80
  * characters.
  *
@@ -76,6 +78,7 @@ final readonly class ConfirmPayment
 
     public function __construct(
         private BillingAccess $access,
+        private SupportSession $support,
         private Tenancy $tenancy,
         private ApplyPaidCheckout $apply,
     ) {}
@@ -83,13 +86,14 @@ final readonly class ConfirmPayment
     /**
      * @param  string|null  $note  why, when the reference was once dismissed (kept with the transfer, or in the Audit line)
      *
-     * @throws AuthorizationException without platform.billing.manage
+     * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused checkout_not_found · paid_through_gateway · amount_invalid · reference_invalid ·
      *                         reference_used · reference_waiting · reference_settled · reference_dismissed ·
      *                         underpaid · not_payable_here · bought_foreign · not_applied
      */
     public function handle(User $actor, string $checkoutUlid, int $receivedVnd, string $bankRef, ?string $note = null): ConfirmedPayment
     {
+        $this->support->forbid();
         $this->access->authorize($actor);
 
         if ($receivedVnd <= 0 || $receivedVnd > self::RECEIVED_MAX) {
@@ -106,11 +110,12 @@ final readonly class ConfirmPayment
      * the item `moved` in the same transaction. Refused when, under the locks, that item no longer waits
      * (already_resolved), or waits on that checkout itself (move_same_order).
      *
-     * @throws AuthorizationException without platform.billing.manage
+     * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused item_not_found · not_a_transfer · paid_through_gateway · already_resolved · move_same_order · and those of handle()
      */
     public function move(User $actor, string $itemUlid, string $checkoutUlid, ?string $note = null): ConfirmedPayment
     {
+        $this->support->forbid();
         $this->access->authorize($actor);
         $note = self::note($note);
 
@@ -268,6 +273,11 @@ final readonly class ConfirmPayment
             }
 
             return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_RECORDED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null];
+        }
+        // staff moving an item pay with that item and no other: transferItem finds it by its reference, so none
+        // or a different one here is a programming error, caught before anything is written
+        if ($moving !== null && ($move === null || $move['ulid'] !== $moving)) {
+            throw new LogicException('The transfer item moved is the one staff chose.');
         }
         // the transfer to move waits on a checkout not locked above (recorded after the first read): nothing is
         // written, and the next click locks it

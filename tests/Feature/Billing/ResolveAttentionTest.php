@@ -250,6 +250,45 @@ it('moves the only transfer of a cancelled order to a new order of the same cust
         ->and(ratAudits('billing.checkout.attention_resolved')[0]['by_item'])->toBe(ratItem('FTMOVE'));
 });
 
+it('moves a transfer to an order older than the one it waits on, locking the two orders in ascending id: the older first', function (): void {
+    $staff = ratStaff();
+    $target = ratPlan($staff, 'SITEB000000000000000000001');
+    $old = ratCancelledWith($staff, ['FTNEWER' => $target->amountVnd]);
+    $ids = DB::table('billing_checkouts')->whereIn('ulid', [$target->ulid, $old->ulid])->pluck('id', 'ulid');
+    expect($ids[$old->ulid])->toBeGreaterThan($ids[$target->ulid]);
+    $locked = [];
+    DB::listen(function ($query) use (&$locked): void {
+        if (str_contains($query->sql, 'from billing_checkouts where') && str_contains($query->sql, 'for update')) {
+            $locked[] = $query->bindings[0];
+        }
+    });
+
+    $done = app(ResolveAttentionItem::class)->move($staff, ratItem('FTNEWER'), $target->ulid, 'Khách trả cho website B');
+
+    expect($locked)->toBe([$target->ulid, $ids[$old->ulid]])
+        ->and($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(DB::table('billing_checkouts')->where('ulid', $target->ulid)->value('status'))->toBe('paid')
+        ->and(ratResolved('FTNEWER'))->toBe(['resolution' => 'moved', 'by' => $staff->id, 'at' => true, 'note' => 'Khách trả cho website B'])
+        ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => $staff->id, 'at' => true]);
+});
+
+it('refuses a payment typed in a support session and a move made in one, on the payment Action itself, changing nothing', function (): void {
+    $staff = ratStaff();
+    $old = ratCancelledWith($staff, ['FTSUP' => null]);
+    $new = ratPlan($staff);
+
+    ratSupportSession($staff);
+    expect(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTSUP'))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTOTHER'))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => app(ConfirmPayment::class)->move($staff, ratItem('FTSUP'), $new->ulid))->toThrow(AuthorizationException::class, __('admin.support.locked'));
+
+    expect(DB::table('billing_checkouts')->where('ulid', $new->ulid)->first(['status', 'gateway_ref']))->toEqual((object) ['status' => 'open', 'gateway_ref' => null])
+        ->and(ratResolved('FTSUP'))->toBe(['resolution' => null, 'by' => null, 'at' => false, 'note' => null])
+        ->and(DB::table('billing_attention_items')->where('bank_ref', 'FTOTHER')->exists())->toBeFalse()
+        ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => null, 'at' => false])
+        ->and(ratAudits('billing.checkout.paid'))->toBe([]);
+});
+
 it('settles the cancelled order too when staff move its last transfer by typing its reference on the new order', function (): void {
     $staff = ratStaff();
     $old = ratCancelledWith($staff, ['FTMOVE' => null, 'FTMORE' => 5_000]);
