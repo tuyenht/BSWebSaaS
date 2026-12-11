@@ -56,7 +56,9 @@ use Throwable;
  * The work counts as done only once the transaction has committed: when it rolled back (a failed statement
  * swallowed inside it), or a feature write was refused, staff get a plain reason and the checkout is still
  * unpaid (applied_at NULL), so the click can be repeated. After the commit: CheckoutPaid (where the issuing
- * of the invoice hangs on) and the «đã nhận tiền» mail to the customer; neither can undo the payment.
+ * of the invoice hangs on) and the «đã nhận tiền» mail to the customer; neither can undo the payment, and
+ * neither is lost when other work hung on the commit fails (the edge purge with the queue down, say):
+ * BillingLocks reports that failure and staff read the payment as applied.
  */
 final readonly class ConfirmPayment
 {
@@ -182,6 +184,11 @@ final readonly class ConfirmPayment
             $locks->items([Cast::int($row->item_id)]);
         }
         $subscription = $row->subscription_id === null ? null : $locks->subscription(Cast::int($row->subscription_id));
+        // the item locked was read before the transaction: the subscription, read again under its lock, still
+        // names it, or nothing is written and staff click again
+        if ($subscription !== null && ($row->item_id === null || Cast::int($subscription->item_id) !== Cast::int($row->item_id))) {
+            throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
+        }
         $checkout = $locks->checkout($checkoutUlid) ?? throw new LogicException('The checkout to pay does not exist.');
         $locks->reference(Cast::string($checkout->gateway), $reference);
 

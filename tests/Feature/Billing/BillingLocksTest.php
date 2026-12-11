@@ -7,6 +7,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 
 /*
  * The one way billing writes take their locks: a transaction of its own at READ COMMITTED (opened as a
@@ -177,4 +178,34 @@ it('opens its transaction as a website\'s tenancy when told to, and counts the w
 
     expect(fn () => BillingLocks::run(fn (): null => null, open: fn (Closure $body): mixed => DB::transaction(fn () => DB::transaction($body))))
         ->toThrow(LogicException::class, 'the one transaction its opener opened');
+});
+
+it('counts work whose transaction committed as done when what runs after the commit fails, and reports that failure', function (bool $inSavepoint): void {
+    Exceptions::fake();
+    $runs = 0;
+
+    $result = BillingLocks::run(function () use (&$runs, $inSavepoint): string {
+        $runs++;
+        DB::table('billing_items')->insert(['code' => 'bl.kept', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+        $fail = static fn (): never => throw new RuntimeException('the queue is down');
+        // a savepoint's after-commit work runs before the transaction's own, before run()'s commit flag
+        $inSavepoint ? DB::transaction(fn () => DB::afterCommit($fail)) : DB::afterCommit($fail);
+
+        return 'done';
+    });
+
+    expect($result)->toBe('done')
+        ->and($runs)->toBe(1)
+        ->and(DB::table('billing_items')->where('code', 'bl.kept')->exists())->toBeTrue();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+})->with(['in the transaction' => false, 'in a savepoint' => true]);
+
+it('still throws what failed before the commit, the work rolled back', function (): void {
+    expect(fn () => BillingLocks::run(function (): void {
+        DB::table('billing_items')->insert(['code' => 'bl.gone', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+        DB::afterCommit(static fn (): never => throw new LogicException('never runs'));
+
+        throw new RuntimeException('the work failed');
+    }))->toThrow(RuntimeException::class, 'the work failed')
+        ->and(DB::table('billing_items')->where('code', 'bl.gone')->exists())->toBeFalse();
 });

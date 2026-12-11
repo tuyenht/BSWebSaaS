@@ -22,6 +22,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
@@ -116,6 +117,55 @@ function cpTransfers(): array
     return DB::table('billing_attention_items as i')->join('billing_checkouts as c', 'c.id', '=', 'i.checkout_id')->where('i.kind', 'transfer')->orderBy('i.id')
         ->get(['c.code', 'i.received_vnd', 'i.bank_ref', 'i.resolution'])
         ->map(fn (object $r): array => ['checkout' => $r->code, 'vnd' => (int) $r->received_vnd, 'ref' => $r->bank_ref, 'resolution' => $r->resolution])->all();
+}
+
+function cpItem(string $code): int
+{
+    return (int) DB::table('billing_items')->where('code', $code)->value('id');
+}
+
+/** The id of $code's price in force. */
+function cpPriceNow(string $code): int
+{
+    return (int) DB::table('billing_item_prices')->where('item_id', cpItem($code))->whereRaw('effective_from <= clock_timestamp()')
+        ->orderByDesc('effective_from')->value('id');
+}
+
+/**
+ * Website 1's plan.biz subscription in $status (active: in its period), written by hand as the openers and
+ * the renewal run write it; its id.
+ */
+function cpSubscription(string $status): int
+{
+    return (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => cpItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
+        'cycle' => 'monthly', 'price_id' => cpPriceNow('plan.biz'), 'status' => $status,
+        ...($status === 'active' ? ['current_period_start' => now()->subDays(27), 'current_period_end' => now()->addDays(3)] : []),
+    ]);
+}
+
+/**
+ * A checkout of subscription $subscriptionId written by hand (purpose $purpose, one plan.biz line at its
+ * price in force, 299 000 đ a month and VAT 10 %), open until $expires (an SQL expression); its reference.
+ * When it expires at once, it is marked expired once the deadline has passed by the database clock (its
+ * created_at is the opening transaction's start, so a deadline already past cannot be written).
+ */
+function cpCheckoutOf(int $subscriptionId, string $purpose, string $expires = "now() + interval '7 days'"): string
+{
+    $ulid = (string) Str::ulid();
+    DB::transaction(function () use ($ulid, $subscriptionId, $purpose, $expires): void {
+        $id = DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $subscriptionId,
+            'purpose' => $purpose, 'cycle' => 'monthly', 'net_vnd' => 299_000, 'vat_vnd' => 29_900, 'amount_vnd' => 328_900, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw($expires),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => cpItem('plan.biz'), 'price_id' => cpPriceNow('plan.biz'), 'label' => 'Website doanh nghiệp, tổ chức',
+            'quantity' => 1, 'unit_price_vnd' => 299_000, 'net_vnd' => 299_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+    });
+
+    return $ulid;
 }
 
 function cpPlanId(string $key): int
@@ -398,4 +448,88 @@ it('refuses an unknown order, and one paid through a gateway that records its pa
     expect(cpRefusal(fn () => cpConfirm($staff, (string) Str::ulid(), 100, 'FT1'))?->reason)->toBe(CheckoutRefused::CHECKOUT_NOT_FOUND)
         ->and(cpRefusal(fn () => cpConfirm($staff, $ulid, 110_000, 'FT1'))?->reason)->toBe(CheckoutRefused::PAID_THROUGH_GATEWAY)
         ->and(cpCheckout($opened)->status)->toBe('open');
+});
+
+it('pays an order that expired unpaid with a late transfer: paid, the plan running, the website on it', function (): void {
+    $staff = cpStaff();
+    $ulid = cpCheckoutOf(cpSubscription('pending'), 'new', "now() + interval '1 millisecond'");
+    for ($i = 0; $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where ulid = ?', [$ulid]); $i++) {
+        usleep(2_000);
+    }
+    DB::table('billing_checkouts')->where('ulid', $ulid)->update(['status' => 'expired']);
+
+    $done = cpConfirm($staff, $ulid, 328_900, 'FT26345L');
+
+    $checkout = DB::table('billing_checkouts')->where('ulid', $ulid)->first(['status', 'gateway_ref', 'applied_at']);
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and([$checkout->status, $checkout->gateway_ref, $checkout->applied_at !== null])->toBe(['paid', 'FT26345L', true])
+        ->and(DB::table('subscriptions')->value('status'))->toBe('active')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(cpPlanId('biz'))
+        ->and(DB::table('einvoices')->count())->toBe(1)
+        ->and(TenantHistory::query()->where('kind', TenantHistory::KIND_PLAN_CHANGED)->count())->toBe(1);
+});
+
+it('refuses, writing nothing, when the plan of the subscription changed between the first read and its lock; the next click applies the plan it names', function (): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    $moved = false;
+    // the first read is made outside the transaction: another writer moves the subscription to lpk right after it
+    DB::listen(function ($query) use (&$moved): void {
+        if (! $moved && str_contains($query->sql, 'left join subscriptions s on s.id = c.subscription_id')) {
+            $moved = true;
+            DB::connection('pgsql_admin')->table('subscriptions')->update(['item_id' => cpItem('plan.lpk'), 'price_id' => cpPriceNow('plan.lpk')]);
+        }
+    });
+
+    $refused = cpRefusal(fn () => cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345M'));
+
+    expect($moved)->toBeTrue()
+        ->and($refused?->reason)->toBe(CheckoutRefused::NOT_APPLIED)
+        ->and(cpCheckout($opened))->toEqual((object) ['status' => 'open', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => null, 'applied' => false])
+        ->and(DB::table('subscriptions')->value('status'))->toBe('pending')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull()
+        ->and(DB::table('einvoices')->count())->toBe(0);
+
+    expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345M')->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(cpPlanId('lpk'));
+});
+
+it('answers staff that the payment is applied, and still tells the customer and the invoicing, when the queue is down after the commit', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    Exceptions::fake();
+    edgeCacheRecorder(); // the website's pages are purged through the queue once its plan changes
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    config(['queue.default' => 'down']); // a connection that cannot be reached: every dispatch throws
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345N');
+
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpCheckout($opened)->status)->toBe('paid')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('active')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(cpPlanId('biz'));
+    Exceptions::assertReported(InvalidArgumentException::class);
+    Event::assertDispatched(CheckoutPaid::class, fn (CheckoutPaid $e): bool => $e->checkoutUlid === $opened->ulid);
+    Notification::assertSentOnDemand(PaymentReceived::class);
+    expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345N')->result)->toBe(ConfirmedPayment::ALREADY_APPLIED);
+});
+
+it('refuses an order it cannot apply here (a renewal), in plain words, writing nothing', function (): void {
+    $staff = cpStaff();
+    $subscription = cpSubscription('active');
+    $ulid = cpCheckoutOf($subscription, 'renew');
+    $period = DB::table('subscriptions')->where('id', $subscription)->value('current_period_end');
+    $audits = DB::table('audit_logs')->count();
+
+    $refused = cpRefusal(fn () => cpConfirm($staff, $ulid, 328_900, 'FT26345P'));
+
+    $checkout = DB::table('billing_checkouts')->where('ulid', $ulid)->first(['status', 'gateway_ref', 'received_vnd', 'applied_at']);
+    expect($refused?->reason)->toBe(CheckoutRefused::NOT_PAYABLE_HERE)
+        ->and($refused?->text())->toBe(__('billing.refusal.not_payable_here'))
+        ->and([$checkout->status, $checkout->gateway_ref, $checkout->received_vnd, $checkout->applied_at])->toBe(['open', null, null, null])
+        ->and(DB::table('subscriptions')->where('id', $subscription)->value('current_period_end'))->toBe($period)
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(DB::table('billing_attention_items')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->count())->toBe($audits);
 });
