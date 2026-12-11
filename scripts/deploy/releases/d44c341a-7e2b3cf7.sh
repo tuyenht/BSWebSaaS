@@ -30,9 +30,11 @@
 # Rollback: code only. The old code (d44c341a) never reads the new columns or table; the new price row for
 #   feature.lang stays and the old code reads its 199 000 ₫ without the tier. Two things stay that the old code
 #   meets: (1) feature.lang's grant ai.translation_first_words, a key the old FeatureRegistry does not know, so the
-#   old code refuses (unknown_feature, no write) to save or re-derive a plan that has feature.lang as a component
-#   (step 0 prints how many such plan components prod has); (2) the replaced line guards refuse an old-code line of
-#   feature.lang with qty 2 or more and no tier saving, a path nothing reaches (no caller opens a checkout).
+#   old code refuses (unknown_feature, no write) to save or re-derive a plan that has feature.lang as a component,
+#   or every composed plan if feature.lang is included everywhere (step 0 prints both counts); (2) the replaced
+#   subscription line guard refuses an old-code line of feature.lang with qty 2 or more and no tier saving, which
+#   makes the old checkout (it writes both line tables in one transaction) fail whole; a path nothing reaches (no
+#   caller opens a checkout). The replaced checkout line guard checks only a non-zero tier saving.
 #   A schema rollback (migrate:rollback of 2130) refuses once any line carries a tier saving.
 # shellcheck shell=bash disable=SC2034
 OLD=d44c341a886f06a5eabf4938f15de88bf05241d0
@@ -67,6 +69,7 @@ TIERS_DELETE_GRANT_SQL="select count(*) where has_table_privilege('app_user', 'p
 LANG_TIER_SQL="select count(*) from billing_item_price_tiers t join billing_item_prices p on p.id = t.price_id join billing_items i on i.id = p.item_id where i.code = 'feature.lang'"
 LANG_PRICE_SEEDED_SQL="select count(*) from (select p.created_by, p.apply_to, p.price_vnd from billing_item_prices p join billing_items i on i.id = p.item_id where i.kind = 'feature' and i.code = 'feature.lang' and p.cancelled_at is null and p.effective_from <= clock_timestamp() order by p.effective_from desc, p.id desc limit 1) r where r.created_by is null and r.apply_to = 'renewal' and r.price_vnd = 199000 and not exists (select 1 from billing_item_prices f join billing_items j on j.id = f.item_id where j.kind = 'feature' and j.code = 'feature.lang' and f.cancelled_at is null and f.effective_from > clock_timestamp())"
 LANG_COST_LOW_SQL="select count(*) from (select c.created_by, c.cost_vnd from billing_item_costs c join billing_items i on i.id = c.item_id where i.kind = 'feature' and i.code = 'feature.lang' and c.effective_from <= clock_timestamp() order by c.effective_from desc, c.id desc limit 1) r where r.created_by is null and r.cost_vnd < 14000"
+LANG_EVERYWHERE_SQL="select count(*) from billing_items where code = 'feature.lang' and is_included_everywhere"
 PLAN_LANG_SQL="select count(*) from billing_plan_items pi join billing_items i on i.id = pi.feature_item_id where i.code = 'feature.lang'"
 LANG_GRANT_SQL="select count(*) from billing_item_grants g join billing_items i on i.id = g.item_id where i.code = 'feature.lang' and g.feature_key = 'ai.translation_first_words'"
 
@@ -95,6 +98,8 @@ release_before() { # step 0, prod still at OLD: what makes billing:fill-price-ti
     local n
     n=$(q "$PLAN_LANG_SQL")
     echo "     số thành phần gói là ngôn ngữ thêm trên prod (code cũ không lưu lại được các gói này nếu quay lui): ${n}"
+    n=$(q "$LANG_EVERYWHERE_SQL")
+    echo "     ngôn ngữ thêm «có ở mọi gói» (1 = nếu quay lui, code cũ không lưu lại được mọi gói ghép): ${n}"
 }
 
 release_smoke() {
