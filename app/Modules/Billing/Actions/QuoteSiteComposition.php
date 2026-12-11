@@ -26,11 +26,13 @@ use App\Modules\Shared\Billing\TaxCode;
  *  - the number of tasks n is the quantity of the features whose composition_role is `task`; the
  *    custom_pack group's steps give the discount for n (task_count), for the commitment when one is
  *    asked (commitment_months: a commitment is one the group offers a step for) and its cap;
- *  - a composition that is exactly an open plan's components is that plan, at the plan's price;
+ *  - a composition that is exactly an open plan's components is that plan, at the plan's price, with no
+ *    commitment (the snapshot records none: the plan's price takes no commitment step);
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over less the discount
  *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫; the snapshot records the
- *    discount step of the path that gave it (0 through a plan whose extras reach no step);
+ *    discount step of the path that gave it (0 through a plan whose extras reach no step), and
+ *    floor_raised when the floor below raised that price;
  *  - the AI it includes is the larger of 5 000 words + 1 000 per task and 5 images + 1 per task (the
  *    ai_costing setting) and the AI of each of those plans;
  *  - the floor is the features' marginal cost (those every plan includes too, as the plans' own floor
@@ -98,11 +100,13 @@ final class QuoteSiteComposition
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'custom',
             'features' => $want,
-            'commitment_months' => $commitmentMonths === 0 ? null : $commitmentMonths,
+            // a ready plan's price takes no commitment step: the composition that is exactly one binds nobody
+            'commitment_months' => $commitmentMonths === 0 || $price['exact'] !== null ? null : $commitmentMonths,
             'cycle' => $cycle,
             'tasks' => $price['tasks'],
             'discount_bp' => $price['tier_bp'],
             'priced_as' => $price['exact'] ?? $price['via'],
+            'floor_raised' => $price['floor_raised'],
             'ai' => ['words' => $price['words'], 'images' => $price['images']],
         ]);
 
@@ -112,10 +116,12 @@ final class QuoteSiteComposition
     /**
      * The price of a custom composition in $catalog, with what it was worked out from (cost figures
      * included, for staff and tests: never shown to the customer nor recorded on the checkout). tier_bp is
-     * the discount step of the path the price came through. A commitment of 0 or null is none.
+     * the discount step of the path the price came through; floor_raised whether the price was raised to
+     * the floor above it (the bill then shows the final amount, never a percent worked back from tier_bp).
+     * A commitment of 0 or null is none.
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
-     * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, words: int, images: int, cost: int, ai_cost: int, floor: int}
+     * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, words: int, images: int, cost: int, ai_cost: int, floor: int, floor_raised: bool}
      *
      * @throws QuoteRefused
      */
@@ -155,7 +161,7 @@ final class QuoteSiteComposition
                 $vnd = $plan['price']['vnd'] ?? 0;
 
                 return ['price' => $vnd, 'retail' => $retail, 'tasks' => $tasks, 'tier_bp' => 0, 'exact' => $plan['code'], 'via' => null,
-                    'words' => $plan['words'], 'images' => $plan['images'], 'cost' => $cost, 'ai_cost' => 0, 'floor' => 0];
+                    'words' => $plan['words'], 'images' => $plan['images'], 'cost' => $cost, 'ai_cost' => 0, 'floor' => 0, 'floor_raised' => false];
             }
         }
 
@@ -210,7 +216,7 @@ final class QuoteSiteComposition
         }
 
         return ['price' => $price, 'retail' => $retail, 'tasks' => $tasks, 'tier_bp' => $tier, 'exact' => null, 'via' => $via,
-            'words' => $words, 'images' => $images, 'cost' => $cost, 'ai_cost' => $aiCost, 'floor' => $floor];
+            'words' => $words, 'images' => $images, 'cost' => $cost, 'ai_cost' => $aiCost, 'floor' => $floor, 'floor_raised' => $price > $best];
     }
 
     /**

@@ -138,6 +138,36 @@ final class Catalog
         return $row instanceof stdClass ? $row : null;
     }
 
+    /**
+     * The schedule waiting for each of $itemIds (pendingPrice), in one query whatever their number: item id
+     * → its row (id, item_id, effective_from, price_vnd, yearly_months, tax_code, vat_rate_bp, apply_to). An
+     * item with nothing scheduled is left out.
+     *
+     * @param  list<int>  $itemIds
+     * @return array<int, stdClass>
+     */
+    public static function pendingPrices(array $itemIds): array
+    {
+        if ($itemIds === []) {
+            return [];
+        }
+        $rows = DB::select(sprintf(<<<'SQL'
+            select distinct on (item_id) id, item_id, effective_from, price_vnd, yearly_months, tax_code, vat_rate_bp, apply_to
+            from billing_item_prices
+            where item_id in (%s) and cancelled_at is null and effective_from > clock_timestamp()
+            order by item_id, effective_from, id
+            SQL, implode(',', array_fill(0, count($itemIds), '?'))), $itemIds);
+
+        $pending = [];
+        foreach ($rows as $row) {
+            if ($row instanceof stdClass) {
+                $pending[Cast::int($row->item_id)] = $row;
+            }
+        }
+
+        return $pending;
+    }
+
     /** Customers on the item now («Khách đang dùng», billing_item_counters). */
     public static function activeCount(int $itemId): int
     {
@@ -145,10 +175,13 @@ final class Catalog
     }
 
     /**
-     * Whether anyone is on the item now, for the notice rule: its counter, and for a plan also a live
-     * website of a live customer on it (one indexed EXISTS). The counter is corrected only nightly
-     * (billing:reconcile-counters) until the plan changes write it, and a price rise must never skip
-     * its notice because a customer joined since.
+     * Whether anyone is on the item now, for the notice rule: its counter, for a plan also a live website
+     * of a live customer on it, and for a feature also a line of a custom plan's set not retired under a
+     * plan subscription still running (pending, active or past due; a set staged or next included) — each
+     * one indexed EXISTS. The counter is corrected only nightly (billing:reconcile-counters) until the
+     * plan changes write it, and a price rise must never skip its notice because a customer joined since.
+     * A writer of a set line holds the feature FOR KEY SHARE until it commits, and the notice rule reads
+     * this under the item's FOR UPDATE (SchedulePrice), so it waits for that writer and then sees its line.
      */
     public static function hasCustomers(stdClass $item): bool
     {
@@ -173,7 +206,13 @@ final class Catalog
             ->where(fn (Builder $q): Builder => $q->where('c.active_count', '>', 0)
                 ->orWhere(fn (Builder $plan): Builder => $plan->where('b.kind', 'plan')->whereExists(fn (Builder $e): Builder => $e
                     ->from('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-                    ->whereColumn('t.plan_id', 'b.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at'))))
+                    ->whereColumn('t.plan_id', 'b.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at')))
+                ->orWhere(fn (Builder $feature): Builder => $feature->where('b.kind', 'feature')->whereExists(fn (Builder $e): Builder => $e
+                    ->from('subscription_items as l')
+                    ->join('subscription_item_sets as st', 'st.id', '=', 'l.set_id')
+                    ->join('subscriptions as sub', 'sub.id', '=', 'st.subscription_id')
+                    ->whereColumn('l.feature_item_id', 'b.id')->where('st.state', '<>', 'retired')
+                    ->whereIn('sub.status', ['pending', 'active', 'past_due']))))
             ->orderBy('b.id')->pluck('b.id')->all()));
     }
 

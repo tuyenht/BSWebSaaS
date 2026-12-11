@@ -22,7 +22,8 @@ use Throwable;
  * already, or was opened at the same moment: staff cancel it first) · already_subscribed (the website pays
  * for a plan already: changing it is a plan change) · not_cancellable (the checkout is paid already) ·
  * checkout_not_found · reference_taken (that transfer already paid another checkout) · underpaid (less
- * was received than is due).
+ * was received than is due) · custom_plan_missing (a custom plan is asked for while the catalog holds no
+ * custom plan: `billing:fill-catalog-defaults`).
  */
 final class CheckoutRefused extends RuntimeException
 {
@@ -51,6 +52,8 @@ final class CheckoutRefused extends RuntimeException
     public const string REFERENCE_TAKEN = 'reference_taken';
 
     public const string UNDERPAID = 'underpaid';
+
+    public const string CUSTOM_PLAN_MISSING = 'custom_plan_missing';
 
     public function __construct(public readonly string $reason, ?Throwable $previous = null)
     {

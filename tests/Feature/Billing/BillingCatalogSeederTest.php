@@ -209,11 +209,13 @@ it('leaves a plan that exists alone, and runs again without changing what staff 
         ->and(bcsPrice('plan.biz'))->toBeNull();
 });
 
-it('never takes over a plan staff made with the custom plan\'s key', function (): void {
+it('never takes over a plan staff made with the custom plan\'s key, and says to discard that plan, not rename it', function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->table('plans')->insert(['key' => 'custom', 'name' => 'Gói riêng', 'created_at' => now(), 'updated_at' => now()]);
 
-    expect(fn () => (new BillingCatalogSeeder)->run())->toThrow(RuntimeException::class, 'is taken by another plan')
+    // a plan keeps the key it was created with, so renaming it would not help
+    expect(fn () => (new BillingCatalogSeeder)->run())->toThrow(RuntimeException::class,
+        "The custom plan's key custom or code plan.custom is taken by another plan. Renaming that plan does not free its key: discard (delete) that plan if it was never sold, or contact the platform team.")
         ->and(DB::table('billing_items')->where('is_composition', true)->count())->toBe(0)
         ->and(DB::table('plans')->where('key', 'custom')->value('name'))->toBe('Gói riêng');
 });

@@ -5,6 +5,7 @@ use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\SaveItem;
 use App\Modules\Billing\Actions\SavePlanComposition;
 use App\Modules\Billing\Actions\SchedulePrice;
+use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -1045,4 +1046,17 @@ it('keeps a table\'s hidden column names inside its own scroll frame, so a phone
             ->toMatch('/<div class="relative overflow-x-auto">\s*<table/')
             ->not->toMatch('/<div class="overflow-x-auto">\s*<table/');
     }
+});
+
+it('says in plain words that the custom plan takes no price, cost, features or text of its own', function (): void {
+    $staff = prStaff();
+    prCatalog($staff);
+    $page = Livewire::actingAs($staff)->test(Index::class)->instance();
+    $refusal = new ReflectionMethod($page, 'refusal');
+
+    // the board never lists the custom plan; a refusal about it still reads as a sentence, not «not saved»
+    expect($refusal->invoke($page, new CatalogChangeRejected('composition_plan', ['code' => 'plan.custom']), []))
+        ->toBe(__('admin.pricing_err_composition_plan'))
+        ->not->toBe(__('admin.pricing_err_other'))
+        ->not->toBe('admin.pricing_err_composition_plan');
 });

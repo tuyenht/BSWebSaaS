@@ -17,11 +17,14 @@ use Throwable;
  *
  *   items (ascending id, FOR KEY SHARE or FOR UPDATE) → subscription FOR UPDATE → checkout FOR UPDATE →
  *   the bank reference (pg_advisory_xact_lock on 'billing_reference:' || gateway || ':' || reference, one
- *   per transaction) → invoice.
+ *   per transaction) → the custom plan's sets and their lines (written) → invoice.
  *
  * The catalog's writers lock an item and then its prices (CancelScheduledPrice), and the database guards
  * of a subscription or checkout line lock the item and then the price too: items first keeps all of them
- * in one order. A stage taken after a later one is a programming error (LogicException).
+ * in one order. The sets and lines of a custom plan are written once their subscription and checkout are
+ * locked (nobody else locks them; their guards take the subscription FOR SHARE, the feature FOR KEY SHARE
+ * and the price FOR SHARE, in this order). A stage taken after a later one is a programming error
+ * (LogicException).
  *
  * run() opens the transaction itself (never inside another one: the gateway is called after it commits),
  * checks it is READ COMMITTED (the guards re-read rows other transactions committed after a lock; at
@@ -34,7 +37,7 @@ final class BillingLocks
     /** How many times run() tries a closure PostgreSQL failed on a deadlock. */
     public const int ATTEMPTS = 3;
 
-    private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'invoice' => 5];
+    private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'sets' => 5, 'invoice' => 6];
 
     private int $stage = 0;
 
@@ -197,18 +200,27 @@ final class BillingLocks
      */
     public function reference(string $gateway, string $reference): void
     {
-        if ($this->stage >= self::STAGES['reference']) {
+        if ($this->stage === self::STAGES['reference']) {
             throw new LogicException('A billing write takes one bank reference per transaction.');
         }
         $this->enter('reference');
         DB::select("select pg_advisory_xact_lock(hashtextextended('billing_reference:' || ? || ':' || ?, 0))", [$gateway, $reference]);
     }
 
+    /**
+     * Marks that the custom plan's sets and their lines are written from here: no item, subscription,
+     * checkout or bank reference is locked after them.
+     */
+    public function sets(): void
+    {
+        $this->enter('sets');
+    }
+
     private function enter(string $stage): void
     {
         $order = self::STAGES[$stage];
         if ($order < $this->stage) {
-            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → invoice: {$stage} came too late.");
+            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → sets → invoice: {$stage} came too late.");
         }
         $this->stage = $order;
     }

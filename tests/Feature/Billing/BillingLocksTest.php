@@ -8,9 +8,9 @@ use Illuminate\Support\Facades\DB;
 
 /*
  * The one way billing writes take their locks: a transaction of its own at READ COMMITTED, the locks in
- * one fixed order (items ascending → subscription → checkout → bank reference → invoice), one bank
- * reference per transaction, and the whole transaction tried again when PostgreSQL picks it as a
- * deadlock victim.
+ * one fixed order (items ascending → subscription → checkout → bank reference → the custom plan's sets →
+ * invoice), one bank reference per transaction, and the whole transaction tried again when PostgreSQL
+ * picks it as a deadlock victim.
  */
 
 beforeEach(function (): void {
@@ -67,6 +67,14 @@ it('takes the locks in one order only: items ascending, then the subscription, t
         expect(fn () => $locks->subscription('01JZZZZZZZZZZZZZZZZZZZZZZZ'))->toThrow(LogicException::class, 'came too late');
         $locks->reference('self', 'FT26345C');
         expect(fn () => $locks->reference('self', 'FT26345D'))->toThrow(LogicException::class, 'one bank reference');
+    });
+
+    // the custom plan's sets are written after their subscription and checkout are locked, never before
+    BillingLocks::run(function (BillingLocks $locks): void {
+        $locks->sets();
+        $locks->sets();
+        expect(fn () => $locks->checkout('01JZZZZZZZZZZZZZZZZZZZZZZZ'))->toThrow(LogicException::class, 'came too late')
+            ->and(fn () => $locks->reference('self', 'FT26345E'))->toThrow(LogicException::class, 'came too late');
     });
 
     BillingLocks::run(function (BillingLocks $locks): void {

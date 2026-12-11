@@ -22,12 +22,18 @@ use stdClass;
  *
  * A website's first plan is bought by its checkout alone: when the checkout of a `new` subscription is
  * cancelled and no other checkout of that subscription waits for payment, the pending subscription is
- * cancelled with it, so it holds no price and does not count as the website's plan.
+ * cancelled with it, so it holds no price and does not count as the website's plan; the custom plan's set
+ * it held is retired with it.
+ *
+ * A custom plan's upgrade or add-on waits on its checkout as a staged set: cancelling that checkout retires
+ * the set in the same transaction, so it never takes effect and holds nobody on its features (the database
+ * refuses, at commit, a staged set whose checkout can no longer be paid).
  */
 final class CheckoutCancellation
 {
     /**
-     * In its own transaction.
+     * In its own transaction; the sets are checked before it ends (SET CONSTRAINTS ALL IMMEDIATE), so a set
+     * the cancellation leaves wrong fails inside this call, never at the commit.
      *
      * @return array{ulid: string, cancelled: bool} false when it was cancelled already (nothing written)
      *
@@ -44,37 +50,50 @@ final class CheckoutCancellation
                 return ['ulid' => $checkoutUlid, 'cancelled' => false];
             }
 
-            self::cancel($actor, $checkout, $subscription, $auditAction);
+            self::cancel($locks, $actor, $checkout, $subscription, $auditAction);
+            // the sets checked now, not at the commit: a set the cancellation leaves wrong fails inside this call
+            DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
             return ['ulid' => $checkoutUlid, 'cancelled' => true];
         });
     }
 
     /**
-     * Inside a BillingLocks transaction that holds the checkout's subscription (when it has one: $subscription)
-     * and the checkout ($checkout: id, ulid, code, purpose, status, amount_vnd) FOR UPDATE. $subscription null
-     * keeps the subscription as it is (a new checkout of it is being opened).
+     * Inside a BillingLocks transaction ($locks) that holds the checkout's subscription (when it has one:
+     * $subscription) and the checkout ($checkout: id, ulid, code, purpose, status, amount_vnd) FOR UPDATE; it
+     * enters the sets stage before it retires a set, so nothing is locked after it. $subscription null keeps
+     * the subscription as it is (a new checkout of it is being opened).
      *
      * @throws CheckoutRefused not_cancellable (neither open nor expired)
      */
-    public static function cancel(User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
+    public static function cancel(BillingLocks $locks, User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
     {
         if ($checkout->status !== 'open' && $checkout->status !== 'expired') {
             throw new CheckoutRefused(CheckoutRefused::NOT_CANCELLABLE);
         }
         $checkoutId = Cast::int($checkout->id);
         DB::update("update billing_checkouts set status = 'cancelled', updated_at = now() where id = ?", [$checkoutId]);
+        // what the checkout was to pay for never takes effect (the set guard stamps when and by whom)
+        $locks->sets();
+        $retired = DB::update(
+            "update subscription_item_sets set state = 'retired', updated_at = now() where checkout_id = ? and state = 'staged'",
+            [$checkoutId],
+        );
 
         $endsSubscription = $subscription !== null && $checkout->purpose === 'new' && $subscription->status === 'pending'
             && ! DB::table('billing_checkouts')->where('subscription_id', Cast::int($subscription->id))
                 ->whereIn('status', ['open', 'expired'])->exists();
         if ($endsSubscription) {
             DB::update("update subscriptions set status = 'cancelled', updated_at = now() where id = ?", [Cast::int($subscription->id)]);
+            $retired += DB::update(
+                "update subscription_item_sets set state = 'retired', updated_at = now() where subscription_id = ? and state <> 'retired'",
+                [Cast::int($subscription->id)],
+            );
         }
 
         Catalog::audit($actor, $auditAction, [
             'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'amount_vnd' => Cast::int($checkout->amount_vnd),
-            'was' => Cast::string($checkout->status), 'subscription_cancelled' => $endsSubscription,
+            'was' => Cast::string($checkout->status), 'subscription_cancelled' => $endsSubscription, 'sets_retired' => $retired,
         ]);
     }
 }

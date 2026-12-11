@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SavePlan;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use stdClass;
 
 /**
  * The one catalog item that stands for every custom plan: the `plan` item flagged is_composition (at most
@@ -60,6 +61,14 @@ final readonly class CustomPlan
         return new self($code, $key, $sort, [self::SOURCE_LOCALE => $names[self::SOURCE_LOCALE], ...$names]);
     }
 
+    /** The custom plan's catalog item (id, code), or null while the catalog holds none. */
+    public static function item(): ?stdClass
+    {
+        $row = DB::table('billing_items')->where('is_composition', true)->first(['id', 'code']);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
     /** Whether the catalog holds the custom plan already. */
     public static function exists(?string $connection = null): bool
     {
@@ -69,7 +78,9 @@ final readonly class CustomPlan
     /**
      * Adds the custom plan when the catalog holds none: its plans row and its item, with the names and a
      * customer counter. Whether it wrote. A key or code another row holds stops it (staff's plan is never
-     * taken over): rename that plan, or change the key in the file.
+     * taken over). A plan's key is set once, when the plan is created (SavePlan), so renaming that plan
+     * never frees it: the operator discards (deletes) that plan when it was never sold, or asks the
+     * platform team.
      *
      * @throws RuntimeException when the key or the code is taken
      */
@@ -80,7 +91,7 @@ final readonly class CustomPlan
             return false;
         }
         if ($db->table('plans')->where('key', $this->key)->exists() || $db->table('billing_items')->where('code', $this->code)->exists()) {
-            throw new RuntimeException("The custom plan's key {$this->key} or code {$this->code} is taken by another plan: rename that plan, or change composition_plan in billing-catalog.json.");
+            throw new RuntimeException("The custom plan's key {$this->key} or code {$this->code} is taken by another plan. Renaming that plan does not free its key: discard (delete) that plan if it was never sold, or contact the platform team.");
         }
 
         $planId = Cast::int($db->table('plans')->insertGetId([
