@@ -7,7 +7,12 @@ namespace App\Modules\Billing\Providers;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
+use App\Modules\Billing\Console\SetTransferAccount;
+use App\Modules\Billing\Gateways\SelfGateway;
+use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Billing\Listeners\KeepPlanItemInStep;
+use App\Modules\Shared\Contracts\BillingGateway;
+use App\Modules\Shared\Contracts\EInvoiceIssuer;
 use App\Modules\Tenancy\Events\PlanGrantsSaved;
 use App\Modules\Tenancy\Events\PlanSaved;
 use App\Modules\Tenancy\Events\PlansReordered;
@@ -17,10 +22,18 @@ use Illuminate\Support\ServiceProvider;
 /**
  * The sales catalog (billing-pricing-spec): keeps each plan's sales item in step with the plan, inside
  * the plan's own transaction, and registers the nightly recount of the catalog's customer counters and the
- * release commands that keep existing customers' features and re-derive the composed plans.
+ * release commands that keep existing customers' features and re-derive the composed plans. Binds phase 1's
+ * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand), and
+ * the staff command that sets the account receiving the transfers. Both hold no state.
  */
 final class BillingServiceProvider extends ServiceProvider
 {
+    /** @var array<class-string, class-string> */
+    public array $bindings = [
+        BillingGateway::class => SelfGateway::class,
+        EInvoiceIssuer::class => ManualBkavIssuer::class,
+    ];
+
     public function boot(): void
     {
         Event::listen(PlanSaved::class, [KeepPlanItemInStep::class, 'saved']);
@@ -28,7 +41,7 @@ final class BillingServiceProvider extends ServiceProvider
         Event::listen(PlanGrantsSaved::class, [KeepPlanItemInStep::class, 'grantsSaved']);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class]);
+            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class]);
         }
     }
 }
