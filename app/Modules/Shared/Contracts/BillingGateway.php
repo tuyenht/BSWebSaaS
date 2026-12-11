@@ -33,7 +33,11 @@ interface BillingGateway
     public function ensureCustomer(BillingCustomer $customer): string;
 
     /**
-     * Opens the checkout for payment. The same checkout ulid opened again gets the same session back.
+     * Opens the checkout for payment. The same checkout ulid opened again gets the same session reference
+     * and pay link back (an automatic gateway's session is never opened twice). Transfer instructions are
+     * not frozen: they name the receiving account set at the time of each opening, so after staff change
+     * that account a checkout opened again shows the new one (a transfer to either is real money that
+     * staff confirm by its order code).
      *
      * @throws GatewayUnavailable when the gateway cannot be reached: the checkout stays open, try again later
      */

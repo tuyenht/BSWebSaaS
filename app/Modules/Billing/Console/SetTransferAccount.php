@@ -12,8 +12,12 @@ use InvalidArgumentException;
  * Sets the bank account that receives the transfers of gateway `self` (staff, until a «Cài đặt thanh toán»
  * screen is drawn). The three of --bin, --number and --name are given together and replace the account
  * set, the optional --prefix with them (left out: no prefix). Each value is tidied into its one spelling
- * (TransferAccount) or the whole command is refused, nothing written. A change is written with its line
- * of the Audit log; the same account again writes nothing. With no option, prints the account set.
+ * (TransferAccount) or the whole command is refused, nothing written. Before a change is written the
+ * command prints the account it will save (BIN, number, name, the content of a sample order) and asks to
+ * go on, so a mistyped digit is caught by reading it back; --yes answers for a script, and with
+ * --no-interaction and no --yes nothing is written. A change is written with its line of the Audit log,
+ * named `console`; the same account again writes nothing and asks nothing. With no option, prints the
+ * account set.
  */
 final class SetTransferAccount extends Command
 {
@@ -22,7 +26,8 @@ final class SetTransferAccount extends Command
         {--bin= : The receiving bank\'s BIN, 6 digits}
         {--number= : The account number}
         {--name= : The account holder\'s name, as the bank prints it}
-        {--prefix= : Optional: 1 to 8 capital letters or digits written before the order code in the transfer content}';
+        {--prefix= : Optional: 1 to 8 capital letters or digits written before the order code in the transfer content}
+        {--yes : Save without asking (scripts); the account is still printed first}';
 
     #[\Override]
     protected $description = 'Set the bank account that receives payments by transfer (VietQR), or show the one set';
@@ -64,7 +69,20 @@ final class SetTransferAccount extends Command
             return self::FAILURE;
         }
 
-        $this->show($account->save() ? 'Transfer account saved' : 'Transfer account unchanged', $account);
+        if (TransferAccount::current()?->toArray() === $account->toArray()) {
+            $this->show('Transfer account unchanged', $account);
+
+            return self::SUCCESS;
+        }
+
+        $this->show('Transfer account to save', $account);
+        if ($this->option('yes') !== true && ! $this->confirm('Is every value above right? Save this account', false)) {
+            $this->warn('Nothing was changed.');
+
+            return self::FAILURE;
+        }
+
+        $this->show($account->save('console') ? 'Transfer account saved' : 'Transfer account unchanged', $account);
 
         return self::SUCCESS;
     }

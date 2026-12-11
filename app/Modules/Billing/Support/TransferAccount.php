@@ -29,6 +29,9 @@ final readonly class TransferAccount
 {
     public const string KEY = 'transfer_account';
 
+    /** The advisory lock every writer of the setting takes first (pg_advisory_xact_lock of its hash). */
+    public const string LOCK = 'platform_settings:billing:transfer_account';
+
     public const int PREFIX_MAX = 8;
 
     /** The longest order code (billing_checkouts.code). */
@@ -100,12 +103,16 @@ final readonly class TransferAccount
 
     /**
      * Keeps this account as the one set, in one transaction with its line of the Audit log (the old and
-     * the new values); the row is locked first, so two writers queue. Returns false when it was already
-     * the one set (nothing written).
+     * the new values, and who changed it: $actorLabel names a writer with no signed-in user, `console` from
+     * the command). Writers queue on one advisory lock taken before the setting is read, so two writers
+     * queue even while no row exists yet (a row lock would lock nothing then) and the second one's Audit
+     * line shows the value the first one wrote. Returns false when it was already the one set (nothing written).
      */
-    public function save(): bool
+    public function save(?string $actorLabel = null): bool
     {
-        return DB::transaction(function (): bool {
+        return DB::transaction(function () use ($actorLabel): bool {
+            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::LOCK]);
+            // the row lock too, against a writer of platform_settings that does not take the advisory lock
             $stored = DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', self::KEY)->lockForUpdate()->value('value');
             $before = self::decoded($stored);
             $after = $this->toArray();
@@ -121,6 +128,7 @@ final readonly class TransferAccount
             );
             Audit::recordOrFail('billing.transfer_account.set', [
                 'site_id' => null,
+                'actor_label' => $actorLabel,    // null: the signed-in user's own label (AuditService)
                 'meta' => ['before' => $before, 'after' => $after],
             ]);
 

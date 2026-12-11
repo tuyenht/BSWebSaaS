@@ -7,6 +7,8 @@ use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Contracts\EInvoiceIssuer;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\Fixtures\BillingMoney;
@@ -17,6 +19,9 @@ use Tests\Fixtures\BillingMoney;
  * with none set refused with a plain reason. The gateway's session never carries a reference or a pay
  * link: the payment's reference is written only when staff confirm the money.
  */
+
+/** The question the command asks before it saves an account. */
+const SAVE_TRANSFER_ACCOUNT = 'Is every value above right? Save this account';
 
 function clearTransferAccount(): void
 {
@@ -141,12 +146,14 @@ it('sets the account from the command, with its Audit line, and writes nothing f
     $this->artisan('billing:transfer-account')->expectsOutputToContain('No transfer account is set')->assertSuccessful();
 
     $this->artisan('billing:transfer-account', ['--bin' => '970436', '--number' => '0123 456 789', '--name' => " Công ty\tThử Nghiệm ", '--prefix' => 'bs'])
+        ->expectsOutputToContain('Transfer account to save')
+        ->expectsConfirmation(SAVE_TRANSFER_ACCOUNT, 'yes')
         ->expectsOutputToContain('Transfer account saved')
         ->expectsOutputToContain('Content: BS ABCD1234')
         ->assertSuccessful();
     $this->artisan('billing:transfer-account', ['--bin' => '970436', '--number' => '0123456789', '--name' => 'Công ty Thử Nghiệm', '--prefix' => 'BS'])
         ->expectsOutputToContain('Transfer account unchanged')->assertSuccessful();
-    $this->artisan('billing:transfer-account', ['--bin' => '970422', '--number' => '0123456789', '--name' => 'Công ty Thử Nghiệm'])
+    $this->artisan('billing:transfer-account', ['--bin' => '970422', '--number' => '0123456789', '--name' => 'Công ty Thử Nghiệm', '--yes' => true])
         ->expectsOutputToContain('Transfer account saved')->assertSuccessful();
 
     $lines = transferAccountAudit();
@@ -166,6 +173,7 @@ it('sets the account from the command, with its Audit line, and writes nothing f
     expect(TransferAccount::current()?->toArray())->toBe(['bank_bin' => '970422', 'account_number' => '0123456789', 'account_name' => 'Công ty Thử Nghiệm', 'content_prefix' => null])
         ->and($lines)->toHaveCount(2)
         ->and($lines[0]->site_id)->toBeNull()
+        ->and(array_column($lines, 'actor_label'))->toBe(['console', 'console'])     // a console change names its actor
         ->and($meta($lines[0]))->toBe(['after' => $set, 'before' => null])
         ->and($meta($lines[1]))->toBe(['after' => [...$set, 'bank_bin' => '970422', 'content_prefix' => null], 'before' => $set]);
 
@@ -182,3 +190,47 @@ it('refuses the command when a value is missing or wrong, writing nothing', func
     'a prefix alone' => [['--prefix' => 'BS'], 'Give --bin, --number and --name together'],
     'a wrong BIN' => [['--bin' => '1234', '--number' => '1', '--name' => 'A'], 'BIN is 6 digits'],
 ]);
+
+it('reads the account back before saving it, and writes nothing when the answer is no', function (): void {
+    $typo = ['--bin' => '970463', '--number' => '0123456789', '--name' => 'Công ty Thử Nghiệm'];    // 970436 mistyped
+
+    $this->artisan('billing:transfer-account', $typo)
+        ->expectsOutputToContain('Transfer account to save')
+        ->expectsOutputToContain('BIN: 970463')
+        ->expectsOutputToContain('Number: 0123456789')
+        ->expectsOutputToContain('Name: Công ty Thử Nghiệm')
+        ->expectsConfirmation(SAVE_TRANSFER_ACCOUNT, 'no')
+        ->expectsOutputToContain('Nothing was changed')
+        ->assertFailed();
+    // a script that forgets --yes saves nothing either (the real console: a test command answers every question)
+    expect(Artisan::call('billing:transfer-account', [...$typo, '--no-interaction' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('Nothing was changed');
+
+    expect(TransferAccount::current())->toBeNull()
+        ->and(transferAccountAudit())->toBe([]);
+});
+
+it('queues writers of the account on one lock taken before the setting is read, even while none is set', function (): void {
+    $other = DB::connection('pgsql_admin');
+    $other->beginTransaction();
+    $other->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [TransferAccount::LOCK]);    // a first writer, still in its transaction
+
+    try {
+        DB::transaction(function (): void {
+            DB::statement("set local lock_timeout = '300ms'");
+            expect(fn () => TransferAccount::tidy('970436', '0123456789', 'A')->save())
+                ->toThrow(QueryException::class, 'lock timeout');    // the second writer waits for the first
+        });
+    } finally {
+        $other->rollBack();
+    }
+
+    expect(TransferAccount::current())->toBeNull()
+        ->and(transferAccountAudit())->toBe([])
+        ->and(TransferAccount::tidy('970436', '0123456789', 'A')->save())->toBeTrue();   // the lock is free again
+});
+
+it('refuses a checkout with a runtime error of its own type, never a logic error', function (): void {
+    expect(new CheckoutRefused(CheckoutRefused::TRANSFER_ACCOUNT_MISSING))->toBeInstanceOf(RuntimeException::class)
+        ->not->toBeInstanceOf(LogicException::class);
+});

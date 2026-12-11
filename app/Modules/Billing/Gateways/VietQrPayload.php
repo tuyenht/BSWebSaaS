@@ -23,7 +23,9 @@ use InvalidArgumentException;
  *    "6304", as four upper-case hex characters (EMVCo §4.7.3), i.e. CRC-16/CCITT-FALSE.
  *
  * The account holder's name is not in the payload (the bank app reads it from the account), nor are a
- * merchant category, name or city.
+ * merchant category, name or city (52, 59, 60: EMVCo asks them of a merchant; transfers to an account
+ * leave them out, as the published VietQR strings in VietQrPayloadTest do, one of them byte for byte
+ * the same as this class writes).
  */
 final class VietQrPayload
 {
