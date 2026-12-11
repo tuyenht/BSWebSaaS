@@ -33,8 +33,9 @@
 #   - 2128: outside a transaction (CREATE INDEX CONCURRENTLY), SHARE UPDATE EXCLUSIVE on the empty
 #     subscription_items; drops an INVALID leftover first.
 #   - 2129: one transaction, lock_timeout 5 s, ACCESS EXCLUSIVE on subscription_items, catalog-only.
-#   On a lock timeout the engine tries a file 3 times in all, 20 s apart; a deadlock stops the run with nothing
-#   kept (one transaction), and the deploy line runs it again.
+#   On a lock timeout the engine tries a file 3 times in all, 20 s apart; a deadlock stops the run, 2127 and 2129
+#   keep nothing (one transaction), 2128 may leave an INVALID index that its rerun drops and builds again; the
+#   deploy line runs it again.
 # PgBouncer: new columns, so no PGB_SKIP; PgBouncer restarts after each file.
 # Rollback: code only.
 #   - The old code (2aa85b04) never reads is_composition or subscription_item_sets. It shows «Gói tùy chỉnh» on
@@ -139,4 +140,5 @@ release_smoke() {
 
 release_rollback() { # data the old code (2aa85b04) cannot read
     echo "     Code cũ không đọc cột is_composition và bảng subscription_item_sets: chúng ở lại. Trên bảng giá, nhân viên nền tảng thấy «Gói tùy chỉnh» chưa bán, chưa có giá; định giá nó bị cơ sở dữ liệu từ chối."
+    echo "     Khi còn ở code cũ: để yên «Gói tùy chỉnh» trong «Gói & tính năng» (đừng mở bán, đừng bỏ gói này)."
 }
