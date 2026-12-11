@@ -421,7 +421,7 @@ final class Index extends Component
             });
         } catch (CatalogChangeRejected $e) {
             $text = $this->refusal($e, $this->board());
-            if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'plan_not_composed', 'component_coming_soon'], true)) {
+            if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'plan_not_composed', 'component_coming_soon', 'one_base'], true)) {
                 // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
                 $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? $this->writing]);
                 $this->failOnPlan($text, $plans[0] ?? $this->writing);
@@ -1546,6 +1546,7 @@ final class Index extends Component
             'plan_has_customers' => __('admin.pricing_err_has_customers', ['plan' => $names([$d['plan'] ?? $this->writing])]),
             'plan_customers_lose_features' => __('admin.pricing_err_lose_features', ['list' => $names($d['plans'] ?? [$this->writing])]),
             'component_coming_soon' => __('admin.pricing_err_comp_soon', ['list' => $names($d['codes'] ?? [])]),
+            'one_base' => __('billing.quote.refusal.one_base'),
             'price_held_by_subscription' => __('admin.pricing_err_held_subscription'),
             'price_held_by_checkout' => __('admin.pricing_err_held_checkout'),
             default => __('admin.pricing_err_other'),

@@ -84,7 +84,7 @@ function prCostInForce(string $code, int $vnd): void
 }
 
 /**
- * A small catalog: one feature (cost 20.000, retail 50.000, sold singly), one plan made of it at
+ * A small catalog: one feature, a website base (cost 20.000, retail 50.000, sold singly), one plan made of it at
  * 39.000 a month (10 months a year), one monthly AI words pack (cost 5.000, 20.000 a month).
  *
  * @return array{feature: string, plan: string, pack: string}
@@ -92,6 +92,8 @@ function prCostInForce(string $code, int $vnd): void
 function prCatalog(User $staff, string $planName = 'Cơ bản', string $suffix = ''): array
 {
     $feature = app(SaveItem::class)->create($staff, ['code' => 'feature.pr'.$suffix, 'kind' => 'feature', 'text' => ['name' => 'Trang tin tức'.$suffix]]);
+    // the website base a composition holds one of, set as install data
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', $feature)->update(['composition_role' => 'base']);
     prCostInForce($feature, 20000);
     prPriceInForce($feature, 50000);
     app(SaveItem::class)->update($staff, $feature, ['is_sold' => true]);
@@ -513,6 +515,29 @@ it('keeps a new plan with a feature still coming as a draft, says why on the pla
         ->assertSet('pkFail', $text)
         ->assertSet('pkSel', 'new')
         ->assertSet('packs.new.name', 'Bán hàng')
+        ->assertSee($text);
+
+    expect(Plan::query()->count())->toBe($plans);
+});
+
+it('says on the plan that it holds exactly one website base, and writes none of it', function (): void {
+    $staff = prStaff();
+    prCatalog($staff);
+    $form = app(SaveItem::class)->create($staff, ['code' => 'feature.form.pr', 'kind' => 'feature', 'text' => ['name' => 'Biểu mẫu']]);
+    prPriceInForce($form, 30000);
+    $plans = Plan::query()->count();
+    $text = __('billing.quote.refusal.one_base');
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'packs')
+        ->call('newPack')
+        ->set('packs.new.name', 'Không nền')
+        ->call('toggleComponent', $form)
+        ->set('packs.new.price', '20.000')
+        ->call('save')
+        ->assertSet('toast', $text)
+        ->assertSet('pkFail', $text)
+        ->assertSet('pkSel', 'new')
         ->assertSee($text);
 
     expect(Plan::query()->count())->toBe($plans);

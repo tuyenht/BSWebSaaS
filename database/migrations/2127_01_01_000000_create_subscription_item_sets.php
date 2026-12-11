@@ -21,7 +21,10 @@ use Illuminate\Support\Facades\DB;
  *    A set is born «staged» (an upgrade or add-on waiting for its checkout to be paid), «next» (what the
  *    next period holds after a downgrade) or «current» (a new sale, a renewal priced again, a change by
  *    staff); it moves only forward (staged or next → current or retired; current → retired) and stays
- *    for good once retired. At most one current and one next set per subscription.
+ *    for good once retired. At most one current and one next set per subscription. Only an upgrade is
+ *    staged, a downgrade is born next and a renewal current. The database marks the transaction that
+ *    retires a set (retired_xact, retired_at), as it marks the one that writes it: a renewal replaces
+ *    only the set in force or the next set, retired in its own transaction, and holds every feature of it.
  *  - subscription_items (2121's table, widened): each row is a line of one set, with the price row it is
  *    held at, the unit price, the discount, the net amount and the tax, as a checkout line keeps them
  *    (2122). A line is added only in the transaction that wrote its set, is never changed and is removed
@@ -29,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  *    clock at the row (clock_timestamp()), taxed as that row. A line of a renewal set keeps the feature,
  *    the quantity and the discount (capped at the new amount) of the set it replaces, and the price row
  *    too unless a newer row of that feature meant for renewals (apply_to = 'renewal') is in force: a
- *    renewal never costs more unless a price change that went through the notice rule says so.
+ *    renewal never costs more unless a price change that went through the notice rule says so. At
+ *    commit, a renewal set holds every feature the set it replaces holds.
  *  - billing_subscription_sets_complete (new, checked at commit): every set not retired holds at least one
  *    line; a running subscription (pending, active, past due) on the custom plan has exactly one current
  *    set, one on a ready plan none; it has a next set exactly when its next item is the custom plan; a
@@ -70,8 +74,12 @@ use Illuminate\Support\Facades\DB;
  *
  * down() puts back, word for word, the bodies 2121 (the line guard), 2122 (the held-price guard), 2124 (the
  * subscription guard) and 2126 (the identity guard) wrote, and the 2121 grants; it drops the new triggers,
- * functions, columns and table, and sets subscriptions.price_id NOT NULL again. It fails once a
- * subscription on the custom plan exists, so it is for a release that wrote none.
+ * functions, columns and table, and sets subscriptions.price_id NOT NULL again. It removes the custom plan
+ * (its item, names, counter and plans row), so up() and the one-off add it again; it stops instead when a
+ * customer, a website, an AI setting or a feature table names that plan. It fails once a subscription on
+ * the custom plan exists, so it is for a release that wrote none. It deletes a plans row after locking
+ * billing_items, the reverse of the catalog writers' order: a writer holding the custom plan's plans row
+ * then makes it fail on its lock_timeout or a deadlock, and it is run again.
  */
 return new class extends Migration
 {
@@ -122,6 +130,7 @@ return new class extends Migration
                 created_xact    xid8 NOT NULL,
                 created_at      timestamptz NOT NULL DEFAULT now(),
                 current_from    timestamptz NULL,
+                retired_xact    xid8 NULL,
                 retired_at      timestamptz NULL,
                 updated_at      timestamptz NOT NULL DEFAULT now(),
                 CONSTRAINT subscription_item_sets_state_check CHECK (state IN ('staged', 'next', 'current', 'retired')),
@@ -130,7 +139,7 @@ return new class extends Migration
                 CONSTRAINT subscription_item_sets_checkout_check CHECK ((reason IN ('new', 'upgrade')) = (checkout_id IS NOT NULL)),
                 CONSTRAINT subscription_item_sets_renewal_check CHECK (reason <> 'renewal' OR replaces_set_id IS NOT NULL),
                 CONSTRAINT subscription_item_sets_ai_check CHECK (ai_words >= 0 AND ai_images >= 0),
-                CONSTRAINT subscription_item_sets_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL)),
+                CONSTRAINT subscription_item_sets_retired_check CHECK ((state = 'retired') = (retired_at IS NOT NULL) AND (state = 'retired') = (retired_xact IS NOT NULL)),
                 CONSTRAINT subscription_item_sets_current_check CHECK (state <> 'current' OR current_from IS NOT NULL)
             );
             CREATE UNIQUE INDEX subscription_item_sets_one_current ON public.subscription_item_sets (subscription_id) WHERE state = 'current';
@@ -293,6 +302,12 @@ return new class extends Migration
                 checkout_status text;
                 checkout_opened timestamptz;
                 checkout_xact xid8;
+                replaced_subscription bigint;
+                replaced_state text;
+                replaced_reason text;
+                replaced_from timestamptz;
+                replaced_xact xid8;
+                replaced_at timestamptz;
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     IF EXISTS (SELECT 1 FROM public.subscriptions s WHERE s.id = OLD.subscription_id) THEN
@@ -321,6 +336,12 @@ return new class extends Migration
                         OR (OLD.state = 'current' AND NEW.state = 'retired')
                     ) THEN
                         RAISE EXCEPTION 'billing: set % cannot move from % to %', OLD.id, OLD.state, NEW.state USING ERRCODE = 'check_violation';
+                    END IF;
+                    -- retired by this transaction, at its start, whatever the writer sent: a renewal names
+                    -- only the set that leaves force in its own transaction (the INSERT branch below)
+                    IF NEW.state = 'retired' AND OLD.state <> 'retired' THEN
+                        NEW.retired_xact := pg_current_xact_id();
+                        NEW.retired_at := now();
                     END IF;
                     -- the date a set came into force is written once, when it does
                     IF NEW.current_from IS DISTINCT FROM OLD.current_from AND NOT (OLD.state <> 'current' AND NEW.state = 'current') THEN
@@ -360,6 +381,11 @@ return new class extends Migration
                     RAISE EXCEPTION 'billing: a set waits for a payment exactly when it is an upgrade (a % set is born %)', NEW.reason, NEW.state
                         USING ERRCODE = 'check_violation';
                 END IF;
+                -- a downgrade holds the next period, a renewal the period it opens
+                IF (NEW.reason = 'downgrade' AND NEW.state <> 'next') OR (NEW.reason = 'renewal' AND NEW.state <> 'current') THEN
+                    RAISE EXCEPTION 'billing: a % set is born %, not %', NEW.reason, CASE NEW.reason WHEN 'downgrade' THEN 'next' ELSE 'current' END, NEW.state
+                        USING ERRCODE = 'check_violation';
+                END IF;
                 IF NEW.reason = 'new' AND parent_status <> 'pending' THEN
                     RAISE EXCEPTION 'billing: a new sale is for a subscription not yet paid, % is %', NEW.subscription_id, parent_status
                         USING ERRCODE = 'check_violation';
@@ -378,10 +404,23 @@ return new class extends Migration
                         RAISE EXCEPTION 'billing: a % set is not paid by a % checkout', NEW.reason, checkout_purpose USING ERRCODE = 'check_violation';
                     END IF;
                 END IF;
-                IF NEW.replaces_set_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM public.subscription_item_sets r WHERE r.id = NEW.replaces_set_id AND r.subscription_id = NEW.subscription_id
-                ) THEN
-                    RAISE EXCEPTION 'billing: set % is not a set of subscription %', NEW.replaces_set_id, NEW.subscription_id USING ERRCODE = 'check_violation';
+                IF NEW.replaces_set_id IS NOT NULL THEN
+                    SELECT r.subscription_id, r.state, r.reason, r.current_from, r.retired_xact, r.retired_at
+                    INTO replaced_subscription, replaced_state, replaced_reason, replaced_from, replaced_xact, replaced_at
+                    FROM public.subscription_item_sets r WHERE r.id = NEW.replaces_set_id;
+                    IF NOT FOUND OR replaced_subscription <> NEW.subscription_id THEN
+                        RAISE EXCEPTION 'billing: set % is not a set of subscription %', NEW.replaces_set_id, NEW.subscription_id USING ERRCODE = 'check_violation';
+                    END IF;
+                    -- a renewal takes over from the set that leaves force in this same transaction: the one
+                    -- in force, or the next one, retired here (the UPDATE branch pins both marks). Never an
+                    -- older set, which would undo a renewal since, nor an upgrade that was never paid, which
+                    -- would bill what the customer did not buy. This transaction retired that row, so it
+                    -- holds its lock already.
+                    IF NEW.reason = 'renewal' AND (replaced_state <> 'retired' OR replaced_xact <> pg_current_xact_id() OR replaced_at <> now()
+                        OR (replaced_reason = 'upgrade' AND replaced_from IS NULL)) THEN
+                        RAISE EXCEPTION 'billing: a renewal replaces the set in force or the next set, retired in its own transaction, not set %', NEW.replaces_set_id
+                            USING ERRCODE = 'check_violation';
+                    END IF;
                 END IF;
                 RETURN NEW;
             END
@@ -561,6 +600,20 @@ return new class extends Migration
                 IF FOUND THEN
                     RAISE EXCEPTION 'billing: set % waits on a checkout that is no longer to be paid, it takes effect or is retired', bad_set
                         USING ERRCODE = 'check_violation';
+                END IF;
+                -- a renewal holds every feature of the set it replaces (each line of it keeps one of them,
+                -- the line guard): a feature is dropped by a downgrade, never on the way through a renewal.
+                -- Lines go in only in the transaction that wrote their set, so only its sets are read.
+                SELECT st.id INTO bad_set FROM public.subscription_item_sets st
+                WHERE st.subscription_id = target AND st.reason = 'renewal' AND st.created_xact = pg_current_xact_id()
+                    AND EXISTS (
+                        SELECT 1 FROM public.subscription_items o
+                        WHERE o.set_id = st.replaces_set_id
+                            AND NOT EXISTS (SELECT 1 FROM public.subscription_items l WHERE l.set_id = st.id AND l.feature_item_id = o.feature_item_id)
+                    )
+                LIMIT 1;
+                IF FOUND THEN
+                    RAISE EXCEPTION 'billing: renewal set % drops a feature the set it replaces holds', bad_set USING ERRCODE = 'check_violation';
                 END IF;
 
                 IF parent_status NOT IN ('pending', 'active', 'past_due') THEN
@@ -864,6 +917,31 @@ return new class extends Migration
                 public.billing_item_price_composition_guard();
 
             ALTER TABLE public.subscriptions ALTER COLUMN price_id SET NOT NULL;
+
+            -- the custom plan goes with the flag that makes it one: left behind, it would be a plain plan
+            -- holding the key and code the next up() and its one-off add it under. Its names and counter go
+            -- with it (CASCADE); anything else that names it stops the rollback: a website (RESTRICT), or a
+            -- customer or AI setting that would be emptied or removed silently (checked here)
+            DO $do$
+            DECLARE
+                marker_item bigint;
+                marker_plan bigint;
+            BEGIN
+                SELECT i.id, i.plan_id INTO marker_item, marker_plan FROM public.billing_items i WHERE i.is_composition;
+                IF NOT FOUND THEN
+                    RETURN;
+                END IF;
+                IF EXISTS (SELECT 1 FROM public.tenants t WHERE t.plan_id = marker_plan)
+                    OR EXISTS (SELECT 1 FROM public.ai_plan_economics e WHERE e.plan_id = marker_plan)
+                    OR EXISTS (SELECT 1 FROM public.ai_task_routes r WHERE r.plan_id = marker_plan)
+                    OR EXISTS (SELECT 1 FROM public.plan_features f WHERE f.plan_id = marker_plan) THEN
+                    RAISE EXCEPTION 'billing: plan % (the custom plan) is in use, it is not rolled back', marker_plan USING ERRCODE = 'check_violation';
+                END IF;
+                DELETE FROM public.billing_items WHERE id = marker_item;
+                DELETE FROM public.plans WHERE id = marker_plan;
+            END
+            $do$;
+
             DROP INDEX IF EXISTS public.billing_items_one_composition;
             ALTER TABLE public.billing_items DROP COLUMN IF EXISTS is_composition;
 

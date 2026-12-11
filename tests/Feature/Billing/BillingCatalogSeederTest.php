@@ -114,7 +114,7 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
 
     expect(bcsCounts())->toBe([
         'billing_items' => 71, 'billing_item_grants' => 41, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_costs' => 29,
-        'billing_item_translations' => 130, 'billing_item_counters' => 71, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 6,
+        'billing_item_translations' => 132, 'billing_item_counters' => 71, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 6,
     ])
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
 
@@ -136,7 +136,7 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
         ->and(DB::table('billing_plan_items')->where('plan_item_id', $custom->id)->count())->toBe(0)
         ->and(DB::table('billing_item_grants')->where('item_id', $custom->id)->count())->toBe(0)
         ->and(DB::table('plan_features')->where('plan_id', $custom->plan_id)->count())->toBe(0)
-        ->and(DB::table('billing_item_translations')->where('item_id', $custom->id)->orderBy('locale')->pluck('status', 'locale')->all())->toBe(['en' => 'approved', 'vi' => 'source']);
+        ->and(DB::table('billing_item_translations')->where('item_id', $custom->id)->orderBy('locale')->pluck('status', 'locale')->all())->toBe(['en' => 'approved', 'ja' => 'approved', 'vi' => 'source', 'zh' => 'approved']);
 
     $shop = bcsItem('plan.shop');
     $ind = bcsItem('plan.ind');

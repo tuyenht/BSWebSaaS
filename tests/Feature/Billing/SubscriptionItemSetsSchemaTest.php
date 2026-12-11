@@ -1,6 +1,9 @@
 <?php
 
+use App\Modules\Billing\Support\CustomPlan;
+use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /*
@@ -19,12 +22,13 @@ use Illuminate\Support\Str;
 beforeEach(function (): void {
     seedTenancy();
     DB::connection('pgsql_admin')->statement('truncate billing_checkouts, subscriptions, billing_discount_groups, billing_items restart identity cascade');
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'custom')->delete();
 });
 
 afterEach(function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate billing_accounts, billing_checkouts, subscriptions, billing_discount_groups, billing_items restart identity cascade');
-    $admin->table('plans')->where('key', 'like', 'cps-%')->delete();
+    $admin->table('plans')->where('key', 'like', 'cps-%')->orWhere('key', 'custom')->delete();
 });
 
 /** The SQLSTATE $run fails with (a statement, or a commit a deferred check stops), or null when it does not fail. */
@@ -332,6 +336,30 @@ it('adds lines only in the transaction that writes their set, and never changes 
         ->and(DB::table('subscription_items')->where('subscription_id', $sub)->count())->toBe(0);
 });
 
+it('adds a line neither to a set retired in its own transaction nor to a set in force under a ready plan', function (): void {
+    $c = cpsCatalog();
+    [$sub] = cpsCustom($c, ['status' => 'active', ...cpsPeriod()]);
+    $ready = cpsSubscription($c, ['site_id' => 2, 'status' => 'active', ...cpsPeriod()]);
+    $retired = 0;
+
+    $message = cpsMessage(function () use ($c, $sub, &$retired): void {
+        DB::transaction(function () use ($c, $sub, &$retired): void {
+            DB::table('subscription_item_sets')->where('subscription_id', $sub)->update(['state' => 'retired', 'retired_at' => now()]);
+            $retired = cpsSet($sub);
+            cpsLine($c, $sub, $retired);
+            DB::table('subscription_item_sets')->where('id', $retired)->update(['state' => 'retired', 'retired_at' => now()]);
+            cpsLine($c, $sub, $retired, ['feature_item_id' => $c['feature2'], 'price_id' => $c['feature2_price'], 'unit_price_vnd' => 50_000]);
+        });
+    });
+
+    expect($retired)->toBeGreaterThan(0)
+        ->and($message)->toContain("set {$retired} is retired, its items are fixed")
+        ->and(cpsMessage(fn () => DB::transaction(fn () => cpsLine($c, $ready, cpsSet($ready)))))
+        ->toContain("subscription {$ready} is not on the custom plan, set")
+        ->and(DB::table('subscription_item_sets')->count())->toBe(1)
+        ->and(DB::table('subscription_items')->count())->toBe(1);
+});
+
 it('keeps a set to a running plan subscription, born staged, next or current, and what it holds for good', function (): void {
     $c = cpsCatalog();
     [$sub, $set] = cpsCustom($c, ['status' => 'active', ...cpsPeriod()]);
@@ -352,7 +380,8 @@ it('keeps a set to a running plan subscription, born staged, next or current, an
         ->and(cpsFailure($born($sub, ['reason' => 'renewal'])))->toBe('23514')                          // a renewal names the set it replaces
         ->and(cpsFailure($born($sub, ['ai_words' => -1])))->toBe('23514')
         ->and(cpsFailure($born($sub, ['state' => 'next', 'reason' => 'upgrade', 'checkout_id' => null])))->toBe('23514')
-        ->and(cpsFailure($born($sub, ['state' => 'next', 'reason' => 'renewal', 'replaces_set_id' => cpsCustom($c, ['site_id' => 2])[1]])))->toBe('23514') // another subscription's
+        ->and(cpsMessage($born($sub, ['state' => 'next', 'reason' => 'renewal', 'replaces_set_id' => $set])))->toContain('a renewal set is born current, not next')
+        ->and(cpsMessage($born($sub, ['reason' => 'downgrade'])))->toContain('a downgrade set is born next, not current')
         ->and(cpsFailure($set1(['ai_words' => 5])))->toBe('42501')
         ->and(cpsFailure($set1(['ai_words' => 5], 'pgsql_admin')))->toBe('23514')
         ->and(cpsFailure($set1(['reason' => 'downgrade'], 'pgsql_admin')))->toBe('23514')
@@ -361,9 +390,20 @@ it('keeps a set to a running plan subscription, born staged, next or current, an
         ->and(cpsFailure($set1(['current_from' => now()->addDay()])))->toBe('23514')
         ->and(cpsMessage($set1(['state' => 'retired', 'retired_at' => now()])))->toContain('holds a set in force exactly when'); // at commit
 
-    // created_xact and created_at are the database's, whatever the writer sends
+    // the set it replaces is one of its own subscription's, whatever it is born for (the set in force
+    // retired first, so nothing else stops it)
+    $otherSet = cpsCustom($c, ['site_id' => 2])[1];
+    $replacing = fn (array $with): Closure => fn () => DB::transaction(function () use ($c, $sub, $with): void {
+        DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->update(['state' => 'retired', 'retired_at' => now()]);
+        cpsLine($c, $sub, cpsSet($sub, $with));
+    });
+    expect(cpsMessage($replacing(['replaces_set_id' => $otherSet])))->toContain("set {$otherSet} is not a set of subscription {$sub}")
+        ->and(cpsMessage($replacing(['reason' => 'renewal', 'replaces_set_id' => $otherSet])))->toContain("set {$otherSet} is not a set of subscription {$sub}");
+
+    // created_xact, created_at, and the marks of the transaction that retires a set, are the database's,
+    // whatever the writer sends
     [$xact, $start, $id] = DB::transaction(function () use ($c, $sub): array {
-        DB::table('subscription_item_sets')->where('subscription_id', $sub)->update(['state' => 'retired', 'retired_at' => now()]);
+        DB::table('subscription_item_sets')->where('subscription_id', $sub)->update(['state' => 'retired', 'retired_at' => now()->subYear()]);
         $id = cpsSet($sub, ['created_xact' => '1', 'created_at' => now()->subYear()]);
         cpsLine($c, $sub, $id);
 
@@ -371,6 +411,10 @@ it('keeps a set to a running plan subscription, born staged, next or current, an
     });
     expect(DB::selectOne('select created_xact::text as xact, created_at::text as at from subscription_item_sets where id = ?', [$id]))
         ->toEqual((object) ['xact' => $xact, 'at' => $start])
+        ->and(DB::selectOne('select retired_xact::text as xact, retired_at::text as at from subscription_item_sets where id = ?', [$set]))
+        ->toEqual((object) ['xact' => $xact, 'at' => $start])
+        ->and(cpsFailure(fn () => DB::table('subscription_item_sets')->where('id', $id)->update(['retired_xact' => $xact])))->toBe('42501')
+        ->and(cpsFailure(fn () => DB::connection('pgsql_admin')->table('subscription_item_sets')->where('id', $id)->update(['retired_xact' => $xact])))->toBe('23514')
         ->and(cpsFailure($set1(['state' => 'current', 'retired_at' => null, 'current_from' => now()])))->toBe('23514')  // retired for good
         ->and(cpsFailure($set1(['updated_at' => now()])))->toBeNull()
         ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->orderBy('id')->pluck('state')->all())->toBe(['retired', 'current']);
@@ -379,22 +423,25 @@ it('keeps a set to a running plan subscription, born staged, next or current, an
 it('waits for an upgrade\'s payment on a checkout of the same subscription opened with it, in force only once paid', function (): void {
     $c = cpsCatalog();
     $sub = cpsSubscription($c, ['status' => 'active', ...cpsPeriod()]);
-    $open = DB::transaction(fn () => cpsCheckout($c, $sub));                                          // opened by an earlier transaction
-    DB::table('billing_checkouts')->where('id', $open)->update(['status' => 'cancelled']);
     $other = cpsSubscription($c, ['site_id' => 2]);
+    $stagedOn = fn (int $checkout): Closure => fn () => DB::transaction(function () use ($c, $sub, $checkout): void {
+        cpsLine($c, $sub, cpsSet($sub, ['state' => 'staged', 'reason' => 'upgrade', 'checkout_id' => $checkout]));
+    });
+    // still open and the subscription's own, but opened by an earlier transaction
+    $open = DB::transaction(fn () => cpsCheckout($c, $sub));
+    $earlier = cpsMessage($stagedOn($open));
+    DB::table('billing_checkouts')->where('id', $open)->update(['status' => 'cancelled']);              // one open checkout at a time
 
-    expect(cpsFailure(fn () => cpsStaged($c, $sub, 'renew')))->toBe('23514')                          // not an upgrade's checkout
-        ->and(cpsFailure(fn () => DB::transaction(function () use ($c, $sub, $open): void {
-            cpsLine($c, $sub, cpsSet($sub, ['state' => 'staged', 'reason' => 'upgrade', 'checkout_id' => $open]));
-        })))->toBe('23514')
-        ->and(cpsFailure(fn () => DB::transaction(function () use ($c, $sub, $other): void {
+    expect($earlier)->toContain("checkout {$open} is not a checkout of subscription {$sub} opened in this transaction")
+        ->and(cpsMessage(fn () => cpsStaged($c, $sub, 'renew')))->toContain('a upgrade set is not paid by a renew checkout')
+        ->and(cpsMessage(fn () => DB::transaction(function () use ($c, $sub, $other): void {
             $checkout = cpsCheckout($c, $other);
             cpsLine($c, $sub, cpsSet($sub, ['state' => 'staged', 'reason' => 'upgrade', 'checkout_id' => $checkout]));
-        })))->toBe('23514')                                                                             // another subscription's
-        ->and(cpsFailure(fn () => DB::transaction(function () use ($c, $sub): void {
+        })))->toContain("is not a checkout of subscription {$sub} opened in this transaction")     // another subscription's
+        ->and(cpsMessage(fn () => DB::transaction(function () use ($c, $sub): void {
             $checkout = cpsCheckout($c, $sub);
             cpsLine($c, $sub, cpsSet($sub, ['state' => 'current', 'reason' => 'upgrade', 'checkout_id' => $checkout]));
-        })))->toBe('23514');                                                                            // an upgrade is born staged
+        })))->toContain('a set waits for a payment exactly when it is an upgrade');                    // an upgrade is born staged
 
     [$checkout, $set] = cpsStaged($c, $sub, 'addon');
     $intoForce = fn (): Closure => fn () => DB::transaction(function () use ($c, $sub, $set, $checkout): void {
@@ -463,7 +510,52 @@ it('renews a set at the quantity and discount it held, and at its price unless a
     $current = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->value('id');
     expect(cpsFailure($renew(['price_id' => $renewal, 'unit_price_vnd' => 10_000, 'discount_vnd' => 30_000], $current)))->toBe('23514')
         ->and(cpsFailure($renew(['price_id' => $renewal, 'unit_price_vnd' => 10_000, 'discount_vnd' => 20_000], $current)))->toBeNull()
-        ->and(DB::table('subscription_items')->where('subscription_id', $sub)->orderBy('id')->pluck('net_vnd')->all())->toBe([170_000, 170_000, 0]);
+        ->and(DB::table('subscription_items')->where('subscription_id', $sub)->orderBy('id')->pluck('net_vnd')->all())->toBe([170_000, 170_000, 0])
+        // the first set again, retired two renewals ago: it would undo the 10 000 renewal price at 100 000
+        ->and(cpsMessage($renew([], $held)))->toContain("a renewal replaces the set in force or the next set, retired in its own transaction, not set {$held}")
+        ->and(cpsMessage($renew([], $current)))->toContain("not set {$current}");
+    // the set in force, not retired first
+    $inForce = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->value('id');
+    expect(cpsMessage(fn () => DB::transaction(fn () => cpsSet($sub, ['reason' => 'renewal', 'replaces_set_id' => $inForce]))))
+        ->toContain("not set {$inForce}")
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->count())->toBe(3);
+});
+
+it('renews the set in force or the next one, retired in the same transaction, with every feature it holds', function (): void {
+    $c = cpsCatalog();
+    $two = [[], ['feature_item_id' => $c['feature2'], 'price_id' => $c['feature2_price'], 'unit_price_vnd' => 50_000]];
+    [$sub, $held] = cpsCustom($c, ['status' => 'active', ...cpsPeriod()], $two);
+    $renewal = fn (int $replaces, array $lines, array $leaving = ['current', 'next']): Closure => fn () => DB::transaction(function () use ($c, $sub, $replaces, $lines, $leaving): void {
+        DB::table('subscription_item_sets')->where('subscription_id', $sub)->whereIn('state', $leaving)->update(['state' => 'retired', 'retired_at' => now()]);
+        DB::table('subscriptions')->where('id', $sub)->update(['next_item_id' => null]);
+        $set = cpsSet($sub, ['reason' => 'renewal', 'replaces_set_id' => $replaces]);
+        foreach ($lines as $line) {
+            cpsLine($c, $sub, $set, $line);
+        }
+    });
+
+    expect(cpsMessage($renewal($held, [[]])))->toContain('drops a feature the set it replaces holds')                 // at commit
+        ->and(cpsFailure($renewal($held, $two)))->toBeNull();
+
+    // a downgrade waiting for the next period: the renewal that opens that period holds what it holds
+    $next = DB::transaction(function () use ($c, $sub): int {
+        DB::table('subscriptions')->where('id', $sub)->update(['next_item_id' => $c['custom']]);
+        $set = cpsSet($sub, ['state' => 'next', 'reason' => 'downgrade']);
+        cpsLine($c, $sub, $set);
+
+        return $set;
+    });
+    expect(cpsMessage($renewal($next, $two)))->toContain("at the quantity set {$next} holds")                     // not in the next set
+        ->and(cpsFailure($renewal($next, [[]])))->toBeNull()
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->orderBy('id')->pluck('state')->all())
+        ->toBe(['retired', 'retired', 'retired', 'current'])
+        ->and(DB::table('subscription_item_sets')->where('state', 'retired')->whereNull('retired_xact')->count())->toBe(0);
+
+    // an upgrade never paid is not a set to renew, even retired in the same transaction
+    [$checkout, $staged] = cpsStaged($c, $sub);
+    expect(cpsMessage($renewal($staged, [[]], ['current', 'staged'])))->toContain("not set {$staged}")
+        ->and(DB::table('subscription_item_sets')->where('id', $staged)->value('state'))->toBe('staged')
+        ->and(DB::table('billing_checkouts')->where('id', $checkout)->value('status'))->toBe('open');
 });
 
 it('never cancels a price a set of a running subscription holds', function (): void {
@@ -662,6 +754,48 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
         ->and($built[1])->toBe([1, 7, 1, 3, 'YES', 0, false])
         ->and(cpsFailure(fn () => cpsSubscription($c, ['site_id' => 2, 'item_id' => $c['custom'], 'price_id' => null])))->toBe('23514')   // the guards are back
         ->and(cpsFailure(fn () => cpsCustom($c, ['site_id' => 2])))->toBeNull();
+});
+
+it('takes the custom plan back with its sets, so the next build adds it again, and keeps it while a customer is on it', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $spec = CustomPlan::fromArray(BillingCatalogSeeder::data()['composition_plan']);
+    $marker = fn (): array => [
+        $admin->table('plans')->where('key', 'custom')->count(),
+        $admin->table('billing_items')->where('code', 'plan.custom')->count(),
+    ];
+    // 2127's down() (what the rollback of the three files ends with), then the three up() again
+    $round = function () use ($marker): array {
+        try {
+            customPlanSetsDown();
+
+            return $marker();
+        } finally {
+            customPlanSetsUp();
+        }
+    };
+
+    expect($spec->addIfMissing())->toBeTrue()
+        ->and($round())->toBe([0, 0])
+        ->and($spec->addIfMissing())->toBeTrue()                                                     // its key and code are free again
+        ->and($marker())->toBe([1, 1])
+        ->and($round())->toBe([0, 0])
+        ->and($spec->addIfMissing())->toBeTrue();
+
+    // a customer on it: the rollback stops, and takes nothing back
+    $planId = (int) $admin->table('plans')->where('key', 'custom')->value('id');
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $planId]);
+    try {
+        $refused = cpsMessage(fn () => customPlanSetsDown());
+    } finally {
+        if (! Schema::connection('pgsql_admin')->hasTable('subscription_item_sets')) {
+            customPlanSetsUp();
+        }
+        $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    }
+
+    expect($refused)->toContain("plan {$planId} (the custom plan) is in use, it is not rolled back")
+        ->and($marker())->toBe([1, 1])
+        ->and($admin->table('billing_items')->where('code', 'plan.custom')->value('is_composition'))->toBeTrue();
 });
 
 it('lets the release check prove subscription_items empty before the columns go NOT NULL', function (): void {

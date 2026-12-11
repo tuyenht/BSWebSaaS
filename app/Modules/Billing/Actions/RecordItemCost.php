@@ -34,7 +34,7 @@ final readonly class RecordItemCost
 
     /**
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · invalid · past · cost_exists
+     * @throws CatalogChangeRejected item_not_found · composition_plan · invalid · past · cost_exists
      */
     public function handle(User $actor, string $code, int $costVnd, ?DateTimeInterface $from = null): void
     {
@@ -45,6 +45,10 @@ final readonly class RecordItemCost
         }
         DB::transaction(function () use ($actor, $code, $costVnd, $from): void {
             $item = Catalog::lockItem($code);
+            // the custom plan costs what its features cost: it has no cost of its own
+            if ((bool) $item->is_composition) {
+                throw new CatalogChangeRejected('composition_plan', ['code' => $item->code]);
+            }
             $itemId = Cast::int($item->id);
             $now = Catalog::now();
             $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
