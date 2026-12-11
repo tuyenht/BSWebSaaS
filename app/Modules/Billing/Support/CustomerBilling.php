@@ -1,0 +1,253 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Support;
+
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
+use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * The website side's only read of what the customer pays (billing-pricing-spec §12.7 c, §8 item 11): the
+ * current website's orders (billing_checkouts), their lines and their e-invoices. billing_checkouts carries a
+ * site_id with NO row-level security (the exception the owner signed 08/12/2026), and einvoices and the lines
+ * have no site_id at all, so this class is what keeps one customer from reading another's:
+ *
+ *  - the reader holds `billing.manage` on the current website (CustomerBillingPolicy); no website context,
+ *    no read;
+ *  - every query names the current website's customer AND the website itself: `tenant_id = ?` and
+ *    `site_id = ?`, both read from the current site, never from the caller;
+ *  - an order ulid or code, or an invoice ulid, is looked up only inside that filter: another customer's
+ *    reference is simply not found (null), the same answer as a reference that does not exist;
+ *  - lines and invoices are read only through their order, the filter repeated on it (no bigint id is
+ *    taken from the caller or handed back).
+ *
+ * Lists go newest first by keyset on (created_at, id), the order of billing_checkouts_site_index, with the
+ * last row's ulid as the cursor; only the columns a customer reads are selected. Orders of the whole account
+ * (no site_id: AI packs) are not shown here; they come with what first sells them. Times are UTC
+ * (CarbonImmutable): the caller shows them in the website's time zone.
+ */
+final readonly class CustomerBilling
+{
+    public const int PAGE = 20;
+
+    public const int MAX_PAGE = 50;
+
+    /** A ulid as the app writes it, and an order code (billing_checkouts_code_check). */
+    private const string ULID = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/';
+
+    private const string ORDER_CODE = '/\A[A-Z0-9]{6,16}\z/';
+
+    private const array ORDER_COLUMNS = [
+        'c.ulid', 'c.code', 'c.purpose', 'c.cycle', 'c.net_vnd', 'c.vat_vnd', 'c.amount_vnd', 'c.status', 'c.expires_at', 'c.paid_at', 'c.created_at',
+    ];
+
+    /**
+     * The current website's orders, newest first, $limit at a time (1–50); $after is the ulid of the last
+     * order of the page before (the `next` of that page). A cursor that is not one of these orders gives an
+     * empty page.
+     *
+     * @return array{rows: list<array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable}>, next: string|null}
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function orders(User $actor, ?string $after = null, int $limit = self::PAGE): array
+    {
+        [$tenantId, $siteId] = $this->scope($actor);
+        $limit = max(1, min(self::MAX_PAGE, $limit));
+
+        $query = self::checkouts($tenantId, $siteId)->select(self::ORDER_COLUMNS)
+            ->orderByDesc('c.created_at')->orderByDesc('c.id')->limit($limit + 1);
+        if ($after !== null) {
+            $cursor = preg_match(self::ULID, $after) === 1
+                ? self::checkouts($tenantId, $siteId)->where('c.ulid', $after)->first(['c.created_at', 'c.id'])
+                : null;
+            if ($cursor === null) {
+                return ['rows' => [], 'next' => null];
+            }
+            $query->whereRaw('(c.created_at, c.id) < (?::timestamptz, ?::bigint)', [Cast::string($cursor->created_at), Cast::int($cursor->id)]);
+        }
+
+        $rows = array_values(array_map(self::orderRow(...), $query->get()->all()));
+        $next = null;
+        if (count($rows) > $limit) {
+            $rows = array_slice($rows, 0, $limit);
+            $next = $rows[$limit - 1]['ulid'];
+        }
+
+        return ['rows' => $rows, 'next' => $next];
+    }
+
+    /**
+     * One order of the current website by its ulid or its order code (as the customer types it, any case),
+     * with its lines and its e-invoices; null when the website has no such order.
+     *
+     * @return array{order: array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable}, lines: list<array{label: string, quantity: int, unit_price_vnd: int, discount_vnd: int, net_vnd: int, tax_code: string, vat_rate_bp: int}>, invoices: list<array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}>}|null
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function order(User $actor, string $reference): ?array
+    {
+        [$tenantId, $siteId] = $this->scope($actor);
+
+        $reference = strtoupper(trim($reference));
+        $column = match (true) {
+            preg_match(self::ULID, $reference) === 1 => 'c.ulid',
+            preg_match(self::ORDER_CODE, $reference) === 1 => 'c.code',
+            default => null,
+        };
+        if ($column === null) {
+            return null;
+        }
+
+        $row = self::checkouts($tenantId, $siteId)->where($column, $reference)->first(['c.id', ...self::ORDER_COLUMNS]);
+        if ($row === null) {
+            return null;
+        }
+        $checkoutId = Cast::int($row->id);
+
+        $lines = array_values(self::checkouts($tenantId, $siteId)->where('c.id', $checkoutId)
+            ->join('billing_checkout_lines as l', 'l.checkout_id', '=', 'c.id')
+            ->orderBy('l.id')
+            ->get(['l.label', 'l.quantity', 'l.unit_price_vnd', 'l.discount_vnd', 'l.net_vnd', 'l.tax_code', 'l.vat_rate_bp'])
+            ->map(static fn (object $l): array => [
+                'label' => Cast::string($l->label),
+                'quantity' => Cast::int($l->quantity),
+                'unit_price_vnd' => Cast::int($l->unit_price_vnd),
+                'discount_vnd' => Cast::int($l->discount_vnd),
+                'net_vnd' => Cast::int($l->net_vnd),
+                'tax_code' => Cast::string($l->tax_code),
+                'vat_rate_bp' => Cast::int($l->vat_rate_bp),
+            ])->all());
+
+        $invoices = array_values(array_map(self::invoiceRow(...), self::invoices($tenantId, $siteId)->where('c.id', $checkoutId)->orderBy('e.id')->get(self::invoiceColumns())->all()));
+
+        return ['order' => self::orderRow($row), 'lines' => $lines, 'invoices' => $invoices];
+    }
+
+    /**
+     * One e-invoice of the current website's orders by its ulid, with the order it belongs to; null when no
+     * order of the website has it.
+     *
+     * @return array{invoice: array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null}, order_ulid: string, order_code: string}|null
+     *
+     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     */
+    public function invoice(User $actor, string $invoiceUlid): ?array
+    {
+        [$tenantId, $siteId] = $this->scope($actor);
+
+        $invoiceUlid = strtoupper(trim($invoiceUlid));
+        if (preg_match(self::ULID, $invoiceUlid) !== 1) {
+            return null;
+        }
+
+        $row = self::invoices($tenantId, $siteId)->where('e.ulid', $invoiceUlid)
+            ->first([...self::invoiceColumns(), 'c.ulid as order_ulid', 'c.code as order_code']);
+        if ($row === null) {
+            return null;
+        }
+
+        return ['invoice' => self::invoiceRow($row), 'order_ulid' => Cast::string($row->order_ulid), 'order_code' => Cast::string($row->order_code)];
+    }
+
+    /**
+     * The current website and its customer, once the actor may read them.
+     *
+     * @return array{int, int} [tenant id, site id]
+     *
+     * @throws AuthorizationException
+     */
+    private function scope(User $actor): array
+    {
+        $current = app(CurrentSite::class);
+        if (! $current->hasId()) {
+            throw new AuthorizationException;
+        }
+        Gate::forUser($actor)->authorize('view', self::class);
+
+        $siteId = $current->id();
+        $tenantId = DB::table('sites')->where('id', $siteId)->value('tenant_id');
+        if (! is_numeric($tenantId)) {
+            throw new AuthorizationException;
+        }
+
+        return [(int) $tenantId, $siteId];
+    }
+
+    /** The orders of this customer's website: every read starts here. */
+    private static function checkouts(int $tenantId, int $siteId): Builder
+    {
+        return DB::table('billing_checkouts as c')->where('c.tenant_id', $tenantId)->where('c.site_id', $siteId);
+    }
+
+    /** The e-invoices of this customer's website, reached only through their order. */
+    private static function invoices(int $tenantId, int $siteId): Builder
+    {
+        return self::checkouts($tenantId, $siteId)
+            ->join('einvoices as e', 'e.checkout_id', '=', 'c.id')
+            ->leftJoin('einvoices as r', 'r.id', '=', 'e.replaces_id');
+    }
+
+    /** @return list<string> */
+    private static function invoiceColumns(): array
+    {
+        return [
+            'e.ulid', 'e.kind', 'r.ulid as replaces', 'e.status', 'e.series', 'e.number', 'e.issued_at',
+            'e.lookup_code', 'e.lookup_url', 'e.adjust_net_vnd', 'e.adjust_vat_vnd',
+        ];
+    }
+
+    /** @return array{ulid: string, code: string, purpose: string, cycle: string|null, net_vnd: int, vat_vnd: int, amount_vnd: int, status: string, expires_at: CarbonImmutable, paid_at: CarbonImmutable|null, created_at: CarbonImmutable} */
+    private static function orderRow(object $row): array
+    {
+        return [
+            'ulid' => Cast::string($row->ulid ?? null),
+            'code' => Cast::string($row->code ?? null),
+            'purpose' => Cast::string($row->purpose ?? null),
+            'cycle' => self::text($row->cycle ?? null),
+            'net_vnd' => Cast::int($row->net_vnd ?? null),
+            'vat_vnd' => Cast::int($row->vat_vnd ?? null),
+            'amount_vnd' => Cast::int($row->amount_vnd ?? null),
+            'status' => Cast::string($row->status ?? null),
+            'expires_at' => CarbonImmutable::parse(Cast::string($row->expires_at ?? null)),
+            'paid_at' => self::time($row->paid_at ?? null),
+            'created_at' => CarbonImmutable::parse(Cast::string($row->created_at ?? null)),
+        ];
+    }
+
+    /** @return array{ulid: string, kind: string, replaces: string|null, status: string, series: string|null, number: int|null, issued_at: CarbonImmutable|null, lookup_code: string|null, lookup_url: string|null, adjust_net_vnd: int|null, adjust_vat_vnd: int|null} */
+    private static function invoiceRow(object $row): array
+    {
+        return [
+            'ulid' => Cast::string($row->ulid ?? null),
+            'kind' => Cast::string($row->kind ?? null),
+            'replaces' => self::text($row->replaces ?? null),
+            'status' => Cast::string($row->status ?? null),
+            'series' => self::text($row->series ?? null),
+            'number' => is_numeric($row->number ?? null) ? (int) $row->number : null,
+            'issued_at' => self::time($row->issued_at ?? null),
+            'lookup_code' => self::text($row->lookup_code ?? null),
+            'lookup_url' => self::text($row->lookup_url ?? null),
+            'adjust_net_vnd' => is_numeric($row->adjust_net_vnd ?? null) ? (int) $row->adjust_net_vnd : null,
+            'adjust_vat_vnd' => is_numeric($row->adjust_vat_vnd ?? null) ? (int) $row->adjust_vat_vnd : null,
+        ];
+    }
+
+    private static function text(mixed $value): ?string
+    {
+        return is_string($value) ? $value : null;
+    }
+
+    private static function time(mixed $value): ?CarbonImmutable
+    {
+        return is_string($value) ? CarbonImmutable::parse($value) : null;
+    }
+}

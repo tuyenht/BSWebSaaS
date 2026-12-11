@@ -138,7 +138,7 @@ it('lists every permission of the catalog in the dialog, done or not, an "own" o
     $items = fn (array $areas): array => array_merge(...array_map(fn (array $a): array => $a['items'], $areas));
     $editor = RoleAbilities::explain($perms('editor'), true);
     expect($items($editor))->toHaveCount(count(PermissionRegistry::TENANT_PERMISSIONS))
-        ->and(array_column($editor, 'key'))->toBe(['entries', 'media', 'taxonomies', 'menus', 'blocks', 'domains', 'settings', 'forms', 'catalog', 'users', 'roles'])
+        ->and(array_column($editor, 'key'))->toBe(['entries', 'media', 'taxonomies', 'menus', 'blocks', 'domains', 'settings', 'forms', 'catalog', 'users', 'roles', 'billing'])
         ->and($items($editor))->toContain(['ok' => true, 'text' => 'Được sửa bài của mình (nằm trong "Sửa mọi bài")'])
         ->and($items($editor))->toContain(['ok' => false, 'text' => 'Không được đổi nhóm thành viên'])
         ->and($items($editor))->toContain(['ok' => true, 'text' => 'Được quản lý chuyên mục']);

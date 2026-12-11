@@ -42,6 +42,9 @@ final class ModuleCatalog
             ['key' => 'roles', 'label' => ['vi' => 'Vai trò', 'en' => 'Roles', 'ja' => 'ロール'], 'permission_prefix' => 'roles', 'route' => 'admin.roles.index', 'nav_permission' => 'roles.manage', 'sort_order' => 8, 'icon' => 'shield', 'needs_tier3' => false],
             ['key' => 'settings', 'label' => ['vi' => 'Cài đặt', 'en' => 'Settings', 'ja' => '設定'], 'permission_prefix' => 'settings', 'route' => 'admin.settings', 'nav_permission' => null, 'sort_order' => 9, 'icon' => 'settings', 'needs_tier3' => false],
             ['key' => 'domains', 'label' => ['vi' => 'Tên miền', 'en' => 'Domains', 'ja' => 'ドメイン'], 'permission_prefix' => 'domains', 'route' => 'admin.settings.domains', 'nav_permission' => 'domains.view', 'sort_order' => 9, 'icon' => 'ri-global', 'needs_tier3' => false],
+            // billing owns `billing.manage` (paying for the website, its orders and e-invoices) so the
+            // permission falls inside a site's role ceiling; hidden (route null) until its screen ships.
+            ['key' => 'billing', 'label' => ['vi' => 'Thanh toán', 'en' => 'Billing', 'ja' => '支払い'], 'permission_prefix' => 'billing', 'route' => null, 'nav_permission' => null, 'sort_order' => 9, 'icon' => 'credit-card', 'needs_tier3' => false],
             ['key' => 'trash', 'label' => ['vi' => 'Thùng rác', 'en' => 'Trash', 'ja' => 'ゴミ箱'], 'permission_prefix' => 'entries', 'route' => null, 'nav_permission' => null, 'sort_order' => 10, 'icon' => 'trash', 'needs_tier3' => false],
             ['key' => 'profile', 'label' => ['vi' => 'Hồ sơ', 'en' => 'Profile', 'ja' => 'プロフィール'], 'permission_prefix' => null, 'route' => null, 'nav_permission' => null, 'sort_order' => 11, 'icon' => 'user', 'needs_tier3' => false],
         ];

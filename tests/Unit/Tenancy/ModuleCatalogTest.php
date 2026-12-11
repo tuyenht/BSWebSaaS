@@ -5,22 +5,22 @@ use App\Modules\Tenancy\Registry\ModuleCatalog;
 
 /*
  * T2 increment-2 — ModuleCatalog is the source of truth for the admin-nav modules (design.md
- * §15.2). 16 modules, snake_case keys (D7), tri-locale labels, sort order, and a permission_prefix
+ * §15.2). 17 modules, snake_case keys (D7), tri-locale labels, sort order, and a permission_prefix
  * that must resolve to a real permission (catalog ⊆ PermissionRegistry — no orphan gates). The
  * render consumer (AdminNav) lands in increment-3; here the catalog is pinned as a tested contract.
  * `taxonomies` + `domains` joined for the RBAC Console: a role's ceiling is "the permissions of the
  * modules the site is entitled to", so every permission needs an owning module (PermissionCatalogTest);
- * `blocks` owns the block library's `blocks.manage` the same way.
+ * `blocks` owns the block library's `blocks.manage` the same way, and `billing` the website's `billing.manage`.
  */
 
-it('defines exactly the 16 canonical admin-nav modules with unique snake_case keys', function (): void {
+it('defines exactly the 17 canonical admin-nav modules with unique snake_case keys', function (): void {
     $keys = array_column(ModuleCatalog::all(), 'key');
     sort($keys);
 
     expect($keys)->toBe([
-        'banners', 'blocks', 'catalog', 'contacts', 'dashboard', 'domains', 'media', 'menus', 'pages',
+        'banners', 'billing', 'blocks', 'catalog', 'contacts', 'dashboard', 'domains', 'media', 'menus', 'pages',
         'posts', 'profile', 'roles', 'settings', 'taxonomies', 'trash', 'users',
-    ])->and(array_unique($keys))->toHaveCount(16);
+    ])->and(array_unique($keys))->toHaveCount(17);
 
     foreach ($keys as $key) {
         expect($key)->toMatch('/^[a-z][a-z0-9_]*$/'); // D7 snake_case

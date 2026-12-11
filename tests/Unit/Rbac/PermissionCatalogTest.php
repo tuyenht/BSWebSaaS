@@ -111,3 +111,26 @@ it('gives the block library right to the owner, the website admin and the editor
         ->and(PermissionRegistry::TENANT_PERMISSIONS)->toContain('blocks.manage')
         ->and(collect(ModuleCatalog::all())->firstWhere('key', 'blocks')['permission_prefix'] ?? null)->toBe('blocks');
 });
+
+it('gives paying for the website to the owner only: the website admin does not take it', function (): void {
+    $templates = PermissionRegistry::tenantRoleTemplates('corporate');
+    $holders = array_keys(array_filter(
+        $templates,
+        fn (array $t): bool => in_array('billing.manage', $t['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $t['permissions'], true),
+    ));
+    $admin = $templates['admin']['permissions'];
+
+    expect($holders)->toBe(['owner'])
+        ->and(PermissionRegistry::TENANT_PERMISSIONS)->toContain('billing.manage')
+        // the admin still takes every other tenant permission, a new one included
+        ->and($admin)->toBe(array_values(array_diff(PermissionRegistry::TENANT_PERMISSIONS, ['billing.manage'])))
+        ->and(collect(ModuleCatalog::all())->firstWhere('key', 'billing')['permission_prefix'] ?? null)->toBe('billing');
+});
+
+it('lets support read customers\' billing without changing it, and the billing role do both', function (): void {
+    $roles = PermissionRegistry::platformRoles();
+
+    expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.billing.view')
+        ->and($roles['support']['permissions'])->toContain('platform.billing.view')->not->toContain('platform.billing.manage')
+        ->and($roles['billing']['permissions'])->toContain('platform.billing.view')->toContain('platform.billing.manage');
+});

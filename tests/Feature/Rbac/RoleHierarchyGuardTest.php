@@ -7,6 +7,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\RoleCeiling;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -176,4 +177,18 @@ it('refuses, without an error, a role carrying a permission newer than the cache
 
     app(Tenancy::class)->enter(1, fn () => expect(fn () => app(RoleHierarchyGuard::class)->assertCanGrant($owner->fresh(), $editor->fresh()))
         ->toThrow(AuthorizationException::class));
+});
+
+it('treats a permission the code has but the catalog does not yet (before rbac:sync) as not held in the role editor', function (): void {
+    $owner = userWithRole(1, 'owner');
+    // the release is live, rbac:sync has not run yet: billing.manage is in the code (the site's ceiling) only
+    DB::connection('pgsql_admin')->table('permissions')->where('name', 'billing.manage')->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        // a site entitled to the billing module (every corporate site) has it in its ceiling
+        $grantable = app(RoleCeiling::class)->grantableBy($owner->fresh() ?? $owner, ['entries.view', 'billing.manage']);
+
+        expect($grantable)->toBe(['entries.view']);
+    });
 });

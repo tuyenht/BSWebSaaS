@@ -293,3 +293,26 @@ it("gives an existing site's owner, admin and editor the block library right, an
         expect($holds($role))->toBeFalse("[{$role}] must not receive [blocks.manage]");
     }
 });
+
+it('gives an existing site\'s owner the right to pay for the website, and never its admin', function (): void {
+    // A site provisioned before billing.manage existed: its owner role lacks it.
+    Role::query()->where('site_id', 1)->where('name', 'owner')->firstOrFail()->revokePermissionTo('billing.manage');
+    $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
+    $admin = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => $admin->assignRole(Role::query()->where('site_id', 1)->where('name', 'admin')->firstOrFail()));
+    $can = fn (User $user): bool => app(Tenancy::class)->enter(1, fn (): bool => $user->fresh()->can('billing.manage'));
+    $holders = fn (): array => DB::table('role_has_permissions')
+        ->join('roles', 'roles.id', '=', 'role_has_permissions.role_id')
+        ->join('permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+        ->where('roles.site_id', 1)->where('permissions.name', 'billing.manage')
+        ->pluck('roles.name')->all();
+
+    expect($can($owner))->toBeFalse()->and($holders())->toBe([]);
+
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $this->artisan('rbac:sync')->expectsOutputToContain('0 tenant grants back-filled')->assertSuccessful(); // idempotent
+
+    expect($holders())->toBe(['owner'])
+        ->and($can($owner))->toBeTrue()
+        ->and($can($admin))->toBeFalse();
+});
