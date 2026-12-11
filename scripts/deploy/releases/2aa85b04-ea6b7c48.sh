@@ -8,19 +8,23 @@
 #   Both: Opus 5.5 + Fable 5.2 PASS on the last round (release note from the TT room, 11/12).
 #   Order: this must reach prod before any release that writes custom-plan subscriptions.
 # What changes:
-#   - Checkouts can be opened and cancelled by code, behind the platform switch billing.checkout_enabled, which is
-#     absent (off) on prod. No route or screen calls them.
+#   - Checkouts can be opened and cancelled by code. No route or screen calls them yet. For customers they also
+#     stay behind the platform switch billing.checkout_enabled, which release_check proves absent (off).
 #   - billing_items gains is_composition; subscriptions.price_id becomes nullable; new table subscription_item_sets;
 #     new columns on the empty subscription_items; guard functions replaced or added; 4 deferred constraint
 #     triggers. 2128 builds three indexes on subscription_items CONCURRENTLY; 2129 swaps its UNIQUE.
 #   - One-off billing:fill-catalog-defaults (after the reload) adds the custom plan: item plan.custom and plans row
 #     «custom», not sold, not active, with no price. Release 37 already filled the roles and ai_costing, so the
 #     preview should say 1.
-#   - Seen by platform staff only: «Gói tùy chỉnh» on the Pricing board and in «Gói & tính năng» as a plan not on
-#     sale. Customers see nothing new. No schedule, job, mail, .env key or Horizon change.
+#   - Seen by platform staff only: «Gói tùy chỉnh» in «Gói & tính năng» as a plan not on sale and in the plan filter
+#     of the customer and website lists (the new Pricing board leaves it out). New staff refusals on the Pricing
+#     board: a plan composition refused as one_base, and a scheduled price that a subscription or a checkout
+#     holds cannot be cancelled.
+#     Customers see nothing new. No schedule, job, mail, .env key or Horizon change.
 # Precondition (release_check, step 3, read-only): subscription_items has 0 rows (2127 adds NOT NULL columns with
-#   no default), and no plan or item already holds the key the one-off adds. A stop changes nothing: rename the
-#   staff plan that holds the key, then run the deploy line again.
+#   no default), no plan or item already holds the key the one-off adds, and the checkout switch is absent. A stop
+#   changes nothing. A plan's key cannot be renamed, so a taken key goes to the TT room (discard that staff plan,
+#   or change the catalog's composition_plan in a new release); then run the deploy line again.
 # Locks:
 #   - 2127: one transaction, lock_timeout 5 s, LOCK TABLE in this order: billing_items ACCESS EXCLUSIVE,
 #     billing_item_prices SHARE ROW EXCLUSIVE, subscriptions ACCESS EXCLUSIVE, billing_checkouts SHARE ROW
@@ -29,12 +33,14 @@
 #   - 2128: outside a transaction (CREATE INDEX CONCURRENTLY), SHARE UPDATE EXCLUSIVE on the empty
 #     subscription_items; drops an INVALID leftover first.
 #   - 2129: one transaction, lock_timeout 5 s, ACCESS EXCLUSIVE on subscription_items, catalog-only.
-#   On a lock timeout the engine tries a file 3 times in all, 20 s apart.
+#   On a lock timeout the engine tries a file 3 times in all, 20 s apart; a deadlock stops the run with nothing
+#   kept (one transaction), and the deploy line runs it again.
 # PgBouncer: new columns, so no PGB_SKIP; PgBouncer restarts after each file.
 # Rollback: code only.
 #   - The old code (2aa85b04) never reads is_composition or subscription_item_sets. It shows «Gói tùy chỉnh» on
 #     the Pricing board as an unsold plan with no price; pricing it is refused by the database. Nothing deployed
-#     writes subscription_items.
+#     writes subscription_items. While on the old code, leave «Gói tùy chỉnh» alone in «Gói & tính năng» (do not
+#     put it on sale or discard it).
 #   - A schema rollback runs migrate:rollback over 2129, 2128, 2127, newest first, only while no custom-plan
 #     subscription exists. 2127's down() removes the custom plan and puts back the earlier guard bodies and grants.
 # shellcheck shell=bash disable=SC2034
@@ -76,8 +82,11 @@ DEFERRED_TRIGGERS_SQL="select count(*) from pg_trigger where tgdeferrable and tg
 SET_GUARDS_SQL="select count(*) from pg_trigger where tgname in ('subscription_item_sets_guard', 'billing_item_prices_composition_guard')"
 SET_UNIQUE_SQL="select count(*) from pg_constraint where conname = 'subscription_items_set_unique' and contype = 'u'"
 OLD_UNIQUE_SQL="select count(*) from pg_constraint where conname = 'subscription_items_unique'"
+SET_INDEXES_SQL="select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname in ('subscription_items_set_unique', 'subscription_items_subscription_index', 'subscription_items_price_index') and i.indisvalid"
 INVALID_INDEXES_SQL="select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname like 'subscription_item%' and not i.indisvalid"
 ITEMS_DELETE_GRANT_SQL="select count(*) from (values ('public.subscription_items'), ('public.subscription_item_sets')) t(n) where has_table_privilege('app_user', t.n, 'DELETE')"
+ITEMS_QTY_UPDATE_SQL="select count(*) where has_column_privilege('app_user', 'public.subscription_items', 'qty', 'UPDATE')"
+CHECKOUT_SWITCH_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled'"
 CUSTOM_PLAN_SQL="select count(*) from billing_items i join plans p on p.id = i.plan_id where i.is_composition and i.code = 'plan.custom' and p.key = 'custom' and not i.is_sold and not p.is_active"
 CUSTOM_PLAN_PRICES_SQL="select count(*) from billing_item_prices where item_id in (select id from billing_items where is_composition)"
 CUSTOM_PLAN_NAMES_SQL="select count(*) from billing_item_translations where item_id in (select id from billing_items where is_composition)"
@@ -100,6 +109,7 @@ release_check() { # read-only, step 3 (after the dump, before migrate): 2127 add
     # a stop here changes nothing; the deploy line runs again once it is cleared
     expect "subscription_items đang trống (2127 thêm cột NOT NULL không có mặc định)" "$(q "$SUBSCRIPTION_ITEMS_SQL")" "0"
     expect "chưa có gói hay mục nào giữ mã custom / plan.custom" "$(q "$CUSTOM_KEY_TAKEN_SQL")" "0"
+    expect "công tắc mở đơn thanh toán chưa có (đang tắt)" "$(q "$CHECKOUT_SWITCH_SQL")" "0"
 }
 
 release_smoke() {
@@ -116,8 +126,10 @@ release_smoke() {
     expect "đủ 2 trigger chặn mới" "$(q "$SET_GUARDS_SQL")" "2"
     expect "ràng buộc duy nhất theo bộ có mặt" "$(q "$SET_UNIQUE_SQL")" "1"
     expect "ràng buộc duy nhất cũ đã bỏ" "$(q "$OLD_UNIQUE_SQL")" "0"
+    expect "đủ 3 chỉ mục của 2128, đều hợp lệ" "$(q "$SET_INDEXES_SQL")" "3"
     expect "không còn chỉ mục hỏng trên subscription_item*" "$(q "$INVALID_INDEXES_SQL")" "0"
     expect "app_user không có quyền xoá trên 2 bảng gói" "$(q "$ITEMS_DELETE_GRANT_SQL")" "0"
+    expect "app_user không sửa được qty của subscription_items" "$(q "$ITEMS_QTY_UPDATE_SQL")" "0"
     expect "subscription_items vẫn trống" "$(q "$SUBSCRIPTION_ITEMS_SQL")" "0"
     expect "gói tuỳ chỉnh có mặt, không bán, không bật" "$(q "$CUSTOM_PLAN_SQL")" "1"
     expect "gói tuỳ chỉnh chưa có giá" "$(q "$CUSTOM_PLAN_PRICES_SQL")" "0"
