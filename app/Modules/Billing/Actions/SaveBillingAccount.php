@@ -36,15 +36,17 @@ use LogicException;
  *  3. The gateway learns the customer (ensureCustomer) OUTSIDE any database transaction: an automatic
  *     gateway asks its API, and a connection must never hold a transaction open across that call. When it
  *     does not answer, nothing is written and the person is told to try again later.
- *  4. Then one transaction at READ COMMITTED: the account is added, or, when the customer already has one
- *     at this gateway (saved before, or by a save that ran at the same moment: the insert's conflict on
- *     (tenant_id, gateway) — the 23505 it would raise — is caught by ON CONFLICT DO NOTHING), that account
- *     is loaded under a row lock and the buyer fields that differ are changed. Who the account belongs
- *     to, the gateway and its client reference never change. One Audit line names who saved and which
- *     fields changed (never their values: the buyer's personal data stays out of the log). A value the
- *     database still refuses (23514) is a plain refusal, never a raw error; so is a client reference the
- *     gateway answered that another customer's account already holds (23505 on
- *     billing_accounts_client_ref_unique): nothing is saved, and staff are told to have it checked.
+ *  4. Then one transaction at READ COMMITTED: the account is added, or, when the insert conflicts on any
+ *     of the table's unique keys (ON CONFLICT DO NOTHING with no target: (tenant_id, gateway) and
+ *     (gateway, client reference) alike, so two saves of one customer at the same moment never raise a
+ *     23505 on the second key outside the first's arbiter), whoever holds it is read again: the
+ *     customer's own account at this gateway is loaded under a row lock and the buyer fields that differ
+ *     are changed; a client reference another customer's account holds is a plain refusal
+ *     (gateway_conflict): nothing is saved, and staff are told to have it checked (the customer's own
+ *     form says to contact support: BillingAccountRefused::textForCustomer()). Who the account belongs to,
+ *     the gateway and its client reference never change. One Audit line names who saved and which fields
+ *     changed (never their values: the buyer's personal data stays out of the log). A value the database
+ *     still refuses (23514) is a plain refusal, never a raw error.
  *
  * A customer moved to the trash (tenants.deleted_at) is not found: its details are not changed any more.
  */
@@ -203,7 +205,7 @@ final readonly class SaveBillingAccount
         $added = DB::selectOne(<<<'SQL'
             INSERT INTO billing_accounts (tenant_id, gateway, gateway_client_ref, buyer_kind, buyer_name, tax_code, address, invoice_email)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT ON CONSTRAINT billing_accounts_tenant_gateway_unique DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING id
             SQL, [$tenantId, $gateway, $clientRef, ...array_values($buyer)]);
 
@@ -214,14 +216,20 @@ final readonly class SaveBillingAccount
             return ['created' => true, 'changed' => $changed];
         }
 
-        // the customer has an account at this gateway already: saved before, or by a save that ran at the
-        // same moment and committed first (ON CONFLICT waited for it)
+        // a unique key is held: by the customer's own account at this gateway (saved before, or by a save
+        // that ran at the same moment and committed first: ON CONFLICT waited for it), or by another
+        // customer's account holding the client reference the gateway answered
         $stored = DB::selectOne(<<<'SQL'
             SELECT id, buyer_kind, buyer_name, tax_code, address, invoice_email::text AS invoice_email
             FROM billing_accounts WHERE tenant_id = ? AND gateway = ?
             FOR UPDATE
             SQL, [$tenantId, $gateway]);
         if (! is_object($stored)) {
+            $holder = DB::table('billing_accounts')->where('gateway', $gateway)->where('gateway_client_ref', $clientRef)->value('tenant_id');
+            if (is_numeric($holder) && (int) $holder !== $tenantId) {
+                throw new BillingAccountRefused(BillingAccountRefused::GATEWAY_CONFLICT);
+            }
+
             throw new LogicException('The billing account the insert conflicted with cannot be found.');
         }
 

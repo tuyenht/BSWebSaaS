@@ -113,6 +113,13 @@ it('takes a commitment only when a group of the order offers a step for it, and 
         ->and($order(['service.content.1' => 3, 'service.write' => 1], 12))->toBeNull();
 });
 
+it('no longer takes a commitment whose step in force now gives no discount', function (): void {
+    qoStep('commitment_months', 12, 0);                                                     // the 12-month step taken back to 0 %
+
+    expect(qoRefusal(fn () => qoLines(['service.content.1' => 35], 12)))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and(qoLines(['service.content.1' => 35]))->toBe([['service.content.1', 35, 220_000, 770_000, 6_930_000]]);
+});
+
 it('never applies a step on a basis the order does not give, even a step from 0', function (): void {
     qoStep('commitment_months', 0, 300);                                                    // no commitment given
     qoStep('task_count', 0, 400);                                                           // an order counts no tasks

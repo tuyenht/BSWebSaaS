@@ -5,22 +5,58 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Exceptions;
 
 use RuntimeException;
+use Throwable;
 
 /**
- * A checkout that cannot be opened for a reason the customer or staff should read in plain words: a
- * condition of the running system (a setting not made yet), so a RuntimeException, never a LogicException,
- * which this code keeps for programming errors. Callers catch it by its own type. The message IS the reason
- * key; text() is the reason in the current language.
+ * A checkout that cannot be opened, cancelled or paid for a reason the customer or staff should read in
+ * plain words: a condition of the running system, so a RuntimeException. Callers catch it by its own type,
+ * before any wider catch (GatewayUnavailable is a RuntimeException too). Nothing was written. The message
+ * IS the reason key; text() is the reason in the current language.
  *
- * Reasons: transfer_account_missing (no bank account to receive the money is set: `billing:transfer-account`).
+ * Reasons: transfer_account_missing (no bank account to receive the money is set:
+ * `billing:transfer-account`) · amount_too_large (the amount due has more digits than a VietQR transfer
+ * carries) · gateway_not_supported (the bound gateway takes no checkout opened here) · zero_total (nothing
+ * to pay: never a checkout) · checkout_off (customers cannot pay online yet: the platform switch
+ * `billing.checkout_enabled` is off) · account_missing (the customer has no invoice details at the gateway
+ * yet) · site_not_found · open_exists (a checkout for that subscription or website is waiting for payment
+ * already, or was opened at the same moment: staff cancel it first) · already_subscribed (the website pays
+ * for a plan already: changing it is a plan change) · subscription_not_running · not_cancellable (the
+ * checkout is paid already) · checkout_not_found · reference_taken (that transfer already paid another checkout) ·
+ * underpaid (less was received than is due).
  */
 final class CheckoutRefused extends RuntimeException
 {
     public const string TRANSFER_ACCOUNT_MISSING = 'transfer_account_missing';
 
-    public function __construct(public readonly string $reason)
+    public const string AMOUNT_TOO_LARGE = 'amount_too_large';
+
+    public const string GATEWAY_NOT_SUPPORTED = 'gateway_not_supported';
+
+    public const string ZERO_TOTAL = 'zero_total';
+
+    public const string CHECKOUT_OFF = 'checkout_off';
+
+    public const string ACCOUNT_MISSING = 'account_missing';
+
+    public const string SITE_NOT_FOUND = 'site_not_found';
+
+    public const string OPEN_EXISTS = 'open_exists';
+
+    public const string ALREADY_SUBSCRIBED = 'already_subscribed';
+
+    public const string SUBSCRIPTION_NOT_RUNNING = 'subscription_not_running';
+
+    public const string NOT_CANCELLABLE = 'not_cancellable';
+
+    public const string CHECKOUT_NOT_FOUND = 'checkout_not_found';
+
+    public const string REFERENCE_TAKEN = 'reference_taken';
+
+    public const string UNDERPAID = 'underpaid';
+
+    public function __construct(public readonly string $reason, ?Throwable $previous = null)
     {
-        parent::__construct($reason);
+        parent::__construct($reason, 0, $previous);
     }
 
     public function text(): string

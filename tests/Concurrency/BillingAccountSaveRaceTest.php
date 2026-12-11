@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -23,6 +24,9 @@ use PgSql\Connection;
  * rival commits only once Postgres shows a session waiting on it (pg_locks), so no sleep decides the
  * order. A save that did not wait (a plain read, then a plain insert) would end in 23505 here. Each side
  * gives up after 20 s, so a test that goes wrong fails instead of hanging.
+ *
+ * The same race with another customer's save taking the client reference the gateway answers us: our
+ * insert waits for that row, then meets the reference taken and ends in a plain refusal (gateway_conflict).
  */
 
 const BAS_MARK = 7_204_811;
@@ -48,17 +52,16 @@ function basSession(): Connection
     return $conn;
 }
 
-it('waits for a save of the same customer still in flight, then changes its account in place', function (): void {
-    $staff = User::factory()->withAuthenticatorApp()->create();
-    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('billing'));
-    app(PlatformAccess::class)->forgetMemo();
-    $staff = $staff->fresh() ?? $staff;
-
-    $rival = basSession();
-    // the gateway answers while the rival save has inserted the account and not committed it yet
-    app()->instance(BillingGateway::class, new class($rival) implements BillingGateway
+/**
+ * A gateway that, while our save waits for its answer, has $rival insert $account in an open transaction
+ * and commit it only once Postgres shows our save waiting on it; it answers $answer once the rival's insert
+ * is done.
+ */
+function basRacingGateway(Connection $rival, string $account, string $answer): BillingGateway
+{
+    return new class($rival, $account, $answer) implements BillingGateway
     {
-        public function __construct(private Connection $rival) {}
+        public function __construct(private Connection $rival, private string $account, private string $answer) {}
 
         public function key(): string
         {
@@ -71,7 +74,7 @@ it('waits for a save of the same customer still in flight, then changes its acco
             expect(pg_send_query($this->rival, <<<SQL
                 BEGIN;
                 INSERT INTO billing_accounts (tenant_id, gateway, gateway_client_ref, buyer_kind, buyer_name, invoice_email)
-                VALUES (1, 'self', 'won-the-race', 'person', 'Nguyễn Văn An', 'an@anvinh.test');
+                VALUES {$this->account};
                 SELECT pg_advisory_xact_lock({$mark});
                 DO \$\$
                 BEGIN
@@ -99,7 +102,7 @@ it('waits for a save of the same customer still in flight, then changes its acco
                 END $$
                 SQL, BAS_MARK));
 
-            return 'lost-the-race';
+            return $this->answer;
         }
 
         public function openCheckout(CheckoutRequest $request): CheckoutSession
@@ -111,19 +114,44 @@ it('waits for a save of the same customer still in flight, then changes its acco
         {
             throw new LogicException('not used');
         }
-    });
+    };
+}
+
+/** @return list<string> the errors the rival's queries ended with */
+function basRivalErrors(Connection $rival): array
+{
+    $errors = [];
+    while (($r = pg_get_result($rival)) !== false) {
+        if (pg_result_status($r) === PGSQL_FATAL_ERROR) {
+            $errors[] = (string) pg_result_error($r);
+        }
+    }
+
+    return $errors;
+}
+
+function basStaff(): User
+{
+    $staff = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $staff->fresh() ?? $staff;
+}
+
+it('waits for a save of the same customer still in flight, then changes its account in place', function (): void {
+    $staff = basStaff();
+    $rival = basSession();
+    // the gateway answers while the rival save has inserted the account and not committed it yet
+    app()->instance(BillingGateway::class, basRacingGateway($rival,
+        "(1, 'self', 'won-the-race', 'person', 'Nguyễn Văn An', 'an@anvinh.test')", 'lost-the-race'));
 
     try {
         $result = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', [
             'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567',
             'address' => 'Số 1 Tràng Tiền, Hà Nội', 'invoice_email' => 'an@anvinh.test',
         ]);
-        $errors = [];
-        while (($r = pg_get_result($rival)) !== false) {
-            if (pg_result_status($r) === PGSQL_FATAL_ERROR) {
-                $errors[] = pg_result_error($r);
-            }
-        }
+        $errors = basRivalErrors($rival);
     } finally {
         pg_close($rival);
     }
@@ -134,4 +162,32 @@ it('waits for a save of the same customer still in flight, then changes its acco
         // who it belongs to and the gateway's reference stay the winner's
         ->and((array) DB::table('billing_accounts')->where('tenant_id', 1)->first(['gateway_client_ref', 'buyer_kind', 'buyer_name', 'tax_code']))
         ->toBe(['gateway_client_ref' => 'won-the-race', 'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567']);
+});
+
+it('refuses in plain words a client reference another customer is saving at the same moment, never a raw 23505', function (): void {
+    DB::connection('pgsql_admin')->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $other = (int) DB::connection('pgsql_admin')->table('tenants')->where('ulid', 'TENANT0000000000000000002')->value('id');
+    $staff = basStaff();
+    $rival = basSession();
+    // the other customer's save takes the reference the gateway is about to answer us, and commits once we wait on it
+    app()->instance(BillingGateway::class, basRacingGateway($rival,
+        "({$other}, 'self', 'shared-ref', 'person', 'Trần Thị Bình', 'binh@khac.test')", 'shared-ref'));
+
+    $refusal = null;
+    try {
+        try {
+            app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', [
+                'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+            ]);
+        } catch (BillingAccountRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = basRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(BillingAccountRefused::GATEWAY_CONFLICT)
+        ->and(DB::table('billing_accounts')->pluck('tenant_id')->map(fn ($id): int => (int) $id)->all())->toBe([$other]);
 });

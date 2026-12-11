@@ -1,0 +1,225 @@
+<?php
+
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\CancelScheduledPrice;
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Support\BillingRefusal;
+use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use PgSql\Connection;
+
+/*
+ * Checkouts opened at the same moment as another write, on two real app_user sessions.
+ *
+ * - Two checkouts for one website's plan: the other session has written the website's pending plan
+ *   subscription and its checkout and not committed yet; ours locks the same item (FOR KEY SHARE, which
+ *   does not block), does not see that subscription, inserts its own, waits on the one-plan-per-website
+ *   key until the other commits, and is refused in plain words (open_exists) — never a deadlock, never a
+ *   raw 23505.
+ * - An early renewal holding a scheduled price while staff cancel that price: the renewal's lines hold
+ *   the item and the price; the cancel waits on the item lock until the renewal commits, then the
+ *   held-price guard refuses it with its reason. Once staff cancel the checkout, the price cancel passes.
+ *
+ * The other session commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only
+ * once the other's insert is done (an advisory mark taken after it), so no sleep decides the order. Each
+ * side gives up after 20 s, so a test that goes wrong fails instead of hanging.
+ */
+
+const COR_MARK = 7_204_812;
+
+beforeEach(function (): void {
+    corReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    (new BillingCatalogSeeder)->run();
+    DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::table('billing_accounts')->insert([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+    ]);
+});
+
+afterEach(function (): void {
+    corReset();
+});
+
+function corReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    deleteAllPlans();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_discount_groups, audit_logs restart identity cascade');
+    $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+}
+
+function corStaff(): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** A second app_user session outside Laravel, that can send a query without waiting for it. */
+function corSession(): Connection
+{
+    /** @var array{host: string, port: int|string, database: string, username: string, password: string} $c */
+    $c = config('database.connections.pgsql');
+    $quote = fn (int|string $v): string => "'".addcslashes((string) $v, "'\\")."'";
+    $conn = pg_connect(sprintf('host=%s port=%s dbname=%s user=%s password=%s', $quote($c['host']), $quote($c['port']), $quote($c['database']), $quote($c['username']), $quote($c['password'])), PGSQL_CONNECT_FORCE_NEW);
+    expect($conn)->toBeInstanceOf(Connection::class);
+    assert($conn instanceof Connection);
+
+    return $conn;
+}
+
+/**
+ * Has $rival run $sql in an open transaction, take the mark, and commit only once another session waits
+ * on it; returns once the mark is visible, so $sql is done and not committed.
+ */
+function corRivalWrites(Connection $rival, string $sql): void
+{
+    $mark = COR_MARK;
+    expect(pg_send_query($rival, <<<SQL
+        BEGIN;
+        {$sql};
+        SELECT pg_advisory_xact_lock({$mark});
+        DO \$\$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'nobody ever waited on the rival';
+        END \$\$;
+        COMMIT
+        SQL))->toBeTrue();
+    DB::statement(sprintf(<<<'SQL'
+        DO $$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = %d AND pid <> pg_backend_pid()) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'the rival never wrote';
+        END $$
+        SQL, COR_MARK));
+}
+
+/** @return list<string> the errors the rival's queries ended with */
+function corRivalErrors(Connection $rival): array
+{
+    $errors = [];
+    while (($r = pg_get_result($rival)) !== false) {
+        if (pg_result_status($r) === PGSQL_FATAL_ERROR) {
+            $errors[] = (string) pg_result_error($r);
+        }
+    }
+
+    return $errors;
+}
+
+/** The SQL that writes a checkout of $purpose on subscription $subUlid with one plan.biz line on $priceId at $vnd. */
+function corCheckoutSql(string $subUlid, string $purpose, int $itemId, int $priceId, int $vnd): string
+{
+    $ulid = (string) Str::ulid();
+    $code = 'RIVAL'.random_int(100, 999);
+    $vat = intdiv($vnd * 1000 + 5_000, 10_000);
+    $total = $vnd + $vat;
+    $version = CatalogSettings::version();
+
+    return <<<SQL
+        INSERT INTO billing_checkouts (ulid, code, tenant_id, site_id, subscription_id, purpose, cycle, net_vnd, vat_vnd, amount_vnd, pricing_version, status, gateway, expires_at)
+        SELECT '{$ulid}', '{$code}', 1, 1, id, '{$purpose}', 'monthly', {$vnd}, {$vat}, {$total}, {$version}, 'open', 'self', now() + interval '7 days'
+        FROM subscriptions WHERE ulid = '{$subUlid}';
+        INSERT INTO billing_checkout_lines (checkout_id, item_id, price_id, label, quantity, unit_price_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT id, {$itemId}, {$priceId}, 'Website doanh nghiệp, tổ chức', 1, {$vnd}, {$vnd}, 'vat', 1000 FROM billing_checkouts WHERE ulid = '{$ulid}'
+        SQL;
+}
+
+it('refuses in plain words a second checkout for a website whose plan another session is opening, without a deadlock', function (): void {
+    $staff = corStaff();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $price = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $subUlid = (string) Str::ulid();
+    $rival = corSession();
+
+    try {
+        corRivalWrites($rival, <<<SQL
+            INSERT INTO subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status)
+            VALUES ('{$subUlid}', 1, 1, {$item}, 'plan', 1, 'monthly', {$price}, 'pending');
+            SQL.corCheckoutSql($subUlid, 'new', $item, $price, 299_000));
+
+        $refusal = null;
+        try {
+            app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+        } catch (CheckoutRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(CheckoutRefused::OPEN_EXISTS)
+        ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
+        ->and(DB::table('billing_checkouts')->count())->toBe(1);
+});
+
+it('refuses to cancel a scheduled price an early renewal is holding at that moment, then cancels it once the checkout is cancelled', function (): void {
+    $staff = corStaff();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $now = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $scheduled = (int) DB::connection('pgsql_admin')->table('billing_item_prices')->insertGetId([
+        'item_id' => $item, 'effective_from' => DB::raw("clock_timestamp() + interval '20 days'"), 'price_vnd' => 349_000, 'yearly_months' => 10, 'apply_to' => 'renewal',
+    ]);
+    $subUlid = (string) Str::ulid();
+    DB::table('subscriptions')->insert([
+        'ulid' => $subUlid, 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
+        'price_id' => $now, 'status' => 'active', 'current_period_start' => now()->subDays(27), 'current_period_end' => now()->addDays(3),
+    ]);
+    $cancelPrice = function () use ($staff): ?string {
+        try {
+            app(CancelScheduledPrice::class)->handle($staff, 'plan.biz');
+        } catch (CatalogChangeRejected $e) {
+            return $e->reason;
+        }
+
+        return null;
+    };
+    $rival = corSession();
+
+    try {
+        corRivalWrites($rival, corCheckoutSql($subUlid, 'renew', $item, $scheduled, 349_000));
+        $refusal = $cancelPrice();
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(BillingRefusal::HELD_BY_CHECKOUT)
+        ->and(DB::table('billing_item_prices')->where('id', $scheduled)->value('cancelled_at'))->toBeNull();
+
+    app(CancelCheckout::class)->handle($staff, (string) DB::table('billing_checkouts')->value('ulid'));
+    expect($cancelPrice())->toBeNull()
+        ->and(DB::table('billing_item_prices')->where('id', $scheduled)->value('cancelled_at'))->not->toBeNull();
+});

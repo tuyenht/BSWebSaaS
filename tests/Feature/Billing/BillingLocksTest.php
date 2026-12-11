@@ -1,0 +1,128 @@
+<?php
+
+use App\Modules\Billing\Support\BillingLocks;
+use App\Modules\Billing\Support\BillingRefusal;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+
+/*
+ * The one way billing writes take their locks: a transaction of its own at READ COMMITTED, the locks in
+ * one fixed order (items ascending → subscription → checkout → bank reference → invoice), one bank
+ * reference per transaction, and the whole transaction tried again when PostgreSQL picks it as a
+ * deadlock victim.
+ */
+
+beforeEach(function (): void {
+    deleteAllPlans();
+    (new BillingCatalogSeeder)->run();
+});
+
+afterEach(function (): void {
+    deleteAllPlans();
+});
+
+/** @return list<int> */
+function blItems(int $n): array
+{
+    return array_map(intval(...), DB::table('billing_items')->orderBy('id')->limit($n)->pluck('id')->all());
+}
+
+it('runs in a transaction of its own, never inside another one', function (): void {
+    $levels = BillingLocks::run(fn (): int => DB::transactionLevel());
+
+    expect($levels)->toBe(1)
+        ->and(fn () => DB::transaction(fn () => BillingLocks::run(fn (): null => null)))
+        ->toThrow(LogicException::class, 'outside any database transaction');
+});
+
+it('refuses to work at an isolation level other than READ COMMITTED', function (): void {
+    DB::beginTransaction();
+    try {
+        DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        expect(fn () => BillingLocks::assertReadCommitted())->toThrow(LogicException::class, 'READ COMMITTED');
+    } finally {
+        DB::rollBack();
+    }
+
+    DB::transaction(fn () => BillingLocks::assertReadCommitted());
+    expect(true)->toBeTrue();
+});
+
+it('takes the locks in one order only: items ascending, then the subscription, the checkout and the bank reference', function (): void {
+    [$a, $b, $c] = blItems(3);
+
+    BillingLocks::run(function (BillingLocks $locks) use ($a, $b, $c): void {
+        $locks->items([$c, $a]);
+        expect(fn () => $locks->items([$b]))->toThrow(LogicException::class, 'ascending');
+    });
+
+    BillingLocks::run(function (BillingLocks $locks) use ($a): void {
+        $locks->subscription('01JZZZZZZZZZZZZZZZZZZZZZZZ');
+        expect(fn () => $locks->items([$a]))->toThrow(LogicException::class, 'came too late');
+    });
+
+    BillingLocks::run(function (BillingLocks $locks): void {
+        $locks->checkout('01JZZZZZZZZZZZZZZZZZZZZZZZ');
+        expect(fn () => $locks->subscription('01JZZZZZZZZZZZZZZZZZZZZZZZ'))->toThrow(LogicException::class, 'came too late');
+        $locks->reference('self', 'FT26345C');
+        expect(fn () => $locks->reference('self', 'FT26345D'))->toThrow(LogicException::class, 'one bank reference');
+    });
+
+    BillingLocks::run(function (BillingLocks $locks): void {
+        expect(fn () => $locks->items([2_000_000_000]))->toThrow(LogicException::class, 'does not exist');
+    });
+});
+
+it('takes the same bank reference lock the database guards take', function (): void {
+    $held = BillingLocks::run(function (BillingLocks $locks): int {
+        $locks->reference('self', 'FT26345E');
+
+        return (int) DB::scalar(
+            "select count(*) from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+               and (classid::bigint << 32 | objid::bigint) = (hashtextextended('billing_reference:self:FT26345E', 0) & x'FFFFFFFFFFFFFFFF'::bigint)",
+        );
+    });
+
+    expect($held)->toBe(1);
+});
+
+it('tries the whole transaction again when PostgreSQL picks it as a deadlock victim, and gives up after three tries', function (): void {
+    $tries = 0;
+    $result = BillingLocks::run(function () use (&$tries): string {
+        $tries++;
+        DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => 'lock_probe_'.$tries, 'value' => '1', 'created_at' => now(), 'updated_at' => now()]);
+        if ($tries === 1) {
+            DB::statement("DO \$\$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END \$\$");
+        }
+
+        return 'done';
+    });
+
+    expect([$result, $tries])->toBe(['done', 2])
+        ->and(DB::table('platform_settings')->where('key', 'like', 'lock_probe_%')->pluck('key')->all())->toBe(['lock_probe_2']);   // the first try rolled back
+    DB::connection('pgsql_admin')->table('platform_settings')->where('key', 'like', 'lock_probe_%')->delete();
+
+    $tries = 0;
+    $caught = null;
+    try {
+        BillingLocks::run(function () use (&$tries): void {
+            $tries++;
+            DB::statement("DO \$\$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END \$\$");
+        });
+    } catch (QueryException $e) {
+        $caught = $e;
+    }
+
+    expect($tries)->toBe(BillingLocks::ATTEMPTS)
+        ->and($caught !== null && BillingRefusal::deadlock($caught))->toBeTrue();
+
+    $tries = 0;
+    expect(function () use (&$tries): void {
+        BillingLocks::run(function () use (&$tries): void {
+            $tries++;
+            DB::statement("DO \$\$ BEGIN RAISE EXCEPTION 'other' USING ERRCODE = '23514'; END \$\$");
+        });
+    })->toThrow(QueryException::class)
+        ->and($tries)->toBe(1);                                                                 // any other error is not tried again
+});
