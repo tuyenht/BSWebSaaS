@@ -17,19 +17,23 @@
 #     still 'other' and adds the ai_costing platform setting if missing; one Audit line when something changed.
 #     Expected change: 17 if the catalog is seeded (2 base, 14 task roles, 1 setting), 1 if it holds no catalog.
 #   - Media (#1475): a file storage did not keep now writes one warning line, «Media storage did not keep a file».
-#   - Nothing reaches customers: no screen or route calls the quotes or the new permissions yet. No route,
-#     schedule, job, mail, .env key or Horizon change.
+#   - Visible to customers: after rbac:sync, every corporate website's role editor («Nhóm quyền») and member role
+#     dialog show a «Thanh toán» area with billing.manage, which the website owner holds and can grant. No screen
+#     or route uses it yet, so granting it opens nothing. Nothing calls the quotes yet. No route, schedule, job,
+#     mail, .env key or Horizon change.
 # Locks (one transaction, lock_timeout 5 s; on a lock timeout the engine tries the file 3 times in all, 20 s apart):
 #   - 2126: ACCESS EXCLUSIVE on billing_items only, held to commit. The column default is a constant (no rewrite) and
-#     the CHECKs read a few dozen rows. A writer of billing_items waits at most about 5 s per try.
+#     the CHECKs read a few dozen rows. Readers and writers of billing_items queue behind it, at most about 5 s per
+#     try.
 # PgBouncer: a new column, so no PGB_SKIP; PgBouncer restarts after 2126.
-# Watch: the smoke counts «Media storage did not keep a file» in the log since the reload (expected 0). The manual
+# Watch: the smoke prints how many «Media storage did not keep a file» lines the log gained since the reload (0
+#   expected; a visitor's failed upload must not stop the deploy, so it is printed, not checked). The manual
 #   av1 upload stays a useful check: upload one small image, see its preview, then delete that test image for good.
 # Rollback: code only.
 #   - The old code (777ecc4f) never selects composition_role, and its inserts get the default 'other', which the
 #     CHECKs accept. The new guard body only changes which clock decides that a price is in force.
-#   - The two new permissions stay; the old code never checks them. The ai_costing setting stays; the old code
-#     never reads it.
+#   - The two new permissions and their grants stay; the old code never checks them. The ai_costing setting
+#     stays; the old code never reads it.
 #   - A schema rollback (down() of 2126) drops the column with its CHECKs and puts back 2114's guard body verbatim.
 # shellcheck shell=bash disable=SC2034
 OLD=777ecc4fb24b224c9c03931af159196ebb7a8669
@@ -60,7 +64,6 @@ BILLING_PERMISSIONS_SQL="select count(*) from permissions where name in ('billin
 ROLE_COLUMN_SQL="select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'billing_items' and column_name = 'composition_role' and data_type = 'character varying' and character_maximum_length = 16 and is_nullable = 'NO' and column_default = '''other''::character varying'"
 ROLE_CHECKS_SQL="select count(*) from pg_constraint where conrelid = 'public.billing_items'::regclass and conname in ('billing_items_composition_role_check', 'billing_items_composition_role_kind_check') and convalidated"
 IDENTITY_GUARD_SQL="select count(*) from pg_proc where proname = 'billing_item_identity_guard' and prosrc like '%effective_from <= clock_timestamp()%' and prosrc not like '%now()%'"
-ROLE_KIND_SQL="select count(*) from billing_items where composition_role <> 'other' and kind <> 'feature'"
 AI_COSTING_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'ai_costing'"
 
 oneoff_catalog_defaults() {
@@ -73,8 +76,7 @@ oneoff_catalog_defaults() {
             echo "     $(tail -1 <<< "$out")"
             expect "billing:fill-catalog-defaults đã đổi đúng số xem trước" "$(grep -oE 'Changed: [0-9]+' <<< "$out" | grep -oE '[0-9]+$')" "$2" ;;
         verify)
-            expect "thiết lập ai_costing của thanh toán có mặt" "$(q "$AI_COSTING_SQL")" "1"
-            expect "chỉ dòng tính năng mới có vai trò khác 'other'" "$(q "$ROLE_KIND_SQL")" "0" ;;
+            expect "thiết lập ai_costing của thanh toán có mặt" "$(q "$AI_COSTING_SQL")" "1" ;;
     esac
 }
 
@@ -88,9 +90,11 @@ release_smoke() {
     expect "cột composition_role đúng kiểu, mặc định 'other'" "$(q "$ROLE_COLUMN_SQL")" "1"
     expect "2 ràng buộc của composition_role đã VALIDATE" "$(q "$ROLE_CHECKS_SQL")" "2"
     expect "hàm chặn danh mục dùng giờ thật" "$(q "$IDENTITY_GUARD_SQL")" "1"
-    expect "chỉ dòng tính năng mới có vai trò khác 'other'" "$(q "$ROLE_KIND_SQL")" "0"
+    expect "thiết lập ai_costing của thanh toán có mặt" "$(q "$AI_COSTING_SQL")" "1"
+    expect "danh mục thanh toán không còn gì để điền mặc định" "$(oneoff_catalog_defaults preview)" "0"
     n=$(log_since | grep -c 'Media storage did not keep a file' || true)
-    expect "dòng «kho không giữ tệp» trong nhật ký từ lúc nạp lại" "${n:-0}" "0"
+    if [ "${n:-0}" = 0 ]; then echo "OK   nhật ký không có dòng «kho không giữ tệp» từ lúc nạp lại"
+    else echo "!!!!! Nhật ký có ${n} dòng «Media storage did not keep a file» từ lúc nạp lại: có ảnh khách tải lên không lưu được. Nhắn AI xem ngay."; fi
 }
 
 release_rollback() { # data the old code (777ecc4f) cannot read
