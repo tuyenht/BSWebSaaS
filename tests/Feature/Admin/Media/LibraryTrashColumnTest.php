@@ -123,6 +123,32 @@ it('puts «Thùng rác» at the foot of the folder column, after «Thư mục m�
         ->and($html)->toContain('x-data="bsMediaFolders"');
 });
 
+it('ends the folder column with the «Chưa có thư mục…» hint, after «Thùng rác» and the storage block', function (): void {
+    $user = trcUser(['media.view', 'media.upload', 'media.delete.any']);
+    trcFile('con-song.png');
+
+    $html = $this->actingAs($user)->get('http://a.test/admin/media')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $block = $dom->querySelector('[data-fc-in]');
+    $hint = $block?->lastElementChild;
+
+    expect($hint?->tagName)->toBe('P')
+        ->and(trim((string) $hint?->textContent))->toBe(__('media.lib.no_folders'));
+
+    // what stands before it, in order: the list, «Thùng rác» (and the storage block when it shows)
+    $order = [];
+    foreach ($block?->children ?? [] as $child) {
+        $order[] = match (true) {
+            $child->hasAttribute('data-fc-list') => 'list',
+            $child->querySelector('button[wire\:click="openTrash"]') !== null => 'trash',
+            $child->getAttribute('role') === 'group' => 'storage',
+            $child === $hint => 'hint',
+            default => null,
+        };
+    }
+    expect(array_values(array_filter($order)))->toBeIn([['list', 'trash', 'hint'], ['list', 'trash', 'storage', 'hint']]);
+});
+
 it('shows no «Thùng rác» in the column or the Filter sheet to someone without a delete right', function (): void {
     $user = trcUser(['media.view', 'media.upload']);
     trcFile('con-song.png');

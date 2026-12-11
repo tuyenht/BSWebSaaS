@@ -249,7 +249,7 @@
                  placed against the block (the scrolling list would cut it) and closes when the list scrolls. --}}
             <nav class="group/fc relative hidden w-[16.5rem] shrink-0 flex-col self-stretch rounded-md border border-border bg-surface p-2 shadow-card @min-[48rem]/tv:flex @min-[48rem]/tv:rounded-none @min-[48rem]/tv:border-0 @min-[48rem]/tv:bg-transparent @min-[48rem]/tv:px-2 @min-[48rem]/tv:py-3 @min-[48rem]/tv:shadow-none @min-[93.75rem]/tv:w-72" aria-label="{{ __('media.lib.folders') }}"
                  x-data="bsMediaFolders" x-bind:data-stk="stk" x-on:media-folder-open.window="shut[$event.detail.slug] = false">
-                <div data-fc-in class="static top-4 -mx-1.5 flex max-h-[var(--fc-max,none)] min-h-0 flex-col gap-0.5 px-1.5 group-data-[stk=1]/fc:sticky" x-bind:style="fcMax === null ? {} : { '--fc-max': fcMax + 'px' }">
+                <div data-fc-in class="static top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] -mx-1.5 flex max-h-[var(--fc-max,none)] min-h-0 flex-col gap-0.5 px-1.5 group-data-[stk=1]/fc:sticky" x-bind:style="fcMax === null ? {} : { '--fc-max': fcMax + 'px' }">
                 <div class="flex shrink-0 items-center gap-2 px-2.5 pt-1 pb-2 text-small font-semibold text-text-muted"><x-bs-admin::icon name="ri-folder-3" class="size-4" /><span>{{ __('media.lib.folders') }}</span></div>
                 <div data-fc-list class="-mx-1.5 -my-1 flex min-h-[calc(var(--spacing-control)*3)] flex-auto flex-col gap-0.5 overflow-y-auto overscroll-contain px-1.5 py-1 [&_.list-more]:static"
                      x-on:scroll.passive="closeMenu()" x-on:click="placeMenu($event)">
@@ -305,8 +305,6 @@
                     @else
                         <x-bs-admin::button size="sm" variant="ghost" color="secondary" class="justify-start" wire:click="openNewFolder"><x-bs-admin::icon name="ri-add" class="size-4" />{{ __('media.lib.new_folder') }}</x-bs-admin::button>
                     @endif
-                @elseif ($folders->isEmpty())
-                    <p class="m-0 px-2.5 py-1 text-small text-text-muted">{{ __('media.lib.no_folders') }}</p>
                 @endif
                 {{-- «Thùng rác»: its own place at the foot of the column, under a line, for those who may delete --}}
                 @if ($canDelete)
@@ -318,6 +316,10 @@
                 @endif
                 @if ($storage !== null && $storage['level'] === 'ok' && ! $uploadOpen)
                     @include('admin::livewire.media.library-storage', ['part' => 'side'])
+                @endif
+                {{-- no folders, and no right to make one: the hint closes the column, under the storage block --}}
+                @if (! $canFolders && $folders->isEmpty())
+                    <p class="mx-1 mt-2.5 mb-0 shrink-0 text-small leading-normal text-text-muted">{{ __('media.lib.no_folders') }}</p>
                 @endif
                 </div>
             </nav>
