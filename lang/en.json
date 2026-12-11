@@ -10809,5 +10809,6 @@
     "guide.pricing.a1": "Pick an effective date. By default the period already paid keeps the old price; the new price applies from the renewal after that date, and customers get an email notice.",
     "guide.pricing.q2": "Why can’t a low price be saved?",
     "guide.pricing.a2": "Below the floor the plan may lose money when the customer uses up the AI allowance. Raise the price or lower the allowance in AI control.",
-    "admin.mt_customer_fallback": "there"
+    "admin.mt_customer_fallback": "there",
+    "billing.refusal.transfer_account_missing": "Payment cannot be opened yet: no bank account to receive the money has been set up. Please tell support, then try again later."
 }

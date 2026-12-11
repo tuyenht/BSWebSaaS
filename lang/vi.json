@@ -10809,5 +10809,6 @@
     "guide.pricing.a1": "Chọn ngày áp dụng. Mặc định kỳ khách đã trả giữ giá cũ; giá mới tính từ kỳ gia hạn sau ngày đó, khách nhận email báo trước.",
     "guide.pricing.q2": "Vì sao không lưu được giá thấp?",
     "guide.pricing.a2": "Giá dưới giá sàn thì gói có thể lỗ khi khách dùng hết hạn mức AI. Tăng giá hoặc giảm hạn mức ở Điều phối AI.",
-    "admin.mt_customer_fallback": "bạn"
+    "admin.mt_customer_fallback": "bạn",
+    "billing.refusal.transfer_account_missing": "Chưa mở được thanh toán: chưa cài tài khoản ngân hàng nhận tiền. Vui lòng báo bộ phận hỗ trợ rồi thử lại sau."
 }

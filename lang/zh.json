@@ -10809,5 +10809,6 @@
     "guide.pricing.a1": "选择生效日期。默认已付周期保持原价；新价格自该日期后的续费周期起计算，客户会提前收到邮件通知。",
     "guide.pricing.q2": "为什么无法保存低价？",
     "guide.pricing.a2": "低于底价时，客户用完AI额度套餐可能亏损。请提高价格或在AI调度中降低额度。",
-    "admin.mt_customer_fallback": "尊敬的客户"
+    "admin.mt_customer_fallback": "尊敬的客户",
+    "billing.refusal.transfer_account_missing": "暂时无法发起付款：尚未设置收款银行账户。请联系客服后稍后再试。"
 }

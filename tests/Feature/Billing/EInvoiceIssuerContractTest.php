@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Shared\Billing\EInvoiceKind;
 use App\Modules\Shared\Billing\EInvoiceResult;
 use App\Modules\Shared\Billing\EInvoiceStatus;
@@ -11,11 +12,12 @@ use Tests\Fixtures\FakeEInvoiceIssuer;
  * What every e-invoice issuer promises (Shared\Contracts\EInvoiceIssuer; billing-pricing-spec §13.3): it
  * names its provider as einvoices stores it, and issuing is idempotent per invoice ulid — a Requested or
  * Issued answer is given again for the same ulid — with money in integer VND. Each issuer joins the dataset
- * when it is built (the fake now; the manual Bkav issuer with the Billing actions).
+ * when it is built: the fake, and phase 1's manual Bkav issuer as the app binds it.
  */
 
 dataset('e-invoice issuers', [
     'fake' => [fn (): EInvoiceIssuer => new FakeEInvoiceIssuer],
+    'manual Bkav' => [fn (): EInvoiceIssuer => tap(app(EInvoiceIssuer::class), fn (EInvoiceIssuer $issuer) => expect($issuer)->toBeInstanceOf(ManualBkavIssuer::class))],
 ]);
 
 it('names its provider as einvoices stores it', function (EInvoiceIssuer $issuer): void {

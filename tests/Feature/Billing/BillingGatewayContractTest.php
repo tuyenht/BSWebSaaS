@@ -1,9 +1,12 @@
 <?php
 
+use App\Modules\Billing\Gateways\SelfGateway;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Billing\CheckoutSession;
 use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Fixtures\BillingMoney;
 use Tests\Fixtures\FakeBillingGateway;
@@ -12,14 +15,23 @@ use Tests\Fixtures\FakeBillingGateway;
  * What every payment gateway promises (Shared\Contracts\BillingGateway; billing-pricing-spec §6, §13.2):
  * every call safe to repeat — a customer gets one client reference, a checkout opened again gets the same
  * session, a cancel repeated or for a checkout the gateway never saw does nothing — and money in integer
- * VND. Each gateway joins the dataset when it is built (the fake now; the real `self` gateway with the
- * Billing actions).
+ * VND. Each gateway joins the dataset when it is built: the fakes, and phase 1's `self` gateway as the app
+ * binds it, with a receiving account set.
  */
 
 dataset('billing gateways', [
     'fake self' => [fn (): BillingGateway => new FakeBillingGateway],
     'fake whmcs' => [fn (): BillingGateway => new FakeBillingGateway('whmcs')],
+    'self (bank transfer)' => [function (): BillingGateway {
+        TransferAccount::tidy('970436', '0123456789', 'CONG TY THU NGHIEM')->save();
+
+        return tap(app(BillingGateway::class), fn (BillingGateway $gateway) => expect($gateway)->toBeInstanceOf(SelfGateway::class));
+    }],
 ]);
+
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'billing')->where('key', TransferAccount::KEY)->delete();
+});
 
 it('names itself as the checkouts store it', function (BillingGateway $gateway): void {
     expect($gateway->key())->toBeIn(['self', 'whmcs']);
