@@ -37,13 +37,17 @@ final class MemberDirectory
      * One page of members, with the cursors of the pages either side (null: no page that way).
      *
      * @param  list<string>  $roles  role names to keep (any of them); [] keeps every member
+     * @param  bool  $withRoles  whether each row carries its roles (the members screen shows them; a reader
+     *                           that shows only the name and email skips that query)
      * @return array{rows: Collection<int, User>, older: ?string, newer: ?string}
      */
-    public function page(string $search, array $roles, int $per, string $after, string $before): array
+    public function page(string $search, array $roles, int $per, string $after, string $before, bool $withRoles = true): array
     {
         $query = $this->filtered($search, $roles)
-            ->select(['users.id', 'users.ulid', 'users.name', 'users.email'])
-            ->with('roles');
+            ->select(['users.id', 'users.ulid', 'users.name', 'users.email']);
+        if ($withRoles) {
+            $query->with('roles');
+        }
 
         $cursor = $after !== '' ? $this->cursorOf($after) : ($before !== '' ? $this->cursorOf($before) : null);
         $backwards = $after === '' && $before !== '' && $cursor !== null;

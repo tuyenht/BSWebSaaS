@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  *   none of its titles is read. A post belongs to the section whose categories hold its main category
  *   (SectionBranch over every section of the site, as the posts list counts it; a post of a section
  *   the member may not view is left out, never handed to another section); a post no section's
- *   categories hold, to the first post section that covers no category; every page to the first page
- *   section.
+ *   categories hold, to the first post section that covers no category and that the member may view;
+ *   every page to the first page section the member may view.
  * - What the list shows (`entries.view`, EntryPolicy::viewAny): every live entry of those sections. A
  *   row opens the editor where the editor would open it (EntryPolicy::update: every entry with
  *   `entries.edit.any`, the member's own with `entries.edit.own`, only posts filed inside the member's
@@ -33,7 +33,10 @@ use Illuminate\Support\Facades\DB;
  * own words hold them all (weight 2). Ranked by the worst needle's best field, then the newest edit.
  * Candidates come from the rarest needle; when even that one is more common than GATHER, the newest
  * edited items the member may see are examined instead, EXAMINE a page, and the counts say "at least"
- * (where the next page goes on is one of those items, never one outside the member's rights).
+ * (where the next page goes on is one of those items, never one outside the member's rights). When
+ * some of the newest items may be outside their rights (a post section they may not view, category
+ * limits), the walk reads at most SCAN items a page to find them; when none of those is one they may
+ * see, nothing follows.
  *
  * One statement for every group (the counts included); every table names the site besides RLS; no
  * OFFSET; only the rows shown are read with their titles.
@@ -173,6 +176,9 @@ final readonly class EntrySource implements SearchSource
         $loosePosts = null;
         $covering = [];
         $viewable = [];
+        // whether some post section is one the member may not view: only then may a post the walk reads be
+        // outside their rights, and only then is each one tested (a member who views every section walks
+        // the plain index)
         $postsHidden = false;
         foreach ($sections as $section) {
             if ($section['viewable']) {
@@ -180,15 +186,16 @@ final readonly class EntrySource implements SearchSource
             }
             if ($section['type'] === 'page') {
                 $pageSection ??= $section['viewable'] ? $section['id'] : null;
-            } elseif ($section['covers']) {
+
+                continue;
+            }
+            $postsHidden = $postsHidden || ! $section['viewable'];
+            if ($section['covers']) {
                 $covering[] = $section['id'];
-                $postsHidden = $postsHidden || ! $section['viewable'];
             } elseif ($section['viewable']) {
                 $loosePosts ??= $section['id'];
             }
         }
-        // some posts may sit in no section the member may view
-        $postsHidden = $postsHidden || $loosePosts === null;
 
         // the main category of the entry $alias; the section of a post whose main category is $primary
         /** @return array{0: string, 1: list<int>} */
@@ -223,13 +230,23 @@ final readonly class EntrySource implements SearchSource
         }
 
         // the candidates
+        $scan = SearchContext::EXAMINE;
         if ($walk) {
-            // the newest items the member may see: where the walk ends is one of them, never an item outside their rights
+            // the newest items the member may see: where the walk ends is one of them, never an item outside
+            // their rights. The window `win` reads the newest items in the index order (only the member's
+            // own when they see no list and edit only their own); a rights test that needs a row lookup per
+            // item (a section they may not view, their category limits) then keeps those they may see, over
+            // at most SCAN items. With no such test the window is the EXAMINE items examined.
             [$past, $pastBindings] = $after === null ? ['', []] : $after->walkedPast('e', 'entries', $site);
             $streams = [];
+            $streamBindings = [];
+            $keep = [];
+            $keepBindings = [];
             foreach (['post', 'page'] as $type) {
                 $where = [];
                 $wb = [];
+                $tests = [];
+                $tb = [];
                 if ($type === 'page' && $pageSection === null) {
                     continue;
                 }
@@ -243,30 +260,40 @@ final readonly class EntrySource implements SearchSource
                             continue;   // a member limited to some categories edits no page
                         }
                         [$primary, $pb] = $primaryOf('e');
-                        $where[] = "{$primary} = any (?::bigint[])";
-                        $wb = [...$wb, ...$pb, SearchContext::pgInts($allowed)];
+                        $tests[] = "{$primary} = any (?::bigint[])";
+                        $tb = [...$tb, ...$pb, SearchContext::pgInts($allowed)];
                     }
                 }
                 if ($type === 'post' && $postsHidden) {
                     [$primary, $pb] = $primaryOf('e');
                     [$sec, $sb] = $postSectionOf($primary, $pb);
-                    $where[] = "{$sec} = any (?::bigint[])";
-                    $wb = [...$wb, ...$sb, SearchContext::pgInts($viewable)];
+                    $tests[] = "{$sec} = any (?::bigint[])";
+                    $tb = [...$tb, ...$sb, SearchContext::pgInts($viewable)];
+                }
+                if ($tests !== []) {
+                    $keep[] = "(e.type <> '{$type}' or (".implode(' and ', $tests).'))';
+                    $keepBindings = [...$keepBindings, ...$tb];
                 }
                 if ($past !== '') {
                     $where[] = $past;
                     $wb = [...$wb, ...$pastBindings];
                 }
-                $streams[] = "(select e.id, e.updated_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null"
+                $streams[] = "(select e.id, e.updated_at, e.type from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null"
                     .implode('', array_map(static fn (string $w): string => " and {$w}", $where))
                     .' order by e.updated_at desc nulls last, e.id desc limit ?)';
-                $b = [...$b, $site, ...$wb, SearchContext::EXAMINE];
+                $streamBindings[] = [$site, ...$wb];
             }
-            if ($streams === []) {
-                return [];
+            // the posts' stream is always there (only the pages' may be left out)
+            $scan = $keep === [] ? SearchContext::EXAMINE : SearchContext::SCAN;
+            foreach ($streamBindings as $sb) {
+                $b = [...$b, ...$sb, $scan];
             }
-            $sql .= 'c as (select s.id, s.updated_at from ('.implode(' union all ', $streams).') as s order by s.updated_at desc nulls last, s.id desc limit ?)';
-            $b[] = SearchContext::EXAMINE;
+            $sql .= 'win as (select s.id, s.updated_at, s.type from ('.implode(' union all ', $streams).') as s'
+                .' order by s.updated_at desc nulls last, s.id desc limit ?)';
+            $b[] = $scan;
+            $sql .= ', c as (select e.id, e.updated_at from win e'.($keep === [] ? '' : ' where '.implode(' and ', $keep))
+                .' order by e.updated_at desc nulls last, e.id desc limit ?)';
+            $b = [...$b, ...$keepBindings, SearchContext::EXAMINE];
         } else {
             $parts = [];
             if ($byWords) {
@@ -352,12 +379,14 @@ final readonly class EntrySource implements SearchSource
             .' order by t.locale = ? desc, t.locale) as tr on true left join users u on u.id = k.author_id where k.rn <= ?';
         $shownBindings = [$site, $site, $ctx->shownLocale, $rows + 1];
         if ($walk) {
-            // the walk's window: how many items it examined, and the oldest of them (where the next page goes on)
-            $sql .= ', edge as (select (select count(*) from c) as examined, oldest.updated_at as last_at, oldest.ulid as last_ulid'
+            // the walk's window: whether older items may follow (it examined EXAMINE items, or read SCAN to
+            // find them), and the oldest item examined (where the next page goes on; none when it examined none)
+            $sql .= ', edge as (select ((select count(*) from c) >= ? or (select count(*) from win) >= ?) as goes_on,'
+                .' oldest.updated_at as last_at, oldest.ulid as last_ulid'
                 .' from (select 1) as one left join lateral (select l.updated_at, l.ulid from entries l where l.site_id = ?'
                 .' and l.id = (select o.id from c o order by o.updated_at nulls first, o.id limit 1)) as oldest on true)';
-            $b[] = $site;
-            $sql .= ' select x.*, edge.examined, coalesce((extract(epoch from edge.last_at) * 1000000)::bigint, 0) as last_us, edge.last_ulid'
+            $b = [...$b, SearchContext::EXAMINE, $scan, $site];
+            $sql .= ' select x.*, edge.goes_on, coalesce((extract(epoch from edge.last_at) * 1000000)::bigint, 0) as last_us, edge.last_ulid'
                 ." from edge left join ({$shown}) as x on true order by x.sec, x.rn";
         } else {
             $sql .= " {$shown} order by k.sec, k.rn";
@@ -382,7 +411,7 @@ final readonly class EntrySource implements SearchSource
         $edge = null;
         foreach ($rows as $row) {
             $row = (array) $row;
-            if ($walk && Cast::int($row['examined'] ?? 0) >= SearchContext::EXAMINE && is_string($row['last_ulid'] ?? null)) {
+            if ($walk && ($row['goes_on'] ?? false) === true && is_string($row['last_ulid'] ?? null)) {
                 $edge = (new SearchCursor(0, Cast::int($row['last_us'] ?? 0), $row['last_ulid']))->encode();
             }
             if (($row['ulid'] ?? null) === null) {

@@ -162,6 +162,12 @@ function adminFindMore(int $site, User $user, string $q, string $group, ?string 
     return app(Tenancy::class)->enter($site, fn (): ?SearchGroup => app(AdminSearch::class)->more(SearchQuery::from($q), $user, $group, $after));
 }
 
+/** Whether a walk's «Xem thêm» cursor is absent (nothing follows) or names one of $visible. */
+function adminFindNextIsOneOf(?string $next, array $visible): bool
+{
+    return $next === null || in_array(SearchCursor::parse($next)?->ulid, $visible, true);
+}
+
 it('finds pages, posts, products, members, screens and settings, each in its group', function (): void {
     $admin = adminFindMember(1, ADMIN_FIND_RIGHTS, 'Quản trị');
     adminFindMember(1, ['entries.view'], 'Thu Khuôn Hà');
@@ -336,7 +342,7 @@ it('reads no title of a section the member may not view, nor hands its posts to 
 it('keeps the walk going on only from an item the member may see', function (): void {
     $member = adminFindMember(1, ['entries.view', 'entries.edit.any']);
     $limited = adminFindMember(1, ['catalog.view']);
-    [$hidden, $outside] = app(Tenancy::class)->enter(1, function () use ($member, $limited): array {
+    [[$match, $hidden], [$kept, $outside]] = app(Tenancy::class)->enter(1, function () use ($member, $limited): array {
         adminFindSections();
         $projects = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
         $projects->translations()->create(['locale' => 'vi', 'name' => 'Dự án', 'slug' => 'du-an']);
@@ -363,20 +369,122 @@ it('keeps the walk going on only from an item the member may see', function (): 
             select 'O' || lpad(g::text, 25, '0'), 1, 'draft', now(), now() - interval '1 day' - g * interval '1 second' from generate_series(1, ?) as g", [SearchContext::EXAMINE]);
 
         return [
-            DB::table('entries')->where('site_id', 1)->where('ulid', 'like', 'H%')->pluck('ulid')->all(),
-            DB::table('products')->where('site_id', 1)->where('ulid', 'like', 'O%')->pluck('ulid')->all(),
+            [$entry->ulid, DB::table('entries')->where('site_id', 1)->where('ulid', 'like', 'H%')->count()],
+            [$product->ulid, DB::table('products')->where('site_id', 1)->where('ulid', 'like', 'O%')->count()],
         ];
     });
     app(CategoryScopes::class)->forget();
 
     $pages = adminFindGroups(1, $member, 'pho')['type:pages'];
     $products = adminFindGroups(1, $limited, 'pho')['products'];
+    // the only item each member may see is the match: nothing follows, or it goes on from that match
     expect($pages->lower)->toBeTrue()
         ->and(array_map(fn (SearchHit $h): string => $h->title, $pages->hits))->toBe(['Phớt chặn dầu'])
-        ->and($hidden)->toHaveCount(SearchContext::EXAMINE)->not->toContain(SearchCursor::parse($pages->next)?->ulid)
+        ->and($hidden)->toBe(SearchContext::EXAMINE)
+        ->and(adminFindNextIsOneOf($pages->next, [$match]))->toBeTrue()
         ->and($products->lower)->toBeTrue()
         ->and(array_map(fn (SearchHit $h): string => $h->title, $products->hits))->toBe(['Phớt chịu nhiệt'])
-        ->and($outside)->toHaveCount(SearchContext::EXAMINE)->not->toContain(SearchCursor::parse($products->next)?->ulid);
+        ->and($outside)->toBe(SearchContext::EXAMINE)
+        ->and(adminFindNextIsOneOf($products->next, [$kept]))->toBeTrue();
+});
+
+it('goes on past the first items the member may see, from one of them, to the older matches', function (): void {
+    $member = adminFindMember(1, ['entries.view', 'entries.edit.any']);
+    [$match, $visible] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        $news = adminFindSections();
+        $projects = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $projects->translations()->create(['locale' => 'vi', 'name' => 'Dự án', 'slug' => 'du-an']);
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'forms', 'sort_order' => 2]);
+
+        // the match, older than every other item, its first word more common than the gather limit
+        $entry = adminFindEntry('Phớt chặn dầu', 'draft', $member, $news);
+        DB::table('entries')->where('id', $entry->id)->update(['updated_at' => now()->subDays(3)]);
+        DB::statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+            select 1, 'vi', 'pho' || lpad(g::text, 5, '0'), ?, 3 from generate_series(1, ?) as g", [$entry->id, SearchContext::GATHER + 1]);
+        // newer than it, interleaved: more news posts than one walk examines, and as many of a section
+        // the member may not view
+        foreach ([['V', $news->id, 0, SearchContext::EXAMINE + 100], ['H', $projects->id, 1, SearchContext::EXAMINE]] as [$prefix, $category, $odd, $n]) {
+            DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at)
+                select ? || lpad(g::text, 25, '0'), 1, 'post', 'draft', now(), now() - interval '1 day' - (2 * g + ?) * interval '1 second' from generate_series(1, ?) as g", [$prefix, $odd, $n]);
+            DB::statement('insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position, created_at, updated_at)
+                select 1, e.id, ?, 0, now(), now() from entries e where e.site_id = 1 and e.ulid like ?', [$category, $prefix.'%']);
+        }
+
+        return [$entry->ulid, DB::table('entries')->where('site_id', 1)->where('ulid', 'like', 'V%')->pluck('ulid')->all()];
+    });
+
+    // the first page examines the newest news posts the member may see, none of them a match
+    $first = adminFindMore(1, $member, 'pho', 'type:tin-tuc', null);
+    expect($first?->hits)->toBe([])
+        ->and($first?->lower)->toBeTrue()
+        ->and($first?->next)->not->toBeNull()
+        ->and(adminFindNextIsOneOf($first?->next, $visible))->toBeTrue();
+
+    // the next page goes on from there and reaches the match
+    $second = adminFindMore(1, $member, 'pho', 'type:tin-tuc', $first?->next);
+    expect(array_map(fn (SearchHit $h): string => $h->title, $second?->hits ?? []))->toBe(['Phớt chặn dầu'])
+        ->and(adminFindNextIsOneOf($second?->next, [...$visible, $match]))->toBeTrue();
+});
+
+it('reads at most SCAN items a page for a member who may see few of them, and goes on only from one they may see', function (): void {
+    $member = adminFindMember(1, ['entries.view', 'entries.edit.any']);
+    [$newest, $hidden] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        $news = adminFindSections();
+        $projects = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $projects->translations()->create(['locale' => 'vi', 'name' => 'Dự án', 'slug' => 'du-an']);
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'forms', 'sort_order' => 2]);
+
+        // a match the member may see, the newest item; another one older than SCAN items they may not see
+        $entry = adminFindEntry('Phớt chặn dầu', 'draft', $member, $news);
+        DB::statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+            select 1, 'vi', 'pho' || lpad(g::text, 5, '0'), ?, 3 from generate_series(1, ?) as g", [$entry->id, SearchContext::GATHER + 1]);
+        $old = adminFindEntry('Phớt chịu nhiệt', 'draft', $member, $news);
+        DB::table('entries')->where('id', $old->id)->update(['updated_at' => now()->subDays(3)]);
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at)
+            select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'draft', now(), now() - interval '1 day' - g * interval '1 second' from generate_series(1, ?) as g", [SearchContext::SCAN]);
+        DB::statement("insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position, created_at, updated_at)
+            select 1, e.id, ?, 0, now(), now() from entries e where e.site_id = 1 and e.ulid like 'H%'", [$projects->id]);
+
+        return [$entry->ulid, DB::table('entries')->where('site_id', 1)->where('ulid', 'like', 'H%')->count()];
+    });
+
+    // the window is full after the newest match: the walk goes on from it, never from a hidden item
+    $first = adminFindMore(1, $member, 'pho', 'type:tin-tuc', null);
+    expect($hidden)->toBe(SearchContext::SCAN)
+        ->and(array_map(fn (SearchHit $h): string => $h->title, $first?->hits ?? []))->toBe(['Phớt chặn dầu'])
+        ->and(SearchCursor::parse($first?->next)?->ulid)->toBe($newest);
+
+    // the next window holds only items the member may not see: it stops there (the older match is past
+    // what one page reads; the count already says "at least")
+    $second = adminFindMore(1, $member, 'pho', 'type:tin-tuc', $first?->next);
+    expect($second?->hits)->toBe([])
+        ->and($second?->next)->toBeNull();
+});
+
+it('walks only the member’s own items when they see no list and edit only their own', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    // the sections ask forms.view: the member sees them without the list (entries.view)
+    $writer = adminFindMember(1, ['forms.view', 'entries.edit.own']);
+    $own = app(Tenancy::class)->enter(1, function () use ($admin, $writer): string {
+        $news = adminFindSections();
+        ContentSection::query()->update(['permission_prefix' => 'forms']);
+        // the member's match, older than as many posts of another member as one walk examines
+        $entry = adminFindEntry('Phớt chặn dầu', 'draft', $writer, $news);
+        DB::table('entries')->where('id', $entry->id)->update(['updated_at' => now()->subDays(3)]);
+        DB::statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+            select 1, 'vi', 'pho' || lpad(g::text, 5, '0'), ?, 3 from generate_series(1, ?) as g", [$entry->id, SearchContext::GATHER + 1]);
+        DB::statement("insert into entries (ulid, site_id, type, status, author_id, created_at, updated_at)
+            select 'A' || lpad(g::text, 25, '0'), 1, 'post', 'draft', ?, now(), now() - interval '1 day' - g * interval '1 second' from generate_series(1, ?) as g", [$admin->id, SearchContext::EXAMINE]);
+        DB::statement("insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position, created_at, updated_at)
+            select 1, e.id, ?, 0, now(), now() from entries e where e.site_id = 1 and e.ulid like 'A%'", [$news->id]);
+
+        return $entry->ulid;
+    });
+
+    $groups = adminFindGroups(1, $writer, 'pho');
+    expect($groups)->toHaveKey('type:tin-tuc')
+        ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['type:tin-tuc']->hits))->toBe(['Phớt chặn dầu'])
+        ->and(adminFindNextIsOneOf($groups['type:tin-tuc']->next, [$own]))->toBeTrue();
 });
 
 it('leaves out a group without its right, and without its module on the site', function (): void {
@@ -583,7 +691,7 @@ it('answers 429 past 60 quick searches a minute for one member', function (): vo
     $this->actingAs($other)->getJson('http://a.test/admin/search/quick?q=')->assertOk();
 });
 
-it('answers the quick results on a flat query budget, whatever the number of matches', function (int $per): void {
+it('answers the quick results on a flat query budget when the content fills the drop-down, whatever the number of matches', function (int $per): void {
     $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
     foreach (range(1, $per) as $i) {
         adminFindMember(1, ['entries.view'], "Lò hơi thành viên {$i}");
@@ -607,6 +715,29 @@ it('answers the quick results on a flat query budget, whatever the number of mat
     // plan, one statement for every content group, one for the products; the drop-down is full by then,
     // so the members and the settings are not read
     expect($count)->toBeLessThanOrEqual(9);
+})->with([3, 30]);
+
+it('answers the quick results on a flat query budget when the members are read too, whatever the number of matches', function (int $per): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    foreach (range(1, $per) as $i) {
+        adminFindMember(1, ['entries.view'], "Lò hơi thành viên {$i}");
+    }
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $news = adminFindSections();
+        // one page, one post, one product: the drop-down has room left for the members
+        adminFindEntry('Lò hơi trang', 'draft', $admin);
+        adminFindEntry('Lò hơi bài', 'draft', $admin, $news);
+        adminFindProduct('Lò hơi sản phẩm', 'LH-1');
+    });
+    // warm the shared caches (permissions, the address limit) as a second search would find them
+    $this->actingAs($admin)->getJson('http://a.test/admin/search/quick?q=lo+hoi')->assertOk();
+
+    $count = countQueries(fn () => $this->actingAs($admin)->getJson('http://a.test/admin/search/quick?q=lo+hoi')->assertOk()
+        ->assertJsonPath('groups.*.key', ['type:pages', 'type:tin-tuc', 'products', 'members']));
+
+    // measured 10 for 3 and for 30 matching members: the 9 of a full drop-down (above) and one for the
+    // members' rows (their roles are not read: a row shows the name and email only); every source runs
+    expect($count)->toBeLessThanOrEqual(10);
 })->with([3, 30]);
 
 it('searches the tenant tables through their word tables only, never a pattern scan', function (): void {

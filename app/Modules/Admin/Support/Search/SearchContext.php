@@ -28,6 +28,14 @@ final class SearchContext
     /** Most items examined per page when even the rarest needle is more common than GATHER. */
     public const int EXAMINE = 1000;
 
+    /**
+     * Most items a walk reads per page when it must test each one against the member's rights (a section
+     * they may not view, the categories they are limited to). Past it the walk goes on from the last item
+     * they may see, or stops when it met none: a member who sees few of many items is never served a
+     * read of the whole site.
+     */
+    public const int SCAN = 5000;
+
     /** Most categories a search matches by their own words. */
     public const int CATEGORY_MAX = 20;
 

@@ -63,8 +63,9 @@ final readonly class MemberSource implements SearchSource
         if (! MemberDirectory::searches($ctx->q->text)) {
             return new SearchGroup(self::KEY, $label, []);
         }
-        // a cursor that is not one of the site's members reads the first page (MemberDirectory)
-        $page = $this->directory->page($ctx->q->text, [], $rows, $after, '');
+        // a cursor that is not one of the site's members reads the first page (MemberDirectory); a row
+        // shows the name and email only, so the roles are not read
+        $page = $this->directory->page($ctx->q->text, [], $rows, $after, '', withRoles: false);
         $hits = [];
         foreach ($page['rows'] as $member) {
             /** @var User $member */

@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\DB;
  * (product_search_words, the admin products search's own table), or the product sits in a category
  * whose own words hold them all (ranked after a name). With a language filter, only products that
  * have a translation in it. Then the newest edit first. Candidates, walk and counts as EntrySource
- * (the walk examines only products inside the member's limits, so where it goes on names none outside).
+ * (the walk examines only products inside the member's limits, so where it goes on names none outside;
+ * for a member with limits it reads at most SCAN products a page to find them).
  */
 final readonly class ProductSource implements SearchSource
 {
@@ -92,13 +93,18 @@ final readonly class ProductSource implements SearchSource
         $withinBindings = $allowed === null ? [] : [$site, SearchContext::pgInts($allowed)];
 
         $b = [];
+        $scan = SearchContext::EXAMINE;
         if ($walk) {
             // the newest products the member may see: where the walk ends is one of them, never one outside their limits
             [$past, $pastBindings] = $after === null ? ['', []] : $after->walkedPast('p', 'products', $site);
-            $sql = 'with c as (select p.id, p.updated_at from products p where p.site_id = ? and p.deleted_at is null'
-                .($allowed === null ? '' : " and {$within}")
-                .($past === '' ? '' : " and {$past}").' order by p.updated_at desc nulls last, p.id desc limit ?)';
-            $b = [$site, ...$withinBindings, ...$pastBindings, SearchContext::EXAMINE];
+            // the window `win` reads the newest products in the index order; the member's limits (a row
+            // lookup per product) then keep those they may see, over at most SCAN products
+            $scan = $allowed === null ? $scan : SearchContext::SCAN;
+            $sql = 'with win as (select p.id, p.updated_at from products p where p.site_id = ? and p.deleted_at is null'
+                .($past === '' ? '' : " and {$past}").' order by p.updated_at desc nulls last, p.id desc limit ?)'
+                .', c as (select p.id, p.updated_at from win p'.($allowed === null ? '' : " where {$within}")
+                .' order by p.updated_at desc nulls last, p.id desc limit ?)';
+            $b = [$site, ...$pastBindings, $scan, ...$withinBindings, SearchContext::EXAMINE];
         } else {
             $parts = [];
             if ($byWords) {
@@ -159,11 +165,13 @@ final readonly class ProductSource implements SearchSource
             .' order by t.locale = ? desc, t.locale) as tr on true where k.rn <= ?';
         $shownBindings = [$site, $site, $ctx->shownLocale, $rows + 1];
         if ($walk) {
-            $sql .= ', edge as (select (select count(*) from c) as examined, oldest.updated_at as last_at, oldest.ulid as last_ulid'
+            // whether older products may follow (EXAMINE examined, or SCAN read to find them), and the oldest examined
+            $sql .= ', edge as (select ((select count(*) from c) >= ? or (select count(*) from win) >= ?) as goes_on,'
+                .' oldest.updated_at as last_at, oldest.ulid as last_ulid'
                 .' from (select 1) as one left join lateral (select l.updated_at, l.ulid from products l where l.site_id = ?'
                 .' and l.id = (select o.id from c o order by o.updated_at nulls first, o.id limit 1)) as oldest on true)';
-            $b[] = $site;
-            $sql .= ' select x.*, edge.examined, coalesce((extract(epoch from edge.last_at) * 1000000)::bigint, 0) as last_us, edge.last_ulid'
+            $b = [...$b, SearchContext::EXAMINE, $scan, $site];
+            $sql .= ' select x.*, edge.goes_on, coalesce((extract(epoch from edge.last_at) * 1000000)::bigint, 0) as last_us, edge.last_ulid'
                 ." from edge left join ({$shown}) as x on true order by x.rn";
         } else {
             $sql .= " {$shown} order by k.rn";
@@ -175,7 +183,7 @@ final readonly class ProductSource implements SearchSource
         $items = [];
         foreach (DB::select($sql, $b) as $row) {
             $row = (array) $row;
-            if ($walk && Cast::int($row['examined'] ?? 0) >= SearchContext::EXAMINE && is_string($row['last_ulid'] ?? null)) {
+            if ($walk && ($row['goes_on'] ?? false) === true && is_string($row['last_ulid'] ?? null)) {
                 $edge = (new SearchCursor(0, Cast::int($row['last_us'] ?? 0), $row['last_ulid']))->encode();
             }
             if (($row['ulid'] ?? null) === null) {
