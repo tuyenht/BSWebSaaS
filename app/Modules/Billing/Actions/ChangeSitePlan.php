@@ -286,9 +286,8 @@ final readonly class ChangeSitePlan
             }
             $replaced = [];
             $waiting = $locks->waitingCheckoutsOf($subscriptionId);
-            $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
-                ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
-                ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
+            // a change still payable (ExpireBilling::payable: in its days of grace too) is kept: open_exists
+            $live = ExpireBilling::payable($waiting);
             foreach ($waiting as $checkout) {
                 if ($checkout->purpose !== 'renew' && in_array(Cast::int($checkout->id), $live, true)) {
                     throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);

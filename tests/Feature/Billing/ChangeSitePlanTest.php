@@ -4,6 +4,7 @@ use App\Modules\Billing\Actions\ApplyPaidCheckout;
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ChangeSitePlan;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
@@ -488,7 +489,15 @@ it('applies a change paid in its time to pay at the amount quoted, and records o
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FT5ILATE')
         ->and(json_decode(DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('changed');
 
-    // the late one, its time to pay over though nothing marked it expired, gives way to a new change
+    // the late one, its time to pay over though nothing marked it expired, may still be paid by a transfer the
+    // bank received in time: it keeps a new change out for its days of grace, then gives way to one
+    $held = chgRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+    expect($held?->reason)->toBe(CheckoutRefused::OPEN_EXISTS);
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($late): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update billing_checkouts set created_at = created_at - ?::interval, expires_at = expires_at - ?::interval where id = ?',
+            [(ExpireBilling::LATE_DAYS + 1).' days', (ExpireBilling::LATE_DAYS + 1).' days', $late['id']]);
+    });
     $again = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
     $paid = chgPay($staff, $again, 'FT5IINTIME');
 

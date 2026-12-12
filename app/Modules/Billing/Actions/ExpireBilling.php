@@ -28,8 +28,9 @@ use Throwable;
  *    staged. Money received after its time to pay could not pay it anyway (its days were counted from then:
  *    that transfer waits for staff); the days of grace are how long staff have to confirm a transfer the
  *    bank received in time (ConfirmPayment reads the bank's received time, not the confirm clock): it still
- *    applies while the plan is what the change was priced from. Confirmed after the cancellation, it waits
- *    for staff (a transfer item).
+ *    applies while the plan is what the change was priced from, and until then neither a renewal
+ *    (OpenRenewal) nor another change (ChangeSitePlan) replaces it (payable()). Confirmed after the
+ *    cancellation, it waits for staff (a transfer item).
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
@@ -245,6 +246,31 @@ final readonly class ExpireBilling
                 report($e);
             }
         }
+    }
+
+    /**
+     * Which of $waiting (BillingLocks::waitingCheckoutsOf, read under the locks) a transfer may still pay, so
+     * neither a renewal nor another plan change replaces them: one open whose time to pay runs, and a plan
+     * change whose time to pay ended less than LATE_DAYS days ago while the period it was priced for runs
+     * (changeCheckouts() has not cancelled it, and a transfer the bank received in time still applies it).
+     *
+     * @param  list<stdClass>  $waiting
+     * @return list<int>
+     */
+    public static function payable(array $waiting): array
+    {
+        if ($waiting === []) {
+            return [];
+        }
+
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
+            ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
+            ->where(static fn (Builder $q) => $q->whereRaw("status = 'open' and expires_at > now()")
+                ->orWhereRaw(<<<'SQL'
+                    purpose in ('upgrade', 'addon') and status in ('open', 'expired')
+                        and expires_at >= now() - make_interval(days => ?) and (composition->'period'->>'end')::timestamptz > now()
+                    SQL, [self::LATE_DAYS]))
+            ->pluck('id')->all()));
     }
 
     /**

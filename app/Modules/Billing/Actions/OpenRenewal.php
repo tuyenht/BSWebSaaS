@@ -47,9 +47,11 @@ use Throwable;
  * and no lock is taken. Then, in one transaction along OpenCheckout's path (refused while checkout is
  * switched off, as the customers are), the items it names locked, priced again, the subscription locked and
  * read again, priced once more, then its checkouts still waiting: the same renewal already waiting (open, or
- * expired) → nothing; a plan change open for payment → nothing (it is looked at again on the next pass);
- * any other one (a renewal priced on what no longer holds: the waiting change or a renewal price moved
- * since; an expired plan change) is cancelled, and the renewal opened. Whatever changed between the reads →
+ * expired) → nothing; a plan change a transfer may still pay (open for payment, or in its days of grace
+ * while its period runs: ExpireBilling::payable) → nothing (it is looked at again on the next pass), so a
+ * renewal and a change are never both payable for one period; any other one (a renewal priced on what no
+ * longer holds: the waiting change or a renewal price moved since; a plan change past its grace or its
+ * period) is cancelled, and the renewal opened. Whatever changed between the reads →
  * nothing, next pass.
  *
  * Held back for staff (RenewalHeldBack), no order opened: a yearly ready plan whose price row in force when
@@ -198,9 +200,7 @@ final readonly class OpenRenewal
 
         $locks->counted($subscriptionId);
         $waiting = $locks->waitingCheckoutsOf($subscriptionId);
-        $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
-            ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
-            ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
+        $live = ExpireBilling::payable($waiting);
         foreach ($waiting as $checkout) {
             $renewal = $checkout->purpose === 'renew';
             if (($renewal && self::waitsAlready(Cast::int($checkout->id), $quote)) || (! $renewal && in_array(Cast::int($checkout->id), $live, true))) {
