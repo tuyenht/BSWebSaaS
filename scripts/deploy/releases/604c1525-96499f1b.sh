@@ -10,7 +10,7 @@
 #   - changed: ApplyPaidCheckout, CancelSubscription, ConfirmPayment, ExpireBilling and ExpireBillingCommand
 #     (a failing row is reported and counted, the rest go on; the answer line ends «; N failed.»), OpenRenewal,
 #     RenewSubscriptions, CheckoutRefused, RenewalCheckouts, BillingServiceProvider (registers billing:roll);
-#     lang texts in each of 4 files.
+#     lang texts in each of 4 files; plus tests and the release 49 file (tooling).
 #   - schedule (routes/console.php): adds billing:renew hourlyAt(20) and billing:roll everyFifteenMinutes, both
 #     withoutOverlapping(30). billing:expire stays as it is.
 # The scheduled writers and what they can ever touch, whatever the dates:
@@ -20,8 +20,9 @@
 #     nothing; with the switch on it would read active/past_due plans;
 #   - billing:expire: open or expired checkouts and pending subscriptions (release 49).
 #   Step 0 stops unless the switch is absent and there are no active, past_due or pending subscriptions and no
-#   open or expired checkouts at all, so none of the three can write on its first run or during the deploy (an
-#   hh:00/15 tick may run the new code before step 7 restarts the scheduler). No new such row can appear: the
+#   open or expired checkouts at all, so none of the three can write on its first run or during the deploy (a
+#   roll tick at :00/:15/:30/:45, renew at :20 or expire at :00 may run the new code before step 7 restarts
+#   the scheduler). No new such row can appear: the
 #   only writer of checkouts and first subscriptions is OpenCheckout, and nothing outside app/Modules/Billing
 #   calls it or its callers; none of the changed actions has a caller outside app/Modules/Billing.
 #   No migration, no config, no env, no PgBouncer step, no one-off.
@@ -86,5 +87,6 @@ release_smoke() {
 }
 
 release_rollback() { # data the old code (604c1525) cannot read
-    echo "     Không có dữ liệu cần xử lý: bước 0 đã thấy không có thuê bao đang chạy/quá hạn/chờ trả hay đơn mở/hết hạn nào để billing:roll, billing:renew, billing:expire đụng tới."
+    echo "     Bước 0 đã thấy không có thuê bao đang chạy/quá hạn/chờ trả hay đơn mở/hết hạn nào để billing:roll, billing:renew, billing:expire đụng tới."
+    echo "     Bây giờ: thuê bao | đơn theo trạng thái = $(q "$BY_STATUS_SQL") (bước 0: $(cat "$STATE/by-status-before" 2>/dev/null || echo 'chưa ghi')); khác nhau thì đối chiếu trước khi chạy lại."
 }
