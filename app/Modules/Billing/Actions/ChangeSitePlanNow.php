@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Actions;
 
+use App\Modules\Billing\Exceptions\BillingRolledBack;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BillingAccess;
@@ -22,6 +23,7 @@ use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -56,8 +58,11 @@ use Throwable;
  *    figure. A move waiting to the custom plan keeps its next set;
  *  - its checkouts waiting for payment (open, or expired and payable late): a plan change (upgrade, add-on)
  *    is cancelled, priced from the plan this replaces; a renewal order is cancelled when it no longer pays
- *    for the next period as it now stands (RenewalCheckouts::stillFits), and the next renewal pass opens it
- *    again; the gateway is told after the commit;
+ *    for the next period as it now stands (RenewalCheckouts::stillFits), or when what waited for the next
+ *    period was cleared (a move waiting to the very plan now running was priced at that plan's row in force
+ *    at the period end, whatever it is meant for, where staying on it renews at the row held now unless a
+ *    newer renewal row: the item, cycle and set it names may still match while its amount no longer does);
+ *    the next renewal pass opens it again; the gateway is told after the commit;
  *  - the website on the target's plan (SetSitePlan, the customer's history row with the reason and the
  *    person) and given what it gives (SiteComposition, in the website's tenancy): a feature it no longer
  *    gives stops now, what the website made with it is kept and hidden, as at a period's end;
@@ -67,7 +72,10 @@ use Throwable;
  * pending its first payment, past due, or its period over: a past due plan goes on once its renewal is
  * paid); renewal_paid (the next period is paid already: the roll applies it as paid); no_change (the plan
  * running, or the custom plan's features as held); plan_changed (the plan, its set or what waits moved
- * between the first read and the lock); custom_plan_missing; QuoteRefused for what the catalog does not sell.
+ * between the first read and the lock); custom_plan_missing; bought_foreign (the website holds a value of a
+ * key that holds only what the customer pays for, written by hand: nothing is written until staff move it,
+ * billing:move-gift-languages); not_applied (the transaction was rolled back, nothing written: try again);
+ * QuoteRefused for what the catalog does not sell.
  */
 final readonly class ChangeSitePlanNow
 {
@@ -121,14 +129,26 @@ final readonly class ChangeSitePlanNow
             $codes[] = Cast::string($custom->code);
         }
 
-        /** @var array{result: array{item: int, price: int|null, set: int|null, checkouts_cancelled: list<string>, kept: list<string>}, dropped: list<string>} $done */
-        $done = BillingLocks::run(
-            fn (BillingLocks $locks): array => $this->change($locks, $actor, $site, $running, $codes, $quote, $custom, $reason),
-            open: function (Closure $body) use ($site): mixed {
-                /** @var Closure(): mixed $body */
-                return $this->tenancy->enter($site['id'], $body);
-            },
-        );
+        try {
+            /** @var array{result: array{item: int, price: int|null, set: int|null, checkouts_cancelled: list<string>, kept: list<string>}, dropped: list<string>} $done */
+            $done = BillingLocks::run(
+                fn (BillingLocks $locks): array => $this->change($locks, $actor, $site, $running, $codes, $quote, $custom, $reason),
+                open: function (Closure $body) use ($site): mixed {
+                    /** @var Closure(): mixed $body */
+                    return $this->tenancy->enter($site['id'], $body);
+                },
+            );
+        } catch (BillingRolledBack $e) {
+            report($e);
+
+            throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED, $e);
+        } catch (FeatureChangeRejectedException $e) {
+            if ($e->reason !== 'bought_foreign') {
+                throw $e;
+            }
+
+            throw new CheckoutRefused(CheckoutRefused::BOUGHT_FOREIGN, $e);
+        }
         foreach ($done['dropped'] as $ulid) {
             try {
                 $this->gateway->cancelCheckout($ulid);
@@ -210,11 +230,15 @@ final readonly class ChangeSitePlanNow
         $setId = $target['lines'] === null ? null : self::holdNow($subscriptionId, $target['ai'], $target['lines']);
 
         // a plan change waiting for payment was priced from the plan this replaces; a renewal order that no
-        // longer pays for the next period as it now stands is opened again by the next renewal pass
+        // longer pays for the next period as it now stands, or that was priced for what waited and is now
+        // cleared (stillFits() compares no price row), is opened again by the next renewal pass
+        $nextCleared = $nextItem !== $running['next_item'] || $nextCycle !== $running['next_cycle']
+            ? ['item' => $nextItem !== $running['next_item'] ? $running['next_item'] : null, 'cycle' => $nextCycle !== $running['next_cycle'] ? $running['next_cycle'] : null]
+            : null;
         $dropped = [];
         foreach ($waiting as $checkout) {
             if (in_array($checkout->purpose, ['upgrade', 'addon'], true)
-                || ($checkout->purpose === 'renew' && ! RenewalCheckouts::stillFits(Cast::int($checkout->id), $subscriptionId))) {
+                || ($checkout->purpose === 'renew' && ($nextCleared !== null || ! RenewalCheckouts::stillFits(Cast::int($checkout->id), $subscriptionId)))) {
                 CheckoutCancellation::cancel($locks, $actor, $checkout, null, 'billing.checkout.replaced');
                 $dropped[] = Cast::string($checkout->ulid);
             }
@@ -234,9 +258,6 @@ final readonly class ChangeSitePlanNow
         $moving->price_id = $target['price'];
         $kept = $this->composition->applyInTenancy($locks, $moving)['kept'];
 
-        $nextCleared = $nextItem !== $running['next_item'] || $nextCycle !== $running['next_cycle']
-            ? ['item' => $nextItem !== $running['next_item'] ? $running['next_item'] : null, 'cycle' => $nextCycle !== $running['next_cycle'] ? $running['next_cycle'] : null]
-            : null;
         Catalog::audit($actor, 'billing.subscription.changed_now', [
             'subscription' => Cast::string($sub->ulid), 'site' => $site['id'], 'reason' => $reason,
             'from' => ['item' => $running['item'], 'price' => $running['price'], 'set' => $running['set']],

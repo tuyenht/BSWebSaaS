@@ -27,6 +27,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -314,21 +315,100 @@ it('keeps what waits for the next period and its renewal order while they still 
     $change->handle($staff, SPN_SITE, ['plan' => 'plan.ind'], 'Tặng gói lớn tới hết kỳ');
     $kept = spnSub($sub);
     $renewalKept = DB::table('billing_checkouts')->where('ulid', $renewal?->ulid)->value('status');
-    // a move now to the very plan that waits: nothing would change at the period end, so it is cleared
-    $change->handle($staff, SPN_SITE, ['plan' => 'plan.lpk'], 'Hạ ngay theo ý khách');
+    // a move now to the very plan that waits: nothing would change at the period end, so it is cleared, and
+    // the renewal priced for that move goes with it (the next renewal pass prices staying on lpk)
+    $lpk = $change->handle($staff, SPN_SITE, ['plan' => 'plan.lpk'], 'Hạ ngay theo ý khách');
     $cleared = spnSub($sub);
-    $renewalStill = DB::table('billing_checkouts')->where('ulid', $renewal?->ulid)->value('status');
-    // the custom plan now: the renewal no longer pays for the next period as it stands
+    $again = app(OpenRenewal::class)->handle($sub);
+    expect($again)->not->toBeNull();
+    // the custom plan now: the renewal opened again no longer pays for the next period as it stands
     $custom = $change->handle($staff, SPN_SITE, ['features' => ['feature.intro' => 1]], 'Đổi sang gói tự chọn');
 
     expect([$kept['item_id'], $kept['next_item_id'], $kept['next_cycle']])->toBe([spnItem('plan.ind'), spnItem('plan.lpk'), null])
         ->and($renewalKept)->toBe('open')
         ->and([$cleared['item_id'], $cleared['next_item_id']])->toBe([spnItem('plan.lpk'), null])
-        ->and($renewalStill)->toBe('open')
-        ->and(array_column(spnAudits(), 'next_cleared'))->toBe([null, ['item' => spnItem('plan.lpk'), 'cycle' => null], null])
-        ->and($custom['checkouts_cancelled'])->toBe([$renewal?->ulid])
+        ->and($lpk['checkouts_cancelled'])->toBe([$renewal?->ulid])
         ->and(DB::table('billing_checkouts')->where('ulid', $renewal?->ulid)->value('status'))->toBe('cancelled')
-        ->and($gateway->cancelled)->toBe([[$renewal?->ulid, 0, 'cancelled']]);
+        ->and(array_column(spnAudits(), 'next_cleared'))->toBe([null, ['item' => spnItem('plan.lpk'), 'cycle' => null], null])
+        ->and($custom['checkouts_cancelled'])->toBe([$again?->ulid])
+        ->and(DB::table('billing_checkouts')->where('ulid', $again?->ulid)->value('status'))->toBe('cancelled')
+        ->and($gateway->cancelled)->toBe([[$renewal?->ulid, 0, 'cancelled'], [$again?->ulid, 0, 'cancelled']]);
+});
+
+it('leaves no renewal payable at the price of a move it no longer makes, once a change now clears that move', function (): void {
+    $staff = spnStaff();
+    $sub = spnRunning('plan.biz', endsIn: '5 days');
+    $held = spnPriceNow('plan.lpk');
+    $heldVnd = (int) DB::table('billing_item_prices')->where('id', $held)->value('price_vnd');
+    // lpk sells to new customers at another price from before the period's end; renewals stay on the held row
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert([
+        'item_id' => spnItem('plan.lpk'), 'effective_from' => DB::raw("now() + interval '2 days'"), 'price_vnd' => $heldVnd + 50_000,
+        'yearly_months' => null, 'apply_to' => 'new_only', 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+    ]);
+    CatalogSettings::bumpVersion();
+    app(SchedulePlanChange::class)->plan($staff, SPN_SITE, 'plan.lpk');
+    // priced as a move to lpk: the row in force at the period end, whatever it is meant for
+    $moving = app(OpenRenewal::class)->handle($sub);
+    expect($moving)->not->toBeNull();
+
+    $done = app(ChangeSitePlanNow::class)->handle($staff, SPN_SITE, ['plan' => 'plan.lpk'], 'Hạ ngay theo ý khách');
+    $payable = DB::table('billing_checkouts')->where('purpose', 'renew')->whereIn('status', ['open', 'expired'])->pluck('ulid')->all();
+    // the next renewal pass prices staying on lpk: the row held now
+    $staying = app(OpenRenewal::class)->handle($sub);
+
+    expect([spnSub($sub)['item_id'], spnSub($sub)['price_id'], spnSub($sub)['next_item_id']])->toBe([spnItem('plan.lpk'), $held, null])
+        ->and($done['checkouts_cancelled'])->toBe([$moving?->ulid])
+        ->and(DB::table('billing_checkouts')->where('ulid', $moving?->ulid)->value('status'))->toBe('cancelled')
+        ->and($payable)->toBe([])
+        ->and($staying)->not->toBeNull()
+        ->and($staying?->amountVnd)->toBeLessThan((int) $moving?->amountVnd);
+});
+
+it('refuses in plain words, writing nothing, when the website holds a bought value written by hand', function (): void {
+    $staff = spnStaff();
+    $sub = spnRunning('plan.biz');
+    // a language written to the bought key by hand before it held only what is paid
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
+        'feature_key' => 'locales.extra', 'value' => 2, 'reason' => 'Tặng', 'set_by' => (int) $staff->getKey(),
+    ]));
+
+    $refused = spnRefusal(fn () => app(ChangeSitePlanNow::class)->handle($staff, SPN_SITE, ['features' => ['feature.intro' => 1, 'feature.lang' => 1]], 'Đổi sang gói tự chọn'));
+
+    expect($refused?->reason)->toBe(CheckoutRefused::BOUGHT_FOREIGN)
+        ->and($refused?->text())->toBe(__('billing.refusal.bought_foreign'))
+        ->and(spnSub($sub)['item_id'])->toBe(spnItem('plan.biz'))
+        ->and(spnSets($sub))->toBe([])
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(spnPlanOf('plan.biz'))
+        ->and(spnAudits())->toBe([]);
+});
+
+it('refuses in plain words, writing nothing and telling the gateway nothing, when its transaction was rolled back', function (): void {
+    $staff = spnStaff();
+    $sub = spnRunning('plan.biz');
+    $upgrade = app(ChangeSitePlan::class)->plan($staff, SPN_SITE, 'plan.ind', SPN_RETURN);
+    $gateway = spnGateway();
+    $failed = false;
+    // a failed statement swallowed inside the transaction, after its last write: the tenancy rolls it back quietly
+    DB::listen(function ($query) use (&$failed): void {
+        if (! $failed && str_contains($query->sql, 'insert into "audit_logs"') && in_array('billing.subscription.changed_now', $query->bindings, true)) {
+            $failed = true;
+            try {
+                DB::select('select 1/0');
+            } catch (QueryException) {
+            }
+        }
+    });
+
+    $refused = spnRefusal(fn () => app(ChangeSitePlanNow::class)->handle($staff, SPN_SITE, ['plan' => 'plan.lpk'], 'Hạ gói'));
+
+    expect($failed)->toBeTrue()
+        ->and($refused?->reason)->toBe(CheckoutRefused::NOT_APPLIED)
+        ->and($refused?->text())->toBe(__('billing.refusal.not_applied'))
+        ->and(spnSub($sub)['item_id'])->toBe(spnItem('plan.biz'))
+        ->and(DB::table('billing_checkouts')->where('ulid', $upgrade->ulid)->value('status'))->toBe('open')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(spnPlanOf('plan.biz'))
+        ->and($gateway->cancelled)->toBe([])
+        ->and(spnAudits())->toBe([]);
 });
 
 it('clears a yearly next period only when the plan now running cannot renew yearly', function (): void {
