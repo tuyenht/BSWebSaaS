@@ -68,6 +68,7 @@ final readonly class PauseIdleTrialSites
      */
     private function candidates(int $after, CarbonImmutable $cutoff): array
     {
+        /** @var list<object{id: int|string}> $rows */
         $rows = DB::select(
             'select s.id from sites s
              join tenants t on t.id = s.tenant_id
@@ -79,7 +80,7 @@ final readonly class PauseIdleTrialSites
             [$after, 'active', self::moment($cutoff), self::BATCH],
         );
 
-        return array_values(array_map(static fn (object $row): int => Cast::int($row->id), $rows));
+        return array_map(static fn (object $row): int => Cast::int($row->id), $rows);
     }
 
     /** A moment as SQL reads it whatever the session's time zone: UTC, with its offset. */
@@ -94,6 +95,7 @@ final readonly class PauseIdleTrialSites
         return DB::transaction(function () use ($ids, $cutoff, $days): int {
             // Lock the batch and re-check every condition under the lock: a visit, a plan change or a
             // payment that landed since the candidates were read takes the website out of the batch.
+            /** @var list<object{id: int|string, idle_since: string}> $locked */
             $locked = DB::select(
                 'select s.id, coalesce(s.last_admin_seen_at, s.created_at) as idle_since from sites s
                  join tenants t on t.id = s.tenant_id
@@ -105,31 +107,37 @@ final readonly class PauseIdleTrialSites
                 ['{'.implode(',', $ids).'}', 'active', self::moment($cutoff)],
             );
             $paying = array_flip($this->paid->paidSiteIdsBetween($ids[0], $ids[count($ids) - 1]));
-            $rows = array_values(array_filter($locked, static fn (object $row): bool => ! isset($paying[Cast::int($row->id)])));
-            if ($rows === []) {
+            /** @var array<int, string> $idleSince website id => the moment it has been idle since */
+            $idleSince = [];
+            foreach ($locked as $row) {
+                $siteId = Cast::int($row->id);
+                if (! isset($paying[$siteId])) {
+                    $idleSince[$siteId] = $row->idle_since;
+                }
+            }
+            if ($idleSince === []) {
                 return 0;
             }
 
             // The rows are locked and checked: the write names only them, and only what it changed is
             // put on record.
+            /** @var list<object{id: int|string}> $paused */
             $paused = DB::select(
                 "update sites set status = 'paused' where id = any(?::bigint[]) and status = 'active' returning id",
-                ['{'.implode(',', array_map(static fn (object $row): int => Cast::int($row->id), $rows)).'}'],
+                ['{'.implode(',', array_keys($idleSince)).'}'],
             );
-            $changed = array_flip(array_map(static fn (object $row): int => Cast::int($row->id), $paused));
-            $rows = array_values(array_filter($rows, static fn (object $row): bool => isset($changed[Cast::int($row->id)])));
 
-            foreach ($rows as $row) {
+            foreach ($paused as $row) {
                 $siteId = Cast::int($row->id);
                 Audit::recordOrFail(self::AUDIT, [
                     'site_id' => $siteId,
                     'actor_label' => 'console',
-                    'meta' => ['idle_since' => CarbonImmutable::parse(Cast::string($row->idle_since))->utc()->toIso8601String(), 'days' => $days],
+                    'meta' => ['idle_since' => CarbonImmutable::parse($idleSince[$siteId])->utc()->toIso8601String(), 'days' => $days],
                 ]);
                 event(new PublicSiteChanged($siteId));
             }
 
-            return count($rows);
+            return count($paused);
         });
     }
 }
