@@ -27,6 +27,7 @@ it('accepts each tool’s own id and refuses another’s', function (string $too
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'property/widget'],
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/'.str_repeat('a', 32), '64f1a2b3c4d5e6f7a8b9c0d1/'.str_repeat('a', 33)],
     ['reddit', 't2_abc123', 'abc123'],
+    ['reddit', 'a2_abc123', 'b2_abc123'],                                                // Reddit now issues a2_ pixel ids too
 ]);
 
 it('takes the id out of a pasted snippet and leaves a bare id alone', function (string $tool, string $pasted, ?string $id): void {
