@@ -7,6 +7,7 @@ namespace App\Modules\Signup\Support;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Tenancy\Support\ContactPhone;
+use App\Modules\Tenancy\Support\EmailAddress;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;

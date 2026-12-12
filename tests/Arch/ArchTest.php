@@ -21,8 +21,9 @@ test('every tenant model uses the BelongsToSite trait', function (): void {
     // GLOBAL tables that legitimately carry a site_id column but are NOT tenant-scoped (the
     // app-layer mirror of RlsCoverageTest's documented exceptions): the RBAC authz pivots
     // scoped in-app by the spatie team key, the host-resolver table read before any tenant
-    // context exists, and the append-only platform audit trail.
-    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs'];
+    // context exists, the append-only platform audit trail, and the platform-wide trial claims (a
+    // person's one free trial, kept by the Billing module alone).
+    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'trial_claims'];
 
     $offenders = [];
 
