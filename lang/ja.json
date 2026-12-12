@@ -828,6 +828,8 @@
     "admin.collapse_menu": "メニューを折りたたむ",
     "admin.expand_menu": "メニューを展開",
     "admin.search": "検索",
+    "admin.search_sku": "コード :sku",
+    "admin.search_screens": "画面",
     "auth.not_configured": "未設定",
     "auth.two_factor_title": "二段階認証",
     "auth.two_factor_subtitle": "認証アプリの6桁のコードを入力してください。",

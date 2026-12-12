@@ -828,6 +828,8 @@
     "admin.collapse_menu": "Collapse menu",
     "admin.expand_menu": "Expand menu",
     "admin.search": "Search",
+    "admin.search_sku": "Code :sku",
+    "admin.search_screens": "Screens",
     "auth.not_configured": "Not configured",
     "auth.two_factor_title": "Two-Factor Authentication",
     "auth.two_factor_subtitle": "Enter the 6-digit code from your authenticator app.",
