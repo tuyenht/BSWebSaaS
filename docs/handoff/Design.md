@@ -60,3 +60,23 @@ Màn «Tạo website mới · chọn gói» đối chiếu theo cùng cách sau 
 ```
 Không port lại. Đối chiếu độc lập màn chạy thật với bảng project/c-integrations-panel.dc.html theo cùng cách việc 4. Các lệch đã khai trong #1402 (văn bản luật ghi Luật 91/2025/QH15 + Nghị định 356/2025/NĐ-CP thay Nghị định 13/2023; chưa có CNAME, webhook, «Gửi sự kiện thử» vì thuộc PR sau của TT2) là có chủ đích: chỉ xác nhận, không sửa.
 ```
+
+## Việc 6. Đối chiếu thanh đồng ý cookie do phòng TT2 port
+
+- **Issue:** #1387 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** `git grep -lqi "bs_consent" origin/main -- resources/views` thành công (PR A của TT2 Việc 3 đã merge).
+- **Xong khi:** đã comment bảng đối chiếu vào #1387; lệch nào có thì có PR sửa đã merge.
+
+```
+Không port lại. Đối chiếu website đo với bảng project/c-dong-y-cookie.dc.html (canvas bản 1797092302-f2d4 trở lên) theo cách việc 4: thanh máy tính và điện thoại (vi + en), thứ tự Tab, hộp Cài đặt cookie (mặc định tắt, GPC khóa Quảng cáo, Esc không đổi gì), liên kết chân trang, thông báo sau khi lưu, nút liên hệ nổi không bị che. Kèm số Lighthouse/axe/tap-check của trang có thanh.
+```
+
+## Việc 7. Đối chiếu luồng đăng ký do phòng TT3 port
+
+- **Issue:** #1312 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** `git grep -lq "dang-ky" origin/main -- routes` thành công và PR của TT3 Việc 10 đã merge.
+- **Xong khi:** đã comment bảng đối chiếu vào #1312; lệch nào có thì có PR sửa đã merge.
+
+```
+Không port lại. Đối chiếu /dang-ky với bảng project/c-dang-ky-tao-website.dc.html (canvas bản 1797094423-2ea5 trở lên): đủ các khung 1a–4c, bước 2 là xác minh email (không phải số điện thoại), thư mã đúng khung 2f, đăng nhập Google bỏ qua bước 2, Dùng thử không hiện bước Thanh toán.
+```

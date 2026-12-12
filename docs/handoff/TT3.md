@@ -99,3 +99,22 @@ Nhiệm vụ: làm theo issue #1383: bộ đếm theo site_id (media_bytes + con
 Kiểm thử: tạo/sửa/xóa mềm/xóa vĩnh viễn cộng trừ đúng, reconcile khớp, chặn đúng ngưỡng, không tăng Query Budget ở trang lưu, cô lập A/B. Merge tier: owner.
 ```
 
+
+## Việc 10. Đăng ký và tạo website đầu tiên — phía khách (dòng 161)
+
+- **Issue:** #1312 (báo cáo bằng comment vào đây; mở issue con nếu cần)
+- **Điều kiện bắt đầu:** `git grep -lq QuoteSiteComposition origin/main -- app` thành công (máy chủ tính giá của #1312 đã merge).
+- **Xong khi:** luồng /dang-ky chạy hết cho gói Dùng thử và gói trả phí trên website đo; PR merge theo tầng owner.
+
+```
+Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797094423-2ea5): project/c-dang-ky-tao-website.dc.html — 4 bước: tạo tài khoản → xác minh email → website đầu tiên → (gói trả phí) bước «Xác nhận và thanh toán» dùng lại nguyên của c-tao-website-chon-goi. Port 1:1.
+Đây là §2 (đăng ký, mật khẩu, mã xác minh, chống lạm dụng) + tiền: COUNCIL, comment đề xuất + 1 khuyến nghị vào #1312 rồi làm; PR tầng owner, review Opus + Fable 5.2.
+ - /dang-ky?goi={code}&ky={month|year}: khóa gói từ Bảng giá, mặc định Dùng thử; giá luôn do QuoteSiteComposition tính lại.
+ - Tài khoản: Argon2id + pepper (§2.6); đăng nhập Google dùng lại luồng «Đăng nhập nhanh và liên kết tài khoản»; email trùng → mời đăng nhập/lấy lại mật khẩu, không lộ thêm thông tin; ô điều khoản bắt buộc, ô tin khuyến mại không bắt buộc, cả hai trống sẵn; lưu thời điểm + phiên bản điều khoản đã đồng ý.
+ - Xác minh email (owner 12/12/2026 23:52: «Trước mắt dùng email OTP thay cho SMS OTP tốn kém»): hợp đồng Shared\Contracts\OtpSender, bản chạy đầu là EmailOtpSender (Mailable qua hàng đợi, thư 2f trên bảng); Zalo/SMS để sau, chỉ thêm lớp mới, không sửa màn. Mã 6 số lưu dạng băm, hạn 10 phút, gửi lại sau 60 giây, tối đa 5 thư/email/ngày, sai 5 lần khóa 15 phút. Đăng nhập Google bỏ qua bước này (email Google đã xác minh). Số điện thoại vẫn hỏi ở bước 1, chưa xác minh.
+ - Một website dùng thử cho mỗi email và mỗi số điện thoại (so dạng chuẩn hóa: email citext, bỏ dấu chấm và phần +… với Gmail; số điện thoại dạng E.164); chặn tên miền email dùng một lần (danh sách trong repo, cập nhật được). Ghi rõ trong COUNCIL: email dễ tạo hơn số điện thoại nên lớp chặn yếu hơn; đề xuất ngưỡng báo động (số website dùng thử mới/ngày, tỉ lệ website bỏ trống) để biết lúc cần bật lại xác minh số điện thoại.
+ - Chống máy: kiểm tra ẩn (Turnstile hoặc tương đương, COUNCIL chọn), giới hạn đăng ký theo IP/giờ.
+ - Website đầu tiên: tên miền con tự gợi ý từ tên website, kiểm trùng (citext), chép giao diện mẫu; tạo website chạy trong hàng đợi, màn tiến độ (mục 4a), lỗi giữa chừng giữ tài khoản và cho thử lại (4c), idempotent.
+ - Test: luồng đầy đủ trial + trả phí, email trùng, email hoặc số đã dùng thử, email dùng một lần, Gmail có dấu chấm/+, mã sai/hết hạn/khóa, tên miền con trùng, cô lập A/B, Query Budget.
+Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
+```

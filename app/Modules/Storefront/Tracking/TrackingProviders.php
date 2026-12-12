@@ -78,7 +78,7 @@ final class TrackingProviders
             'linkedin' => $tool('LinkedIn Insight Tag', 'intl', '/^\d{4,}$/', 'marketing', ['snap.licdn.com'], 20),
             'x_ads' => $tool('X (Twitter) Pixel', 'intl', '/^[a-z0-9]{5,}$/i', 'marketing', ['static.ads-twitter.com'], 18),
             'snapchat' => $tool('Snap Pixel', 'intl', '/^[a-z0-9-]{8,}$/i', 'marketing', ['sc-static.net'], 18, ['server', 'secret']),
-            'reddit' => $tool('Reddit Pixel', 'intl', '/^t2_[a-z0-9]+$/i', 'marketing', ['*.reddit.com'], 16),
+            'reddit' => $tool('Reddit Pixel', 'intl', '/^[at]2_[a-z0-9]+$/i', 'marketing', ['*.reddit.com'], 16),
         ];
     }
 
