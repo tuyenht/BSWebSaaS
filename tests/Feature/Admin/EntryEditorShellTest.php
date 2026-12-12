@@ -350,10 +350,12 @@ it('shows no live band for a language of a live page that was never published, u
     });
 });
 
-/** The «Đã đăng —» band at the top of the editor, as drawn. */
-function shellBand(): string
+/** The «Đã đăng —» band at the top of the editor, as drawn; with no link to lead into, without its dash. */
+function shellBand(bool $linked = true): string
 {
-    return '<span>'.e(__('entries.ed.pub_band')).'</span>';
+    $text = __('entries.ed.pub_band');
+
+    return '<span>'.e($linked ? $text : preg_replace('/\s*—$/u', '', $text)).'</span>';
 }
 
 /** Whether the address field says «có hiệu lực sau khi đăng» (its line is drawn hidden while the version is live). */
@@ -382,7 +384,7 @@ it('keeps the live band and the address field of a published language not open t
             ->call('publish')
             ->assertHasNoErrors()
             ->assertViewHas('publicUrl', null)
-            ->assertSeeHtml(shellBand())
+            ->assertSeeHtml(shellBand(linked: false))
             ->assertDontSee('Xem trên website');
         expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us')
             ->and($c->get('liveAddress'))->toEndWith('/en/about-us');
@@ -391,7 +393,7 @@ it('keeps the live band and the address field of a published language not open t
         // (a slug change promises its 301), never «có hiệu lực sau khi đăng»
         $reopened = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
             ->assertViewHas('publicUrl', null)
-            ->assertSeeHtml(shellBand())
+            ->assertSeeHtml(shellBand(linked: false))
             ->assertDontSee('Xem trên website');
         $live = (string) $reopened->get('liveAddress');
         expect($live)->toEndWith('/en/about-us')
