@@ -51,7 +51,9 @@
 #     point at no account, and fills an empty owner only with the one owner-role holder of the customer's first
 #     website in use who is also a member of the customer. lock_timeout 5 s; LOCK users, then tenants, SHARE ROW
 #     EXCLUSIVE until commit (reads go on, writes wait): two lock waits of up to 5 s each, 10 s at worst per try.
-#   On a lock timeout the transaction rolls back whole and the engine tries 3 times in all, 20 s apart.
+#   The 10 s leaves out row-lock waits inside the backfill. On a lock timeout the transaction rolls back whole
+#   and the engine tries 3 times in all, 20 s apart; a deadlock is not retried and stops step 4, which resumes
+#   with «4».
 #   Seen by platform staff: the customer screens show an owner for the customers 2133 fills.
 # PgBouncer: restarts after 2131 (two new tables) and after 2132_000000 (new columns on users); 2132_000100
 #   (VALIDATE) and 2133 (triggers and an UPDATE) change no column: PGB_SKIP.
@@ -160,7 +162,7 @@ AV1_NOINDEX_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_
 AV1_CONSENT_SQL="select count(*) from site_integrations i join domains d on d.site_id = i.site_id where d.hostname = 'av1.baoson.net' and i.enabled and i.public_id is not null and char_length(i.public_id) between 1 and 2048 and case i.provider when 'ga4' then i.public_id ~* '^G-[A-Z0-9]{6,}$' when 'clarity' then i.public_id ~* '^[a-z0-9]{6,}$' when 'meta' then i.public_id ~ '^[0-9]{10,20}$' when 'gads' then i.public_id ~* '^AW-[0-9]{6,}$' when 'tiktok' then i.public_id ~ '^C[A-Z0-9]{10,}$' when 'zalo' then i.public_id ~ '^[0-9]{8,}$' when 'messenger' then i.public_id ~ '^[0-9]{8,}$' when 'gtm' then i.public_id ~* '^GTM-[A-Z0-9]{5,}$' when 'pinterest' then i.public_id ~ '^[0-9]{6,}$' when 'linkedin' then i.public_id ~ '^[0-9]{4,}$' when 'x_ads' then i.public_id ~* '^[a-z0-9]{5,}$' when 'snapchat' then i.public_id ~* '^[a-z0-9-]{8,}$' when 'reddit' then i.public_id ~* '^[at]2_[a-z0-9]+$' else false end and exists (select 1 from site_settings ss where ss.site_id = i.site_id and ss.group_name = 'tracking' and ss.key = 'config' and jsonb_typeof(ss.value) in ('object', 'array') and coalesce(ss.value->>'consent_mode', '') <> 'off')"
 
 # #1549: av1 addresses (default language) of pages and posts that exist but are not published
-AV1_UNPUBLISHED_SQL="select r.path from routes r join entries e on e.id = r.entry_id join site_locales l on l.site_id = r.site_id and l.locale = r.locale and l.is_default join domains d on d.site_id = r.site_id where d.hostname = 'av1.baoson.net' and e.status <> 'published' and e.deleted_at is null order by r.id limit 5"
+AV1_UNPUBLISHED_SQL="select r.path from routes r join entries e on e.id = r.entry_id join site_locales l on l.site_id = r.site_id and l.locale = r.locale and l.is_default join domains d on d.site_id = r.site_id where d.hostname = 'av1.baoson.net' and e.status in ('draft', 'pending', 'archived') and e.deleted_at is null order by r.id limit 5"
 
 rel_count() { # rel_count <text> <string>: how many times the string occurs (not lines)
     { grep -oF -- "$2" <<< "$1" || true; } | grep -c . || true
@@ -205,6 +207,8 @@ release_before() { # read-only, step 0, old code serving
     note "gói của av1 ẩn av1 khỏi công cụ tìm kiếm: $n (0 = không; bước 8 so robots.txt với lúc này)"
     s=$(page /robots.txt) || die "không gọi được /robots.txt của av1"
     printf '%s' "$s" | sha256sum | cut -c1-64 > "$STATE/av1-robots"
+    s=$(page /) || die "không gọi được trang chủ av1"
+    rel_count "$s" 'content="noindex' > "$STATE/av1-home-noindex"
     # #1553: whether av1 asks for consent decides what the smoke expects of its home page
     n=$(q "$AV1_CONSENT_SQL")
     [[ "$n" =~ ^[0-9]+$ ]] || die "đếm công cụ phải hỏi đồng ý của av1 không ra số: '$n'"
@@ -232,7 +236,7 @@ release_smoke() {
     local n out h p v l
     need_state by-status-before 0
     need_state einvoices-before 0
-    for p in av1-noindex av1-robots av1-consent-tools av1-unpublished; do need_state "$p" 0; done
+    for p in av1-noindex av1-robots av1-home-noindex av1-consent-tools av1-unpublished; do need_state "$p" 0; done
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
     expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
@@ -296,7 +300,7 @@ release_smoke() {
     out=$(page /robots.txt) || die "không gọi được /robots.txt của av1"
     if [ "$(cat "$STATE/av1-noindex")" = 0 ]; then
         expect "robots.txt của av1 như trước khi lên" "$(printf '%s' "$out" | sha256sum | cut -c1-64)" "$(cat "$STATE/av1-robots")"
-        expect "trang chủ av1 không noindex" "$(rel_count "$h" 'content="noindex')" "0"
+        expect "trang chủ av1 noindex như trước khi lên" "$(rel_count "$h" 'content="noindex')" "$(cat "$STATE/av1-home-noindex")"
     else
         expect "robots.txt của av1 đóng (gói ẩn khỏi công cụ tìm kiếm)" "$(grep -cx 'Disallow: /' <<<"$out" || true)" "1"
     fi
