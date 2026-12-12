@@ -48,6 +48,9 @@ use Throwable;
  * commitment ends) · reason_required (staff changing a plan by hand say
  * why), and plan_not_running, plan_changed as above.
  *
+ * The next period paid already (a renewal paid early, RenewalCheckouts): renewal_paid (what the next period
+ * is on cannot change any more, nor the plan stop at the period end: staff settle it by hand).
+ *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
  * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
  * says why) · not_a_transfer (missing invoice details are put right by requesting the invoice, not here) ·
@@ -138,6 +141,9 @@ final class CheckoutRefused extends RuntimeException
     public const string COMMITTED = 'committed';
 
     public const string REASON_REQUIRED = 'reason_required';
+
+    /** The next period is paid already (a renewal paid early): what it is on stays as paid. */
+    public const string RENEWAL_PAID = 'renewal_paid';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)

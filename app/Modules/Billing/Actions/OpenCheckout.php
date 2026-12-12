@@ -232,6 +232,30 @@ final readonly class OpenCheckout
     }
 
     /**
+     * A checkout the platform opens on its own, with nobody behind it (a scheduled run: OpenRenewal), along
+     * the customers' path: the items $codes locked, priced under the locks ($price), what it holds written
+     * under them ($subscribe), the checks before it is written, the gateway asked after the commit. Its
+     * created_by is NULL and its Audit line names `system`; the caller decided it is due. Refused, as the
+     * customers are, while checkout is switched off (CheckoutSwitch): the platform opens nothing for them to
+     * pay either.
+     *
+     * @param  array{id: int, tenant: int}  $site
+     * @param  list<string>  $codes
+     * @param  Closure(list<int>): Quote  $price
+     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
+     *
+     * @throws CheckoutRefused checkout_off · and those of the customers' path
+     */
+    public function forPlatform(array $site, array $codes, Closure $price, Closure $subscribe, string $locale = 'vi'): OpenedCheckout
+    {
+        if (! CheckoutSwitch::enabled()) {
+            throw new CheckoutRefused(CheckoutRefused::CHECKOUT_OFF);
+        }
+
+        return $this->open(null, $site, $codes, $price, $subscribe, url('/admin'), $locale);
+    }
+
+    /**
      * $quote, a custom composition priced again under the item locks $locked, once every item it prices
      * (its lines, and the ready plan it is priced through, whose price row gave the price) is among them;
      * refused as the catalog changing (to be tried again) when it became another ready plan meanwhile.
@@ -261,7 +285,7 @@ final readonly class OpenCheckout
      * @param  Closure(list<int>): Quote  $price  priced under the item locks (given the ids locked)
      * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
      */
-    private function open(User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
+    private function open(?User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
     {
         if ($this->gateway->key() === 'whmcs') {
             throw new CheckoutRefused(CheckoutRefused::GATEWAY_NOT_SUPPORTED);
@@ -318,7 +342,7 @@ final readonly class OpenCheckout
     }
 
     /** Cancels the checkout the gateway did not take; a failure here is logged, never thrown over the gateway's answer. */
-    private function withdraw(User $actor, OpenedCheckout $opened): void
+    private function withdraw(?User $actor, OpenedCheckout $opened): void
     {
         try {
             CheckoutCancellation::run($actor, $opened->ulid, 'billing.checkout.withdrawn');
@@ -376,7 +400,7 @@ final readonly class OpenCheckout
      * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $holds
      * @return array{0: OpenedCheckout, 1: CheckoutRequest}
      */
-    private function insert(BillingLocks $locks, User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale): array
+    private function insert(BillingLocks $locks, ?User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale): array
     {
         $ulid = (string) Str::ulid();
         // the snapshot records the prices waiting to start too: the buyer was told them here
@@ -394,7 +418,7 @@ final readonly class OpenCheckout
                     returning id, expires_at
                     SQL, [$ulid, $code, $site['tenant'], $site['id'], $holds['subscription'], $holds['purpose'], $holds['cycle'],
                     $quote->totals['net'], $quote->totals['vat'], $quote->totals['amount'], $quote->pricingVersion, $composition,
-                    $this->gateway->key(), $holds['expires_at'] ?? null, self::OPEN_DAYS, Cast::int($actor->getKey())]));
+                    $this->gateway->key(), $holds['expires_at'] ?? null, self::OPEN_DAYS, $actor === null ? null : Cast::int($actor->getKey())]));
                 break;
             } catch (QueryException $e) {
                 if ($attempt >= self::CODE_ATTEMPTS || BillingRefusal::constraint($e) !== 'billing_checkouts_code_unique') {

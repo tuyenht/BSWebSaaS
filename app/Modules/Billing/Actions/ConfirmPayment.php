@@ -53,7 +53,7 @@ use Throwable;
  *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
  *    what it was priced from (another plan, price, set in force or period, or the period over), or the
  *    change's time to pay is over (its expires_at passed, whatever its status says: its days were counted
- *    from then) → the money waits for staff (a transfer item);
+ *    from then), or a first plan's subscription runs already → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
@@ -299,9 +299,12 @@ final readonly class ConfirmPayment
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
         // a plan change priced from a plan, a period or a set the subscription no longer holds, or paid after
-        // the time its days were counted from
-        $moved = ! $ended && $payable && $subscription !== null && in_array($checkout->purpose, ['upgrade', 'addon'], true)
-            && ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id));
+        // the time its days were counted from; a first plan whose subscription runs already
+        $moved = ! $ended && $payable && $subscription !== null && match ($checkout->purpose) {
+            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
+            'new' => $subscription->status !== 'pending',
+            default => false,
+        };
         if (! $payable || $ended || $moved) {
             if ($move !== null) {
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $move['code']]);

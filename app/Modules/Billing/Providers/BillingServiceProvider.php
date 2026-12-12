@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Providers;
 
+use App\Modules\Billing\Console\ExpireBillingCommand;
 use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Console\FillPriceTiers;
 use App\Modules\Billing\Console\IssueRequestedInvoices;
@@ -11,6 +12,7 @@ use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\MoveGiftLanguages;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
+use App\Modules\Billing\Console\RenewSubscriptions;
 use App\Modules\Billing\Console\SetAiCosting;
 use App\Modules\Billing\Console\SetTransferAccount;
 use App\Modules\Billing\Events\CheckoutPaid;
@@ -62,6 +64,7 @@ final class BillingServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
+            $this->commands([RenewSubscriptions::class, ExpireBillingCommand::class]);
         }
     }
 }

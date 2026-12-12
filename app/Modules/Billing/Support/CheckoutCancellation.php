@@ -35,14 +35,14 @@ use stdClass;
 final class CheckoutCancellation
 {
     /**
-     * In its own transaction; the sets are checked before it ends (SET CONSTRAINTS ALL IMMEDIATE), so a set
+     * $actor null: the platform cancels it on its own (a scheduled run). In its own transaction; the sets are checked before it ends (SET CONSTRAINTS ALL IMMEDIATE), so a set
      * the cancellation leaves wrong fails inside this call, never at the commit.
      *
      * @return array{ulid: string, cancelled: bool} false when it was cancelled already (nothing written)
      *
      * @throws CheckoutRefused not_cancellable (paid)
      */
-    public static function run(User $actor, string $checkoutUlid, string $auditAction): array
+    public static function run(?User $actor, string $checkoutUlid, string $auditAction): array
     {
         return BillingLocks::run(static function (BillingLocks $locks) use ($actor, $checkoutUlid, $auditAction): array {
             $subscriptionId = DB::table('billing_checkouts')->where('ulid', $checkoutUlid)->value('subscription_id');
@@ -70,7 +70,7 @@ final class CheckoutCancellation
      *
      * @throws CheckoutRefused not_cancellable (neither open nor expired)
      */
-    public static function cancel(BillingLocks $locks, User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
+    public static function cancel(BillingLocks $locks, ?User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
     {
         if ($checkout->status !== 'open' && $checkout->status !== 'expired') {
             throw new CheckoutRefused(CheckoutRefused::NOT_CANCELLABLE);

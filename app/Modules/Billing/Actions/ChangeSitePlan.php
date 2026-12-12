@@ -15,6 +15,7 @@ use App\Modules\Billing\Support\Proration;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Billing\Support\QuoteLine;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Billing\CheckoutLine;
 use App\Modules\Shared\Billing\TaxCode;
@@ -59,8 +60,9 @@ use stdClass;
  * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
  * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
- * its expiry time, is cancelled as replaced), and the running plan or its set in force changing between
- * the first read and its lock (plan_changed).
+ * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
+ * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
+ * changing between the first read and its lock (plan_changed).
  *
  * The items are locked before the subscription, ascending (the plan asked for, its features, the custom
  * plan, the plan it is priced through, and the running plan's item), as the subscription's guard locks the
@@ -276,15 +278,19 @@ final readonly class ChangeSitePlan
             [$tax, $rate] = array_values($taxes)[0];
 
             // one open checkout per subscription; an expired one (by its status, or its time to pay over) could
-            // still be paid late, so it goes first
+            // still be paid late, so it goes first; so does a renewal order, open or not: it priced a next period
+            // this change moves (the next renewal pass opens it again), unless that period is paid already
             $locks->counted($subscriptionId);
+            if (RenewalCheckouts::nextPaid($subscriptionId)) {
+                throw new CheckoutRefused(CheckoutRefused::RENEWAL_PAID);
+            }
             $replaced = [];
             $waiting = $locks->waitingCheckoutsOf($subscriptionId);
             $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
                 ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
                 ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
             foreach ($waiting as $checkout) {
-                if (in_array(Cast::int($checkout->id), $live, true)) {
+                if ($checkout->purpose !== 'renew' && in_array(Cast::int($checkout->id), $live, true)) {
                     throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
                 }
                 CheckoutCancellation::cancel($locks, $actor, $checkout, null, 'billing.checkout.replaced');

@@ -98,6 +98,13 @@ Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC
 // minutes, not a day: a sweep killed by a scheduler restart must not keep the next ones out.
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
+// Expire checkouts whose time to pay is over (a late transfer can still pay them), cancel plan change
+// checkouts 7 days past it, then expire websites' first plans never paid within 7 days and with no checkout
+// ended less than 7 days ago, their checkouts cancelled: what they held is released.
+Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
+
+// billing:renew (renewal orders) is scheduled with the period roll that applies what they pay for.
+
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and
 // write again the ones that differ (one warning per site that had any: a write path missed them).
