@@ -1,10 +1,9 @@
-# Release file: prod 879bc461 → 224f864d (main on 13/12). Data checks only; the engine
+# Release file: prod 879bc461 → b433a916 (main on 13/12, the merge of #1555). Data checks only; the engine
 # (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/879bc461-224f864d.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/879bc461-b433a916.sh
 # Runs after dc84e332-879bc461.sh (step 0 stops unless prod is at 879bc461).
-# TARGET is a draft: it moves to the merge of TT2's #1555 (the consent cookie fix that must ship with #1553).
-# On that move: rename this file to 879bc461-<new8>.sh, set TARGET, re-run the plan, re-read the consent
-# smoke lines against themes/default/partials/consent.blade.php and resources/js/sf-consent.js at the new TARGET.
+# TARGET is the merge of TT2's #1555, the consent cookie fix that ships with #1553 (the banner never goes out
+# without it).
 # Range (release 59):
 #   feat(signup): trial claims table, consent columns on accounts, customer owners kept on real accounts (#1551)
 #     — migrations 2131, 2132_000000, 2132_000100, 2133 (release notes in the PR body and
@@ -24,6 +23,19 @@
 #   feat(signup): building blocks for customer sign-up, switched off (#1552): config/signup.php, four SIGNUP_*
 #     keys; with SIGNUP_HOST blank no sign-up route is registered and GuardSignupHost (first in the web group)
 #     passes every request on.
+#   feat(admin): tenant search backend for the top-bar search (#1554): GET /admin/search/quick
+#     (admin.search.quick, QuickSearchController) answers JSON quick results to a signed-in member, inside the
+#     admin group (auth, tenant.member), 60 a minute per member and site (limiter admin-search). It reads the
+#     existing entry_search_words / product_search_words (migrations 2062, 2054, both on prod) and the members
+#     list; no schema, no env key. No screen calls it yet (the top-bar UI waits for the owner's board).
+#   fix(storefront): the cookie choice survives a language switch, old apex cookies cleared on refusal (#1555):
+#     the consent cookie becomes `__Host-bs_consent` = `v2.<a><d><f>.<locale>:<version>[~…]` (ConsentCookie;
+#     plain `bs_consent` only over plain HTTP); sf-consent.js writes it and deletes this host's plain copy over
+#     HTTPS; a lead's server-side sends count the cookie only when its answer for the form's language is the
+#     notice shown now (two more reads on a form post, only for a cookie granting Analytics or Ads). The banner's
+#     config may carry `c` (the website's own apex where a refusal deletes Google's cookies), only on a
+#     `www.` + apex host whose apex is a verified domain of the same website: never on av1.baoson.net.
+#     POST /_consent (RecordConsent) and the banner's markup (attributes, buttons) are unchanged.
 #   tests, docs and the release 58 file.
 # Migrations (all inside a transaction; each has raw SQL, so each has its MIG_OK line):
 #   - 2131 creates trial_claims (platform-wide, no RLS; its site_id is a SET NULL key to sites) and trial_claim_keys,
@@ -55,13 +67,19 @@
 #   whether av1 asks for consent (the consent smoke follows it) and whether av1's plan hides it from search.
 # Smoke also: the four schema facts of #1551; no sign-up route and sign-up off; a guest still gets 404 on an
 #   unpublished av1 address (when av1 has one); POST /_consent answers 422 to an empty body (nothing stored);
-#   when av1 asks for consent: the hidden bar, its three buttons and the footer's «Cài đặt cookie» (no 204 POST:
-#   it would store a made-up consent row in av1's real records); else the page prints no banner. robots.txt of av1 as before unless its plan hides it.
+#   when av1 asks for consent: the hidden bar, its three buttons, the footer's «Cài đặt cookie» and the banner's
+#   config (l, v, p, g; no `c` on av1.baoson.net) (no 204 POST: it would store a made-up consent row in av1's
+#   real records); else the page prints no banner. robots.txt of av1 as before unless its plan hides it.
+#   #1554: admin.search.quick is a GET|HEAD route behind Authenticate, and a guest's GET (Accept: JSON, no
+#   session, no sign-in) gets 302 to /admin/login, never JSON. The build of sf-consent.js carries
+#   `__Host-bs_consent` (BUILD_MARKERS, step 8), so the island that ships is #1555's.
 # Rollback: code only. The old code never names trial_claims, trial_claim_keys or the consent columns and never
-#   writes tenants.owner_user_id; the triggers, the filled owners and the tables stay.
+#   writes tenants.owner_user_id; the triggers, the filled owners and the tables stay. The old code has no
+#   banner and reads only a `bs_consent` cookie of shape v1, which nothing writes (the new island writes
+#   v2), so a lead's sends grant nothing, as before this release; the old admin has no /admin/search/quick.
 # shellcheck shell=bash disable=SC2034
 OLD=879bc461b95a17a196ed641a50aaa308cc131d0b
-TARGET=224f864d4ae2efd1664a27b81687cb26f2daa594
+TARGET=b433a916e354ac39d1b75669bf3ae693b4a4b1b4
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
@@ -94,7 +112,7 @@ ENV_DEFAULT_OK=(
 SCHEMA_REMOVED_OK=()
 SCHEMA_REMOVED_NONE="2132_000100 validates users_terms_accepted_check, which 2132_000000 adds in this same release: step 4's snapshot before the migrations has no line for it, so the check only adds a line"
 BUILD_DYNAMIC=()
-BUILD_MARKERS=("resources/js/sf-consent.js [data-sf-consent-bar]" "resources/css/sf-consent.css .sf-cookie-dlg")
+BUILD_MARKERS=("resources/js/sf-consent.js [data-sf-consent-bar]" "resources/js/sf-consent.js __Host-bs_consent" "resources/css/sf-consent.css .sf-cookie-dlg")
 ONEOFFS_PRE=()
 ONEOFFS=()
 
@@ -238,6 +256,15 @@ release_smoke() {
     expect "không có đường nào của trang đăng ký khách hàng" "$(grep -cF "doesn't have any routes matching" <<<"$out" || true)" "1"
     out=$(art config:show signup.enabled 2>&1) || die "config:show lỗi: ${out}"
     expect "đăng ký khách hàng đang tắt" "$(grep -cE 'signup\.enabled[ .]+false' <<<"$out" || true)" "1"
+    # #1554: the quick search route is there, behind the admin's sign-in; a guest (no session, no sign-in here)
+    # gets the redirect every admin guest gets (redirectGuestsTo; shouldRenderJsonWhen covers api/* only), never JSON
+    out=$(art route:list --name=admin.search.quick -v 2>&1) || die "route:list lỗi: ${out}"
+    expect "có đường tìm nhanh của quản trị (GET|HEAD admin/search/quick)" "$(grep -cE '^ *GET\|HEAD +admin/search/quick ' <<<"$out" || true)" "1"
+    expect "đường tìm nhanh đi qua bước đăng nhập (Authenticate)" "$(grep -cE 'Illuminate\\Auth\\Middleware\\Authenticate *$' <<<"$out" || true)" "1"
+    n=$(curl -s -o /dev/null -H 'Accept: application/json' -w '%{http_code} %{redirect_url}' "https://${HOST}/admin/search/quick?q=ab" || true)
+    expect "khách gọi tìm nhanh (không phiên) nhận chuyển hướng, không có JSON" "${n%% *}" "302"
+    v=${n#* }
+    expect "khách gọi tìm nhanh được chuyển sang trang đăng nhập quản trị" "${v#http*://}" "${HOST}/admin/login"
     # #1549: a guest keeps the 404
     p=$(cat "$STATE/av1-unpublished")
     if [ "$p" != - ]; then
@@ -254,6 +281,11 @@ release_smoke() {
         expect "nút «Tùy chọn» của thanh" "$(rel_count "$h" 'data-sf-consent-do="options"')" "1"
         expect "nút «Đồng ý tất cả» (thanh và hộp thoại)" "$(rel_count "$h" 'data-sf-consent-do="accept">')" "2"
         expect "chân trang có «Cài đặt cookie»" "$(rel_count "$h" 'data-sf-consent-open')" "1"
+        # #1555: the dialog's config as consent.blade.php encodes it: l, v, p, g and no `c` (av1.baoson.net is not
+        # `www.` + a domain of av1's own, so a refusal names no parent domain)
+        v=$(grep -oE 'data-sf-consent="[^"]*"' <<<"$h" || true)
+        expect "hộp thoại có đúng một cấu hình data-sf-consent" "$(grep -c . <<<"$v" || true)" "1"
+        expect "cấu hình có l, v, p = /_consent, g và không có c" "$(grep -cE '^data-sf-consent="\{&quot;l&quot;:&quot;[a-z]{2,3}(-[A-Za-z0-9]{2,8})?&quot;,&quot;v&quot;:&quot;[A-Za-z0-9._-]{1,64}&quot;,&quot;p&quot;:&quot;/_consent&quot;,&quot;g&quot;:\[[^]]*\]\}"$' <<<"$v" || true)" "1"
         note "chữ trên các nút: $(grep -oE 'data-sf-consent-do="(reject|options|accept)"[^>]*>[^<]*<' <<<"$h" | sed -E 's/.*>([^<]*)<$/«\1»/' | paste -sd' ' - || true)"
         note "POST /_consent 204 không chạy ở đây: một lần gọi thật sẽ ghi một dòng đồng ý giả vào dữ liệu thật của av1"
     else
