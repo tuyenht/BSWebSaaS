@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\InvoiceRefused;
+use App\Modules\Billing\Support\AdjustmentTurn;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceLocks;
@@ -28,8 +29,12 @@ use Illuminate\Auth\Access\AuthorizationException;
  * (already_issued), its number is never typed again; and an issue time before the minute the order was
  * opened is refused (issued_before_order: the wrong zone or day, which the frozen issue time would keep;
  * not the payment time, which staff may confirm after issuing on Bkav). A series and number already on
- * another invoice is number_taken. One Audit line names the person with what they typed, the lookup code
- * and link included; after the commit the customer is e-mailed the invoice.
+ * another invoice is number_taken. A replacement or an adjustment is not issued before the invoice it is for
+ * (issued_before_invoice); an adjustment only in its turn and within the bound (AdjustmentTurn: an earlier
+ * adjustment of the order still requested, earlier_adjustment; the order's invoiced amount below zero,
+ * below_zero, which 2123's guard refuses too), and the order's next adjustment is then asked for. One Audit
+ * line names the person with what they typed, the lookup code and link included; after the commit the
+ * customer is e-mailed the invoice.
  */
 final readonly class RecordInvoiceIssued
 {
@@ -48,20 +53,33 @@ final readonly class RecordInvoiceIssued
         $result = new EInvoiceResult(EInvoiceStatus::Issued, null, InvoiceDesk::series($series), InvoiceDesk::number($number),
             InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), $at);
 
-        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at): void {
+        $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at): ?string {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status === 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
             }
-            InvoiceDesk::notBeforeOrder(Cast::int($invoice->checkout_id), $at);
+            $checkoutId = Cast::int($invoice->checkout_id);
+            InvoiceDesk::notBeforeOrder($checkoutId, $at);
+            if ($invoice->replaces_id !== null) {
+                InvoiceDesk::notBeforeInvoice(Cast::int($invoice->replaces_id), $at);
+            }
+            $adjustment = $invoice->kind === 'adjustment';
+            if ($adjustment && ($waiting = AdjustmentTurn::waiting(Cast::int($invoice->id))) !== null) {
+                throw new InvoiceRefused($waiting);
+            }
             $locks->issue($invoice, $result, $actor);
             InvoiceDesk::audit($actor, 'billing.invoice.issued', [
-                'invoice' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($invoice->checkout_id)), 'series' => $result->series,
+                'invoice' => $invoiceUlid, 'kind' => $invoice->kind, 'code' => InvoiceDesk::code($checkoutId), 'series' => $result->series,
                 'number' => $result->number, 'issued_at' => $result->issuedAt?->toIso8601String(), 'lookup_code' => $result->lookupCode,
                 'lookup_url' => $result->lookupUrl, 'by' => 'staff',
             ]);
+
+            return $adjustment ? AdjustmentTurn::next($checkoutId) : null;
         });
 
         InvoiceDesk::mail($invoiceUlid);
+        if ($next !== null) {
+            InvoiceDesk::ask($next);
+        }
     }
 }

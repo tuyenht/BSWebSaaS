@@ -92,10 +92,11 @@ Schedule::command('counters:reconcile')->dailyAt('20:20')->timezone('UTC')->with
 // re-counts.
 Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC')->withoutOverlapping();
 
-// Ask the e-invoice issuer again for every original invoice still requested: the after-commit event that
-// asks first can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
-// «requested» and nothing changes until staff type the number from Bkav).
-Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping();
+// Ask the e-invoice issuer again for every invoice still requested: the after-commit event that asks first
+// can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
+// «requested» and nothing changes until staff type the number from Bkav). The overlap lock lasts 30
+// minutes, not a day: a sweep killed by a scheduler restart must not keep the next ones out.
+Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and

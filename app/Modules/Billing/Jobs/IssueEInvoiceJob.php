@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Jobs;
 
+use App\Modules\Billing\Support\AdjustmentTurn;
 use App\Modules\Billing\Support\InvoiceDesk;
 use App\Modules\Billing\Support\InvoiceLocks;
 use App\Modules\Shared\Billing\BillingCustomer;
@@ -24,20 +25,26 @@ use Illuminate\Support\Facades\Log;
 use stdClass;
 
 /**
- * Asks the bound e-invoice issuer for one original invoice by its ulid (the issuer's idempotency key), and
- * writes its answer: Requested (phase 1's manual issuer, every time) → nothing, the invoice waits in the
- * staff queue; Issued → marked issued through InvoiceLocks, the customer e-mailed after the commit;
- * Failed → marked failed, its error code in the Audit log and the app log (the table has no column for it),
- * for staff to ask again (RetryInvoice).
+ * Asks the bound e-invoice issuer for one invoice by its ulid (the issuer's idempotency key): an original,
+ * or a replacement or an adjustment of the issued invoice it names. Writes its answer: Requested (phase 1's
+ * manual issuer, every time) → nothing, the invoice waits in the staff queue; Issued → marked issued
+ * through InvoiceLocks, the customer e-mailed after the commit; Failed → marked failed, its error code in
+ * the Audit log and the app log (the table has no column for it), for staff to ask again (RetryInvoice) or
+ * to request another.
+ *
+ * An adjustment goes to the issuer only in its turn: just before the issuer is asked, under its order's lock,
+ * no earlier adjustment of the order may still be requested and the order's invoiced amount, counting the
+ * adjustments issued and this one, must stay at zero or above (AdjustmentTurn). Otherwise it is not asked and
+ * waits in the queue («đang chờ», with the reason); once an adjustment is answered (issued or failed), the
+ * order's next one is asked for.
  *
  * Dispatched after the commit that requests an invoice (the CheckoutPaid listener, a staff retry or
- * request), and by the `billing:issue-invoices` sweep for every original still requested: after-commit
+ * request), and by the `billing:issue-invoices` sweep for every invoice still requested: after-commit
  * work can be lost (a listener that throws first, the queue down), so the event is never the only way in.
  * Safe to run twice, at once too: the issuer answers the same ulid the same way, and an answer is written
  * only to an invoice still requested, under its checkout's and its own lock; an invoice issued or failed
  * meanwhile is never moved back by a later answer. The issuer is asked outside any transaction (phase 2
- * calls an API). Replacements and adjustments are not asked here: an adjustment goes to the issuer only
- * after the bound on the checkout's adjustments is checked under its lock.
+ * calls an API).
  */
 final class IssueEInvoiceJob implements ShouldQueue
 {
@@ -61,11 +68,17 @@ final class IssueEInvoiceJob implements ShouldQueue
     public function handle(EInvoiceIssuer $issuer): void
     {
         $row = DB::selectOne(<<<'SQL'
-            select e.ulid, e.kind, e.status, e.buyer_snapshot, e.checkout_id, c.code, c.amount_vnd, c.paid_at, t.ulid as tenant_ulid
+            select e.ulid, e.kind, e.status, e.buyer_snapshot, e.checkout_id, e.adjust_net_vnd, e.adjust_vat_vnd, r.series as of_series,
+                r.number as of_number, c.code, c.amount_vnd, c.paid_at, t.ulid as tenant_ulid
             from einvoices e join billing_checkouts c on c.id = e.checkout_id join tenants t on t.id = c.tenant_id
+            left join einvoices r on r.id = e.replaces_id
             where e.ulid = ?
             SQL, [$this->einvoiceUlid]);
-        if (! $row instanceof stdClass || $row->status !== 'requested' || $row->kind !== 'original') {
+        if (! $row instanceof stdClass || $row->status !== 'requested') {
+            return;
+        }
+        $adjustment = $row->kind === 'adjustment';
+        if ($adjustment && ! InvoiceLocks::run(fn (InvoiceLocks $locks): bool => $this->inTurn($locks))) {
             return;
         }
 
@@ -73,8 +86,10 @@ final class IssueEInvoiceJob implements ShouldQueue
         $buyer = BillingCustomer::fromSnapshot(Cast::string($row->tenant_ulid), is_array($snapshot) ? $snapshot : []);
         $lines = self::lines(Cast::int($row->checkout_id));
         $result = $issuer->issue(new EInvoiceRequest(
-            Cast::string($row->ulid), Cast::string($row->code), EInvoiceKind::Original, null, null, $buyer,
+            Cast::string($row->ulid), Cast::string($row->code), EInvoiceKind::from(Cast::string($row->kind)),
+            $row->of_series === null ? null : Cast::string($row->of_series), $row->of_number === null ? null : Cast::int($row->of_number), $buyer,
             $lines, VatMath::vatLines($lines), Cast::int($row->amount_vnd), CarbonImmutable::parse(Cast::string($row->paid_at)),
+            $adjustment ? Cast::int($row->adjust_net_vnd) : null, $adjustment ? Cast::int($row->adjust_vat_vnd) : null,
         ));
         if ($result->status === EInvoiceStatus::Requested) {
             return;
@@ -84,6 +99,17 @@ final class IssueEInvoiceJob implements ShouldQueue
         if ($written && $result->status === EInvoiceStatus::Issued) {
             InvoiceDesk::mail($this->einvoiceUlid);
         }
+        if ($written && $adjustment && ($next = AdjustmentTurn::next(Cast::int($row->checkout_id))) !== null) {
+            InvoiceDesk::ask($next);
+        }
+    }
+
+    /** Inside the transaction: whether the adjustment, still requested, may go to the issuer now. */
+    private function inTurn(InvoiceLocks $locks): bool
+    {
+        $invoice = $locks->invoice($this->einvoiceUlid);
+
+        return $invoice !== null && $invoice->status === 'requested' && AdjustmentTurn::waiting(Cast::int($invoice->id)) === null;
     }
 
     /** Inside the transaction: the answer written to an invoice still requested. */
@@ -104,7 +130,7 @@ final class IssueEInvoiceJob implements ShouldQueue
         if ($result->status === EInvoiceStatus::Issued) {
             $locks->issue($invoice, $result, null, $buyer);
             InvoiceDesk::audit(null, 'billing.invoice.issued', [
-                'invoice' => $this->einvoiceUlid, 'code' => $code, 'series' => $result->series, 'number' => $result->number,
+                'invoice' => $this->einvoiceUlid, 'kind' => $invoice->kind, 'code' => $code, 'series' => $result->series, 'number' => $result->number,
                 'lookup_code' => $result->lookupCode, 'lookup_url' => $result->lookupUrl, 'by' => 'issuer',
             ]);
 
