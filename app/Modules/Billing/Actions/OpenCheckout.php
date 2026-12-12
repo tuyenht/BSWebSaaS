@@ -569,7 +569,7 @@ final readonly class OpenCheckout
      * @throws AuthorizationException
      * @throws CheckoutRefused site_not_found (staff) · checkout_off
      */
-    private function authorizedSite(User $actor, string $siteUlid): array
+    public function authorizedSite(User $actor, string $siteUlid): array
     {
         $this->support->forbid();
         $staff = $this->access->allows($actor);

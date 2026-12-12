@@ -10919,5 +10919,8 @@
     "billing.refusal.plan_changed": "注文の作成中に現在のプランが変更されました。もう一度お試しください。",
     "billing.refusal.nothing_added": "新しいカスタムプランには、現在のプランに追加される機能がありません。機能を追加するか、数量を増やしてください。",
     "billing.refusal.period_ending": "現在の期間がまもなく終了するため、残りの日数分の差額を計算できません。次の期間が始まってからプランを変更してください。",
+    "billing.refusal.not_a_downgrade": "次の期間に選んだプランは現在のプランより安くありません。より大きなプランを使うには、今すぐアップグレードして差額をお支払いください。",
+    "billing.refusal.committed": "このウェブサイトは現在のプランの利用期間の約束中です。約束の期間が終わると、小さいプランへの変更や機能の削除ができます。",
+    "billing.refusal.reason_required": "プランを変更する理由を入力してください（500文字以内）。",
     "billing.change.line": ":plan へアップグレード（期間の残り :left/:total 日）"
 }
