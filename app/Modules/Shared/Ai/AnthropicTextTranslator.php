@@ -31,6 +31,8 @@ use Throwable;
  * issues. The log line of each check holds counts only. Every call that answered (the first, a retry,
  * the repair call), an answer in the wrong shape included, is added to the caller's AiUsageMeter with
  * the tokens it used: the provider bills each one. Holds no state (safe as a per-call binding under Octane).
+ * Every call carries the house writing guide when one is set (CurrentWritingGuide: one read per request or
+ * job); its tokens, read from the prompt cache after the first call, count in the call's input tokens.
  */
 final readonly class AnthropicTextTranslator implements TextTranslator
 {
@@ -205,7 +207,9 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             }
             $labels = WebLabels::for($titles, $from, $to);
         }
-        $response = (new TextTranslationAgent($from, $to, $context, $labels, $fixes))->prompt(
+        // the house writing guide, read once per request or job (scoped), whatever the number of calls
+        $guide = app(CurrentWritingGuide::class)->get();
+        $response = (new TextTranslationAgent($from, $to, $context, $labels, $fixes, $guide))->prompt(
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
             model: $model,
