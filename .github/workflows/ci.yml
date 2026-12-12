@@ -212,7 +212,7 @@ jobs:
       # One red shard must not hide the others.
       fail-fast: false
       matrix:
-        shard: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7', arch]
+        shard: ['1/9', '2/9', '3/9', '4/9', '5/9', '6/9', '7/9', '8/9', '9/9', arch]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -292,13 +292,15 @@ jobs:
       - name: Migrate (PostgreSQL + extensions + restricted app role)
         run: php artisan migrate --database=pgsql_admin --force
 
-      # The suite is split into seven shards that run side by side, each on its own database, and the
+      # The suite is split into nine shards that run side by side, each on its own database, and the
       # Arch suite runs as a job of its own. Pest splits the test classes by the times recorded in
       # tests/.pest/shards.json (rebuilt from green CI runs by scripts/ci-shard-timings.py); split
       # by count, one shard ran 13 of its 20 minutes and timed out on slow runners (20/11/2026:
       # 1180 s against 720 s for the same tests). Measured: about 9 minutes a shard, 14 on a slow
       # runner; on 08/12/2026 the class times summed to 75 minutes (12.5 a shard over six, past the
-      # 12-minute mark), so a seventh shard was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
+      # 12-minute mark), so a seventh shard was added; on 12/12/2026 they summed to 106 minutes (15 a shard
+      # over seven; shard 1 took 16.5 and 19.3 minutes on main and ran out of its 20 three times that day), so
+      # two more were added (about 12 a shard). Classes newer than the file are dealt out in turn (Pest prints a WARN). One
       # process used to run every suite and reached the job's 30-minute limit. Most of the memory is the Arch suite's: its
       # rules parse the whole code base and keep it (measured 15/11/2026: 861M peak for its 210
       # tests alone, ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always
