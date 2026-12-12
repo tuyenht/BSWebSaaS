@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Bus\Dispatcher;
@@ -184,22 +185,48 @@ it('sends to each tool only what the visitor consented to', function (string $co
 
     expect(lcvRun())->toBe($expected);
 })->with([
-    'GPC refuses all, whatever the cookie says' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['Sec-GPC' => '1'], 'mode', []],
-    'DNT refuses all, whatever the cookie says' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['DNT' => '1'], 'mode', []],
+    'GPC refuses all, whatever the cookie says' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['Sec-GPC' => '1'], 'mode', []],
+    'DNT refuses all, whatever the cookie says' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['DNT' => '1'], 'mode', []],
     'no consent cookie: nothing' => [LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'analytics only: Google Analytics alone' => ['bs_consent=v2.100.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4']],
-    'ads only: Meta and TikTok, no Analytics' => ['bs_consent=v2.010.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['meta', 'tiktok']],
-    'everything granted: all three' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
+    'analytics only: Google Analytics alone' => ['__Host-bs_consent=v2.100.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4']],
+    'ads only: Meta and TikTok, no Analytics' => ['__Host-bs_consent=v2.010.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['meta', 'tiktok']],
+    'everything granted: all three' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
     'mode off grants analytics only' => [LCV_GA.'; '.LCV_ADS, [], 'off', ['ga4']],
-    'mode off still needs the cookie for ads' => ['bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'off', ['ga4']],
-    'analytics granted but no _ga cookie: nothing' => ['bs_consent=v2.100.vi:{now}; '.LCV_ADS, [], 'mode', []],
-    'a cookie of another shape grants nothing' => ['bs_consent=v1.11; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'the old shape, naming no notice, grants nothing' => ['bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'an upper-case cookie grants nothing' => ['bs_consent=V2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'an answer to older words of this language grants nothing' => ['bs_consent=v2.111.vi:default-000000000000; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'an answer in another language only grants nothing on this one' => ['bs_consent=v2.111.en:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
-    'an answer in this language among others counts' => ['bs_consent=v2.111.en:e1~vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
+    'mode off still needs the cookie for ads' => ['__Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'off', ['ga4']],
+    'analytics granted but no _ga cookie: nothing' => ['__Host-bs_consent=v2.100.vi:{now}; '.LCV_ADS, [], 'mode', []],
+    'a cookie of another shape grants nothing' => ['__Host-bs_consent=v1.11; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'the old shape, naming no notice, grants nothing' => ['__Host-bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'an upper-case cookie grants nothing' => ['__Host-bs_consent=V2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'an answer to older words of this language grants nothing' => ['__Host-bs_consent=v2.111.vi:default-000000000000; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'an answer in another language only grants nothing on this one' => ['__Host-bs_consent=v2.111.en:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'an answer in this language among others counts' => ['__Host-bs_consent=v2.111.en:e1~vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
+    // only this host's `__Host-` cookie counts: another website under a shared parent domain can write
+    // a plain `bs_consent`, or a name that merely looks alike, for every host under it
+    'a plain bs_consent, as a sibling host plants it, grants nothing' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'a planted plain cookie sent first never outranks the refusal' => ['bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'beside a plain one, this host’s own grant still counts' => ['bs_consent=v2.000.vi:{now}; __Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
+    'a look-alike name grants nothing' => ['__host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'two of the name (only a planted one can be the second) grant nothing' => ['__Host-bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
 ]);
+
+it('takes a lead posted from a page in another language with that language’s answer, through the form request', function (): void {
+    Queue::fake();
+    app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+    lcvTools();
+    lcvFakeTools();
+    $en = app(Tenancy::class)->enter(1, fn (): string => app(ConsentNotices::class)->shown('en', app(ConsentNotices::class)->tools())['version']);
+    expect($en)->not->toBe(lcvNow('{now}'));
+
+    // the English page's form says so (StoreLeadRequest sets the locale); the cookie answers the English notice only
+    lcvPost('__Host-bs_consent=v2.100.en:'.$en.'; '.LCV_GA, extra: ['locale' => 'en']);
+    expect(lcvQueued()[0]->lead->analytics)->toBeTrue()
+        ->and(lcvRun())->toBe(['ga4']);
+
+    // the same cookie from a Vietnamese page grants nothing
+    Queue::fake();
+    lcvPost('__Host-bs_consent=v2.100.en:'.$en.'; '.LCV_GA);
+    expect(lcvQueued()[0]->lead->analytics)->toBeFalse();
+});
 
 it('reads the consent cookie only in the contract’s exact shape', function (): void {
     $two = ConsentCookie::parse('v2.110.vi:2026-12~zh-Hant:default-0123456789ab');
@@ -245,10 +272,10 @@ it('queues nothing when nothing could be sent, and adds to the form post only th
     // send): the warm-up's lead and this one's
     Queue::assertPushed(SendLeadWebhook::class, 2);
     // a refusal, or an answer in another language only: read with no query
-    $refused = $count('bs_consent=v2.000.vi:{now}; '.LCV_ADS);
-    $elsewhere = $count('bs_consent=v2.111.en:{now}; '.LCV_ADS);
+    $refused = $count('__Host-bs_consent=v2.000.vi:{now}; '.LCV_ADS);
+    $elsewhere = $count('__Host-bs_consent=v2.111.en:{now}; '.LCV_ADS);
     Queue::assertNotPushed(SendLeadConversion::class);
-    $all = $count('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    $all = $count('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
 
     Queue::assertPushed(SendLeadConversion::class, 1);
     Queue::assertPushed(SendLeadWebhook::class, 5);
@@ -270,9 +297,9 @@ it('reads nothing but the notice a grant answers while it reads the request and 
     });
 
     // the tools in use and the website's newest notice, to tell whether the grant answers what pages show now
-    expect($queries(lcvRequest('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS)))->toBe(2);
+    expect($queries(lcvRequest('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS)))->toBe(2);
     Queue::assertPushed(SendLeadConversion::class, 1);
-    expect($queries(lcvRequest('bs_consent=v2.000.vi:{now}; '.LCV_GA)))->toBe(0);
+    expect($queries(lcvRequest('__Host-bs_consent=v2.000.vi:{now}; '.LCV_GA)))->toBe(0);
     Queue::assertPushed(SendLeadConversion::class, 2);
 });
 
@@ -293,7 +320,7 @@ it('sends only to a tool that is switched on, with an id it accepts and its toke
     app(Tenancy::class)->enter(1, $change);
     lcvFakeTools();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
 
     expect(lcvRun())->toBe($expected);
 })->with([
@@ -318,14 +345,14 @@ it('sends nothing for a spam lead', function (): void {
     Queue::fake();
     lcvTools();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, extra: ['company_website' => 'http://bot.example']);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, extra: ['company_website' => 'http://bot.example']);
 
     Queue::assertNothingPushed();
     expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->where('is_spam', true)->count()))->toBe(1);
 });
 
 it('sends nothing from a preview or from a request on no website host', function (): void {
-    $cookies = 'bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS;
+    $cookies = '__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS;
     $lead = lcvLead();
     $from = fn (Request $request) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from($request, $lead));
 
@@ -344,7 +371,7 @@ it('sends nothing from a preview or from a request on no website host', function
 
 it('queues the conversion only once the lead’s transaction commits, and never for one rolled back', function (): void {
     Queue::fake();
-    $cookies = 'bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS;
+    $cookies = '__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS;
 
     DB::transaction(function () use ($cookies): void {
         $lead = lcvLead();
@@ -371,7 +398,7 @@ it('keeps the visitor’s lead and confirmation when the queue cannot take the c
     $bus->shouldReceive('dispatch')->twice()->andThrow(new RuntimeException('queue unreachable'));
     app()->bind(LeadConversions::class, fn () => new LeadConversions($bus, app(LeadAttributions::class)));
 
-    test()->withHeaders(['Cookie' => lcvNow('bs_consent=v2.111.vi:{now}; '.LCV_GA), 'User-Agent' => LCV_UA])
+    test()->withHeaders(['Cookie' => lcvNow('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA), 'User-Agent' => LCV_UA])
         ->post('http://a.test/forms/contact', ['name' => 'Khách', 'email' => 'khach@example.test', 'message' => 'Báo giá'])
         ->assertRedirect()->assertSessionHas('form_success');
 
@@ -384,7 +411,7 @@ it('queues hashes and cookie ids, never what the visitor typed, their address or
     Queue::fake();
     lcvTools();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
 
     $jobs = lcvQueued();
     expect($jobs)->toHaveCount(1);
@@ -409,7 +436,7 @@ it('queues hashes and cookie ids, never what the visitor typed, their address or
 it('hashes no email or phone and takes no ad cookie without ads consent', function (): void {
     Queue::fake();
 
-    lcvPost('bs_consent=v2.100.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.100.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
 
     $lead = lcvQueued()[0]->lead;
     expect([$lead->emailHash, $lead->phoneHash, $lead->phoneHashPlus, $lead->fbp, $lead->fbc, $lead->ttp, $lead->userAgent])->toBe([null, null, null, null, null, null, null])
@@ -419,14 +446,14 @@ it('hashes no email or phone and takes no ad cookie without ads consent', functi
 it('reads the Analytics session among cookies whose names are numbers', function (): void {
     Queue::fake();
 
-    lcvPost('1=x; 2=y; bs_consent=v2.100.vi:{now}; '.LCV_GA);
+    lcvPost('1=x; 2=y; __Host-bs_consent=v2.100.vi:{now}; '.LCV_GA);
 
     expect(lcvQueued()[0]->lead->gaSessions)->toBe(['ABC123XYZ' => '1765270000']);
 });
 
 it('gives the same lead the same event id, and two leads different ones', function (): void {
     $lead = lcvLead();
-    $from = fn (FormSubmission $lead) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from(lcvRequest('bs_consent=v2.010.vi:{now}'), $lead))->eventId;
+    $from = fn (FormSubmission $lead) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from(lcvRequest('__Host-bs_consent=v2.010.vi:{now}'), $lead))->eventId;
 
     expect($from($lead))->toBe($from($lead))
         ->and($from($lead))->toMatch('/\A[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/')
@@ -468,7 +495,7 @@ it('sends each tool its own payload, with the token read in the job', function (
     lcvFakeTools();
     $this->freezeSecond();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     $eventId = lcvQueued()[0]->lead->eventId;
     $time = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->firstOrFail()->created_at->getTimestamp());
     expect(lcvRun())->toBe(['ga4', 'meta', 'tiktok']);
@@ -541,7 +568,7 @@ it('tells Analytics the ad signals are denied when the visitor granted analytics
     lcvTools();
     lcvFakeTools();
 
-    lcvPost('bs_consent=v2.100.vi:{now}; '.LCV_GA);
+    lcvPost('__Host-bs_consent=v2.100.vi:{now}; '.LCV_GA);
 
     expect(lcvRun())->toBe(['ga4']);
     Http::assertSent(fn (HttpRequest $request): bool => ($request->data()['consent'] ?? null) === ['ad_user_data' => 'DENIED', 'ad_personalization' => 'DENIED']);
@@ -559,7 +586,7 @@ it('sends each tool once per lead, however often the job runs', function (): voi
     lcvTools();
     lcvFakeTools();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     lcvRun();
     lcvRun();
 
@@ -587,7 +614,7 @@ it('still sends to the other tools when one fails, lets the retry send only that
         'https://business-api.tiktok.com/*' => Http::response(['code' => 0, 'message' => 'OK']),
     ]);
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     $job = lcvQueued()[0];
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'meta');
@@ -613,7 +640,7 @@ it('releases a tool’s once-only mark when its request cannot even be built, an
     lcvFakeTools();
     config(['services.meta.graph_version' => 'not-a-version']);
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     $job = lcvQueued()[0];
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'meta');
@@ -636,7 +663,7 @@ it('counts a TikTok refusal sent with HTTP 200 as a failure, and an unreachable 
         }
     });
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     $job = lcvQueued()[0];
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'A lead was not taken by: ga4, tiktok.');
@@ -662,7 +689,7 @@ it('reads only the lead’s own website’s tools and tokens', function (): void
     lcvFakeTools();
 
     // site A has no tool: its lead sends nothing, though site B has all three with tokens
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     expect(lcvQueued()[0]->lead->siteId)->toBe(1)
         ->and(lcvRun())->toBe([]);
 
@@ -694,7 +721,7 @@ it('writes a tool\'s once-only key only after the tool took the lead, holding a 
         return Http::response(['code' => 0, 'message' => 'OK'], str_contains($request->url(), 'google') ? 204 : 200);
     });
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     lcvRun();
 
     $eventId = lcvQueued()[0]->lead->eventId;
@@ -708,7 +735,7 @@ it('leaves a tool to the retry while another worker holds its send lock for the 
     lcvTools();
     lcvFakeTools();
 
-    lcvPost('bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
+    lcvPost('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS);
     $job = lcvQueued()[0];
     $eventId = $job->lead->eventId;
     Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 30)->get();

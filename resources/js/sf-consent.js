@@ -3,12 +3,15 @@
 // visitor is decided here:
 //  - a visitor without a choice for this page's notice sees the bar (moved right after the skip link, so it
 //    is the next stop for Tab). A choice counts only for the notice it answered, per language: the
-//    `bs_consent` cookie names, beside the choice, the version of each language's notice it answers
+//    `__Host-bs_consent` cookie names, beside the choice, the version of each language's notice it answers
 //    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
 //    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
 //    language has no entry, or another version, there is no choice: the bar asks, and the cookie is left
 //    as it is, so a choice made in one language survives a visit to another. The cookie lives 12 months,
-//    then the visitor is asked again;
+//    then the visitor is asked again. Its `__Host-` prefix keeps it to this host over HTTPS (Secure,
+//    Path=/, no Domain), so another website under a shared parent domain can neither plant nor shadow
+//    it; two of the name (only a planted one can be the second) count as no choice, and the name it had
+//    before the prefix (`bs_consent`) is never read and is deleted on this host;
 //  - «Từ chối», «Đồng ý tất cả», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside,
 //    Esc or × closes it and changes nothing); the footer's «Cài đặt cookie» opens it with the saved choice.
 //    A page for a visitor with a session has no bar, only the dialog;
@@ -20,9 +23,10 @@
 //     - a choice that grants nothing new (a refusal, or fewer groups than were granted) takes effect at
 //       once, whatever the website answers;
 //     - one that adds a group counts only once the website has recorded it (2xx, within WAIT); the groups
-//       it turns off are turned off at once all the same. A notice the website no longer shows (422)
-//       reloads the page once, to ask with the current one; any other answer (429, 403, 5xx, no network,
-//       no answer in time) grants nothing and the bar (or the dialog) stays;
+//       it turns off are turned off at once all the same, in every language's answer the cookie holds. A
+//       notice the website no longer shows (422) reloads the page once, to ask with the current one; any
+//       other answer (429, 403, 5xx, no network, no answer in time) grants nothing and the bar (or the
+//       dialog) stays;
 //     - the newest click decides: one made while a grant waits stops that grant (its request is aborted
 //       and a late answer to it is ignored);
 //     - a grant recorded on this page counts on it even when the browser keeps neither the cookie nor
@@ -37,7 +41,7 @@
 //    a line saying why; only groups the page names can be granted;
 //  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one.
 // Storage keeps only the visitor's key (`k`, sent with each choice).
-const COOKIE = 'bs_consent';
+const COOKIE = '__Host-bs_consent';
 const STORE = 'bs_consent';
 const MAX_AGE = 31536000;
 const GROUPS = ['analytics', 'ads', 'functional'];
@@ -89,10 +93,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
     const gpc = () => nav.globalPrivacyControl === true || nav.doNotTrack === '1' || w.doNotTrack === '1';
-    // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null.
+    // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null. Two cookies of
+    // the name (only a planted one can be the second) are no choice.
     const stored = () => {
-        const m = /(?:^|;\s*)bs_consent=v2\.([01])([01])([01])\.([^;\s]+)/.exec(d.cookie);
-        return m ? { analytics: m[1] === '1', ads: m[2] === '1', functional: m[3] === '1', n: m[4].split('~').filter((a) => ANSWER.test(a)) } : null;
+        const all = d.cookie.split(';').filter((pair) => pair.trim().startsWith(`${COOKIE}=`));
+        const m = all.length === 1 ? /^\s*__Host-bs_consent=v2\.([01])([01])([01])\.([^;\s]+)$/.exec(all[0]) : null;
+        const n = m ? m[4].split('~').filter((a) => ANSWER.test(a)) : [];
+        return n.length > 0 ? { analytics: m[1] === '1', ads: m[2] === '1', functional: m[3] === '1', n } : null;
     };
     const memo = () => {
         try {
@@ -125,15 +132,20 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         return value;
     });
     const write = (value, age) => {
-        d.cookie = `${COOKIE}=${value}; Max-Age=${age}; Path=/; SameSite=Lax${w.location.protocol === 'https:' ? '; Secure' : ''}`;
+        // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it (so it needs HTTPS)
+        d.cookie = `${COOKIE}=${value}; Max-Age=${age}; Path=/; Secure; SameSite=Lax`;
     };
     const digits = (choice) => GROUPS.map((group) => (choice[group] ? '1' : '0')).join('');
     const here = `${cfg.l}:${cfg.v}`;
-    // The saved choice, when it answered the notice this page shows; else the one that took effect on this
-    // page (a browser that keeps no cookie); else null. Another language's choice is left alone.
+    // The saved choice, when it answered the notice this page shows; with no saved choice, the one that
+    // took effect on this page (a browser that keeps no cookie); else null. Another language's choice is
+    // left alone, and a newer cookie outranks what this page held.
     const valid = () => {
         const saved = stored();
-        return saved?.n.includes(here) ? saved : held;
+        if (!saved) {
+            return held;
+        }
+        return saved.n.includes(here) ? saved : null;
     };
     // Writes $choice for this page's notice; the other notices' entries stay when it grants nothing more
     // than the cookie did.
@@ -281,10 +293,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             return;
         }
 
-        // a group turned off goes now, while the new one waits for the website
-        if (off.some((group) => granted[group] === true || google([group]).length > 0)) {
+        // a group turned off goes now, while the new one waits for the website: from every language's
+        // answer the cookie holds (one made on another language's page included), and from this page
+        const was = stored();
+        if (off.some((group) => was?.[group] || granted[group] === true || google([group]).length > 0)) {
             const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
-            if (off.some((group) => granted[group] === true)) {
+            if (was && off.some((group) => was[group])) {
+                const left = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && was[group]]));
+                write(`v2.${digits(left)}.${was.n.join('~')}`, MAX_AGE);
+            } else if (!was && off.some((group) => granted[group] === true)) {
                 save(kept);
             }
             withdraw(kept);
@@ -413,6 +430,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         opener = null;
     });
 
+    // the cookie's name before the `__Host-` prefix: never read; this host's own copy goes
+    if (/(?:^|;\s*)bs_consent=/.test(d.cookie)) {
+        d.cookie = 'bs_consent=; Max-Age=0; Path=/';
+    }
     const choice = valid();
     if (choice) {
         signal(choice);

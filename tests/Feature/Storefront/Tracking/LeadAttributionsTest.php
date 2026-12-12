@@ -42,7 +42,7 @@ beforeEach(function (): void {
 });
 
 /** The headers of a visitor who granted ads consent. */
-const LAT_ADS = ['Cookie' => 'bs_consent=v2.010.vi:{now}'];
+const LAT_ADS = ['Cookie' => '__Host-bs_consent=v2.010.vi:{now}'];
 
 /**
  * Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would.
@@ -142,10 +142,10 @@ it('keeps no ad click id without the visitor’s ads consent, and no row when a 
         ->and($rows[0]->last_touch)->toEqualCanonicalizing(['utm_source' => 'google', 'path' => '/lp']);
 })->with([
     'no consent cookie' => [[]],
-    'analytics only' => [['Cookie' => 'bs_consent=v2.100.vi:{now}']],
-    'granted, but the browser sends GPC' => [['Cookie' => 'bs_consent=v2.111.vi:{now}', 'Sec-GPC' => '1']],
-    'granted, but the browser sends DNT' => [['Cookie' => 'bs_consent=v2.111.vi:{now}', 'DNT' => '1']],
-    'a cookie of another shape' => [['Cookie' => 'bs_consent=v1.11']],
+    'analytics only' => [['Cookie' => '__Host-bs_consent=v2.100.vi:{now}']],
+    'granted, but the browser sends GPC' => [['Cookie' => '__Host-bs_consent=v2.111.vi:{now}', 'Sec-GPC' => '1']],
+    'granted, but the browser sends DNT' => [['Cookie' => '__Host-bs_consent=v2.111.vi:{now}', 'DNT' => '1']],
+    'a cookie of another shape' => [['Cookie' => '__Host-bs_consent=v1.11']],
 ]);
 
 it('keeps no row for spam, even from a page with a source', function (): void {
@@ -191,14 +191,14 @@ it('keeps the visitor’s ads consent as the lead’s conversion reads it', func
 
     expect(latRows()[0]->consent_ads)->toBe($ads);
 })->with([
-    'ads granted' => ['bs_consent=v2.010.vi:{now}', [], true],
-    'everything granted' => ['bs_consent=v2.111.vi:{now}', [], true],
-    'analytics only' => ['bs_consent=v2.100.vi:{now}', [], false],
+    'ads granted' => ['__Host-bs_consent=v2.010.vi:{now}', [], true],
+    'everything granted' => ['__Host-bs_consent=v2.111.vi:{now}', [], true],
+    'analytics only' => ['__Host-bs_consent=v2.100.vi:{now}', [], false],
     'no consent cookie' => ['', [], false],
-    'a cookie of another shape' => ['bs_consent=v1.11', [], false],
-    'an answer to older words' => ['bs_consent=v2.010.vi:default-000000000000', [], false],
-    'granted, but the browser sends GPC' => ['bs_consent=v2.111.vi:{now}', ['Sec-GPC' => '1'], false],
-    'granted, but the browser sends DNT' => ['bs_consent=v2.111.vi:{now}', ['DNT' => '1'], false],
+    'a cookie of another shape' => ['__Host-bs_consent=v1.11', [], false],
+    'an answer to older words' => ['__Host-bs_consent=v2.010.vi:default-000000000000', [], false],
+    'granted, but the browser sends GPC' => ['__Host-bs_consent=v2.111.vi:{now}', ['Sec-GPC' => '1'], false],
+    'granted, but the browser sends DNT' => ['__Host-bs_consent=v2.111.vi:{now}', ['DNT' => '1'], false],
 ]);
 
 it('keeps the visitor’s lead, confirmation and webhook when the row is refused, and logs no value', function (): void {

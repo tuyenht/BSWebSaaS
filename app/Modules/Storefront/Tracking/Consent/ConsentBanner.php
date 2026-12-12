@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Tracking\Consent;
 
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\ThirdPartyCode;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
@@ -30,7 +30,7 @@ use Illuminate\Http\Request;
  *
  * The edge keeps one copy of a page for every visitor, so the page carries the banner hidden and
  * resources/js/sf-consent.js decides in the browser: it shows the bar to a visitor without a choice for
- * this notice, records the choice through RecordConsent, writes it into the `bs_consent` cookie
+ * this notice, records the choice through RecordConsent, writes it into the `__Host-bs_consent` cookie
  * (ConsentCookie) and tells the Google tag (GoogleTag) through a Consent Mode update.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
@@ -39,7 +39,9 @@ use Illuminate\Http\Request;
  *
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
  * for consent: the switched-on tools (one query), the notice (one query) and the privacy page
- * (PrivacyPolicyLink, up to three). Registered scoped: the decision is the request's.
+ * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
+ * (SiteResolver, from the shared cache; one query when it has forgotten). Registered scoped: the
+ * decision is the request's.
  */
 final class ConsentBanner
 {
@@ -50,6 +52,7 @@ final class ConsentBanner
         private readonly StorefrontSettings $settings,
         private readonly ConsentNotices $notices,
         private readonly PrivacyPolicyLink $policy,
+        private readonly SiteResolver $sites,
     ) {}
 
     /**
@@ -91,40 +94,39 @@ final class ConsentBanner
             'policy' => $this->policy->url($locale),
             'path' => RecordConsent::PATH,
             'bar' => $bar,
-            'cleanup' => self::cleanup($request),
+            'cleanup' => $this->cleanup($request),
         ];
     }
 
     /**
      * The parent domain of this page's host where the website's Google cookies may still be from
      * before the tag kept them to the host (GoogleTag::INIT's cookie_domain; Google's `auto` wrote them
-     * on the registrable domain), so a refusal deletes them there too: the website's own domain only.
-     * Nothing for a platform subdomain, whose parent is shared by every website under it, nor for a
-     * domain that is, holds or sits under a platform base domain. Empty when the host is the
-     * registrable domain itself (the host is cleaned anyway).
+     * on the domain above), so a refusal deletes them there too. Only a name that is provably the
+     * website's own: the host is exactly `www.` + that name, and that name is a verified domain of the
+     * same website (SiteResolver, the rule every request resolves by). Anything else may be shared with
+     * other websites (a platform subdomain's base domain; `hanoi.edu.vn` above `thpt-a.hanoi.edu.vn`;
+     * an agency's domain above its customers' subdomains) and is never named. Nothing either for an IP
+     * address, or for a name that is, sits under or holds one of the platform's own hosts (base
+     * domains, console, media…).
      *
      * @return list<string>
      */
-    private static function cleanup(Request $request): array
+    private function cleanup(Request $request): array
     {
         $resolved = $request->attributes->get(ResolvedHost::class);
-        if (! $resolved instanceof ResolvedHost || $resolved->isPlatformSubdomain) {
-            return [];
-        }
         $host = strtolower(rtrim($request->getHost(), '.'));
-        $apex = DomainName::registrable($host);
-        if ($apex === $host || ! str_ends_with($host, '.'.$apex) || DomainName::isReserved($apex)) {
+        if (! $resolved instanceof ResolvedHost || $resolved->isPlatformSubdomain || ! str_starts_with($host, 'www.')) {
             return [];
         }
-        $bases = [...Cast::strings(config('tenancy.base_domains')), ...Cast::strings([config('tenancy.primary_base')])];
-        foreach ($bases as $base) {
-            $base = strtolower(trim($base, ' .'));
-            if ($base !== '' && ($base === $host || str_ends_with($host, '.'.$base) || str_ends_with($base, '.'.$apex))) {
-                return [];
-            }
+        $apex = DomainName::pairKey($host);
+        if (! str_contains($apex, '.') || filter_var($apex, FILTER_VALIDATE_IP) !== false
+            || DomainName::isReserved($host) || DomainName::isReserved($apex) || DomainName::holdsPlatformHost($apex)) {
+            return [];
         }
+        // the primary domain is known without a lookup; any other name is asked of the shared cache
+        $same = $resolved->primaryHost === $apex || $this->sites->resolve($apex)?->siteId === $resolved->siteId;
 
-        return [$apex];
+        return $same ? [$apex] : [];
     }
 
     /** A website's own page as anyone may open it: a website host, no preview, a GET or HEAD. */

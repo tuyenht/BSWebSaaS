@@ -27,10 +27,10 @@ use Throwable;
  *  - Only a stored, non-spam lead, posted on a website's own host (never a preview), counts.
  *  - A browser that asks not to be tracked (`Sec-GPC: 1` or `DNT: 1`) sends nothing, whatever its
  *    consent cookie says: the rule the tags follow in the browser (GoogleTag).
- *  - Consent comes from the `bs_consent` cookie (ConsentCookie), and counts only when it answers the
- *    notice the website shows now in the language of the form's page (ConsentNotices::shown()): a
- *    choice made for older words, or in another language only, grants nothing here, as the page's own
- *    script treats it. Ads need its ads digit: only then are the email and phone hashed (LeadHashes)
+ *  - Consent comes from the `__Host-bs_consent` cookie (ConsentCookie), when the browser sent exactly
+ *    one, and counts only when it answers the notice the website shows now in the language of the
+ *    form's page (ConsentNotices::shown()): a choice made for older words, or in another language
+ *    only, grants nothing here, as the page's own script treats it. Ads need its ads digit: only then are the email and phone hashed (LeadHashes)
  *    and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google Analytics needs analytics consent and the
  *    `_ga` cookie; a website in consent mode «off» grants analytics alone, which the job reads with
  *    the website's tools, so the `_ga` ids ride along here.
@@ -183,7 +183,7 @@ final readonly class LeadConversions
         if (self::doNotTrack($request)) {
             return ConsentCookie::none();
         }
-        $consent = ConsentCookie::parse(self::cookies($request)[ConsentCookie::NAME] ?? null);
+        $consent = ConsentCookie::parse(self::only($request, ConsentCookie::NAME));
         $locale = app()->getLocale();
         $answered = $consent->answering($locale);
         if (! $consent->grantsTracking() || $answered === null) {
@@ -218,6 +218,24 @@ final readonly class LeadConversions
         }
 
         return $cookies;
+    }
+
+    /**
+     * The value of the cookie $name when the browser sent exactly one of it, else null: a `__Host-`
+     * cookie is one per host, so a second of the name can only be planted (a nameless cookie whose value
+     * spells the name, which an older browser still takes from a sibling host).
+     */
+    private static function only(Request $request, string $name): ?string
+    {
+        $found = [];
+        foreach (explode(';', substr((string) $request->headers->get('cookie', ''), 0, self::COOKIE_HEADER_MAX)) as $pair) {
+            $eq = strpos($pair, '=');
+            if ($eq !== false && trim(substr($pair, 0, $eq)) === $name) {
+                $found[] = trim(substr($pair, $eq + 1));
+            }
+        }
+
+        return count($found) === 1 ? $found[0] : null;
     }
 
     /** The client id in a `_ga` cookie (GA1.1.1234567890.1700000000 → 1234567890.1700000000). */

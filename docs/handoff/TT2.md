@@ -41,11 +41,11 @@ Làm issue #1484 theo đúng thứ tự trong issue. Nguồn: product-direction 
 
 ```
 Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797092302-f2d4): project/c-dong-y-cookie.dc.html. Port 1:1, không thêm bớt giao diện.
-Backend đã có trên main, dùng lại, không viết lại: app/Modules/Storefront/Tracking/Consent/ (ConsentCookie «bs_consent» v1.xyz, ConsentNotices theo site × ngôn ngữ × phiên bản, ConsentRecord, RecordConsent POST /_consent), IntegrationsSettings.consent_mode, GoogleTag (INIT mặc định denied, gads giữ chờ consent update).
+Backend đã có trên main, dùng lại, không viết lại: app/Modules/Storefront/Tracking/Consent/ (ConsentCookie «__Host-bs_consent» `v2.<analytics><ads><functional>.<locale>:<version>[~…]` (tối đa 8 câu trả lời; chỉ host đó, Secure, Path=/, không Domain nên cần HTTPS; «bs_consent» thường không còn được đọc), ConsentNotices theo site × ngôn ngữ × phiên bản, ConsentRecord, RecordConsent POST /_consent), IntegrationsSettings.consent_mode, GoogleTag (INIT mặc định denied, gads giữ chờ consent update).
 PR A — storefront (tầng owner vì §2 + quyền riêng tư; review Opus + Fable 5.2):
  - Partial Blade thanh (mục 1–2 bảng) + hộp Cài đặt cookie (mục 3) + liên kết «Cài đặt cookie» ở chân trang mọi mẫu (mục 4); đảo Alpine ≤ 6 KB gzip, nạp sau nội dung; thanh position:fixed (CLS 0); hộp là dialog modal có giữ focus, Esc/X đóng không đổi gì; ba nút cùng cỡ; không ô đánh dấu sẵn; không nút X trên thanh.
  - Chỉ hiện khi website bật ít nhất một công cụ cần xin phép và consent_mode ≠ off; nhóm không có công cụ thì ẩn; dòng «Đang dùng» lấy từ công cụ đã bật.
- - Bấm chọn: ghi cookie bs_consent, POST /_consent (source banner|settings|withdraw, gpc), gọi gtag('consent','update',…) đủ 4 tín hiệu Consent Mode v2, nhả gads đang giữ; Meta Pixel / TikTok Pixel chỉ in sau khi Quảng cáo = bật, dùng chung event_id với gửi máy chủ.
+ - Bấm chọn: ghi cookie __Host-bs_consent, POST /_consent (source banner|settings|withdraw, gpc), gọi gtag('consent','update',…) đủ 4 tín hiệu Consent Mode v2, nhả gads đang giữ; Meta Pixel / TikTok Pixel chỉ in sau khi Quảng cáo = bật, dùng chung event_id với gửi máy chủ.
  - GPC/DNT: mục Quảng cáo khóa tắt, hiện dòng giải thích (mục 3b). Hỏi lại khi phiên bản thông báo đổi hoặc sau 12 tháng.
  - Câu chữ mặc định vi + en trong lang/*.json; website đã xuất bản bản riêng thì lấy từ ConsentNotices::current().
  - Test: ConsentGatingTest (chưa chọn → không in thẻ quảng cáo; đồng ý → in; GPC → không), Query Budget trang chủ không tăng, axe 0 lỗi, tap-check, asset-budget.

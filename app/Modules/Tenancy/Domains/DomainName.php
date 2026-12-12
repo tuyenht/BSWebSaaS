@@ -109,6 +109,21 @@ final class DomainName
     }
 
     /**
+     * Whether one of the platform's own hosts (isReserved()'s list) sits under $host: a cookie written
+     * for $host would reach that platform host too.
+     */
+    public static function holdsPlatformHost(string $host): bool
+    {
+        foreach (self::platformHosts() as $reserved) {
+            if (str_ends_with($reserved, '.'.$host)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A name the platform hands out to a new site, so it is the platform's by construction and may
      * be verified from birth: exactly one plain ASCII label under a platform base (`{slug}.{base}`),
      * never `www`, never punycode (`xn--`, which can render as a look-alike of a reserved name),

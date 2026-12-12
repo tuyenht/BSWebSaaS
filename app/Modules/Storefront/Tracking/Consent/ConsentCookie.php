@@ -10,7 +10,11 @@ namespace App\Modules\Storefront\Tracking\Consent;
  * tell the server what this visitor chose.
  *
  * The contract the website's consent script writes and this class reads:
- *  - name `bs_consent`, first-party, path `/`;
+ *  - name `__Host-bs_consent`: the browser keeps it to the website's host over HTTPS (Secure, path `/`,
+ *    no Domain), so another website under a shared parent domain (a platform base domain, a
+ *    province's `hanoi.edu.vn` above its schools) can neither plant nor shadow it. The name it had before (`bs_consent`, which any
+ *    such website could write for every host under the parent) is never read, and the caller reads the
+ *    cookie only when the browser sent exactly one of the name (only a planted one can be a second);
  *  - value `v2.<analytics><ads><functional>.<answers>`: each digit `1` (granted) or `0` (not granted),
  *    in that order, the same three groups a consent record stores (ConsentRecord `choices`); then the
  *    notices the choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION), one per
@@ -26,7 +30,7 @@ namespace App\Modules\Storefront\Tracking\Consent;
  */
 final readonly class ConsentCookie
 {
-    public const string NAME = 'bs_consent';
+    public const string NAME = '__Host-bs_consent';
 
     /** How many notices one cookie names at most (the script keeps the newest). */
     public const int ANSWERS = 8;
