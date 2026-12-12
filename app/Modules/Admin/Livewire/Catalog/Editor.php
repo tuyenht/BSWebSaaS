@@ -1973,7 +1973,8 @@ final class Editor extends Component
             $time = app(SiteTime::class)->forDisplay($now)?->format('H:i') ?? '';
             $this->dispatch('bs-toast', text: match (true) {
                 // a published version in a language not open to visitors: no one sees it there yet, so only «saved»
-                $this->status === 'published' && ! $this->langDraft && ! $this->statusChangedElsewhere && ! $this->languageIsPublic() => __('catalog.ed.toast_saved', ['time' => $time]),
+                // (a language's draft published as the product went live elsewhere too: the product is no draft)
+                $this->status === 'published' && ! $this->langDraft && ($this->publishingDraft || ! $this->statusChangedElsewhere) && ! $this->languageIsPublic() => __('catalog.ed.toast_saved', ['time' => $time]),
                 // a language's draft: published, or saved keeping it a draft
                 $this->publishingDraft && $this->status === 'published' && $this->languageIsPublic() => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
                 $this->publishingDraft => __('catalog.ed.toast_lang_published_hidden', ['lang' => LangBar::name($this->locale)]),

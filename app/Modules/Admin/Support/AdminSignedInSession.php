@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Shared\Contracts\SignedInSession;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
@@ -15,8 +16,10 @@ use Illuminate\Support\Facades\Auth;
 /**
  * The admin's own rules for a signed-in session, asked without signing anyone out: the password
  * check of `auth.session` (AuthenticateSession, whose hash comparison this reuses), the ended
- * sessions of TrackSignedInDevice and the support-session limits of EnforceSupportSession. Each
- * middleware keeps acting on its own pages; this only answers whether they would let the session on.
+ * sessions of TrackSignedInDevice, the support-session limits of EnforceSupportSession and the
+ * website's address limit of RestrictAdminAddress (a request from an address its admin refuses is a
+ * visitor's here too). Each middleware keeps acting on its own pages; this only answers whether they
+ * would let the session on.
  */
 final class AdminSignedInSession extends AuthenticateSession implements SignedInSession
 {
@@ -24,6 +27,7 @@ final class AdminSignedInSession extends AuthenticateSession implements SignedIn
         AuthFactory $auth,
         private readonly TrackSignedInDevice $devices,
         private readonly EnforceSupportSession $support,
+        private readonly RestrictAdminAddress $address,
     ) {
         parent::__construct($auth);
     }
@@ -34,7 +38,7 @@ final class AdminSignedInSession extends AuthenticateSession implements SignedIn
             return true;
         }
 
-        return $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over();
+        return $this->passwordHolds($request) && ! $this->devices->endedFor($request) && ! $this->support->over() && $this->address->admits($request);
     }
 
     /**

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
@@ -8,7 +9,10 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -20,7 +24,8 @@ use Illuminate\Testing\TestResponse;
  * published — sends a signed-in member of the website who may preview it to the admin's preview
  * (302, addressed by ulid, with the language, never kept at the edge). Everyone else keeps the same
  * 404: a visitor, a session cookie with no one behind it, a member of another website, a member
- * without the right. A visitor with no session cookie costs not one query more.
+ * without the right, a member whose session the admin would no longer let on (ended, or from an
+ * address the website's admin refuses). A visitor with no session cookie costs not one query more.
  */
 
 beforeEach(function (): void {
@@ -86,6 +91,21 @@ function mprFresh(): void
         $route->flushController();
     }
     app(TeamContext::class)->forget();
+}
+
+/** Website A's admin opens only from 203.0.113.0/24 («Giới hạn nơi được vào trang quản trị»). */
+function mprLimitAdmin(): void
+{
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY],
+        ['value' => ['on' => true, 'entries' => [['address' => '203.0.113.0/24', 'note' => '']]]],
+    ));
+}
+
+/** The next requests come from $ip (the address the app sees, as Caddy hands it over). */
+function mprFrom(mixed $test, string $ip): mixed
+{
+    return $test->withServerVariables(['REMOTE_ADDR' => $ip]);
 }
 
 /** The 404 page without what differs from one request to the next (the script nonce). */
@@ -265,7 +285,7 @@ it('keeps the 404 for a member whose session has ended', function (Closure $ende
     ]])],
 ]);
 
-it('answers a cookie holder who is no member exactly as a visitor with no cookie, headers included', function (Closure $as): void {
+it('answers a cookie holder who may not preview it exactly as a visitor with no cookie, headers included', function (Closure $as): void {
     mprSeed();
     /** Status, headers and page, without what differs from one request to the next (the date, the nonce, the session cookie itself). */
     $seen = function (TestResponse $response): array {
@@ -288,4 +308,73 @@ it('answers a cookie holder who is no member exactly as a visitor with no cookie
 })->with([
     'a session cookie with no one signed in' => [fn ($test, string $url) => mprGet($test, $url)],
     'an account with no role here' => [fn ($test, string $url) => mprGet($test, $url, User::factory()->create())],
+    'a member of another website' => [fn ($test, string $url) => mprGet($test, $url, mprMember(2, ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']))],
+    'a member without the right to preview' => [fn ($test, string $url) => mprGet($test, $url, mprMember(1, ['media.view']))],
+    'a member from an address the website\'s admin refuses' => [function ($test, string $url) {
+        mprLimitAdmin();
+
+        return mprGet(mprFrom($test, '198.51.100.8'), $url, mprMember(1, ['entries.view', 'entries.edit.any']));
+    }],
 ]);
+
+it('sends a member to the preview only from an address the website\'s admin lets in', function (): void {
+    ['post' => $post, 'draft' => $draft, 'product' => $product] = mprSeed();
+    mprLimitAdmin();
+    $member = mprMember(1, ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']);
+    $previews = [
+        'http://a.test/en/cnc-machine-operator' => '/admin/content/'.$post->ulid.'/preview?locale=en',
+        'http://a.test/ban-nhap' => '/admin/content/'.$draft->ulid.'/preview?locale=vi',
+        'http://a.test/may-han-tig' => '/admin/catalog/'.$product->ulid.'/preview?locale=vi',
+    ];
+
+    foreach ($previews as $url => $preview) {
+        // from a listed address: the preview, as the admin would open it
+        mprGet(mprFrom($this, '203.0.113.24'), $url, $member)->assertStatus(302)->assertRedirect($preview);
+        mprFresh();
+
+        // from anywhere else: the visitor's 404, nothing of the item
+        $page = mpr404(mprGet(mprFrom($this, '198.51.100.8'), $url, $member));
+        expect($page)->not->toContain($post->ulid)->not->toContain($draft->ulid)->not->toContain($product->ulid);
+        mprFresh();
+    }
+});
+
+it('sends a platform operator to the preview, and keeps the 404 from an address the website\'s admin refuses', function (): void {
+    ['draft' => $draft] = mprSeed();
+    $operator = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    $operator = $operator->fresh() ?? $operator;
+
+    mprGet($this, 'http://a.test/ban-nhap', $operator)
+        ->assertStatus(302)->assertRedirect('/admin/content/'.$draft->ulid.'/preview?locale=vi');
+    mprFresh();
+
+    // the admin's address limit holds for a platform account outside a support session too
+    mprLimitAdmin();
+    mpr404(mprGet(mprFrom($this, '198.51.100.8'), 'http://a.test/ban-nhap', $operator));
+});
+
+it('sends a member signed in by «remember me» to the preview while the cookie names their password, and keeps the 404 once it does not', function (): void {
+    ['draft' => $draft] = mprSeed();
+    $member = mprMember(1, ['entries.view', 'entries.edit.any']);
+    $member->forceFill(['remember_token' => Str::random(60)])->save();
+    $guard = Auth::guard('web');
+    $recaller = fn (User $user): string => $user->id.'|'.$user->getRememberToken().'|'.$guard->hashPasswordForCookie($user->getAuthPassword());
+    $get = fn (User $user): TestResponse => $this->withCookie((string) config('session.cookie'), Str::random(40))
+        ->withCookie($guard->getRecallerName(), $recaller($user))->get('http://a.test/ban-nhap');
+
+    // signed in from the cookie alone (no one in the session): the preview
+    $response = $get($member);
+    $response->assertStatus(302)->assertRedirect('/admin/content/'.$draft->ulid.'/preview?locale=vi');
+    // the next request starts from the cookie alone again (the test's session store keeps what the sign-in put in it)
+    mprFresh();
+    Auth::forgetGuards();
+    $this->flushSession();
+
+    // the password changed since the cookie was written: the visitor's 404
+    $old = $recaller($member);
+    $member->forceFill(['password' => Hash::make('mat-khau-moi-123')])->save();
+    mpr404($this->withCookie((string) config('session.cookie'), Str::random(40))
+        ->withCookie($guard->getRecallerName(), $old)->get('http://a.test/ban-nhap'));
+});

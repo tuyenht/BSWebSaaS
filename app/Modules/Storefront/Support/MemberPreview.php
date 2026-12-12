@@ -80,7 +80,8 @@ final readonly class MemberPreview
     /**
      * The signed-in member of this website (a role on it) or platform operator behind the request's
      * session, while that session still holds by the admin's rules (SignedInSession: not signed out
-     * from another device, not under an old password, not an ended support session); null otherwise.
+     * from another device, not under an old password, not an ended support session, from an address
+     * the website's admin lets in); null otherwise.
      */
     private function member(Request $request): ?User
     {
