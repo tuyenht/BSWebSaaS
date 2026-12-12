@@ -8,11 +8,11 @@
 #     Opus 5.5 PASS on 4bd5ca4f4). That screen cannot edit examples. Release 56's one-off found nothing to do
 #     and av1's /lien-he still showed no name example (22:1x): its form is a changed one.
 #   feat(ai): AI translation also sends the site's own names found in the text, in both languages, as fixed
-#     terms: categories (not tags), published top-level and menu pages, the 200 newest published products;
+#     terms: categories (not tags), published top-level and menu pages, the 200 most recently updated published products;
 #     at most 40, one more query per translation (#1538; Opus 5.5 PASS on 0f824ee7f). No data step.
 #   feat(platform): the «Tạo website mới» wizard on the console, /sites/new (#1532; Opus 5.5 and Fable 5.2
 #     PASS on 6f61da345, merged at 2cc6af513 with the PR diff unchanged since). A route, Livewire/PHP and lang
-#     keys; no new permission (platform.sites.manage, platform.tenants.view, platform.billing.manage).
+#     keys; no new permission (platform.sites.view, platform.sites.manage, platform.tenants.view, platform.billing.manage).
 #   the release 56 file, tooling only.
 # No migration, schedule, config, env or PgBouncer step. No billing code; step 0 and the smoke stay release 56's.
 # One-off sync_contact_examples (after reload): the existing `forms:sync-contact-fields` over every site.
@@ -20,8 +20,8 @@
 #   the site's, left alone) on forms not changed on the forms screen, or changed but with the name field still a
 #   text field under its default label in every language it has.
 #   Rollback: code only; the added examples stay (the old code renders them the same way).
-# Step 0: the two e-invoice gates, the switch is absent, and no subscription or checkout is in a status the
-#   jobs act on.
+# Step 0: the writing guide release 55 loaded is still the stored one, the two e-invoice gates, the switch
+#   is absent, and no subscription or checkout is in a status the jobs act on.
 # Smoke: the release 50 jobs still answer as they did (billing:roll and billing:expire all zeros,
 #   billing:renew the switched-off refusal), and subscriptions and checkouts by status do not change from step 0.
 # Smoke also: the console answers /sites/new by sending a visitor to sign in, and the route table has
@@ -50,7 +50,7 @@ BUILD_MARKERS=()
 ONEOFFS_PRE=()
 ONEOFFS=(sync_contact_examples)
 
-NAMELESS_EXAMPLE_SQL="select count(*) from form_fields f join forms m on m.id = f.form_id where m.key = 'contact' and f.key = 'name' and coalesce(jsonb_typeof(f.options->'placeholder'), 'object') = 'object' and coalesce(btrim(f.options->'placeholder'->>'vi'), '') = '' and (coalesce(m.settings->>'edited', 'false') <> 'true' or (f.type = 'text' and jsonb_typeof(f.label) = 'object' and not exists (select 1 from jsonb_each(f.label) l where (l.key, l.value) not in (('vi', to_jsonb('Họ tên'::text)), ('en', to_jsonb('Name'::text)), ('ja', to_jsonb('お名前'::text)), ('zh', to_jsonb('姓名'::text)))))))"
+NAMELESS_EXAMPLE_SQL="select count(*) from form_fields f join forms m on m.id = f.form_id where m.key = 'contact' and f.key = 'name' and coalesce(jsonb_typeof(f.options->'placeholder'), 'object') = 'object' and coalesce(btrim(f.options->'placeholder'->>'vi'), '') = '' and (coalesce(m.settings->>'edited', 'false') <> 'true' or (f.type = 'text' and jsonb_typeof(f.label) = 'object' and not exists (select 1 from jsonb_each(f.label) l where (l.key, l.value) not in (('vi', to_jsonb('Họ tên'::text)), ('en', to_jsonb('Name'::text)), ('ja', to_jsonb('お名前'::text)), ('zh', to_jsonb('姓名'::text))))))"
 GUIDE_VERSION=8df0806854d6
 GUIDE_OTHER_SQL="select count(*) from platform_settings where group_name = 'ai' and key = 'writing_guide' and value->>'version' not like '${GUIDE_VERSION}-%'"
 
