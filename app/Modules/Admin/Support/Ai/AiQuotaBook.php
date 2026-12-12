@@ -19,8 +19,8 @@ use Throwable;
  *
  * P0's provider and model still come from `.env` (config/bs-ai.php): no catalog channel or key row
  * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key, with
- * the tokens of every provider call and their cost at the model's list price (config bs-ai.prices,
- * Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
+ * the tokens of every provider call (the prompt cache's read and written ones apart) and their cost at
+ * the model's list prices (config bs-ai.prices, Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
  * tables. Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
@@ -58,6 +58,8 @@ final readonly class AiQuotaBook implements AiUsageBook
         int $inputTokens = 0,
         int $outputTokens = 0,
         int $costMicroUsd = 0,
+        int $cacheReadTokens = 0,
+        int $cacheWriteTokens = 0,
     ): ?int {
         $user = Auth::id();
         try {
@@ -78,6 +80,8 @@ final readonly class AiQuotaBook implements AiUsageBook
                 errorCode: $errorCode,
                 inputTokens: $inputTokens,
                 outputTokens: $outputTokens,
+                cacheReadTokens: $cacheReadTokens,
+                cacheWriteTokens: $cacheWriteTokens,
                 latencyMs: $latencyMs,
                 userId: is_int($user) ? $user : null,
             ))->used;

@@ -48,10 +48,11 @@ use Throwable;
  *    success between costly ones must never reset it. Only an operator lifts a pause early
  *    (clearPause(), `ai:unpause`).
  *  - The cost (settle()): every provider call of the part (the first, a retry, a repair) is added to
- *    the slot's AiUsageMeter by the translator; settle() records their tokens and their cost at the
- *    model's list price (`bs-ai.prices`, micro-USD per million tokens, rounded up), on every attempt
- *    it records — charged, failed or skipped. The customer's units never depend on how many calls it
- *    took.
+ *    the slot's AiUsageMeter by the translator; settle() records their tokens (all input tokens, and
+ *    of them the ones written to and read from the prompt cache) and their cost at the model's list
+ *    prices (`bs-ai.prices`, micro-USD per million tokens, each kind of token at its own price, rounded
+ *    up), on every attempt it records — charged, failed or skipped. The customer's units never depend
+ *    on how many calls it took nor on the tokens: they are the words.
  *
  * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
  * locks and the failure pause, never a unit of the book.
@@ -236,9 +237,12 @@ final readonly class AiGateway
         }
         $input = $slot->usage->inputTokens();
         $output = $slot->usage->outputTokens();
+        $cacheRead = $slot->usage->cacheReadTokens();
+        $cacheWrite = $slot->usage->cacheWriteTokens();
         $used = $this->book->settle(
             $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
-            $input, $output, self::costMicroUsd($slot->task, $input, $output),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output, $cacheRead, $cacheWrite),
+            $cacheRead, $cacheWrite,
         );
         if ($used !== null) {
             $slot->settled();
@@ -262,13 +266,25 @@ final readonly class AiGateway
     }
 
     /**
-     * The cost in micro-USD of $input and $output tokens at the job's model's list price (config
-     * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up so a cost is never understated;
-     * 0 when the model has no price (reported, so the gap is seen).
+     * The cost in micro-USD of the job's tokens at its model's list prices (config
+     * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up once so a cost is never
+     * understated; 0 when the model has no price (reported, so the gap is seen).
+     *
+     * $input counts ALL input tokens, as laravel/ai's TextUsage::$inputTokens does; $cacheRead and
+     * $cacheWrite are the part of them read from and written to the prompt cache. The plain part
+     * ($input less both) is priced at `input`, a cache write at `cache_write`, a cache read at
+     * `cache_read`. A model without a cache price has its writes priced at 1.25× `input` (rounded up)
+     * and its reads at `input`. Cache counts that pass $input are priced in full, with no plain part:
+     * never less than they say. With no cache tokens the cost is exactly $input × `input` + $output ×
+     * `output`, rounded up.
      */
-    public static function costMicroUsd(AiTask $task, int $input, int $output): int
+    public static function costMicroUsd(AiTask $task, int $input, int $output, int $cacheRead = 0, int $cacheWrite = 0): int
     {
-        if ($input <= 0 && $output <= 0) {
+        $input = max(0, $input);
+        $output = max(0, $output);
+        $cacheRead = max(0, $cacheRead);
+        $cacheWrite = max(0, $cacheWrite);
+        if ($input === 0 && $output === 0 && $cacheRead === 0 && $cacheWrite === 0) {
             return 0;
         }
         $model = Cast::string(config("bs-ai.{$task->value}.model"));
@@ -278,7 +294,14 @@ final readonly class AiGateway
 
             return 0;
         }
-        $micro = max(0, $input) * max(0, Cast::int($price['input'] ?? null)) + max(0, $output) * max(0, Cast::int($price['output'] ?? null));
+        $inputPrice = max(0, Cast::int($price['input'] ?? null));
+        $writePrice = isset($price['cache_write']) ? max(0, Cast::int($price['cache_write'])) : intdiv($inputPrice * 5 + 3, 4);
+        $readPrice = isset($price['cache_read']) ? max(0, Cast::int($price['cache_read'])) : $inputPrice;
+        $plain = max(0, $input - $cacheRead - $cacheWrite);
+        $micro = $plain * $inputPrice
+            + $cacheWrite * $writePrice
+            + $cacheRead * $readPrice
+            + $output * max(0, Cast::int($price['output'] ?? null));
 
         return intdiv($micro + 999_999, 1_000_000);
     }

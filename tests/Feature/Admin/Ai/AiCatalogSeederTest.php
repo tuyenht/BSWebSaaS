@@ -156,8 +156,10 @@ it('gives every Claude model it prices the same list price in config bs-ai.price
             continue;
         }
         foreach ($channel['prices'] as $price) {
-            expect(config('bs-ai.prices.'.$channel['model']))->toBe(['input' => $price['input'], 'output' => $price['output']], $channel['model'])
-                ->and(config('bs-ai.eval.prices.'.$channel['model']))->toBe(['input' => $price['input'], 'output' => $price['output']], $channel['model']);
+            // the prompt cache's prices beside them: a write at 1.25× and a read at 0.1× the input price
+            $listed = ['input' => $price['input'], 'output' => $price['output'], 'cache_write' => intdiv($price['input'] * 5, 4), 'cache_read' => intdiv($price['input'], 10)];
+            expect(config('bs-ai.prices.'.$channel['model']))->toBe($listed, $channel['model'])
+                ->and(config('bs-ai.eval.prices.'.$channel['model']))->toBe($listed, $channel['model']);
             $checked++;
         }
     }

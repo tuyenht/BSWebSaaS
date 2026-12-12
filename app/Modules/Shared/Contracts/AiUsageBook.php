@@ -46,7 +46,9 @@ interface AiUsageBook
      * used units after, or null when the charge was refused because the hold ran out (nothing
      * written). Inside the caller's transaction; a replay of $attemptUlid changes nothing. The tokens
      * of every provider call of the attempt and their cost (micro-USD) are recorded with it, whatever
-     * $status is: the provider billed them even when nothing was charged.
+     * $status is: the provider billed them even when nothing was charged. $inputTokens counts all the
+     * input tokens; $cacheReadTokens and $cacheWriteTokens the part of them read from and written to
+     * the prompt cache (priced on their own in $costMicroUsd).
      */
     public function settle(
         AiHold $hold,
@@ -58,6 +60,8 @@ interface AiUsageBook
         int $inputTokens = 0,
         int $outputTokens = 0,
         int $costMicroUsd = 0,
+        int $cacheReadTokens = 0,
+        int $cacheWriteTokens = 0,
     ): ?int;
 
     /** Lets $hold go at once (never throws: a failure is reported and left to the hold's expiry). */

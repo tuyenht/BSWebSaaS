@@ -12,7 +12,9 @@ use Illuminate\Support\Carbon;
  * One AI attempt of a website (counts only: no prompt, answer or customer name). Tenant table (site_id
  * + RLS), one table per UTC month, kept 13 months. Read-only for the app: written only by
  * ai_usage_settle() (Admin\Support\Ai\AiUsageLedger::settle). Never addressed from outside: a list
- * pages by (created_at, id).
+ * pages by (created_at, id). `input_tokens` counts all the input tokens; `cache_read_tokens` and
+ * `cache_write_tokens` are the part of them read from and written to the prompt cache (ai_usage_daily
+ * keeps only the total, in its `input_tokens`).
  *
  * @property int $id
  * @property string $ulid

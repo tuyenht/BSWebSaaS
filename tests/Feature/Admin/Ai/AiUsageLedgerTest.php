@@ -136,6 +136,15 @@ it('records an attempt — its event, its cost, its units and the day — in one
     expect($day)->toMatchArray(['channel_id' => 7, 'key_id' => 3, 'task' => 'translate', 'stripe' => 1, 'calls' => 1, 'failed' => 0, 'cost_micro_usd' => 250, 'words_charged' => 10, 'input_tokens' => 1200]);
 });
 
+it('records the prompt cache\'s read and written tokens on the event, beside all the input tokens', function (): void {
+    expect(aulSettle(1, aulAttempt(['inputTokens' => 2_100, 'cacheReadTokens' => 300, 'cacheWriteTokens' => 1_700, 'costMicroUsd' => 2_255]))->outcome)->toBe('settled');
+
+    $event = app(Tenancy::class)->enter(1, fn () => AiUsageEvent::query()->sole());
+    expect([$event->input_tokens, $event->cache_read_tokens, $event->cache_write_tokens, $event->cost_micro_usd])->toBe([2_100, 300, 1_700, 2_255]);
+    $day = (array) DB::connection('pgsql_admin')->table('ai_usage_daily')->sole();
+    expect($day)->toMatchArray(['input_tokens' => 2_100, 'cost_micro_usd' => 2_255]);
+});
+
 it('pools the quota of every website of one subscription, and never goes past it', function (): void {
     // adapted: a charge without a hold past the limit is no longer refused (its cost would be lost):
     // it is charged only what is left and answered `clamped`

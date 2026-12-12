@@ -11,16 +11,23 @@
  * key is ever shown again, logged or put in an issue.
  */
 
-// Each model's list price in micro-USD per million tokens (input, output): the cost the ledger records
-// for every provider call of a website's job (Shared\Ai\AiGateway::costMicroUsd) and the estimate
-// `ai:eval` prints. P1 reads them from the console's dated price table instead.
+// Each model's list price in micro-USD per million tokens: the cost the ledger records for every
+// provider call of a website's job (Shared\Ai\AiGateway::costMicroUsd) and the estimate `ai:eval`
+// prints. P1 reads them from the console's dated price table instead.
+//  - input / output: plain input and output tokens.
+//  - cache_write / cache_read: input tokens written to or read from Anthropic's prompt cache (the
+//    house writing guide's system block). Anthropic bills a write to the 5-minute cache at 1.25× the
+//    input price and a read at 0.1× (docs.claude.com, prompt caching). The translator asks only for
+//    the 5-minute cache (`cache_control` without a `ttl`); a 1-hour cache writes at 2× and would need
+//    its own price here. A model without these two keys has its cache writes priced at 1.25× input
+//    and its reads at the full input price, so the cost is never understated.
 $prices = [
-    'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
-    'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
+    'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000, 'cache_write' => 1_250_000, 'cache_read' => 100_000],
+    'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000, 'cache_write' => 3_750_000, 'cache_read' => 300_000],
     // Same list prices as AiCatalogSeeder (checked 2026-12-07). Haiku 5.5 costs 0.50 / 2.50 USD per 1M
     // above 100k prompt tokens; a translate call stays far below that (bs-ai.translate.max_words).
-    'claude-haiku-5-5' => ['input' => 100_000, 'output' => 500_000],
-    'claude-sonnet-5-5' => ['input' => 2_000_000, 'output' => 10_000_000],
+    'claude-haiku-5-5' => ['input' => 100_000, 'output' => 500_000, 'cache_write' => 125_000, 'cache_read' => 10_000],
+    'claude-sonnet-5-5' => ['input' => 2_000_000, 'output' => 10_000_000, 'cache_write' => 2_500_000, 'cache_read' => 200_000],
 ];
 
 return [
