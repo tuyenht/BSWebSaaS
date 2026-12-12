@@ -181,6 +181,8 @@ it('counts “Mua hàng” taps on every site like a built-in channel, in the ph
 
     $this->artisan('contact:flush-clicks')->expectsOutputToContain('Flushed 2 contact click row(s) on 2 site(s), 0 failed.')->assertSuccessful();
 
+    $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00', 'Asia/Ho_Chi_Minh'));   // read the 30 days that hold the taps, whatever today is
+
     expect(clickTallies(1))->toBe(['2026-11-13|buy|bar' => 2])
         ->and(clickTallies(2))->toBe(['2026-11-13|buy|bar' => 1])
         ->and(app(Tenancy::class)->enter(1, fn (): array => app(ContactClickStats::class)->lastDays(30)['channels']))->toBe(['buy' => 2]);
