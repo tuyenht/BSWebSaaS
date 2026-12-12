@@ -6,6 +6,10 @@
 
     A proved code ($proved) is where these steps end for now: the account is made by the step that
     follows, which is not built yet.
+
+    Each form carries the sign-up it was drawn for ($formKey), so a page left open in another tab is
+    drawn again instead of acting on a newer sign-up. $kept: step 1 was sent again within the resend
+    wait and the sign-up whose code was mailed goes on; $unsent: no code went out yet for this one.
 --}}
 @extends('signup::layout', ['title' => __('signup.page.verify.title')])
 
@@ -13,11 +17,13 @@
 @php
     $proved ??= false;
     $trialUsed ??= false;
+    $unsent ??= false;
+    $kept ??= false;
     $link = static fn (?string $url, string $text): string => $url === null ? e($text) : '<a class="su-lk" href="'.e($url).'">'.e($text).'</a>';
 @endphp
 @include('signup::partials.steps', ['current' => 2])
 <h1 class="su-h">{{ __('signup.page.verify.title') }}</h1>
-<p class="su-ld">{{ __('signup.page.verify.lead', ['email' => $masked]) }}</p>
+<p class="su-ld">{{ $unsent ? __('signup.page.verify.lead_unsent', ['email' => $masked]) : __('signup.page.verify.lead', ['email' => $masked]) }}</p>
 
 @if ($trialUsed)
     <div class="su-al su-al--inf" role="alert">
@@ -42,9 +48,13 @@
     @if ($sent && ! $locked && ! $errors->any())
         <p class="su-okm" role="status">@include('signup::partials.icon', ['name' => 'check'])<span>{{ __('signup.page.verify.sent') }}</span></p>
     @endif
+    @if ($kept && ! $locked && ! $errors->any())
+        <p class="su-okm" role="status">@include('signup::partials.icon', ['name' => 'check'])<span>{{ __('signup.page.verify.kept', ['change' => __('signup.page.verify.change_email')]) }}</span></p>
+    @endif
 
     <form method="post" action="{{ route('signup.verify') }}" novalidate>
         @csrf
+        <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY }}" value="{{ $formKey }}">
         <p class="su-fl" id="su-code-label">{{ __('signup.page.verify.code') }}</p>
         <div @class(['su-otp', 'bad' => $codeError !== '']) role="group" aria-labelledby="su-code-label"
             @if ($codeError !== '') aria-describedby="su-code-err" @endif>
@@ -69,6 +79,7 @@
     <div class="su-lnks">
         <form method="post" action="{{ route('signup.resend') }}">
             @csrf
+            <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY }}" value="{{ $formKey }}">
             @if ($resendIn > 0)
                 <span data-su-resend-in="{{ $resendIn }}" data-text="{{ __('signup.page.verify.resend_in', ['time' => ':time']) }}">{{ __('signup.page.verify.resend_in', ['time' => intdiv($resendIn, 60).':'.str_pad((string) ($resendIn % 60), 2, '0', STR_PAD_LEFT)]) }}</span>
             @endif
@@ -79,6 +90,7 @@
         </form>
         <form method="post" action="{{ route('signup.change-email') }}" id="su-change">
             @csrf
+            <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY }}" value="{{ $formKey }}">
             <button type="submit" class="su-lk">{{ __('signup.page.verify.change_email') }}</button>
         </form>
     </div>

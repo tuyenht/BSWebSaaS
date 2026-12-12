@@ -93,9 +93,30 @@ function suStart(string $email = 'an.nguyen@cokhitanphat.vn', array $overrides =
     ]);
 }
 
-function suVerify(string $code): TestResponse
+/** Step 2's code form, as drawn for the session's sign-up (or for the sign-up whose form key is given: a tab left open). */
+function suVerify(string $code, ?string $key = null): TestResponse
 {
-    return suSend('POST', '/dang-ky/xac-minh', ['code' => str_split($code)]);
+    return suSend('POST', '/dang-ky/xac-minh', ['code' => str_split($code)] + suKey($key));
+}
+
+/**
+ * The field step 2's forms carry: the sign-up they were drawn for.
+ *
+ * @return array<string, string>
+ */
+function suKey(?string $key = null): array
+{
+    return [SignupController::FORM_KEY => $key ?? SignupController::formKey((string) suToken())];
+}
+
+/** Writes into the browser's session from outside a request (what a request that raced another left behind). */
+function suSessionPut(string $key, mixed $value): void
+{
+    $session = app('session')->driver();
+    $session->setId((string) $GLOBALS['suSession']);
+    $session->start();
+    $session->put($key, $value);
+    $session->save();
 }
 
 /** The code in the newest mail sent. */
@@ -199,12 +220,20 @@ it('answers an email that already has an account exactly as a new one, and says 
     foreach ([$fresh, $taken] as $email) {
         $GLOBALS['suSession'] = null;
         $GLOBALS['suIp'] = $email === $fresh ? '203.0.113.7' : '203.0.113.8';
-        $response = suStart($email);
+        $response = null;
+        $queries = countQueries(function () use (&$response, $email): void {
+            $response = suStart($email);
+        });
         $page = (string) suPage()->getContent();
+        $headers = array_keys($response->headers->all());
+        sort($headers);
         $answers[] = [
             $response->getStatusCode(),
             $response->headers->get('Location'),
-            preg_replace(['/name="_token" value="[^"]+"/', '/an[^@<"]*•••@cokhitanphat\.vn/'], '', $page),
+            $queries,
+            $headers,
+            array_map(fn ($cookie) => $cookie->getName(), $response->headers->getCookies()),
+            preg_replace(['/name="_token" value="[^"]+"/', '/name="pending" value="[^"]+"/', '/an[^@<"]*•••@cokhitanphat\.vn/'], '', $page),
         ];
     }
     expect($answers[0])->toBe($answers[1]);
@@ -307,7 +336,7 @@ it('locks the code for 15 minutes after 5 wrong ones: the boxes are shut and «�
     suVerify(suCode())->assertSessionHasNoErrors();
     expect(app('session')->driver()->has(SignupController::VERIFIED))->toBeFalse();
 
-    suSend('POST', '/dang-ky/doi-email')->assertRedirect('https://signup.test/dang-ky');
+    suSend('POST', '/dang-ky/doi-email', suKey())->assertRedirect('https://signup.test/dang-ky');
     expect(suToken())->toBeNull()
         ->and(suPage()->getContent())->toContain(__('signup.page.account.title'))->toContain('value="Nguyễn Văn An"');
 });
@@ -339,13 +368,14 @@ it('fails closed on the bot check: a rejected, unverifiable or missing token mai
     suStart(suEmail());
     $this->travel(61)->seconds();
     config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
-    suSend('POST', '/dang-ky/gui-lai-ma', ['cf-turnstile-response' => $token])->assertSessionHasErrors(['form' => __('signup.page.error.bot_resend')]);
+    suSend('POST', '/dang-ky/gui-lai-ma', ['cf-turnstile-response' => $token] + suKey())->assertSessionHasErrors(['form' => __('signup.page.error.bot_resend')]);
     Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
 })->with([
     'rejected' => [fn () => Http::fake(['*' => Http::response(['success' => false])]), 'token'],
     'Cloudflare unreachable' => [fn () => Http::fake(fn () => throw new ConnectionException('down')), 'token'],
     'Cloudflare down (5xx)' => [fn () => Http::fake(['*' => Http::response(['success' => true], 503)]), 'token'],
-    'no token at all' => [fn () => Http::fake(['*' => Http::response(['success' => true])]), null],
+    'no token at all' => [fn () => Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]), null],
+    'solved on another host (a website form sharing the key)' => [fn () => Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'shop.example.vn'])]), 'token'],
 ]);
 
 it('caps sign-ups started per network address an hour', function (): void {
@@ -365,11 +395,11 @@ it('caps codes mailed per network address an hour, resends included', function (
     config(['signup.mails_per_ip_per_hour' => 2]);
     suStart(suEmail());
     $this->travel(61)->seconds();
-    suSend('POST', '/dang-ky/gui-lai-ma')->assertSessionHasNoErrors();
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey())->assertSessionHasNoErrors();
     expect(suPage()->getContent())->toContain(__('signup.page.verify.sent'));
 
     $this->travel(61)->seconds();
-    suSend('POST', '/dang-ky/gui-lai-ma')->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey())->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
     Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
 });
 
@@ -433,3 +463,170 @@ it('reads no table on the pages and keeps each form post within its query budget
     DB::disableQueryLog();
     expect($sql)->toHaveCount(SU_PROVED_BUDGET, implode("\n", $sql));
 });
+
+it('keeps the mailed code working when «Tiếp tục» is pressed again, or the form sent again after Back, within the minute', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $first = suToken();
+
+    // Back, a changed name, and the form sent again: no second mail, and the first sign-up goes on
+    suStart($email, ['name' => 'Trần Thị Bình'])->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+    expect(suToken())->toBe($first);
+
+    $page = suPage();
+    expect(suText($page))->toContain(__('signup.page.verify.lead', ['email' => SignupController::mask($email)]))
+        ->toContain(__('signup.page.verify.kept', ['change' => __('signup.page.verify.change_email')]));
+
+    suVerify($code)->assertSessionHasNoErrors();
+    $proved = app(PendingSignups::class)->find((string) app('session')->driver()->get(SignupController::VERIFIED));
+    expect($proved?->email)->toBe($email)->and($proved?->name)->toBe('Nguyễn Văn An');
+});
+
+it('keeps the mailed code working when two presses of «Tiếp tục» came back in the other order', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $first = suToken();
+
+    // the second press mailed nothing, and its answer was written to the session last
+    $second = app(PendingSignups::class)->start('Nguyễn Văn An', $email, '0901234567', 'mot cau de nho 2026', null, null, '2026-12', false, '203.0.113.7', (string) $GLOBALS['suSession']);
+    suSessionPut(SignupController::TOKEN, $second);
+
+    $page = suPage();
+    expect(suToken())->toBe($first)
+        ->and(app(PendingSignups::class)->find((string) $second))->toBeNull()
+        ->and(suText($page))->toContain(__('signup.page.verify.lead', ['email' => SignupController::mask($email)]));
+
+    suVerify($code)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($first);
+});
+
+it('never hands one browser the sign-up another started for the same email: it says no code went out yet', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+
+    // another browser, the same email, within the minute
+    $GLOBALS['suSession'] = null;
+    suStart($email)->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+
+    expect(suText(suPage()))->toContain(__('signup.page.verify.lead_unsent', ['email' => SignupController::mask($email)]))
+        ->not->toContain(__('signup.page.verify.kept', ['change' => __('signup.page.verify.change_email')]));
+    suVerify($code)->assertSessionHasErrors(['code' => __('signup.page.error.code_unusable')]);
+
+    // once the minute is up, «Gửi lại mã» mails this browser its own code
+    $this->travel(61)->seconds();
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey())->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+    expect(suText(suPage()))->toContain(__('signup.page.verify.lead', ['email' => SignupController::mask($email)]))
+        ->toContain(__('signup.page.verify.sent'));
+    suVerify(suCode())->assertSessionHasNoErrors();
+    expect(app('session')->driver()->has(SignupController::VERIFIED))->toBeTrue();
+});
+
+it('lets a tab left open on an older sign-up neither check, resend nor drop the newer one', function (): void {
+    suStart(suEmail('an'));
+    $stale = SignupController::formKey((string) suToken());
+    $staleCode = suCode();
+
+    // a second tab of the same browser starts with another email
+    suStart(suEmail('binh'));
+    $newer = (string) suToken();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+
+    suVerify($staleCode, $stale)->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+    $this->travel(61)->seconds();
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey($stale))->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+    suSend('POST', '/dang-ky/doi-email', suKey($stale))->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+    expect(suToken())->toBe($newer)
+        ->and(app(PendingSignups::class)->triesLeft($newer))->toBe(5);
+
+    suVerify(suCode())->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($newer);
+});
+
+it('keeps a proved sign-up when step 2 is sent again: Back and resubmit, or a second press that raced the first', function (): void {
+    suStart(suEmail());
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($old);
+
+    suVerify($code)->assertSessionHasNoErrors();
+    expect($handler->read($old))->toBe('');
+
+    // Back and «Xác minh» again in the proved session
+    suVerify($code, $key)->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey($key))->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+
+    // the second of two presses at once, read from the session before the first renewed it
+    $handler->write($old, $before);
+    $GLOBALS['suSession'] = $old;
+    suVerify($code, $key)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
+        ->and($GLOBALS['suSession'])->not->toBe($old)
+        ->and($handler->read($old))->toBe('');
+});
+
+it('throttles the form posts of one network before the code is checked or Cloudflare is asked', function (): void {
+    config(['signup.posts_per_ip_per_minute' => 3]);
+    suStart(suEmail());
+    $wrong = suOther(suCode());
+    suVerify($wrong);
+    suVerify($wrong);
+
+    suVerify($wrong)->assertSessionHasErrors(['form' => __('signup.page.error.too_fast')]);
+    expect(app(PendingSignups::class)->triesLeft((string) suToken()))->toBe(3);
+
+    // another network is not held up, and the minute passes
+    $GLOBALS['suIp'] = '203.0.113.99';
+    suVerify($wrong)->assertSessionHasErrors(['code' => __('signup.page.error.code_wrong', ['count' => 2])]);
+    $GLOBALS['suIp'] = '203.0.113.7';
+    $this->travel(61)->seconds();
+    suVerify($wrong)->assertSessionHasErrors(['code' => __('signup.page.error.code_wrong', ['count' => 1])]);
+});
+
+it('tells a network over its hourly cap so without asking Cloudflare', function (): void {
+    config(['signup.per_ip_per_hour' => 1, 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+    Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);
+
+    suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasNoErrors();
+    $GLOBALS['suSession'] = null;
+    suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
+
+    Http::assertSentCount(1);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+});
+
+it('takes a person\'s name in any script, and refuses markup, addresses, digits and hidden characters', function (string $name, bool $taken): void {
+    $response = suStart(suEmail(), ['name' => $name]);
+
+    if ($taken) {
+        $response->assertSessionHasNoErrors();
+    } else {
+        $response->assertSessionHasErrors(['name' => __('signup.page.error.name_chars')]);
+        Notification::assertNothingSent();
+    }
+})->with([
+    'Vietnamese' => ['Nguyễn Văn An', true],
+    'Vietnamese typed as base letters and marks' => ["Nguye\u{0302}\u{0303}n Va\u{0306}n An", true],
+    'an initial with a dot' => ['Trần T. Hà', true],
+    'an apostrophe and a hyphen' => ["Jean-Luc O'Brien", true],
+    'Chinese' => ['王小明', true],
+    'markup' => ['<b>An</b>', false],
+    'an email address' => ['an@cokhitanphat.vn', false],
+    'a domain' => ['cokhitanphat.vn', false],
+    'a web address' => ['https://x.vn', false],
+    'a digit' => ['An 2', false],
+    'a zero-width space' => ["Nguyễn\u{200B}An", false],
+    'a control character' => ["Nguyễn\u{0007} An", false],
+    'a right-to-left override' => ["An \u{202E}nv.x", false],
+]);

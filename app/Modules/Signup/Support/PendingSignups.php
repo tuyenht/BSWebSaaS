@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Tenancy\Support\EmailAddress;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Notification;
@@ -39,6 +40,11 @@ use SensitiveParameter;
  *  - each code takes at most 5 checks of its own (a count kept beside it and dropped with it), so
  *    however the person's count lapses and restarts while a code is out, no code is guessed at more
  *    than five times.
+ *
+ * A sign-up remembers the browser session that started it (a hash of the session id), so a second
+ * start by the same person from the same session within the resend wait (a double press of
+ * «Tiếp tục», Back and the form sent again, a second tab) can go on with the sign-up whose code was
+ * mailed (sibling()) instead of one that has no code.
  */
 final class PendingSignups
 {
@@ -68,6 +74,7 @@ final class PendingSignups
         string $termsVersion,
         bool $marketingOptIn,
         string $ip,
+        ?string $session = null,
     ): string|SignupRefusal {
         $address = EmailAddress::normalize($email);
         $identity = EmailAddress::identity($email);
@@ -99,6 +106,7 @@ final class PendingSignups
             'cycle' => $cycle,
             'terms_version' => $termsVersion,
             'marketing_opt_in' => $marketingOptIn,
+            'session' => $session === null ? null : $this->sessionKey($session),
         ]);
 
         return $token;
@@ -148,6 +156,9 @@ final class PendingSignups
         ], now()->addMinutes(self::CODE_MINUTES));
         // a new code starts with all of its own checks
         $this->limiter()->clear($this->triesKey($token));
+
+        // the person's newest code, so a second start from the same session can find it (sibling())
+        $this->store()->put($this->newestKey($person), Crypt::encryptString($token), now()->addMinutes(self::CODE_MINUTES));
 
         $mail = new SignupCodeNotification(Cast::string($record['name']), $code, self::CODE_MINUTES);
         $mail->locale(app()->getLocale());
@@ -227,6 +238,62 @@ final class PendingSignups
         }
 
         return SignupRefusal::WrongCode;
+    }
+
+    /**
+     * A sign-up whose code was proved and that is still kept (the step that makes the account has not
+     * forgotten it yet); null otherwise.
+     */
+    public function proved(string $token): ?PendingSignup
+    {
+        $record = $this->record($token);
+
+        return $record !== null && $this->used($token) ? $this->toSignup($token, $record) : null;
+    }
+
+    /**
+     * When $token has no code out, the sign-up of the same person, started from the same browser
+     * session, that holds the person's newest code: the one to go on with. Null when $token has a
+     * code, or there is no such sign-up (another session's sign-up is never handed over).
+     */
+    public function sibling(string $token, string $session): ?string
+    {
+        $record = $this->record($token);
+        if ($record === null || $this->store()->has($this->codeKey($token))) {
+            return null;
+        }
+
+        $newest = $this->store()->get($this->newestKey($this->person(Cast::string($record['identity']))));
+        try {
+            $other = is_string($newest) ? Crypt::decryptString($newest) : null;
+        } catch (DecryptException) {
+            $other = null;
+        }
+        if ($other === null || $other === $token) {
+            return null;
+        }
+
+        $sibling = $this->record($other);
+        $owner = $sibling['session'] ?? null;
+
+        return $sibling !== null
+            && $sibling['identity'] === $record['identity']
+            && is_string($owner) && hash_equals($owner, $this->sessionKey($session))
+            && ! $this->used($other)
+            && $this->store()->has($this->codeKey($other))
+            ? $other : null;
+    }
+
+    /** Whether the network of $ip may still start a sign-up this hour (looked at, not counted). */
+    public function ipMayStart(string $ip): bool
+    {
+        return ! $this->limiter()->tooManyAttempts('signup:ip:'.$this->network($ip), $this->perIpPerHour());
+    }
+
+    /** Whether the network of $ip may still have a code mailed this hour (looked at, not counted). */
+    public function ipMayMail(string $ip): bool
+    {
+        return ! $this->limiter()->tooManyAttempts('signup:ip-mail:'.$this->network($ip), $this->mailsPerIpPerHour());
     }
 
     public function forget(string $token): void
@@ -362,13 +429,24 @@ final class PendingSignups
         return 'signup:used:'.hash('sha256', $token);
     }
 
+    private function newestKey(string $person): string
+    {
+        return 'signup:newest:'.$person;
+    }
+
+    /** A session id as a sign-up keeps it: hashed, so the cache never holds a usable session id. */
+    private function sessionKey(string $session): string
+    {
+        return hash('sha256', 'signup-session|'.$session);
+    }
+
     /**
      * The network a sign-up comes from, hashed: an IPv4 address by itself, an IPv6 address by its
      * first 64 bits (one line or one machine is handed a whole /64, so counting each address alone
      * would give it billions of tries). An IPv4 address written as IPv6 (::ffff:a.b.c.d) counts as
      * that IPv4 address.
      */
-    private function network(string $ip): string
+    public function network(string $ip): string
     {
         $binary = filter_var($ip, FILTER_VALIDATE_IP) === false ? false : inet_pton($ip);
         if ($binary === false) {

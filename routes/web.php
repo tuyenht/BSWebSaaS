@@ -272,10 +272,12 @@ if (($signupHost = SignupHost::host()) !== null) {
         ->middleware(['web', SetLocale::class])
         ->group(function (): void {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
-            Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
-            Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
-            Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
-            Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+            Route::middleware('throttle:signup')->group(function (): void {
+                Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
+                Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
+                Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+            });
         });
 }
 

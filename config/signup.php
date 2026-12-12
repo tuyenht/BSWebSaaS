@@ -18,6 +18,9 @@
 | day, wrong codes before the lock, checks per code) are fixed in code
 | (App\Modules\Signup\Support\PendingSignups): they are the signed rules of the sign-up board.
 |
+| posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
+| minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
+|
 | terms_version — the version of the terms of service and the privacy policy a new customer
 | accepts with the tick on step 1 (kept on the account with the time it was accepted). Change it
 | whenever the published texts change.
@@ -35,6 +38,8 @@ return [
     'per_ip_per_hour' => (int) env('SIGNUP_PER_IP_PER_HOUR', 10),
 
     'mails_per_ip_per_hour' => (int) env('SIGNUP_MAILS_PER_IP_PER_HOUR', 20),
+
+    'posts_per_ip_per_minute' => (int) env('SIGNUP_POSTS_PER_IP_PER_MINUTE', 20),
 
     'terms_version' => env('SIGNUP_TERMS_VERSION', '1'),
 
