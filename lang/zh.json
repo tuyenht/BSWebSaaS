@@ -10919,5 +10919,8 @@
     "billing.refusal.plan_changed": "创建订单期间当前套餐发生了变化。请重试。",
     "billing.refusal.nothing_added": "新的自定义套餐与当前套餐相比没有增加任何功能。请添加功能或增加数量。",
     "billing.refusal.period_ending": "当前周期即将结束，无法计算剩余天数的差额。请在下一个周期开始后再更换套餐。",
+    "billing.refusal.not_a_downgrade": "为下一个周期选择的套餐并不比当前套餐便宜。如需使用更大的套餐，请立即升级并支付差额。",
+    "billing.refusal.committed": "此网站仍在当前套餐的承诺使用期内。承诺期结束后即可降级套餐或移除功能。",
+    "billing.refusal.reason_required": "请填写更换套餐的原因（最多 500 个字符）。",
     "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
 }

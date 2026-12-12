@@ -29,7 +29,7 @@ use Illuminate\Support\Str;
  * A website's running plan changed in the middle of its period and paid now (ChangeSitePlan), and the
  * payment applied (ConfirmPayment → ApplyPaidCheckout): one bill line, the new plan for the days left less
  * what is left of the old one, rounded half up, VAT at the plan's rate, the days counted from the
- * checkout's expiry (3 days after it opens) to the period's end, rounded down; nothing of the plan changes
+ * checkout's expiry (3 days after it opens, or one day before the period ends when that is sooner) to the period's end, rounded down; nothing of the plan changes
  * until it is paid, and a payment after the expiry is recorded for staff, never applied; then the
  * subscription, the custom plan's sets and the website move in the transaction that marks it paid,
  * dropping whatever waited for the next period. An add-on keeps what the set in force holds at its price
@@ -220,19 +220,23 @@ it('prices a yearly plan on its yearly figures, by the days of the year left', f
     ])->and($checkout['snapshot']['days'])->toBe(['left' => 262, 'total' => 365]);
 });
 
-it('bills the one whole day left after the time to pay, and refuses a change with none left, in plain words', function (): void {
+it('shortens the time to pay to one day before the period ends, bills that day, and refuses a change in the last day, in plain words', function (): void {
     $staff = chgStaff();
-    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '26 days' + interval '1 hour'", "now() + interval '4 days' + interval '1 hour'");
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '28 days' + interval '1 hour'", "now() + interval '2 days' + interval '1 hour'");
 
     $checkout = chgCheckout($opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+    $expiry = (bool) DB::scalar(<<<'SQL'
+        select c.expires_at = s.current_period_end - interval '1 day' from billing_checkouts c join subscriptions s on s.id = c.subscription_id where c.ulid = ?
+        SQL, [$opened->ulid]);
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
     DB::table('subscriptions')->where('id', $sub)->update([
-        'current_period_start' => DB::raw("now() - interval '27 days'"), 'current_period_end' => DB::raw("now() + interval '3 days' + interval '23 hours'"),
+        'current_period_start' => DB::raw("now() - interval '29 days' - interval '1 hour'"), 'current_period_end' => DB::raw("now() + interval '23 hours'"),
     ]);
     $late = chgRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
 
     // 200 000 / 30 = 6 666.67 and 499 000 / 30 = 16 633.33, each rounded half up
-    expect($checkout)->toMatchArray(['net' => 6_667, 'vat' => 667, 'amount' => 7_334])
+    expect($expiry)->toBeTrue()
+        ->and($checkout)->toMatchArray(['net' => 6_667, 'vat' => 667, 'amount' => 7_334])
         ->and($checkout['line'])->toMatchArray(['unit' => 16_633, 'credit' => 9_966, 'net' => 6_667])
         ->and($checkout['snapshot']['days'])->toBe(['left' => 1, 'total' => 30])
         ->and($late?->reason)->toBe(CheckoutRefused::PERIOD_ENDING)
@@ -530,6 +534,9 @@ it('tells a change that still fits its subscription from one that does not, by e
             ]);
             DB::table('subscriptions')->where('id', $sub)->update(['price_id' => chgPrice('plan.biz')]);
             break;
+        case 'past due':
+            DB::table('subscriptions')->where('id', $sub)->update(['status' => 'past_due']);
+            break;
         case 'time to pay':
             $id = chgClone($staff, $opened, "now() + interval '1 millisecond'")['id'];
             usleep(20_000);
@@ -538,7 +545,7 @@ it('tells a change that still fits its subscription from one that does not, by e
 
     expect($fitsBefore)->toBeTrue()
         ->and(ApplyPaidCheckout::changeStillFits($id, $sub))->toBeFalse();
-})->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'time to pay']);
+})->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'past due', 'time to pay']);
 
 it('refuses a change whose running plan moved between the first read and its lock', function (): void {
     $staff = chgStaff();

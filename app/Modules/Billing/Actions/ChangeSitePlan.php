@@ -35,11 +35,11 @@ use stdClass;
  * The bill is one line, before tax: the new plan for the days left of the period, less what is left of the
  * plan it replaces (the credit, in the line's discount), so the line's net is the difference of the two
  * plans' amounts for one period times the days left over the period's days, rounded half up (Proration).
- * The days left are counted from the checkout's expiry, PAY_DAYS after it opens (sooner when the period
- * ends sooner), to the period's end, whole days rounded down: a payment made in time never pays for a day
- * the old plan ran, and one made later is not applied (ConfirmPayment records it for staff). The tax is
- * the new plan's, on that net. Both plans must be taxed at one rate (two_tax_rates otherwise: a
- * change across rates is for staff). The running cycle stays: a yearly ready plan moves to another ready
+ * The days left are counted from the checkout's expiry, PAY_DAYS after it opens (or one day before the
+ * period's end when that is sooner, so at least one day is billed), to the period's end, whole days rounded
+ * down: a payment made in time never pays for a day the old plan ran, and one made later is not applied
+ * (ConfirmPayment records it for staff). The tax is the new plan's, on that net. Both plans must be taxed
+ * at one rate (two_tax_rates otherwise: a change across rates is for staff). The running cycle stays: a yearly ready plan moves to another ready
  * plan's yearly figure; a custom plan is paid monthly only (yearly_not_offered from the quote).
  *
  * What the running plan is worth a period: a ready plan's held price row (× its yearly months when yearly),
@@ -55,9 +55,9 @@ use stdClass;
  * in force with that added: a held feature keeps its line (a larger quantity adds its share to the line's
  * net, at the line's price row), a new one is at today's price row.
  *
- * Refused: a website whose plan is not active in a paid period (plan_not_running), not one whole day of
- * the period left after the time to pay (period_ending), a change that costs no more, or an add-on that
- * drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
+ * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
+ * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
+ * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
  * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
  * its expiry time, is cancelled as replaced), and the running plan or its set in force changing between
  * the first read and its lock (plan_changed).
@@ -214,16 +214,17 @@ final readonly class ChangeSitePlan
                 throw new CheckoutRefused(CheckoutRefused::PLAN_CHANGED);
             }
             $subscriptionId = $running['id'];
-            // the checkout can be paid until expires_at (PAY_DAYS, never past the usual time to pay nor the
-            // period's end); the days are those from then to the period's end
+            // the checkout can be paid until expires_at (PAY_DAYS, never past the usual time to pay nor one day
+            // before the period's end, so at least one whole day is billed); the days are those from then to the
+            // period's end
             $period = DB::selectOne(<<<'SQL'
                 select p.period_start::text as period_start, p.period_end::text as period_end, p.expires_at::text as expires_at,
                     floor(extract(epoch from p.period_end - p.expires_at))::bigint as seconds_left,
                     round(extract(epoch from p.period_end - p.period_start))::bigint as seconds,
-                    (p.period_end > now())::int as running
+                    (p.period_end > now())::int as running, (p.expires_at > now())::int as payable
                 from (
                     select current_period_start as period_start, current_period_end as period_end,
-                        least(now() + make_interval(days => ?), now() + make_interval(days => ?), current_period_end) as expires_at
+                        least(now() + make_interval(days => ?), now() + make_interval(days => ?), current_period_end - interval '1 day') as expires_at
                     from subscriptions where id = ?
                 ) p
                 SQL, [OpenCheckout::OPEN_DAYS, self::PAY_DAYS, $subscriptionId]);
@@ -231,8 +232,11 @@ final readonly class ChangeSitePlan
                 // its period is over: the renewal comes first
                 throw new CheckoutRefused(CheckoutRefused::PLAN_NOT_RUNNING);
             }
-            $days = Proration::days(Cast::int($period->seconds_left), Cast::int($period->seconds))
-                ?? throw new CheckoutRefused(CheckoutRefused::PERIOD_ENDING);
+            // in its last day the order would be over before it opens
+            $days = Cast::int($period->payable) === 1 ? Proration::days(Cast::int($period->seconds_left), Cast::int($period->seconds)) : null;
+            if ($days === null) {
+                throw new CheckoutRefused(CheckoutRefused::PERIOD_ENDING);
+            }
 
             $held = self::held($sub);
             // the set in force read before the transaction is still the one in force

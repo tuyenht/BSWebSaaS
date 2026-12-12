@@ -39,8 +39,13 @@ use Throwable;
  * running, or an add-on takes away something the custom plan holds: that change waits for the next
  * period) · nothing_added (a custom plan asked for that adds nothing to the one running) · two_tax_rates
  * (the two plans are taxed at different rates: staff change it by hand) · plan_changed (the running plan
- * changed while the order was being made: try again) · period_ending (not one whole day of the period is
- * left once the order's time to pay is over: change the plan in the next period).
+ * changed while the order was being made: try again) · period_ending (the period's last day is under way:
+ * change the plan in the next period).
+ *
+ * A change from the next period (SchedulePlanChange): not_a_downgrade (the plan chosen costs no less a
+ * month than the one running: a bigger plan is paid now) · committed (the website's commitment runs past
+ * this period: it changes once the commitment ends) · reason_required (staff changing a plan by hand say
+ * why), and plan_not_running, plan_changed as above.
  *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
  * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
@@ -126,6 +131,12 @@ final class CheckoutRefused extends RuntimeException
     public const string NOTHING_ADDED = 'nothing_added';
 
     public const string PERIOD_ENDING = 'period_ending';
+
+    public const string NOT_A_DOWNGRADE = 'not_a_downgrade';
+
+    public const string COMMITTED = 'committed';
+
+    public const string REASON_REQUIRED = 'reason_required';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)
