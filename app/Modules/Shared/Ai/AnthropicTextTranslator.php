@@ -147,7 +147,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
                 $roles[$new] = $context->roles[$old];
             }
         }
-        $subContext = $context === null ? null : new TranslationContext($context->kind, $context->navigation, $context->brand, $context->targetBrand, $roles);
+        $subContext = $context?->withRoles($roles);
         $call = self::once($subTexts, $from, $to, $model, $timeout, $subContext, $fixes);
         $result['input'] = $call['input'];
         $result['output'] = $call['output'];

@@ -4,25 +4,28 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Admin\Support\Ai\SiteTranslationBrief;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\SiteIdentity;
 
 /**
  * What the AI is told about the texts of one post or page it translates (EntryAiTranslation), so a
  * page title is translated as a website label and a Google title as a Google title, not as a
  * paragraph: what each field is by its place in the list sent (the fields come first, each distinct
  * text once, so a text two fields share carries both roles), the entry's kind, whether the page is a
- * navigation page, and the website's brand name in both languages.
+ * navigation page, the website's brand name in both languages, its tagline and short description, and
+ * the entry's categories named in both languages as fixed terms (SiteTranslationBrief).
  *
  *  - A navigation page: a page some menu item links to, or a page at the top level (no parent page)
  *    whose source title has at most four words, so a page with no menu entry yet is one too when it
  *    sits at the top and is named like a label.
  *  - The brand: the name the website shows in the source language and, when the target language has
  *    its own name (SiteIdentity falls back to the source's), that one.
+ *  - Queries: the navigation check (one to three), two for the website, one for the fixed terms,
+ *    whatever the number of categories.
  *
  * Reads in the current site's tenant context (BelongsToSite + RLS). Holds no state.
  */
@@ -31,7 +34,7 @@ final readonly class EntryTranslationContext
     /** The most words a top-level page's title may have to be taken as a website label. */
     private const int LABEL_WORDS = 4;
 
-    public function __construct(private SiteIdentity $identity) {}
+    public function __construct(private SiteTranslationBrief $brief) {}
 
     /**
      * @param  array<string, string>  $fields  the fields sent, by name (EntryAiTranslation::FIELDS)
@@ -47,15 +50,17 @@ final readonly class EntryTranslationContext
                 $roles[$position][] = $role;
             }
         }
-        $brand = $this->brand($from);
-        $own = $this->brand($to);
+        $site = $this->brief->site($from, $to);
 
         return new TranslationContext(
             kind: $entry->type === 'post' ? 'post' : 'page',
             navigation: $entry->type === 'page' && $this->navigation($entry, $from),
-            brand: $brand,
-            targetBrand: $own !== $brand ? $own : null,
+            brand: $site['brand'],
+            targetBrand: $site['targetBrand'],
             roles: $roles,
+            tagline: $site['tagline'],
+            about: $site['about'],
+            terms: $this->brief->entryTerms($entry->site_id, $entry->id, $from, $to),
         );
     }
 
@@ -74,12 +79,5 @@ final readonly class EntryTranslationContext
         $title = trim(Cast::string($entry->translations()->where('locale', $from)->value('title')));
 
         return $title !== '' && count(preg_split('/\s+/u', $title) ?: []) <= self::LABEL_WORDS;
-    }
-
-    private function brand(string $locale): ?string
-    {
-        $name = trim(Cast::string($this->identity->for($locale)['name'] ?? null));
-
-        return $name !== '' ? $name : null;
     }
 }

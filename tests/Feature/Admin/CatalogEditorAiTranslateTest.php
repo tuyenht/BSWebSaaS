@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Catalog\ProductAiItem;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
@@ -1012,4 +1013,39 @@ it('keeps a draft of a language that became the default untouched, reading that 
         expect(paitVersion($product, 'en')?->name)->toBe('Alloy drill bit')
             ->and(paitDraft($product, 'en'))->toBeNull();
     });
+});
+
+it('gives the AI the product\'s categories named in the target language as fixed terms, in the same number of queries whatever their number', function (): void {
+    $measure = function (int $extra): array {
+        $product = paitProduct();
+        $ids = [$product->primaryCategory()?->id];
+        for ($i = 1; $i <= $extra; $i++) {
+            $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+            $category->translations()->create(['locale' => 'vi', 'name' => "Mũi khoan {$i}", 'slug' => "mui-{$i}-".Str::lower(Str::random(6))]);
+            $category->translations()->create(['locale' => 'en', 'name' => "Drill bits {$i}", 'slug' => "drill-{$i}-".Str::lower(Str::random(6))]);
+            $ids[] = $category->id;
+        }
+        $product->assignCategories($ids);
+        $item = new ProductAiItem($product->fresh() ?? $product);
+        $item->context('vi', 'en', ['name' => 'Mũi khoan hợp kim'], ['Mũi khoan hợp kim']);   // the site's languages, read once per request
+        $context = null;
+        $queries = countQueries(function () use ($item, &$context): void {
+            $context = $item->context('vi', 'en', ['name' => 'Mũi khoan hợp kim'], ['Mũi khoan hợp kim']);
+        });
+
+        return [$queries, $context];
+    };
+
+    [[$one, $first], [$many, $second]] = app(Tenancy::class)->enter(1, function () use ($measure): array {
+        paitLanguages('en');
+
+        return [$measure(1), $measure(6)];
+    });
+
+    // the main category «Dụng cụ» has no English name: it is no fixed term
+    expect($first->terms)->toBe([['Mũi khoan 1', 'Drill bits 1']])
+        ->and($second->terms)->toHaveCount(6)
+        ->and($second->terms[0])->toBe(['Mũi khoan 1', 'Drill bits 1'])
+        // two queries for the website (one per language) and one for the fixed terms
+        ->and($one)->toBe(3)->and($many)->toBe($one);
 });

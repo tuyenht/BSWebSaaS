@@ -8,13 +8,15 @@ namespace App\Modules\Shared\Ai\Content;
  * The translation rulebook, in one place: the rules the translator's prompt states (read by
  * TextTranslationAgent) and the data the deterministic check of its answers uses (TranslationLint).
  * Source: the Bảo Sơn Content Engine v1.8.2 (§8 numbers, names and claims kept exactly; §9 length of
- * the Google title and description is a hint, not a law) and the platform's own translation rules.
+ * the Google title and description) and the platform's own translation rules. The longest Google title
+ * and description are hard limits (an answer over them fails the check and is repaired once); the
+ * shortest are hints.
  * Rules hold no website, brand or customer name: a website's own names arrive through TranslationContext.
  * Change a rule or a limit -> raise VERSION (it is logged with every check and printed by `ai:eval`).
  */
 final class TranslationRules
 {
-    public const VERSION = '4';
+    public const VERSION = '5';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [
@@ -61,13 +63,22 @@ final class TranslationRules
     /** Longest quote of an offending token in an issue's detail. */
     public const DETAIL_CHARS = 40;
 
-    /** Google title and description length, in characters, for Latin scripts (a hint only). */
+    /**
+     * Google title and description length, in characters, for Latin scripts: [shortest (a hint), longest (a
+     * hard limit: every character counted, spaces and punctuation included)].
+     */
     public const TITLE_RANGE = [30, 60];
 
     public const DESCRIPTION_RANGE = [70, 160];
 
     /** Languages measured by half those limits (a character carries more). */
     public const HALF_LIMIT_LANGUAGES = ['ja', 'zh', 'ko'];
+
+    /** The most fixed terms (a category's name in both languages) one call is given. */
+    public const FIXED_TERMS = 20;
+
+    /** The most characters of the website's tagline or short description one call is given. */
+    public const BRIEF_CHARS = 300;
 
     /** The prompt's keep list, one bullet per line. */
     public static function keepLines(): string
@@ -84,6 +95,12 @@ final class TranslationRules
     public static function range(array $range, string $language): array
     {
         return in_array(self::base($language), self::HALF_LIMIT_LANGUAGES, true) ? [intdiv($range[0], 2), intdiv($range[1], 2)] : $range;
+    }
+
+    /** Whether the language is Vietnamese (any region). */
+    public static function isVietnamese(string $language): bool
+    {
+        return self::base($language) === 'vi';
     }
 
     /** Whether the language uses the letters Vietnamese shares with it (â ê ô á à…). */

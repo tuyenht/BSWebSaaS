@@ -7,15 +7,18 @@ namespace App\Modules\Shared\Ai\Content;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\VietnameseFold;
 use Normalizer;
 
 /**
  * The deterministic check of a translation (no AI, no cost): compares each answer with its source and
  * reports LintIssues. Block: an empty answer, source-language leftovers (three or more lower-case Vietnamese
  * words, in ja/zh/ko, else at least a fifth of the answer), times, figures of three or more digits, percentages
- * or substituted small numbers that differ, placeholders the source lacks, an untranslated headline or sentence.
- * Warn: other Vietnamese words left, small numbers only lost or only added (weekday, month, ordinal), the Google
- * title / description length (hints only). Values of alt/title/aria-label attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
+ * or substituted small numbers that differ, placeholders the source lacks, an untranslated headline or sentence,
+ * a Google title or description longer than its limit, and a Google title holding a Vietnamese brand the website
+ * has no name for in that language. Warn: other Vietnamese words left, small numbers only lost or only added
+ * (weekday, month, ordinal), a Google title / description shorter than its hint. Values of alt/title/aria-label
+ * attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
  *
  * Leftover words: lower-case words carrying Vietnamese-specific letters, minus the website's brand words
  * (source and target brand from the context); capitalized words are names of people and places and stay. Tags, web addresses and e-mail addresses are not read as words.
@@ -75,11 +78,25 @@ final class TranslationLint
         $issues = [];
         $brandWords = self::brandWords($context);
 
+        $roles = $context?->roles[$i] ?? [];
+
         if ($from === 'vi' && $to !== 'vi') {
             $left = self::lowerLeftovers($answer, $to, $brandWords);
             if (self::leftoverBlocks($answer, $left, $to)) {
                 $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $left)));
             }
+        }
+        foreach ([[TranslationRole::SeoTitle, 'seo_title_too_long', 'Google title', TranslationRules::TITLE_RANGE], [TranslationRole::SeoDescription, 'seo_description_too_long', 'Google description', TranslationRules::DESCRIPTION_RANGE]] as [$role, $code, $what, $base]) {
+            $max = TranslationRules::range($base, $to)[1];
+            $length = self::length($answer);
+            if (in_array($role, $roles, true) && $length > $max) {
+                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}.");
+            }
+        }
+
+        $brand = self::brandWithoutOwnName($context, $to);
+        if ($brand !== null && in_array(TranslationRole::SeoTitle, $roles, true) && self::holdsName($answer, $brand)) {
+            $issues[] = new LintIssue($i, 'brand_in_seo_title', LintSeverity::Block, 'The website has no name for its brand in this language: leave '.self::quote($brand).' out of the Google title, whatever its accents.');
         }
 
         foreach (self::numberIssues($i, $source, $answer) as $issue) {
@@ -119,18 +136,54 @@ final class TranslationLint
             return $issues;
         }
         $roles = $context->roles[$i] ?? [];
-        $length = mb_strlen(trim(self::plain($answer)));
+        $length = self::length($answer);
         foreach ([[TranslationRole::SeoTitle, 'seo_title_length', TranslationRules::TITLE_RANGE], [TranslationRole::SeoDescription, 'seo_description_length', TranslationRules::DESCRIPTION_RANGE]] as [$role, $code, $base]) {
-            if (! in_array($role, $roles, true)) {
-                continue;
-            }
             [$min, $max] = TranslationRules::range($base, $to);
-            if ($length < $min || $length > $max) {
-                $issues[] = new LintIssue($i, $code, LintSeverity::Warn, "Length {$length} is outside {$min}–{$max} characters.");
+            if (in_array($role, $roles, true) && $length < $min) {
+                $issues[] = new LintIssue($i, $code, LintSeverity::Warn, "Length {$length} is under {$min}–{$max} characters.");
             }
         }
 
         return $issues;
+    }
+
+    /** A Google title's or description's length: every character, spaces and punctuation included, in composed form. */
+    private static function length(string $answer): int
+    {
+        return mb_strlen(trim(self::nfc($answer)));
+    }
+
+    /**
+     * The source brand, when the target language is not Vietnamese, the website has no name of its own
+     * for it in that language and the brand holds a letter that language must not hold; else null.
+     */
+    private static function brandWithoutOwnName(?TranslationContext $context, string $to): ?string
+    {
+        $brand = trim(self::nfc((string) $context?->brand));
+        if ($brand === '' || trim((string) $context?->targetBrand) !== '' || TranslationRules::isVietnamese($to)) {
+            return null;
+        }
+
+        return self::hasLettersFor($brand, $to) ? $brand : null;
+    }
+
+    /**
+     * Whether a name holds a letter the target language does not write: a Vietnamese-only letter, or,
+     * for a language without â ê ô á à…, one of those too (so "Café Paris" stays a French brand).
+     */
+    public static function hasLettersFor(string $name, string $to): bool
+    {
+        $letters = TranslationRules::sharesLetters($to) ? TranslationRules::STRONG_LETTERS : '(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')';
+
+        return preg_match('/'.$letters.'/u', self::nfc($name)) === 1;
+    }
+
+    /** Whether an answer holds the name as whole words, ignoring accents and case ("Đức" is not in "Product"). */
+    private static function holdsName(string $answer, string $name): bool
+    {
+        $folded = trim(VietnameseFold::text($name));
+
+        return $folded !== '' && preg_match('/(?<![\p{L}\p{N}])'.preg_quote($folded, '/').'(?![\p{L}\p{N}])/u', VietnameseFold::text($answer)) === 1;
     }
 
     /**
