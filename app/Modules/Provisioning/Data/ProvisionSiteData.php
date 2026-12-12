@@ -18,6 +18,9 @@ final readonly class ProvisionSiteData
      * @param  ?string  $newTenantName  create a new customer with this name for a NEW website
      *                                  (wins over both; refused when the hostname already has a website)
      * @param  bool  $allowSameName  with $newTenantName: create it even if a customer already has that name
+     * @param  ?int  $newTenantPlanId  with $newTenantName: the plan the new customer starts on (a plan on sale),
+     *                                 written with the customer, so its first website and its history carry it
+     * @param  ?string  $newTenantPhone  with $newTenantName: the new customer's contact phone, in any typed form
      *
      * $tenantName alone (find-or-create by name) is kept for seeders and tests: names are not unique,
      * so operator-facing callers pass $tenantId or $newTenantName (see site:provision).
@@ -36,5 +39,7 @@ final readonly class ProvisionSiteData
         public array $profile = [],
         public ?string $newTenantName = null,
         public bool $allowSameName = false,
+        public ?int $newTenantPlanId = null,
+        public ?string $newTenantPhone = null,
     ) {}
 }

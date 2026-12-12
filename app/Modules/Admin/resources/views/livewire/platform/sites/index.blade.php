@@ -76,12 +76,29 @@
         'ip' => ['text-info-text', 'ri-route'],
     ];
     $lostAfter = \App\Modules\Tenancy\Domains\DomainHealth::LOST_AFTER_DAYS;
+    // the locked «Tạo website»'s click: its reason in a toast with the lock mark, kept until closed
+    $createToast = $createLock === null ? null : Js::from(['text' => $createLock, 'icon' => \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />'), 'stay' => true, 'close' => __('admin.close')]);
 @endphp
 <div class="flex flex-col gap-4">
     <x-bs-admin::screen-head :title="__('admin.platform_sites')"
         :crumb="[['label' => __('admin.platform_sites')]]"
         :desc="__('admin.psites.desc')" :mdesc="__('admin.psites.mdesc')"
-        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('sites', __('admin.platform_sites'))" />
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('sites', __('admin.platform_sites'))">
+        {{-- «Tạo website» (board 04's header button): locked with the reason for a member who may only look --}}
+        @if ($createLock !== null)
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$createLock"
+                :aria-label="__('admin.psites.wz_add').' — '.$createLock"
+                x-on:click="$bsToast({{ $createToast }})"
+                :label="__('admin.psites.wz_add')" :short="__('admin.psites.wz_add_short')">
+                <x-bs-admin::icon name="ri-lock" class="size-4" />
+            </x-bs-admin::button>
+        @else
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('platform.sites.create')" :title="__('admin.psites.wz_add_tip')"
+                :label="__('admin.psites.wz_add')" :short="__('admin.psites.wz_add_short')">
+                <x-bs-admin::icon name="ri-add" class="size-4" />
+            </x-bs-admin::button>
+        @endif
+    </x-bs-admin::screen-head>
 
     @if ($roleStrip !== null)
         <p role="note" class="m-0 flex items-start gap-2 rounded border border-border bg-surface-muted px-3.5 py-2.5 text-body text-text [overflow-wrap:anywhere]">
@@ -230,7 +247,16 @@
                                         </x-slot:action>
                                     </x-bs-admin::list.state>
                                 @else
-                                    <x-bs-admin::list.state icon="ri-window" :title="__('admin.psites.empty_title')">{{ __('admin.psites.empty_body') }}</x-bs-admin::list.state>
+                                    <x-bs-admin::list.state icon="ri-window" :title="__('admin.psites.empty_title')">
+                                        {{ __('admin.psites.empty_body') }}
+                                        @if ($createLock === null)
+                                            <x-slot:action>
+                                                <x-bs-admin::button color="primary" :href="route('platform.sites.create')">
+                                                    <x-bs-admin::icon name="ri-add" class="size-4" />{{ __('admin.psites.wz_add') }}
+                                                </x-bs-admin::button>
+                                            </x-slot:action>
+                                        @endif
+                                    </x-bs-admin::list.state>
                                 @endif
                             </x-bs-admin::list.cell>
                         </x-bs-admin::list.row>

@@ -32,8 +32,10 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Domain;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
@@ -356,7 +358,21 @@ final readonly class ProvisionSite
                 }
             }
 
-            return Tenant::query()->create(['name' => $data->newTenantName]);
+            $tenant = new Tenant(['name' => $data->newTenantName]);
+            if ($data->newTenantPhone !== null && trim($data->newTenantPhone) !== '') {
+                $tenant->contact_phone = $data->newTenantPhone;
+            }
+            if ($data->newTenantPlanId !== null) {
+                // only a plan on sale, read under a share lock so it cannot stop being sold meanwhile;
+                // forceFill: plan_id is never mass assigned (Tenant refuses it), and this is one of its writers
+                if (! Plan::query()->whereKey($data->newTenantPlanId)->where('is_active', true)->sharedLock()->exists()) {
+                    throw new PlanChangeRejectedException('plan_not_sold');
+                }
+                $tenant->forceFill(['plan_id' => $data->newTenantPlanId]);
+            }
+            $tenant->save();
+
+            return $tenant;
         }
 
         return $data->tenantId !== null
