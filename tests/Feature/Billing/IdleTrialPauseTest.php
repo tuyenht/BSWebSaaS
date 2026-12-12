@@ -341,6 +341,27 @@ it('starts the idle days of a website that stops paying when it goes back to the
         ->and(idleStatuses())->toBe([1 => 'active', 2 => 'paused']);
 });
 
+it('moves a website back to a customer with no plan without a deprecation', function (): void {
+    $paid = idlePlan(false);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    DB::connection('pgsql_admin')->statement('update sites set plan_id = ? where id = 1', [$paid]);
+
+    $raised = [];
+    set_error_handler(static function (int $level, string $message) use (&$raised): bool {
+        $raised[] = $message;
+
+        return true;
+    }, E_DEPRECATED | E_USER_DEPRECATED);
+    try {
+        app(SetSitePlan::class)->backToCustomer(1, 'Gói website dừng ở cuối kỳ');
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($raised)->toBe([])
+        ->and(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('plan_id'))->toBeNull();
+});
+
 it('starts the idle days of the websites coming onto the free plan when staff move the customer there', function (): void {
     $free = idlePlan(true);
     $paid = idlePlan(false);

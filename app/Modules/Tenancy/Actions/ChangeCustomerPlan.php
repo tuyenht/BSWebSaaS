@@ -70,6 +70,10 @@ final readonly class ChangeCustomerPlan
                 return new CustomerPlanChange($was);
             }
 
+            // the customer's websites locked in id order before any of them is written, the order the
+            // nightly idle pause locks its batch in, so the two wait on each other instead of deadlocking
+            Site::query()->withTrashed()->where('tenant_id', $customer->id)->orderBy('id')->lockForUpdate()->pluck('id');
+
             // read under the customer's lock: a payment putting a plan on a website waits for it (SetSitePlan)
             $paid = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIds($customer->id) : [];
 

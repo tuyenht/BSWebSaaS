@@ -78,8 +78,10 @@ final readonly class SetSitePlan
         // the free trial, before and after (the website's plan, else its customer's): a website that has
         // just come onto it starts its idle days now, so one that stopped paying is not paused the next night
         $free = Plan::query()->whereIn('id', array_filter([$was ?? $customer->plan_id, $to ?? $customer->plan_id]))->pluck('is_free', 'id');
-        $onTrial = (bool) ($free[$to ?? $customer->plan_id] ?? false);
-        $wasOnTrial = (bool) ($free[$was ?? $customer->plan_id] ?? false);
+        // a customer without a plan gives no id: never a null array key (deprecated on PHP 8.5)
+        $isFree = static fn (?int $id): bool => $id !== null && (bool) $free->get($id, false);
+        $onTrial = $isFree($to ?? $customer->plan_id);
+        $wasOnTrial = $isFree($was ?? $customer->plan_id);
 
         Site::query()->withTrashed()->whereKey($siteId)->toBase()
             ->update(['plan_id' => $to] + ($onTrial && ! $wasOnTrial ? ['last_admin_seen_at' => now()] : []));
