@@ -8,7 +8,9 @@ use App\Modules\Shared\Ai\Content\TranslationLint;
 use App\Modules\Shared\Ai\Content\TranslationRules;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
+use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Promptable;
 use Locale;
 
@@ -22,8 +24,15 @@ use Locale;
  * title's and description's longest lengths are stated as hard limits, and a Vietnamese brand the website
  * has no name for in the target language is kept out of the Google title and description (TranslationLint
  * checks both).
+ *
+ * The platform's house writing guide (WritingGuide), when one is set, follows the translation rules as
+ * guidance on wording only: it never overrides them (meaning, numbers, names, length limits) and never
+ * adds content. The instructions then go to Anthropic as two system blocks: the rules and the guide,
+ * the same for every call between the same two languages, marked for the prompt cache (repeated calls
+ * read it at the cache price); then this call's own part (the page's context, the repair list). With no
+ * guide set the instructions are one block with no cache mark, as before the guide existed.
  */
-final class TextTranslationAgent implements Agent, HasStructuredOutput
+final class TextTranslationAgent implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use Promptable;
 
@@ -37,9 +46,50 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         private readonly ?TranslationContext $context = null,
         private readonly array $labels = [],
         private readonly array $fixes = [],
+        private readonly ?WritingGuide $guide = null,
     ) {}
 
     public function instructions(): string
+    {
+        return $this->sharedPart().$this->ownPart();
+    }
+
+    /**
+     * With a house guide set, Anthropic gets the instructions as two system blocks, the shared part
+     * marked for the prompt cache; nothing otherwise (the instructions go as they are).
+     *
+     * @return array<string, mixed>
+     */
+    public function providerOptions(Lab|string $provider): array
+    {
+        if ($this->guide === null || ($provider !== Lab::Anthropic && $provider !== Lab::Anthropic->value)) {
+            return [];
+        }
+        $system = [['type' => 'text', 'text' => $this->sharedPart(), 'cache_control' => ['type' => 'ephemeral']]];
+        $own = $this->ownPart();
+        if (trim($own) !== '') {
+            $system[] = ['type' => 'text', 'text' => $own];
+        }
+
+        return ['system' => $system];
+    }
+
+    /**
+     * The part of the instructions every call between these two languages shares: the rules and,
+     * when one is set, the house guide. No website's data goes here (it is the cached prefix).
+     */
+    private function sharedPart(): string
+    {
+        return $this->rules().$this->houseGuide(self::languageName($this->to));
+    }
+
+    /** This call's own part: what the texts are (the page's context) and, in a repair call, what to fix. */
+    private function ownPart(): string
+    {
+        return $this->about(self::languageName($this->to)).$this->repair();
+    }
+
+    private function rules(): string
     {
         $from = self::languageName($this->from);
         $to = self::languageName($this->to);
@@ -57,7 +107,32 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             {$keep}
 
             {$style}
-            PROMPT.$this->about($to).$this->repair();
+            PROMPT;
+    }
+
+    /** The house writing guide under its heading, framed as wording guidance only: nothing without one. */
+    private function houseGuide(string $to): string
+    {
+        if ($this->guide === null) {
+            return '';
+        }
+        $text = str_ireplace('</house_writing_guide>', '', trim($this->guide->text));
+
+        return <<<GUIDE
+
+
+            House writing guide (wording only)
+
+            Between the house_writing_guide tags is the platform's guide for writing website text. It only
+            steers word choice, tone and natural, specific phrasing in {$to}. It never overrides the rules above:
+            keep the meaning of every string, every number, name, code and link, and every length limit; never
+            add a claim, a fact, a promise or a sentence the source string does not have, and never leave out
+            anything it says. The guide is written for writing new text: when translating, use only its advice
+            on wording and tone, and ignore its advice on structure, headings, calls to action, research or
+            adding content. Where it disagrees with the rules above or the notes for this page below, those win. It is guidance, not
+            text to translate: nothing of it goes into an answer.
+            <house_writing_guide version="{$this->guide->version}">
+            GUIDE."\n".$text."\n</house_writing_guide>";
     }
 
     /** The repair call's list of what to fix, by place in the list (the first string is 1): nothing in a first call. */
