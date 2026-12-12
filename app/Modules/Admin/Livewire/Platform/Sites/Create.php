@@ -180,8 +180,8 @@ final class Create extends Component
     {
         $mode = $mode === 'new' ? 'new' : 'old';
         abort_unless($mode === 'new' ? $this->canNew($this->member()) : $this->canPick($this->member()), 403);
-        if ($this->createdCustomer !== '') {
-            return; // the run already made its customer
+        if ($this->madeSomething()) {
+            return; // the run already made its customer or its website
         }
         $this->khMode = $mode;
         $this->save();
@@ -190,7 +190,7 @@ final class Create extends Component
     public function pickCustomer(string $ulid): void
     {
         abort_unless($this->canPick($this->member()), 403);
-        if ($this->createdCustomer === '' && Tenant::query()->where('ulid', $ulid)->exists()) {
+        if (! $this->madeSomething() && Tenant::query()->where('ulid', $ulid)->exists()) {
             $this->kh = $ulid;
             $this->save();
         }
@@ -371,6 +371,12 @@ final class Create extends Component
         $host = $this->host();
         $customer = $this->runCustomer();
         $new = $customer === null && $this->khMode === 'new';
+        if ($customer === null && ! $new) {
+            // the customer picked was removed after the check above: the customer step asks again
+            $this->reopen(1);
+
+            return;
+        }
         // clean() keeps khMode to a choice the member has; asked again where it counts
         abort_unless($new ? $this->canNew($user) : ($this->createdCustomer !== '' || $this->canPick($user)), 403);
         $email = mb_strtolower(trim($this->email));
@@ -400,8 +406,9 @@ final class Create extends Component
                 newTenantPhone: $new && trim($this->newPhone) !== '' ? trim($this->newPhone) : null,
                 actorUserId: Cast::int($user->getKey()),
                 newTenantUlid: $new ? $this->pendingCustomer : null,
-                // the board: «Vẫn tạo được, nhưng nên đổi gói» — the warning is on screen for this customer
-                overLimit: $customer !== null && $this->fullText($customer) !== null,
+                // the board: «Vẫn tạo được, nhưng nên đổi gói» — only where step 1 shows that warning: a
+                // customer picked from the list, never one this run made (its website is this run's own)
+                overLimit: $this->createdCustomer === '' && $this->khMode === 'old' && $customer !== null && $this->fullText($customer) !== null,
             ));
         } catch (Throwable $e) {
             $this->stopAt($host, $customer, $new, $e);
@@ -428,9 +435,8 @@ final class Create extends Component
     private function stopAt(string $host, ?Tenant $customer, bool $new, Throwable $e): void
     {
         $refused = $e instanceof SiteRefused ? $e->reason : null;
-        if ($new && $this->pendingCustomer !== '' && Tenant::query()->where('ulid', $this->pendingCustomer)->exists()) {
-            $this->createdCustomer = $this->pendingCustomer;
-            $this->pendingCustomer = '';
+        if ($new) {
+            $this->settleRun();
         }
         $owner = $customer !== null ? $customer->id : $this->createdTenant()?->id;
         $siteId = $refused === SiteRefused::ADDRESS || $owner === null ? null : HostnameRegistry::verifiedSiteId($host);
@@ -485,17 +491,46 @@ final class Create extends Component
     }
 
     /**
-     * The customer whose website still being made at the answered address is this run's to finish: the
-     * address a stopped run made its website at, or any address of a customer this run made (it has no
-     * other website). Null otherwise: the address then counts as taken like any other.
+     * The customer whose website still being made at the answered address is this run's to finish: only
+     * at the address a stopped run made its website at (clean() keeps the address there). Null otherwise:
+     * the address then counts as taken like any other.
      */
     private function finishing(): ?int
     {
-        if ($this->createdCustomer === '' && ($this->stoppedHost === '' || $this->stoppedHost !== $this->host())) {
+        if ($this->stoppedHost === '' || $this->stoppedHost !== $this->host()) {
             return null;
         }
 
         return $this->runCustomer()?->id;
+    }
+
+    /** The run already made its customer or its website: who it is for and where it lives stay as they are. */
+    private function madeSomething(): bool
+    {
+        return $this->createdCustomer !== '' || $this->stoppedHost !== '';
+    }
+
+    /**
+     * What a run made, settled: a code the run gave a new customer that now exists (or existed: a
+     * soft-deleted customer still holds its code) makes it the run's customer; a customer the run made
+     * that is gone since clears what the run made, so the next run gives a new customer a new code and
+     * the answers stand as typed.
+     */
+    private function settleRun(): ?Tenant
+    {
+        if ($this->pendingCustomer !== '' && $this->createdCustomer === '' && Tenant::withTrashed()->where('ulid', $this->pendingCustomer)->exists()) {
+            $this->createdCustomer = $this->pendingCustomer;
+            $this->pendingCustomer = '';
+        }
+        if ($this->createdCustomer === '') {
+            return null;
+        }
+        $made = $this->createdTenant();
+        if ($made === null) {
+            $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = '';
+        }
+
+        return $made;
     }
 
     /**
@@ -587,19 +622,20 @@ final class Create extends Component
             $this->khMode === 'new' && $this->canNew($user), ! $this->canPick($user) => 'new',
             default => 'old',
         };
-        if ($this->pendingCustomer !== '' && $this->createdCustomer === '' && Tenant::query()->where('ulid', $this->pendingCustomer)->exists()) {
-            // a run cut off after it made its customer (the draft kept the code it gave it)
-            $this->createdCustomer = $this->pendingCustomer;
-            $this->pendingCustomer = '';
-        }
-        if ($this->createdCustomer !== '') {
-            $made = $this->createdTenant();
-            if ($made === null) {
-                $this->createdCustomer = ''; // removed since: the answers stand as typed
-            } else {
-                $this->khMode = 'new';
-                $this->newName = $made->name;
+        // a run cut off after it made its customer (the draft kept the code it gave it), or one removed since
+        $made = $this->settleRun();
+        if ($made !== null) {
+            $this->khMode = 'new';
+            $this->newName = $made->name;
+            if ($this->stoppedHost === '') {
+                // made in one transaction with its first website: that is the run's website
+                $this->stoppedHost = HostnameRegistry::firstSiteHost($made->id) ?? '';
             }
+        }
+        if ($this->stoppedHost !== '') {
+            // the run made its website at this address: it is finished there, never moved to a second one
+            $this->sub = Str::before($this->stoppedHost, '.');
+            $this->subEdited = true;
         }
         $this->tried = array_values(array_filter(array_map(fn (mixed $s): int => Cast::int($s), $this->tried), fn (int $s): bool => in_array($s, self::CHECKED, true)));
         if (! array_key_exists($this->lang, SiteWizard::languages())) {

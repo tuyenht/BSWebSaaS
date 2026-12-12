@@ -589,3 +589,127 @@ it('turns the refusals a person can act on into SiteRefused', function (): void 
         ->and(Site::query()->count())->toBe(1)
         ->and(Tenant::query()->count())->toBe(1);
 });
+
+it('keeps the address of the website a stopped run made, so finishing it never makes a second one', function (): void {
+    scwPlan('basic', 'Cơ bản'); // one website
+    $user = scwStaff('super_admin');
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew($user)->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+
+    // typed, or following the name: the address stays where the website is
+    $wizard->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa-tam-duc')
+        ->set('name', 'Tên khác')->assertSet('sub', 'nha-khoa-tam-duc');
+
+    // taken up from the draft later, the same
+    Livewire::actingAs($user)->test(Create::class)->call('useDraft')
+        ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa-tam-duc')
+        ->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    expect(Site::query()->sole()->status)->toBe('active')
+        ->and(Domain::query()->where('hostname', 'nha-khoa-khac.platform.test')->exists())->toBeFalse()
+        ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
+});
+
+it('keeps the address and the customer of a run cut off after it made them', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $user = scwStaff('super_admin');
+    $fail = true;
+    scwFailModules($fail);
+    scwFilledNew($user)->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    $made = Tenant::query()->where('name', 'Nha khoa Tâm Đức')->value('ulid');
+    // the draft as a run cut off before it could say what it made: only the code it gave the customer
+    session()->put(Create::DRAFT.'.run', ['createdCustomer' => '', 'pendingCustomer' => $made, 'stoppedHost' => '']);
+    session()->put(Create::DRAFT.'.wz.sub', 'nha-khoa-khac');
+
+    Livewire::actingAs($user)->test(Create::class)->call('useDraft')
+        ->assertSet('createdCustomer', $made)->assertSet('stoppedHost', 'nha-khoa-tam-duc.platform.test')->assertSet('sub', 'nha-khoa-tam-duc')
+        ->call('pickMode', 'old')->assertSet('khMode', 'new')
+        ->call('createSite')->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+    expect(Site::query()->sole()->status)->toBe('active');
+});
+
+it('never goes past the limit of a customer the run made, which no warning shows', function (): void {
+    scwPlan('basic', 'Cơ bản'); // one website
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew(scwStaff('super_admin'))->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    // meanwhile the run's website was removed and the customer got another one: it is at its limit
+    $made = Tenant::query()->where('name', 'Nha khoa Tâm Đức')->sole();
+    Site::query()->sole()->delete();
+    Domain::query()->where('hostname', 'nha-khoa-tam-duc.platform.test')->delete();
+    scwSite($made, 'khac.platform.test');
+
+    $wizard->call('retry')->assertSet('done', null)
+        ->assertSet('stopped.message', __('provisioning.sites_limit_reached', ['limit' => 1, 'count' => 1]));
+    expect(Site::query()->where('tenant_id', $made->id)->count())->toBe(1)
+        ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
+});
+
+it('opens the customer step again when the customer picked is removed during the run', function (): void {
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer);
+    // removed right after the run's re-check read it
+    $armed = true;
+    DB::listen(function (QueryExecuted $query) use (&$armed): void {
+        if ($armed && str_contains($query->sql, 'from "tenants" where "ulid"')) {
+            $armed = false;
+            $this->customer->delete();
+        }
+    });
+
+    $wizard->call('createSite')->assertSet('step', 1)->assertSet('done', null)->assertSet('stopped', null)
+        ->assertSee(__('admin.psites.wz_err_kh'));
+    expect($armed)->toBeFalse()
+        ->and(Site::query()->count())->toBe(0)
+        ->and(Tenant::withTrashed()->count())->toBe(1);
+});
+
+it('refuses a staff run that names no customer', function (): void {
+    expect(fn () => app(SiteProvisioner::class)->provision(new NewSite(
+        siteName: 'Fresh', hostname: 'fresh.platform.test', locale: 'vi', ownerEmail: 'owner@fresh.vn', ownerName: 'Owner',
+        actorUserId: scwStaff('super_admin')->id,
+    )))->toThrow(InvalidArgumentException::class);
+    expect(Tenant::query()->count())->toBe(1)->and(Site::query()->count())->toBe(0);
+});
+
+it('starts afresh when the customer a stopped run made was removed since', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $user = scwStaff('super_admin');
+    $fail = true;
+    scwFailModules($fail);
+    scwFilledNew($user)->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    $made = Tenant::query()->where('name', 'Nha khoa Tâm Đức')->sole();
+    $made->delete(); // soft-deleted: it still holds its code
+
+    // known as made: the address it made is let go with it
+    Livewire::actingAs($user)->test(Create::class)->call('useDraft')
+        ->assertSet('createdCustomer', '')->assertSet('stoppedHost', '')
+        ->set('sub', 'nha-khoa-moi')->assertSet('sub', 'nha-khoa-moi');
+
+    // only its code known (a run cut off): never reused, so the next run is not refused on it
+    session()->put(Create::DRAFT.'.run', ['createdCustomer' => '', 'pendingCustomer' => $made->ulid, 'stoppedHost' => '']);
+    Livewire::actingAs($user)->test(Create::class)->call('useDraft')
+        ->assertSet('createdCustomer', '')->assertSet('pendingCustomer', '')->assertSet('stoppedHost', '')
+        ->call('createSite')->assertSet('done.host', 'nha-khoa-moi.platform.test');
+    expect(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->sole()->ulid)->not->toBe($made->ulid)
+        ->and(Tenant::withTrashed()->where('name', 'Nha khoa Tâm Đức')->count())->toBe(2);
+});
+
+it('keeps the customer of a stopped run whose website exists', function (): void {
+    $other = Tenant::query()->create(['name' => 'Công ty Khác']);
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('stoppedHost', 'nha-khoa.platform.test');
+    $fail = false;
+
+    $wizard->call('pickCustomer', $other->ulid)->assertSet('kh', $this->customer->ulid)
+        ->call('pickMode', 'new')->assertSet('khMode', 'old')
+        ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa')
+        ->call('retry')->assertSet('done.host', 'nha-khoa.platform.test');
+    expect(Site::query()->sole()->tenant_id)->toBe($this->customer->id);
+});

@@ -31,8 +31,11 @@ final readonly class StaffSiteProvisioner implements SiteProvisioner
 
     public function provision(NewSite $site): array
     {
-        $tenantName = $site->newTenantName
-            ?? ($site->tenantId === null ? '' : Cast::string(Tenant::query()->whereKey($site->tenantId)->value('name')));
+        if ($site->tenantId === null && $site->newTenantName === null) {
+            // a staff run always names its customer: never one found or made by an empty name
+            throw new \InvalidArgumentException('A new website needs its customer: tenantId or newTenantName.');
+        }
+        $tenantName = $site->newTenantName ?? Cast::string(Tenant::query()->whereKey($site->tenantId)->value('name'));
 
         try {
             $made = $this->provision->handle(new ProvisionSiteData(
