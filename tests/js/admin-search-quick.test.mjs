@@ -420,3 +420,20 @@ test('Enter while the new answer is awaited does not open the row that was highl
     h.ctl.key(key('Enter'));
     assert.deepEqual(h.went, ['/admin/search?q=an%20vinh%20pro'], 'the results page, not the old row');
 });
+
+test('a refocus keeps the running pause and never resends or drops a request already on its way', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(100);
+    h.ctl.input(true); // refocus during the pause: the same timer keeps running
+    h.advance(WAIT - 100);
+    assert.equal(h.calls.length, 1, 'the request leaves when the first pause ends, not a full pause after the refocus');
+
+    h.ctl.input(true); // refocus while the request is on its way
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1, 'no second request for the same words');
+    assert.equal(h.calls[0].aborted, false, 'the request on its way is kept');
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+});
