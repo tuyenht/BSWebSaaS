@@ -21,8 +21,21 @@ use Throwable;
  * change is the correction) · nothing_to_fill · not_failed (only a failed invoice is asked again) ·
  * buyer_frozen (the buyer of an issued invoice is put right by a replacement or an adjustment) ·
  * account_unreadable (the customer's invoice details still cannot be read into an invoice) ·
- * nothing_waiting (the order has no invoice waiting for its customer's details) · not_written (the
- * database refused the write: nothing changed, try again).
+ * nothing_waiting (the order has no invoice waiting for its customer's details) · already_replaced (the
+ * invoice has a replacement requested or issued) · adjusted (the invoice has an adjustment requested or
+ * issued: adjust it again, never replace it) · replaced (the invoice has a replacement: adjust that one) ·
+ * adjusts_adjustment (an adjustment is never replaced or adjusted itself) · below_zero (the order's
+ * adjustments would take its invoiced amount, before tax or of tax, below zero) · earlier_adjustment (an
+ * earlier adjustment of the order is not issued yet: they are issued one at a time, in the order asked) ·
+ * several_rates (the order bills more than one tax code or rate: only information is adjusted) ·
+ * amount_invalid · issued_before_invoice (the issue time is before that of the invoice it replaces or
+ * adjusts) · signs_differ (an adjustment's amount before tax and its tax move opposite ways) · untaxed_vat
+ * (tax adjusted on an order not taxed at a rate above 0) · vat_missing (an amount before tax adjusted without
+ * the tax its rate gives) · note_required (an adjustment of information only says what it puts right) ·
+ * note_too_long (a note or reason over 500 characters) · duplicate_adjustment (the same adjustment of the
+ * order is still requested: a second click) · not_withdrawable (only a replacement or an adjustment still
+ * requested is withdrawn) · reason_required (a withdrawal says why) · not_written (the database refused the
+ * write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
 {
@@ -61,6 +74,40 @@ final class InvoiceRefused extends RuntimeException
     public const string ACCOUNT_UNREADABLE = 'account_unreadable';
 
     public const string NOTHING_WAITING = 'nothing_waiting';
+
+    public const string ALREADY_REPLACED = 'already_replaced';
+
+    public const string ADJUSTED = 'adjusted';
+
+    public const string REPLACED = 'replaced';
+
+    public const string ADJUSTS_ADJUSTMENT = 'adjusts_adjustment';
+
+    public const string BELOW_ZERO = 'below_zero';
+
+    public const string EARLIER_ADJUSTMENT = 'earlier_adjustment';
+
+    public const string SEVERAL_RATES = 'several_rates';
+
+    public const string AMOUNT_INVALID = 'amount_invalid';
+
+    public const string ISSUED_BEFORE_INVOICE = 'issued_before_invoice';
+
+    public const string SIGNS_DIFFER = 'signs_differ';
+
+    public const string UNTAXED_VAT = 'untaxed_vat';
+
+    public const string VAT_MISSING = 'vat_missing';
+
+    public const string NOTE_REQUIRED = 'note_required';
+
+    public const string NOTE_TOO_LONG = 'note_too_long';
+
+    public const string DUPLICATE_ADJUSTMENT = 'duplicate_adjustment';
+
+    public const string NOT_WITHDRAWABLE = 'not_withdrawable';
+
+    public const string REASON_REQUIRED = 'reason_required';
 
     public const string NOT_WRITTEN = 'not_written';
 

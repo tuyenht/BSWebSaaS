@@ -217,7 +217,7 @@ it('issues an invoice whose after-commit event was lost through the sweep, made 
         ->and(DB::table('einvoices')->where('ulid', $invoice)->value('provider_ref'))->toBe('BKAV-77')
         ->and(eiqAudits('billing.invoice.issued'))->toEqual([[
             'invoice' => $invoice, 'code' => $opened->code, 'series' => 'C26TAA', 'number' => 42, 'lookup_code' => 'ABC123',
-            'lookup_url' => 'https://van.bkav.test/tra-cuu?ma=ABC123', 'by' => 'issuer',
+            'lookup_url' => 'https://van.bkav.test/tra-cuu?ma=ABC123', 'by' => 'issuer', 'kind' => 'original',
         ]])
         ->and(eiqActors('billing.invoice.issued'))->toBe([null]);
     Notification::assertSentOnDemandTimes(InvoiceIssued::class, 1);

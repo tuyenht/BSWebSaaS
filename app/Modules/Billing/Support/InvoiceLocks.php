@@ -35,7 +35,7 @@ use Throwable;
 final class InvoiceLocks
 {
     /** The columns of a locked invoice. */
-    private const string COLUMNS = 'id, ulid, checkout_id, kind, status, series, number, lookup_code, lookup_url, corrected_at, buyer_snapshot';
+    private const string COLUMNS = 'id, ulid, checkout_id, kind, replaces_id, status, series, number, lookup_code, lookup_url, corrected_at, buyer_snapshot, adjust_net_vnd, adjust_vat_vnd';
 
     /** @var array<int, true> invoice id => locked by this transaction */
     private array $held = [];
@@ -129,6 +129,30 @@ final class InvoiceLocks
     }
 
     /**
+     * Requests a replacement, or an adjustment ($net and $vat signed, both 0 for information only), of the
+     * invoice $of this transaction locked, made out to $snapshot (JSON, from snapshot() or the buyer $of
+     * carries). 2123's guard decides what may be asked: $of issued and no adjustment, a live replacement and a
+     * live adjustment of one invoice never at once (one live replacement: the partial UNIQUE), and the order's
+     * adjustments never below zero; its refusals become reasons (refusal()).
+     *
+     * @return string the new invoice's ulid
+     */
+    public function request(stdClass $of, string $kind, string $snapshot, string $provider, ?int $net = null, ?int $vat = null): string
+    {
+        if (! isset($this->held[Cast::int($of->id)])) {
+            throw new LogicException('An invoice is replaced or adjusted only once its checkout and then the invoice are locked.');
+        }
+        $this->locks->invoice();
+        $ulid = (string) Str::ulid();
+        DB::table('einvoices')->insert([
+            'ulid' => $ulid, 'checkout_id' => Cast::int($of->checkout_id), 'kind' => $kind, 'replaces_id' => Cast::int($of->id), 'provider' => $provider,
+            'status' => 'requested', 'buyer_snapshot' => $snapshot, 'adjust_net_vnd' => $net, 'adjust_vat_vnd' => $vat,
+        ]);
+
+        return $ulid;
+    }
+
+    /**
      * Marks the locked invoice issued with what the issuer answered or staff typed from Bkav: $by is who
      * typed it (null: an issuer's API). $buyer: the buyer the issuer was told, written with it (staff may
      * have put the buyer right while the issuer was asked; the legal invoice carries the one it was told).
@@ -182,7 +206,11 @@ final class InvoiceLocks
     {
         $state = BillingRefusal::sqlState($e);
         if ($state === '23505') {
-            return BillingRefusal::constraint($e) === 'einvoices_number_unique' ? InvoiceRefused::NUMBER_TAKEN : null;
+            return match (BillingRefusal::constraint($e)) {
+                'einvoices_number_unique' => InvoiceRefused::NUMBER_TAKEN,
+                'einvoices_one_replacement' => InvoiceRefused::ALREADY_REPLACED,
+                default => null,
+            };
         }
         if ($state !== '23514') {
             return null;
@@ -194,6 +222,11 @@ final class InvoiceLocks
             str_contains($line, 'has been corrected once') => InvoiceRefused::ALREADY_CORRECTED,
             str_contains($line, 'is issued for good') => InvoiceRefused::ALREADY_ISSUED,
             str_contains($line, 'keeps its lookup code and link once given') => InvoiceRefused::LOOKUP_GIVEN,
+            str_contains($line, 'only an issued invoice is replaced or adjusted') => InvoiceRefused::NOT_ISSUED,
+            str_contains($line, 'adjust the invoice it adjusts') => InvoiceRefused::ADJUSTS_ADJUSTMENT,
+            str_contains($line, 'has been replaced, adjust its replacement') => InvoiceRefused::REPLACED,
+            str_contains($line, 'has an adjustment, adjust it again instead of replacing it') => InvoiceRefused::ADJUSTED,
+            str_contains($line, 'would take its invoiced amount below zero') => InvoiceRefused::BELOW_ZERO,
             default => null,
         };
     }
