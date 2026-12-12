@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Support\Search\AdminSearch;
+use App\Modules\Admin\Support\Search\Platform\PlatformSearch;
 use App\Modules\Admin\Support\Search\SearchGroup;
 use App\Modules\Admin\Support\Search\SearchHit;
 use App\Modules\Admin\Support\Search\SearchQuery;
@@ -23,6 +24,9 @@ use Illuminate\Validation\ValidationException;
  * GET, read only, behind the admin's signed-in tenant stack (the request's tenant transaction, RLS),
  * at most PER_MINUTE a minute per member and site (LIMITER, AdminServiceProvider). `q` is trimmed and
  * at most SearchQuery::MAX_LENGTH characters; fewer than two characters find nothing.
+ *
+ * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers,
+ * websites, staff), on the console host behind its operator stack, with the same limit per operator.
  */
 final class QuickSearchController
 {
@@ -35,7 +39,23 @@ final class QuickSearchController
     {
         $user = Auth::user();
         abort_unless($user instanceof User, 403);
+        $q = self::query($request);
 
+        return $q instanceof JsonResponse ? $q : self::answer($q, $search->quick($q, $user));
+    }
+
+    public function platform(Request $request, PlatformSearch $search): JsonResponse
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        $q = self::query($request);
+
+        return $q instanceof JsonResponse ? $q : self::answer($q, $search->quick($q, $user));
+    }
+
+    /** What was typed, read once; the 422 answer when it is not a text of at most SearchQuery::MAX_LENGTH characters. */
+    private static function query(Request $request): SearchQuery|JsonResponse
+    {
         // the length is judged on the text as it is read (spaces squeezed), not on padding around it
         $raw = $request->query('q');
         if (is_string($raw)) {
@@ -47,15 +67,21 @@ final class QuickSearchController
             return response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
         }
 
-        $q = SearchQuery::from(Cast::string(Cast::arr($validated)['q'] ?? ''));
+        return SearchQuery::from(Cast::string(Cast::arr($validated)['q'] ?? ''));
+    }
 
+    /**
+     * @param  list<SearchGroup>  $groups
+     */
+    private static function answer(SearchQuery $q, array $groups): JsonResponse
+    {
         return response()->json([
             'q' => $q->text,
             'groups' => array_map(static fn (SearchGroup $group): array => [
                 'key' => $group->key,
                 'label' => $group->label,
                 'hits' => array_map(static fn (SearchHit $hit): array => $hit->toArray(), $group->hits),
-            ], $search->quick($q, $user)),
+            ], $groups),
         ]);
     }
 }

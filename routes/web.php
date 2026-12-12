@@ -220,6 +220,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
+        Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
