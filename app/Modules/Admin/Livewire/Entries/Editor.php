@@ -4028,11 +4028,12 @@ final class Editor extends Component
      * Where visitors reach this language's page (no scheme): the path of its route, which only a
      * publish writes, with the language prefix PathBuilder puts on it. Null unless the entry is
      * published and this language's version is published and has a route — a language saved on a
-     * live entry but never published has no address yet.
+     * live entry but never published has no address yet — and the language is open to visitors: a
+     * language switched on for editors only answers 404 to everyone there («Xem trước» shows it).
      */
     private function routedAddress(int $entryId): ?string
     {
-        if ($this->status !== 'published') {
+        if ($this->status !== 'published' || ! app(SiteLocale::class)->isPublic($this->locale)) {
             return null;
         }
 

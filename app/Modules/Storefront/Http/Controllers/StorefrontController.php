@@ -32,6 +32,7 @@ use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\Breadcrumbs;
 use App\Modules\Storefront\Support\ListPage;
+use App\Modules\Storefront\Support\MemberPreview;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
 use App\Modules\Storefront\Support\ProductPage;
@@ -54,7 +55,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * Public storefront: resolve (locale, path) → published content within the current site
  * (RLS-isolated), render it to SSR HTML through the theme. A path resolves to an entry
  * (page/post) or a category-list page; a miss falls back to a 301 (slug history) and
- * otherwise 404s. The inbound path is lower-cased to match the all-lowercase slug/route
+ * otherwise 404s (except to a signed-in member who may preview what the address names, who is sent
+ * to its admin preview: MemberPreview). The inbound path is lower-cased to match the all-lowercase slug/route
  * invariant. Runs inside the tenant context established by SetCurrentSite.
  */
 final readonly class StorefrontController
@@ -83,6 +85,7 @@ final readonly class StorefrontController
         private RedirectRules $redirectRules,
         private EntryPage $entryPage,
         private EntryPreviewPage $previewPage,
+        private MemberPreview $memberPreview,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -147,7 +150,10 @@ final readonly class StorefrontController
                 return redirect()->to($this->paths->publicUrl($path, $moved), 301);
             }
 
-            return $this->notFound($this->chrome($locale, $default, $requestPath, null, $path));
+            // A signed-in member who may preview what the address names (in a language not open to
+            // visitors yet, or not published) goes to its admin preview; anyone else, the same 404.
+            return $this->memberPreview->forAddress($request, $locale, $path)
+                ?? $this->notFound($this->chrome($locale, $default, $requestPath, null, $path));
         }
 
         $chrome = $this->chrome($locale, $default, $requestPath, $resolved, $path);
@@ -164,7 +170,10 @@ final readonly class StorefrontController
                 ? $this->renderCategory($resolved, $locale, $path, $chrome)
                 : $this->entryPage->render($resolved, $locale, $path, $chrome);
         } catch (NotFoundHttpException) {
-            return $this->notFound($chrome);
+            // a product not published (or not in this language): its admin preview for a member who may open it
+            $preview = $resolved instanceof ResolvedProduct ? $this->memberPreview->forProduct($request, $resolved->productId, $locale) : null;
+
+            return $preview ?? $this->notFound($chrome);
         }
     }
 

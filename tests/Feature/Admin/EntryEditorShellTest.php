@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -346,6 +347,35 @@ it('shows no live band for a language of a live page that was never published, u
             ->assertHasNoErrors()
             ->assertSee('Xem trên website');
         expect($c->get('liveAddress'))->toEndWith('/en/about-us');
+    });
+});
+
+it('shows no live band for a published language that is not open to visitors, whose address answers 404', function (): void {
+    $tenancy = app(Tenancy::class);
+    $editor = User::factory()->create();
+
+    $tenancy->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']);
+        SiteLocale::query()->firstOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        app(SiteLanguages::class)->forget();
+        $page = shellPublishedPage($editor, 'Về chúng tôi', 've-chung-toi');
+
+        $c = Livewire::actingAs($editor->fresh())
+            ->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->set('title', 'About us')
+            ->set('slug', 'about-us')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertSet('liveAddress', null)
+            ->assertDontSee('Xem trên website');
+        expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us');
+
+        // reopened, the English version still offers no address on the website; Vietnamese keeps its own
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->assertSet('liveAddress', null)
+            ->assertDontSee('Xem trên website');
+        expect(Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->get('liveAddress'))->toEndWith('/ve-chung-toi');
     });
 });
 

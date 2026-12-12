@@ -293,6 +293,29 @@ it('gives a published product\'s other language its own address, moved with a 30
     });
 });
 
+it('offers no address on the website for a language not open to visitors, and does not say visitors see it', function (): void {
+    $editor = plbMember();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        plbLanguages('en', 'ko');
+        $product = plbProduct('published');
+        app(ChangeProductStatus::class)->publishEffects($product);
+
+        Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
+            ->set('name', '드릴 비트')->set('slug', 'deuril-biteu')->call('save')->assertHasNoErrors()
+            ->assertSet('liveUrl', null)
+            ->assertDontSee(__('catalog.view_on_site'))
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_starts_with((string) ($params['text'] ?? ''), 'Đã lưu lúc'));
+        expect(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'ko')->value('path'))->toBe('/deuril-biteu');
+
+        // reopened, it still has none; a language open to visitors has its address
+        Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])->assertSet('liveUrl', null);
+        $en = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'en'])
+            ->set('name', 'Drill bit')->set('slug', 'drill-bit')->call('save')->assertHasNoErrors();
+        expect($en->get('liveUrl'))->toEndWith('/en/drill-bit');
+    });
+});
+
 it('writes every language\'s address when the product goes live from the default language', function (): void {
     $editor = plbMember();
 
