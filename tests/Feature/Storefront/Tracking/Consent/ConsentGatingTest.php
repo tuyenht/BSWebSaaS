@@ -1,0 +1,280 @@
+<?php
+
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\PreviewMode;
+use App\Modules\Storefront\Support\PageCsp;
+use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
+use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontCsp;
+use App\Modules\Theme\Theming\StorefrontSettings;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+
+/*
+ * The consent banner on a website's public pages (ConsentBanner, theme::partials.consent and
+ * consent-links, resources/js/sf-consent.js): printed only where the website asks for consent for a
+ * tool it switched on, the same bytes for every visitor (the browser decides, as the edge keeps one
+ * copy), and the Ads tag held until the visitor allows it. A visitor with a session gets no bar and no
+ * tags, but the dialog and the footer link, so they can withdraw. What the browser does with a choice (no
+ * choice, accept, refusal, GPC) runs in tests/js/sf-consent.test.mjs with the Google tag's own init
+ * script.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    seedHomepage(1, 'Trang chủ Ánh Kim Hà');
+    seedHomepage(2, 'Trang chủ Ước Mơ Sứ');
+});
+
+/** Switches $provider on for $siteId, with the tracking setting the «Tích hợp» screen saves with it. */
+function cgOn(int $siteId, string $provider, string $id, string $mode = 'mode'): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($provider, $id, $mode): void {
+        SiteIntegration::query()->updateOrCreate(
+            ['provider' => $provider],
+            ['enabled' => true, 'public_id' => $id, 'load_strategy' => TrackingProviders::recommendedStrategy($provider)],
+        );
+        SiteSetting::query()->updateOrCreate(
+            ['group_name' => 'tracking', 'key' => 'config'],
+            ['value' => ['consent_mode' => $mode, 'server_side' => false, 'consent_off_at' => $mode === 'off' ? '2026-12-09T03:00:00Z' : null]],
+        );
+    });
+}
+
+/** Each request starts afresh, as Octane starts each one. */
+function cgGet(object $test, string $url, array $headers = []): TestResponse
+{
+    app()->forgetScopedInstances();
+
+    return $test->get($url, $headers);
+}
+
+it('prints the bar, the dialog and the footer link where the website asks for consent for a tool it uses', function (string $mode): void {
+    cgOn(1, 'ga4', 'G-AAAA1111', $mode);
+    cgOn(1, 'gads', 'AW-123456789', $mode);
+
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    // the words and the tools in use make the notice
+    $version = ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4'], 'ads' => ['Google Ads']]);
+
+    expect(substr_count($html, 'data-sf-consent='))->toBe(1)
+        ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
+        ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads']], JSON_UNESCAPED_SLASHES)).'">')
+        // the board's words, the three buttons, the dialog and its groups with the tools in use
+        ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý tất cả</button>')
+        ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
+        ->toContain('Đang dùng: Google Analytics 4')->toContain('Đang dùng: Google Ads')
+        ->toContain('aria-label="Đóng, không đổi lựa chọn"')
+        // the footer's link that opens the dialog again
+        ->toContain('data-sf-consent-open');
+
+    // nothing pre-checked: only «Cần thiết» is on, and it cannot be switched
+    preg_match_all('~role="switch" aria-checked="(true|false)"[^>]*>~', $html, $switches);
+    expect($switches[1])->toBe(['true', 'false', 'false'])
+        ->and($switches[0][0])->toContain(' disabled');
+
+    // the bar comes after the content (the island moves it up for keyboard users)
+    expect(strpos($html, 'data-sf-consent='))->toBeGreaterThan(strpos($html, 'Trang chủ Ánh Kim Hà'));
+})->with(['mode', 'strict']);
+
+it('names only the groups the website’s tools need, with no Advertising line or GPC note for Analytics alone', function (): void {
+    cgOn(1, 'clarity', 'abcdef1234');
+
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+
+    expect($html)->toContain('Đang dùng: Microsoft Clarity')->toContain('&quot;g&quot;:[&quot;analytics&quot;]')
+        ->not->toContain('data-sf-consent-group="ads"')->not->toContain('data-sf-consent-gpc')
+        ->not->toContain('data-sf-consent-group="functional"');
+});
+
+it('prints nothing of it, and keeps the page as it was, where nothing needs consent', function (Closure $setup): void {
+    $before = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    $setup();
+    $response = cgGet($this, 'http://a.test/')->assertOk();
+    $html = (string) $response->getContent();
+
+    expect($html)->not->toContain('sf-cookie')->not->toContain('data-sf-consent')->not->toContain('sf-consent-')
+        // the Google tag of «Tắt hỏi» aside, byte for byte
+        ->and(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $html))->toBe(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $before));
+})->with([
+    'no tool switched on' => [fn () => null],
+    'a tool that needs no consent (live chat)' => [fn () => cgOn(1, 'tawk', str_repeat('a', 24).'/default')],
+    'the website chose «Tắt hỏi»' => [fn () => cgOn(1, 'ga4', 'G-AAAA1111', 'off')],
+    'a switched-on row with a malformed id' => [fn () => cgOn(1, 'ga4', 'not-an-id')],
+]);
+
+it('gives a visitor with a session the dialog and the footer link, never the bar or the tags, and keeps that page private', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+
+    // the shared copy every visitor without a session gets carries the bar and the link alike
+    $public = cgGet($this, 'http://a.test/')->assertOk();
+    expect((string) $public->getContent())->toContain('data-sf-consent-bar')->toContain('data-sf-consent-open')
+        ->and((string) $public->headers->get('Cache-Control'))->toContain('public');
+
+    $session = cgGet($this->withCookie((string) config('session.cookie'), 'member'), 'http://a.test/')->assertOk();
+    $html = (string) $session->getContent();
+    expect($html)->toContain('<dialog class="sf-cookie-dlg"')->toContain('data-sf-consent="')->toContain('data-sf-consent-open')
+        ->not->toContain('data-sf-consent-bar')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
+        // its own copy: the edge never keeps it, so no visitor gets a page without the bar from it
+        ->and((string) $session->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+});
+
+it('prints nothing in a preview or for a request with no website host, and no bar for a session cookie', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+
+    $banner = function (Closure $shape): ?array {
+        $request = Request::create('http://a.test/');
+        $shape($request);
+        app()->instance('request', $request);
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn () => app(ConsentBanner::class)->forPage('vi'));
+    };
+    $host = fn (Request $r) => $r->attributes->set(ResolvedHost::class, new ResolvedHost(1, true, false, 'a.test'));
+
+    expect($banner($host)['bar'] ?? null)->toBeTrue()
+        ->and($banner(function (Request $r) use ($host): void {
+            $host($r);
+            $r->cookies->set((string) config('session.cookie'), 'member');
+        })['bar'] ?? null)->toBeFalse()
+        ->and($banner(function (Request $r) use ($host): void {
+            $host($r);
+            PreviewMode::enable($r);
+        }))->toBeNull()
+        ->and($banner(fn (Request $r) => null))->toBeNull();
+});
+
+it('sends every visitor the same page, whatever their choice or privacy signal: the browser decides, and the server never loads Ads', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    cgOn(1, 'gads', 'AW-123456789');
+
+    $none = cgGet($this, 'http://a.test/')->assertOk();
+    $accepted = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.111'), 'http://a.test/')->assertOk();
+    $refused = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.000'), 'http://a.test/')->assertOk();
+    $gpc = cgGet($this, 'http://a.test/', ['Sec-GPC' => '1'])->assertOk();
+
+    foreach ([$accepted, $refused, $gpc] as $other) {
+        expect($other->getContent())->toBe($none->getContent())
+            ->and($other->headers->get('ETag'))->toBe($none->headers->get('ETag'));
+    }
+    // Ads rides the held init script only: no Ads script, pixel or conversion in the bytes
+    expect((string) $none->getContent())->not->toContain('googleadservices')->not->toContain('googleads.g.doubleclick')
+        ->toContain('>'.GoogleTag::INIT.'</script>');
+});
+
+it('allows the Ads hosts in the enforced policy exactly where the banner can grant them, and keeps Ads held', function (): void {
+    cgOn(1, 'gads', 'AW-123456789');
+    $status = fn (): ?string => app(Tenancy::class)->enter(1, fn () => GoogleTag::visitorStatus('gads', app(StorefrontSettings::class)));
+
+    // asks for consent: the banner can grant Ads, so its loader may run once granted
+    $asks = cgGet($this, 'http://a.test/')->assertOk();
+    expect((string) $asks->getContent())->toContain('data-sf-consent-group="ads"')
+        ->and((string) $asks->headers->get('Content-Security-Policy'))->toContain('https://www.googleadservices.com')
+        ->and($status())->toBe('held');
+
+    config(['storefront.tracking_csp.enforce_exact' => true]);
+    $exact = cgGet($this, 'http://a.test/')->assertOk();
+    $gads = TrackingProviders::cspSources('gads');
+    expect((string) $exact->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header([
+        ...$gads, 'script-src' => [GoogleTag::initHash(), ...$gads['script-src']],
+    ]));
+    config(['storefront.tracking_csp.enforce_exact' => false]);
+
+    // «Tắt hỏi»: no banner, nothing can grant Ads, so no Ads host is enforced (Report-Only names them)
+    cgOn(1, 'gads', 'AW-123456789', 'off');
+    $off = cgGet($this, 'http://a.test/')->assertOk();
+    expect((string) $off->getContent())->not->toContain('data-sf-consent')
+        ->and((string) $off->headers->get('Content-Security-Policy'))->not->toContain('googleadservices')
+        ->and((string) $off->headers->get(PageCsp::REPORT_ONLY_HEADER))->toContain('https://www.googleadservices.com')
+        ->and($status())->toBe('held');
+});
+
+it('shows the website’s newest own words over the defaults, and the language of the page', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    DB::connection('pgsql_admin')->table('consent_notices')->insert([
+        'site_id' => 1, 'locale' => 'vi', 'version' => '2026-12-13',
+        'text' => json_encode(['title' => 'Cookie của Ánh Kim Hà', 'body' => '', 'tools' => ['analytics' => ['Google Analytics 4']]], JSON_THROW_ON_ERROR),
+    ]);
+
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    expect($html)->toContain('Cookie của Ánh Kim Hà')->toContain('&quot;v&quot;:&quot;2026-12-13&quot;')
+        // a blank part keeps the default
+        ->toContain('Cookie cần thiết giúp website chạy.')
+        ->not->toContain('Website dùng cookie');
+
+    // a tool switched on since: the same words under a new version, so every visitor is asked again
+    cgOn(1, 'gads', 'AW-123456789');
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    preg_match('~&quot;v&quot;:&quot;([^&]+)&quot;~', $html, $version);
+    expect($html)->toContain('Cookie của Ánh Kim Hà')->toContain('Đang dùng: Google Ads')
+        ->and($version[1] ?? null)->toStartWith(ConsentNotices::DEFAULT_PREFIX);
+
+    // another website keeps the defaults (and asks nothing: no tools)
+    expect((string) cgGet($this, 'http://b.test/')->getContent())->not->toContain('data-sf-consent');
+});
+
+it('links the website’s privacy page in the bar and the footer when it has one', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    // none yet: the sentence and the footer show no link
+    expect($html)->not->toContain('Chính sách bảo vệ dữ liệu cá nhân');
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Chính sách', 'slug' => 'chinh-sach-bao-mat', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/chinh-sach-bao-mat', 'entry_id' => $entry->id]);
+    });
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+
+    expect(substr_count($html, 'chinh-sach-bao-mat">Chính sách bảo vệ dữ liệu cá nhân</a>'))->toBe(2);
+});
+
+it('reads the tools, the words and the privacy page once per page, and nothing for a website without tools', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    cgOn(1, 'gads', 'AW-123456789');
+    cgGet($this, 'http://a.test/')->assertOk();
+    cgGet($this, 'http://b.test/')->assertOk();
+
+    $count = function (string $url): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            cgGet($this, $url)->assertOk();
+            $log = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        return [
+            count($log),
+            count(array_filter($log, fn (array $q): bool => str_contains($q['query'], 'consent_notices'))),
+            count(array_filter($log, fn (array $q): bool => str_contains($q['query'], 'site_integrations'))),
+        ];
+    };
+
+    [$with, $notices, $tools] = $count('http://a.test/');
+    [$without, $noNotices, $noTools] = $count('http://b.test/');
+    // the same page of a website that does not ask: its Google tags, no banner
+    cgOn(1, 'gads', 'AW-123456789', 'off');
+    [$tagsOnly] = $count('http://a.test/');
+
+    // the banner adds three reads: its tools (the Google tags read theirs), its words, the privacy page
+    // (none here: one query); the consent mode rides the one settings read
+    expect($tools)->toBe(2)->and($notices)->toBe(1)
+        ->and($with - $tagsOnly)->toBe(3)
+        // a website without the setting reads nothing for it: the home budget stays as it was
+        ->and($noNotices)->toBe(0)->and($noTools)->toBe(0)
+        ->and($without)->toBeLessThanOrEqual(11);
+});
