@@ -13,11 +13,13 @@
 #     ResolveAttentionItem, CheckoutRefused, InvoiceRefused; lang texts in each of 4 files; the billing spec
 #     note; plus tests.
 # None of the changed actions has a caller outside app/Modules/Billing. Of the scheduled jobs, billing:expire
-#   (ExpireBilling) and billing:renew (OpenRenewal, refused while the switch is absent) run changed code.
+#   (ExpireBilling) and billing:renew (OpenRenewal, refused while the switch is absent) run changed code;
+#   billing:issue-invoices loads InvoiceDesk but none of its changed methods.
 #   No migration, no schedule, no config, no env, no PgBouncer step, no one-off.
 # Gate asked by TT: e-invoices waiting to be issued by hand (requested or failed) whose checkout is already paid
 #   must be 0: such a checkout's paid_at is its confirm time, and an invoice issued earlier would be refused
-#   for good under the new lower bound.
+#   for good under the new lower bound. For the same reason a paid checkout with no issued original invoice
+#   (one held back, to be issued by hand later) must be 0 too.
 # Step 0: that gate, the switch is absent, and no subscription or checkout is in a status the jobs act on.
 # Smoke: the release 50 jobs still answer as they did (billing:roll and billing:expire all zeros,
 #   billing:renew the switched-off refusal), and subscriptions and checkouts by status do not change from step 0.
@@ -51,6 +53,7 @@ CHECKOUT_SWITCH_SQL="select count(*) from platform_settings where group_name = '
 RUNNING_SUBS_SQL="select count(*) from subscriptions where status in ('active', 'past_due', 'pending')"
 LIVE_CHECKOUTS_SQL="select count(*) from billing_checkouts where status in ('open', 'expired')"
 PAID_WAITING_INVOICES_SQL="select count(*) from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.status in ('requested', 'failed') and c.status = 'paid'"
+PAID_WITHOUT_ISSUED_SQL="select count(*) from billing_checkouts c where c.status = 'paid' and not exists (select 1 from einvoices e where e.checkout_id = c.id and e.kind = 'original' and e.status = 'issued')"
 EINVOICES_BY_KIND_SQL="select coalesce(string_agg(kind || ':' || status || '=' || n, ',' order by kind, status), 'none') from (select kind, status, count(*) as n from einvoices group by kind, status) a"
 BY_STATUS_SQL="select coalesce((select string_agg(status || '=' || n, ',' order by status) from (select status, count(*) as n from subscriptions group by status) a), 'none') || ' | ' || coalesce((select string_agg(status || '=' || n, ',' order by status) from (select status, count(*) as n from billing_checkouts group by status) b), 'none')"
 
@@ -59,6 +62,7 @@ release_before() { # read-only, step 0, old code serving
     expect "thuê bao đang chạy, quá hạn hoặc chờ trả" "$(q "$RUNNING_SUBS_SQL")" "0"
     expect "đơn đang mở hoặc đã hết hạn" "$(q "$LIVE_CHECKOUTS_SQL")" "0"
     expect "hoá đơn điện tử chờ xuất (requested/failed) của đơn đã trả" "$(q "$PAID_WAITING_INVOICES_SQL")" "0"
+    expect "đơn đã trả chưa có hoá đơn gốc đã xuất" "$(q "$PAID_WITHOUT_ISSUED_SQL")" "0"
     local s
     s=$(q "$EINVOICES_BY_KIND_SQL")
     [[ -n "$s" ]] || die "đếm hoá đơn điện tử theo loại và trạng thái không ra kết quả"
