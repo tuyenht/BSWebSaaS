@@ -39,6 +39,7 @@ final class EnsureContactForm
 
     /** The example shown inside an empty field of a new form, keyed like FIELDS' labels. */
     private const array PLACEHOLDERS = [
+        'name' => 'forms.placeholder_name',
         'phone' => 'forms.placeholder_phone',
         'email' => 'forms.placeholder_email',
         'message' => 'forms.placeholder_message',

@@ -5,7 +5,10 @@
    "fields": [
     {
      "key": "name",
-     "sort_order": 1
+     "sort_order": 1,
+     "placeholder": {
+      "vi": "Nguyễn Văn An"
+     }
     },
     {
      "key": "phone",

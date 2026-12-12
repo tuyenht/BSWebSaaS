@@ -3077,6 +3077,7 @@
     "forms.err_file_required": "送信するファイルを選択してください。",
     "forms.err_files_total": "添付ファイルが大きすぎるため送信できませんでした（1 回の送信で :mb MB まで）。もう一度入力し、ファイルを減らすか、ダウンロードリンクを内容欄に貼り付けてください。",
     "forms.files_missed": ":count 件のファイルを受け付けられませんでした（種類が違う、大きすぎる、または数が多すぎる）。お問い合わせは送信されています。",
+    "forms.placeholder_name": "山田 太郎",
     "forms.placeholder_phone": "0912 345 678",
     "forms.placeholder_email": "name@company.com",
     "forms.placeholder_message": "例：製品、数量、ご希望の時期など",

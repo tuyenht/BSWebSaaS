@@ -3077,6 +3077,7 @@
     "forms.err_file_required": "Vui lòng chọn tệp để gửi kèm.",
     "forms.err_files_total": "Các tệp gửi kèm lớn quá (cả lần gửi tối đa :mb MB), nên chưa gửi được. Vui lòng điền lại, gửi ít tệp hơn hoặc dán đường dẫn tải về vào ô nội dung.",
     "forms.files_missed": ":count tệp chưa nhận được (không đúng loại, lớn quá hoặc nhiều hơn số tệp cho phép). Liên hệ của bạn vẫn đã được gửi.",
+    "forms.placeholder_name": "Nguyễn Văn An",
     "forms.placeholder_phone": "0912 345 678",
     "forms.placeholder_email": "ten@congty.vn",
     "forms.placeholder_message": "Ví dụ: sản phẩm, số lượng, thời gian cần…",

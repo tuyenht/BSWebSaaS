@@ -29,7 +29,7 @@ it('gives a new form name and phone first, then email, message and the consent b
     expect(array_keys(contactFieldsOfSite1()))->toBe(['name', 'phone', 'email', 'message', 'consent']);
 });
 
-it('writes the examples of the phone, email and message in every interface language', function (): void {
+it('writes the examples of the name, phone, email and message in every interface language', function (): void {
     app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
     $fields = contactFieldsOfSite1();
 
@@ -38,7 +38,7 @@ it('writes the examples of the phone, email and message in every interface langu
         ->and($fields['message']['options']['placeholder']['vi'])->toBe('Ví dụ: sản phẩm, số lượng, thời gian cần…')
         ->and(array_keys($fields['phone']['options']['placeholder']))->toBe(['en', 'ja', 'vi', 'zh'])
         ->and($fields['message']['options']['placeholder']['en'])->not->toBe($fields['message']['options']['placeholder']['vi'])
-        ->and($fields['name']['options'])->not->toHaveKey('placeholder')
+        ->and($fields['name']['options']['placeholder'])->toBe(['en' => 'John Smith', 'ja' => '山田 太郎', 'vi' => 'Nguyễn Văn An', 'zh' => '王小明'])
         ->and($fields['consent']['options'])->not->toHaveKey('placeholder');
 });
 

@@ -3077,6 +3077,7 @@
     "forms.err_file_required": "请选择要随留言发送的文件。",
     "forms.err_files_total": "附件太大（每次发送合计不超过 :mb MB），未能发送。请重新填写，减少文件，或将下载链接粘贴到内容栏。",
     "forms.files_missed": "有 :count 个文件未能接收（类型不符、过大或超出数量）。您的留言仍已发送。",
+    "forms.placeholder_name": "王小明",
     "forms.placeholder_phone": "0912 345 678",
     "forms.placeholder_email": "name@company.com",
     "forms.placeholder_message": "例如：产品、数量、需要的时间……",
