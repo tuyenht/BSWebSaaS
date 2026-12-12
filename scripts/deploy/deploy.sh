@@ -214,7 +214,9 @@ MIG_NONADD='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|S
 # the part of MIG_NONADD that drops or changes what the step 4 snapshot holds (a column, its type or NOT NULL, an
 # index, a constraint): a file with any of these in up() needs SCHEMA_REMOVED_OK lines, or its reason in
 # SCHEMA_REMOVED_NONE when it changes no snapshot line (a drop of what the same file adds, a rename back)
-MIG_SHRINK='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|SET NOT NULL|DROP (TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|TYPE)|ALTER COLUMN'
+# (any SQL DROP; ALTER with or without COLUMN, then TYPE; NOT NULL set; a constraint validated; a partition attached;
+# any whitespace between the words)
+MIG_SHRINK='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|\bDROP\b|SET[[:space:]]+NOT[[:space:]]+NULL|ALTER[[:space:]]+COLUMN\b|ALTER[[:space:]]+[A-Za-z_"]+[[:space:]]+(SET[[:space:]]+DATA[[:space:]]+)?TYPE\b|VALIDATE[[:space:]]+CONSTRAINT|ATTACH[[:space:]]+PARTITION'
 MIG_ELOQUENT='::(create|insert|upsert|firstOrCreate|updateOrCreate|forceCreate|query|where|destroy|forceDestroy|truncate|all|find|findOrFail|first)\('   # Model::create(…) & co.; Schema::create is removed first
 mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonadd table concurrent
     local t f= e w
@@ -301,7 +303,8 @@ analyse() {
     local shrink=
     for m in "${MIGRATIONS[@]}"; do
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
-        grep -qiE -e "$MIG_SHRINK" <<< "$(mig_scan "$g" "$TARGET" "$m")" && shrink="$shrink $m"
+        # read as one line: a SQL statement may break between its words
+        grep -qiE -e "$MIG_SHRINK" <<< "$(mig_scan "$g" "$TARGET" "$m" | tr '\n' ' ')" && shrink="$shrink $m"
         # outside a transaction each statement commits alone: a column change followed by a long step (an index,
         # CONCURRENTLY or not, a key, a foreign key, VALIDATE) leaves PgBouncer's plans for that table stale for as long
         # as the step runs, and every select * on it fails with «cached plan». No pattern reads that (nor even whether a
@@ -354,7 +357,7 @@ analyse() {
     if [ -n "$shrink" ]; then
         note "migration bớt/đổi cấu trúc bảng (xoá, đổi tên, đổi kiểu hay NOT NULL):$shrink"
         if [ "${#SCHEMA_REMOVED_OK[@]}" = 0 ]; then
-            [ -n "$SCHEMA_REMOVED_NONE" ] || die "migration$shrink xoá hay đổi cấu trúc bảng nhưng SCHEMA_REMOVED_OK trống: ghi đúng từng dòng col|…, idx|…, con|… sẽ mất hay đổi ở bước 4 (đọc từ migration, mỗi DROP NOT NULL, DROP CONSTRAINT, DROP INDEX, dropColumn, ->change() một dòng), hoặc ghi lý do trong SCHEMA_REMOVED_NONE nếu không dòng nào của bản chụp đổi"
+            [ -n "$SCHEMA_REMOVED_NONE" ] || die "migration$shrink xoá hay đổi cấu trúc bảng nhưng SCHEMA_REMOVED_OK trống: ghi đủ mọi dòng col|…, idx|…, con|… sẽ mất hay đổi ở bước 4 (một khoá unique mất cả dòng con| lẫn idx| của nó; một cột mất kéo theo chỉ mục và ràng buộc trên nó; chắc nhất là comm -23 bản chụp trước và sau một lần chạy thử), hoặc ghi lý do trong SCHEMA_REMOVED_NONE nếu không dòng nào của bản chụp đổi"
             note "không dòng nào của bản chụp đổi (SCHEMA_REMOVED_NONE): $SCHEMA_REMOVED_NONE"
         fi
     fi

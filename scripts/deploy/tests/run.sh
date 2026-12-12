@@ -189,6 +189,11 @@ branch t-shrink; w database/migrations/2400_01_01_000000_relax.php "<?php
 return new class extends Migration {
     public function up(): void { Schema::table('sites', fn (\$t) => \$t->string('name')->nullable()->change()); }
 };"; git -C "$SRC" add -A && gitc -m shrink; SHRINK=$(git -C "$SRC" rev-parse HEAD)
+branch t-shrinkraw; w database/migrations/2400_01_01_000000_relax.php "<?php
+return new class extends Migration {
+    public function up(): void { DB::statement('ALTER TABLE sites ALTER name  DROP
+        NOT NULL'); }
+};"; git -C "$SRC" add -A && gitc -m shrinkraw; SHRINKRAW=$(git -C "$SRC" rev-parse HEAD)
 branch t-notxdata; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -567,6 +572,8 @@ release "${SH_REL[@]}" 'SCHEMA_REMOVED_NONE="drops only what it adds"'; shplan
 ok '[ "$RC" = 0 ] && grep -q "SCHEMA_REMOVED_NONE): drops only what it adds" "$PLAN"' "with a reason that no snapshot line changes the plan passes and prints it"
 release "${SH_REL[@]}" 'SCHEMA_REMOVED_NONE="x"' 'SCHEMA_REMOVED_OK=("col|sites|name|character varying(255)|notnull")'; shplan
 ok '[ "$RC" = 1 ] && grep -q "không đi cùng nhau" "$PLAN"' "SCHEMA_REMOVED_NONE beside SCHEMA_REMOVED_OK stops"
+fresh "$SHRINKRAW"; release "${SH_REL[@]}"; shplan
+ok '[ "$RC" = 1 ] && grep -q "SCHEMA_REMOVED_OK trống" "$PLAN"' "raw SQL without the COLUMN keyword, two spaces and a line break inside the statement stops too"
 fresh "$FULL"; release; shplan
 ok '[ "$RC" = 0 ] && ! grep -q "migration bớt/đổi cấu trúc bảng" "$PLAN"' "a drop only in down() (and a comment that says DROP COLUMN) asks for nothing"
 release 'SCHEMA_REMOVED_NONE="stale"'; shplan
