@@ -48,12 +48,14 @@ use stdClass;
  * read again: anything moved since the first read → plan_changed. Audit `billing.subscription.next_set`.
  *
  * A downgrade is judged, under the locks, by what the renewal will charge: the next period as written
- * (HeldPeriod::forNextPeriod, at the cycle moved to) must cost strictly less before tax than the next
- * period of what runs now, at its own cycle, with nothing waiting. A change of cycle alone is no downgrade
- * and is not judged.
+ * (HeldPeriod::forNextPeriod, at the cycle moved to) must cost strictly less before tax per month than the
+ * next period of what runs now, at its own cycle, with nothing waiting (a yearly period is 12 months; one
+ * whose price row then has no yearly figure is judged monthly). A change of cycle alone is no downgrade
+ * and is not judged. Every call returns the next period as written; null when it is the running plan as
+ * it is and cannot be priced yet (a yearly plan whose row has no yearly figure: the renewal run decides).
  *
  * Refused (CheckoutRefused): plan_not_running (not active in a paid period), plan_changed, not_a_downgrade
- * (a next period costing no less than the one held, or, custom plan to custom plan, a composition that is
+ * (a next period costing no less a month than the one held, or, custom plan to custom plan, a composition that is
  * not the held one with fewer features), committed (a commitment running past this period, unless only
  * the cycle changes; a paid move up keeps it), reason_required (byHand); QuoteRefused for what the catalog
  * does not sell (a yearly custom plan, a ready plan whose price row in force when the period ends has no
@@ -76,7 +78,7 @@ final readonly class SchedulePlanChange
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function plan(User $actor, string $siteUlid, string $planCode, ?string $cycle = null, string $locale = 'vi'): HeldPeriod
+    public function plan(User $actor, string $siteUlid, string $planCode, ?string $cycle = null, string $locale = 'vi'): ?HeldPeriod
     {
         return $this->schedule($actor, $this->checkouts->authorizedSite($actor, $siteUlid), ['plan' => $planCode, 'cycle' => $cycle], null, $locale);
     }
@@ -90,18 +92,19 @@ final readonly class SchedulePlanChange
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function composition(User $actor, string $siteUlid, array $features, string $locale = 'vi'): HeldPeriod
+    public function composition(User $actor, string $siteUlid, array $features, string $locale = 'vi'): ?HeldPeriod
     {
         return $this->schedule($actor, $this->checkouts->authorizedSite($actor, $siteUlid), ['features' => $features], null, $locale);
     }
 
     /**
-     * The next period as the running one: a change waiting for it is dropped (none waiting: nothing changes).
+     * The next period as the running one: a change waiting for it is dropped (none waiting: nothing changes,
+     * nothing is refused).
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused
      */
-    public function cancel(User $actor, string $siteUlid, string $locale = 'vi'): HeldPeriod
+    public function cancel(User $actor, string $siteUlid, string $locale = 'vi'): ?HeldPeriod
     {
         return $this->schedule($actor, $this->checkouts->authorizedSite($actor, $siteUlid), [], null, $locale);
     }
@@ -116,7 +119,7 @@ final readonly class SchedulePlanChange
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function byHand(User $actor, string $siteUlid, array $to, string $reason, string $locale = 'vi'): HeldPeriod
+    public function byHand(User $actor, string $siteUlid, array $to, string $reason, string $locale = 'vi'): ?HeldPeriod
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -135,7 +138,7 @@ final readonly class SchedulePlanChange
      * @param  array{plan?: string, cycle?: string|null, features?: array<array-key, mixed>}  $to
      * @param  string|null  $reason  staff's, by hand; null for the customer
      */
-    private function schedule(User $actor, array $site, array $to, ?string $reason, string $locale): HeldPeriod
+    private function schedule(User $actor, array $site, array $to, ?string $reason, string $locale): ?HeldPeriod
     {
         $running = self::running($site['id']);
         $custom = CustomPlan::item();
@@ -168,7 +171,7 @@ final readonly class SchedulePlanChange
             }
         }
 
-        return BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $to, $reason, $locale, $running, $custom, $codes, $quote): HeldPeriod {
+        return BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $to, $reason, $locale, $running, $custom, $codes, $quote): ?HeldPeriod {
             $locked = $locks->itemsByCode($codes);
             $sub = $locks->sitePlanSubscription($site['id']);
             if ($sub === null || $sub->status !== 'active') {
@@ -186,8 +189,9 @@ final readonly class SchedulePlanChange
             $subscriptionId = Cast::int($sub->id);
             // the running plan, at a cycle: a change of cycle alone is no downgrade
             $same = $target['item'] === $running['item'] && $target['lines'] === null;
-            if ($same && $target['cycle'] === $running['cycle'] && $running['next_item'] === null && $running['next_cycle'] === null) {
-                return self::next($subscriptionId, $locale);
+            $asRunning = $same && $target['cycle'] === $running['cycle'];
+            if ($asRunning && $running['next_item'] === null && $running['next_cycle'] === null) {
+                return self::asRunning($subscriptionId, $locale);
             }
 
             $locks->counted($subscriptionId);
@@ -201,7 +205,7 @@ final readonly class SchedulePlanChange
             $held = null;
             if ($reason === null && ! $same) {
                 DB::update('update subscriptions set next_item_id = null, next_cycle = null, updated_at = now() where id = ?', [$subscriptionId]);
-                $held = self::next($subscriptionId, $locale);
+                $held = self::held($subscriptionId, $locale);
             }
             DB::update('update subscriptions set next_item_id = ?, next_cycle = ?, updated_at = now() where id = ?', [
                 $same ? null : $target['item'],
@@ -210,8 +214,9 @@ final readonly class SchedulePlanChange
             ]);
             $set = $target['lines'] === null ? null : self::holdNext($subscriptionId, $reason === null ? 'downgrade' : 'manual', $target['ai'], $target['lines']);
             DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
-            $next = self::next($subscriptionId, $locale);
-            if ($held !== null && $next->totals['net'] >= $held->totals['net']) {
+            $next = $asRunning ? self::asRunning($subscriptionId, $locale) : self::next($subscriptionId, $locale);
+            // per month across cycles (a year is 12 months), in integers: strictly less
+            if ($held !== null && $next !== null && $next->totals['net'] * self::months($held->cycle) >= $held->totals['net'] * self::months($next->cycle)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_A_DOWNGRADE);
             }
 
@@ -226,6 +231,43 @@ final readonly class SchedulePlanChange
 
             return $next;
         });
+    }
+
+    /** The months a period of $cycle lasts: a year is 12 (its price, yearly_months × the monthly one, is paid for 12). */
+    private static function months(string $cycle): int
+    {
+        return $cycle === 'yearly' ? 12 : 1;
+    }
+
+    /**
+     * The next period of what runs now, with nothing waiting, to judge a downgrade by: at its own cycle, or,
+     * a yearly plan whose price row in force when the period ends has no yearly figure, monthly (judged per
+     * month), never refused. Under the locks, with next_item_id and next_cycle cleared; its next_cycle is
+     * written again after.
+     */
+    private static function held(int $subscriptionId, string $locale): HeldPeriod
+    {
+        try {
+            return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+        } catch (NoYearlyFigure) {
+            DB::update("update subscriptions set next_cycle = 'monthly', updated_at = now() where id = ?", [$subscriptionId]);
+
+            return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+        }
+    }
+
+    /**
+     * The next period as the running one, nothing waiting: null when it cannot be priced yet (a yearly plan
+     * whose price row in force when the period ends has no yearly figure; the renewal run decides), never
+     * refused.
+     */
+    private static function asRunning(int $subscriptionId, string $locale): ?HeldPeriod
+    {
+        try {
+            return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+        } catch (NoYearlyFigure) {
+            return null;
+        }
     }
 
     /**

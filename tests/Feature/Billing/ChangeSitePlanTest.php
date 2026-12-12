@@ -674,3 +674,26 @@ it('retires the custom plan set and keeps its commitment, without its discount, 
     ], CHG_RETURN);
     expect(chgCheckout($custom)['snapshot']['quote']['commitment_months'])->toBeNull();
 });
+
+it('prices an add-on with the custom plan\'s commitment step only while the commitment runs', function (): void {
+    $staff = chgStaff();
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+        'group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+    ]);
+    CatalogSettings::bumpVersion();
+    $opened = app(OpenCheckout::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1], 12, 'monthly', CHG_RETURN);
+    expect(chgPay($staff, $opened, 'FT5ICOMMIT')->result)->toBe(ConfirmedPayment::APPLIED);
+    $sub = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
+    // the twelve months ended a day ago; the subscription still records them
+    DB::table('subscriptions')->where('id', $sub)->update(['commitment_ends_at' => DB::raw("now() - interval '1 day'")]);
+    $more = ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1, 'feature.svc' => 1];
+
+    $addon = chgCheckout(app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $more, CHG_RETURN));
+
+    expect($addon['purpose'])->toBe('addon')
+        ->and($addon['snapshot']['quote']['commitment_months'])->toBeNull()
+        ->and($addon['snapshot']['added']['quoted_vnd'])->toBe(app(QuoteSiteComposition::class)->composition($more)->totals['net'])
+        ->and($addon['snapshot']['added']['quoted_vnd'])->toBeGreaterThan(app(QuoteSiteComposition::class)->composition($more, 12)->totals['net'])
+        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('commitment_months'))->toBe(12);
+});

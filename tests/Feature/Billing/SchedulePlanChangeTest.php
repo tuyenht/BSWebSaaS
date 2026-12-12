@@ -421,23 +421,57 @@ it('keeps the price rows the custom plan holds when it drops a feature, after a 
         ->and($lines->firstWhere('feature_item_id', nxpItem('feature.news'))->unit_price_vnd)->toBe(99_000);
 });
 
-it('judges a move to a ready plan by what the next period costs at the cycle moved to, as the renewal will price it', function (): void {
+it('judges a move to a ready plan by what the next period costs a month at the cycle moved to, as the renewal will price it', function (): void {
     $staff = nxpStaff();
     $schedule = app(SchedulePlanChange::class);
     $sub = nxpRunning('plan.biz');
 
-    // lpk is 129 000 a month against biz at 299 000, but 1 290 000 for a year
-    $yearly = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.lpk', 'yearly'));
+    // lpk yearly is 1 290 000 for 12 months, 107 500 a month, against biz at 299 000 a month
+    $yearly = $schedule->plan($staff, NXP_SITE, 'plan.lpk', 'yearly');
+    // ind yearly is 4 990 000 for 12 months, more a month than 299 000
+    $indYearly = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.ind', 'yearly'));
     // lpk rises to 349 000 before biz's period ends: the renewal would charge that
     nxpPrice('plan.lpk', 349_000, 10, 'new_only', "now() + interval '10 days'");
     $risen = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.lpk'));
     $cycleOnly = $schedule->plan($staff, NXP_SITE, 'plan.biz', 'yearly');
 
-    expect($yearly?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
+    expect([$yearly?->itemId, $yearly?->cycle, $yearly?->totals['net']])->toBe([nxpItem('plan.lpk'), 'yearly', 1_290_000])
+        ->and($indYearly?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
         ->and($risen?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
-        ->and([$cycleOnly->cycle, $cycleOnly->totals['net']])->toBe(['yearly', 2_990_000])
+        ->and([$cycleOnly?->cycle, $cycleOnly?->totals['net']])->toBe(['yearly', 2_990_000])
         ->and(nxpSub($sub))->toMatchArray(['next_item' => null, 'next_cycle' => 'yearly'])
+        ->and(nxpAudits())->toHaveCount(2);
+});
+
+it('judges a move from a yearly plan to a monthly one per month, a year as 12 months, strictly', function (): void {
+    $staff = nxpStaff();
+    $schedule = app(SchedulePlanChange::class);
+    $sub = nxpRunning('plan.lpk', 'yearly');
+
+    // lpk yearly is 1 290 000 for 12 months, 107 500 a month: biz at 299 000 a month costs less in all, more a month
+    $biz = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.biz', 'monthly'));
+    // ind at 107 500 a month from now: the same a month, no downgrade; at 107 400, one
+    nxpPrice('plan.ind', 107_500, 10, 'new_only');
+    $even = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.ind', 'monthly'));
+    nxpPrice('plan.ind', 107_400, 10, 'new_only');
+    $less = $schedule->plan($staff, NXP_SITE, 'plan.ind', 'monthly');
+
+    expect($biz?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
+        ->and($even?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
+        ->and([$less?->itemId, $less?->cycle, $less?->totals['net']])->toBe([nxpItem('plan.ind'), 'monthly', 107_400])
+        ->and(nxpSub($sub))->toMatchArray(['cycle' => 'yearly', 'next_item' => nxpItem('plan.ind'), 'next_cycle' => 'monthly'])
         ->and(nxpAudits())->toHaveCount(1);
+});
+
+it('lets a bigger yearly plan move to a smaller monthly one that costs less a month', function (): void {
+    $staff = nxpStaff();
+    $sub = nxpRunning('plan.biz', 'yearly');
+
+    // biz yearly is 2 990 000 for 12 months; lpk at 129 000 a month is 1 548 000 for 12
+    $lpk = app(SchedulePlanChange::class)->plan($staff, NXP_SITE, 'plan.lpk', 'monthly');
+
+    expect([$lpk?->itemId, $lpk?->cycle, $lpk?->totals['net']])->toBe([nxpItem('plan.lpk'), 'monthly', 129_000])
+        ->and(nxpSub($sub))->toMatchArray(['cycle' => 'yearly', 'next_item' => nxpItem('plan.lpk'), 'next_cycle' => 'monthly']);
 });
 
 it('refuses fewer features of the custom plan when the next period would cost more, a task-count step lost', function (): void {
@@ -486,17 +520,34 @@ it('refuses a yearly next period whose price row then has no yearly figure, neve
 
     $asked = nxpQuoteRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.biz', 'yearly'));
     $afterAsked = nxpSub($sub);
-    // already yearly: the next period cannot be priced at that row, so no downgrade is judged against it
+    // already yearly: the next period cannot be priced at that row's yearly figure, so a downgrade is judged
+    // against it a month, at 299 000; cancelling is never refused for it
     DB::table('subscriptions')->where('id', $sub)->update(['cycle' => 'yearly']);
-    $held = nxpQuoteRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.lpk'));
+    $none = $schedule->cancel($staff, NXP_SITE);
+    $afterNone = nxpSub($sub);
+    // lpk yearly, 1 290 000 for 12 months, 107 500 a month; ind yearly, 4 990 000, more a month
+    $lpk = $schedule->plan($staff, NXP_SITE, 'plan.lpk');
+    $ind = nxpRefusal(fn () => $schedule->plan($staff, NXP_SITE, 'plan.ind'));
+    $dropped = $schedule->cancel($staff, NXP_SITE);
+    $afterDropped = nxpSub($sub);
     $monthly = $schedule->plan($staff, NXP_SITE, 'plan.biz', 'monthly');
 
     expect($asked?->reason)->toBe(QuoteRefused::YEARLY_NOT_OFFERED)
         ->and($asked?->details)->toBe(['items' => ['plan.biz']])
         ->and($afterAsked)->toMatchArray(['next_item' => null, 'next_cycle' => null])
-        ->and($held?->reason)->toBe(QuoteRefused::YEARLY_NOT_OFFERED)
-        ->and([$monthly->cycle, $monthly->totals['net']])->toBe(['monthly', 299_000])
-        ->and(nxpAudits())->toHaveCount(1);
+        ->and($none)->toBeNull()
+        ->and($afterNone)->toMatchArray(['cycle' => 'yearly', 'next_item' => null, 'next_cycle' => null])
+        ->and([$lpk?->itemId, $lpk?->cycle, $lpk?->totals['net']])->toBe([nxpItem('plan.lpk'), 'yearly', 1_290_000])
+        ->and($ind?->reason)->toBe(CheckoutRefused::NOT_A_DOWNGRADE)
+        ->and($dropped)->toBeNull()
+        ->and($afterDropped)->toMatchArray(['next_item' => null, 'next_cycle' => null])
+        ->and([$monthly?->cycle, $monthly?->totals['net']])->toBe(['monthly', 299_000])
+        ->and(nxpSub($sub))->toMatchArray(['next_item' => null, 'next_cycle' => 'monthly'])
+        ->and(array_column(nxpAudits(), 'next'))->toEqual([
+            ['item' => nxpItem('plan.lpk'), 'cycle' => 'yearly', 'set' => null],
+            ['item' => nxpItem('plan.biz'), 'cycle' => 'yearly', 'set' => null],
+            ['item' => nxpItem('plan.biz'), 'cycle' => 'monthly', 'set' => null],
+        ]);
 });
 
 it('keeps the commitment\'s step on the features left only while the commitment runs when the next period starts', function (): void {
