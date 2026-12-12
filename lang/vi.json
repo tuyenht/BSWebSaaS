@@ -10940,6 +10940,7 @@
     "billing.refusal.committed": "Website đang trong thời gian cam kết sử dụng gói hiện tại. Có thể hạ gói hoặc bỏ bớt tính năng khi hết thời gian cam kết.",
     "billing.refusal.renewal_paid": "Kỳ sau của website đã được thanh toán nên không đổi được nữa. Vui lòng liên hệ bộ phận hỗ trợ nếu cần thay đổi.",
     "billing.refusal.plan_past_due": "Gói này đã hết kỳ đã trả và chưa trả tiền gia hạn, nên không đặt tiếp tục được. Gói chạy tiếp khi đơn gia hạn của kỳ còn nợ được thanh toán; nếu không, có thể cho gói dừng.",
+    "billing.refusal.no_change": "Website đã dùng đúng gói này (hoặc đúng các tính năng này) rồi, nên không có gì để đổi.",
     "billing.refusal.reason_required": "Vui lòng ghi lý do đổi gói (tối đa 500 ký tự).",
     "billing.change.line": "Nâng lên :plan (:left/:total ngày còn lại của kỳ)"
 }

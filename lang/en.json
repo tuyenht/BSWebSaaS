@@ -10940,6 +10940,7 @@
     "billing.refusal.committed": "This website is committed to its current plan for a while yet. You can move to a smaller plan or remove features once the commitment ends.",
     "billing.refusal.renewal_paid": "The website's next period has already been paid, so it can no longer be changed. Please contact support if it needs to change.",
     "billing.refusal.plan_past_due": "This plan's paid period is over and its renewal is unpaid, so it cannot be set to go on. It goes on once the renewal order for the period it owes is paid; otherwise it can be stopped.",
+    "billing.refusal.no_change": "The website is already on this plan (or on exactly these features), so there is nothing to change.",
     "billing.refusal.reason_required": "Please give the reason for changing the plan (at most 500 characters).",
     "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)"
 }

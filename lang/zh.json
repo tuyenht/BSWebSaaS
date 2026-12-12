@@ -10940,6 +10940,7 @@
     "billing.refusal.committed": "此网站仍在当前套餐的承诺使用期内。承诺期结束后即可降级套餐或移除功能。",
     "billing.refusal.renewal_paid": "该网站的下一个周期已经付款，因此无法再更改。如需更改，请联系客服。",
     "billing.refusal.plan_past_due": "该套餐的已付费周期已结束且续费未付款，因此无法设置为继续。所欠周期的续费订单付款后，套餐即可继续；否则可以停止该套餐。",
+    "billing.refusal.no_change": "该网站已在使用此套餐（或正是这些功能），因此没有需要更改的内容。",
     "billing.refusal.reason_required": "请填写更换套餐的原因（最多 500 个字符）。",
     "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
 }

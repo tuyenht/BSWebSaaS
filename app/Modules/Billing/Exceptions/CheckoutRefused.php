@@ -151,6 +151,9 @@ final class CheckoutRefused extends RuntimeException
     /** A past due plan set to go on: it goes on only once the renewal for the period it owes is paid. */
     public const string PLAN_PAST_DUE = 'plan_past_due';
 
+    /** A staff change applied now that changes nothing: the plan running, or the custom plan's features as held. */
+    public const string NO_CHANGE = 'no_change';
+
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)
      */
