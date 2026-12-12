@@ -110,12 +110,13 @@ final readonly class ProductAiItem implements AiTranslatable
                 $roles[$position][] = $role;
             }
         }
-        // the website (brand, tagline, short description) and the product's categories as fixed terms
+        // the website (brand, tagline, short description); as fixed terms the product's categories, then the
+        // website's other names the texts hold
         $brief = app(SiteTranslationBrief::class);
         $site = $brief->site($from, $to);
 
         return new TranslationContext(kind: 'product', brand: $site['brand'], targetBrand: $site['targetBrand'], roles: $roles,
-            tagline: $site['tagline'], about: $site['about'], terms: $brief->productTerms($this->product->site_id, $this->product->id, $from, $to));
+            tagline: $site['tagline'], about: $site['about'], terms: $brief->productTerms($this->product->site_id, $this->product->id, $from, $to, $texts));
     }
 
     public function writable(array $segment, string $answer): bool
