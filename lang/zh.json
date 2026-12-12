@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "这笔转账正在订单 :code 中等待处理。只能转到同一客户的另一个订单，且金额与收到的完全相同；否则请在订单 :code 中处理。",
     "billing.refusal.reference_settled": "这笔转账已在订单 :code 中处理（已退款或已转到其他订单）。请检查交易编号。",
     "billing.refusal.reference_dismissed": "这笔转账曾被误记并已撤销。若要再次使用该编号，请填写备注说明原因。",
-    "billing.refusal.not_payable_here": "续费订单的付款暂时无法在此记录。请联系技术团队。",
+    "billing.refusal.not_payable_here": "此类订单的付款暂时无法在此记录。请联系技术团队。",
     "billing.refusal.bought_foreign": "无法应用套餐：该网站的加购语言数曾被手动填写。请让技术团队将其移到“赠送语言”后再试。订单仍未付款。",
     "billing.refusal.not_applied": "这笔付款未被记录：应用套餐时出错，系统未作任何更改。请重试；如果仍然失败，请联系技术团队。",
     "billing.refusal.paid_through_gateway": "此订单通过外部支付系统付款，该系统会自动记录付款。无需在此确认。",
@@ -10939,6 +10939,7 @@
     "billing.refusal.not_a_downgrade": "为下一个周期选择的套餐并不比当前套餐便宜。如需使用更大的套餐，请立即升级并支付差额。",
     "billing.refusal.committed": "此网站仍在当前套餐的承诺使用期内。承诺期结束后即可降级套餐或移除功能。",
     "billing.refusal.renewal_paid": "该网站的下一个周期已经付款，因此无法再更改。如需更改，请联系客服。",
+    "billing.refusal.plan_past_due": "该套餐的已付费周期已结束且续费未付款，因此无法设置为继续。所欠周期的续费订单付款后，套餐即可继续；否则可以停止该套餐。",
     "billing.refusal.reason_required": "请填写更换套餐的原因（最多 500 个字符）。",
     "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
 }

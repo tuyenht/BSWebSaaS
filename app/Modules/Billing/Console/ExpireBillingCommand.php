@@ -6,12 +6,14 @@ namespace App\Modules\Billing\Console;
 
 use App\Modules\Billing\Actions\ExpireBilling;
 use Illuminate\Console\Command;
+use Throwable;
 
 /**
  * The expiry pass (scheduled): checkouts whose time to pay is over become expired (a late transfer can
  * still pay them), plan change checkouts ExpireBilling::LATE_DAYS days past their time are cancelled, then
  * websites' first plans never paid within ExpireBilling::PENDING_DAYS days, and with no checkout ended less
- * than LATE_DAYS days ago, expire with their checkouts cancelled (ExpireBilling). Safe to re-run.
+ * than LATE_DAYS days ago, expire with their checkouts cancelled (ExpireBilling). Safe to re-run. One row
+ * failing never stops the others: it is reported and named, and the pass ends with a failure status.
  */
 final class ExpireBillingCommand extends Command
 {
@@ -23,11 +25,16 @@ final class ExpireBillingCommand extends Command
 
     public function handle(ExpireBilling $expire): int
     {
-        $checkouts = $expire->checkouts();
-        $changes = $expire->changeCheckouts();
-        $subscriptions = $expire->pendingSubscriptions();
-        $this->info("Expired {$checkouts} checkout(s); cancelled {$changes} plan change checkout(s) past their days of grace; expired {$subscriptions} plan(s) never paid.");
+        $failed = 0;
+        $onFailure = function (string $what, int $id, Throwable $e) use (&$failed): void {
+            $failed++;
+            $this->error("The {$what} with id {$id} failed (".$e::class.'); the next pass tries again.');
+        };
+        $checkouts = $expire->checkouts(failed: $onFailure);
+        $changes = $expire->changeCheckouts(failed: $onFailure);
+        $subscriptions = $expire->pendingSubscriptions(failed: $onFailure);
+        $this->info("Expired {$checkouts} checkout(s); cancelled {$changes} plan change checkout(s) past their days of grace; expired {$subscriptions} plan(s) never paid; {$failed} failed.");
 
-        return self::SUCCESS;
+        return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
 }

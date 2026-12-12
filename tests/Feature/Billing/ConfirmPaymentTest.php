@@ -515,21 +515,18 @@ it('answers staff that the payment is applied, and still tells the customer and 
     expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345N')->result)->toBe(ConfirmedPayment::ALREADY_APPLIED);
 });
 
-it('refuses an order it cannot apply here (a renewal), in plain words, writing nothing', function (): void {
+it('records for staff, never applying it, a renewal order that does not price the period its plan waits for', function (): void {
     $staff = cfpStaff();
     $subscription = cpSubscription('active');
     $ulid = cpCheckoutOf($subscription, 'renew');
     $period = DB::table('subscriptions')->where('id', $subscription)->value('current_period_end');
-    $audits = DB::table('audit_logs')->count();
 
-    $refused = cpRefusal(fn () => cpConfirm($staff, $ulid, 328_900, 'FT26345P'));
+    $done = cpConfirm($staff, $ulid, 328_900, 'FT26345P');
 
-    $checkout = DB::table('billing_checkouts')->where('ulid', $ulid)->first(['status', 'gateway_ref', 'received_vnd', 'applied_at']);
-    expect($refused?->reason)->toBe(CheckoutRefused::NOT_PAYABLE_HERE)
-        ->and($refused?->text())->toBe(__('billing.refusal.not_payable_here'))
-        ->and([$checkout->status, $checkout->gateway_ref, $checkout->received_vnd, $checkout->applied_at])->toBe(['open', null, null, null])
+    $checkout = DB::table('billing_checkouts')->where('ulid', $ulid)->first(['status', 'applied_at']);
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and([$checkout->status, $checkout->applied_at])->toBe(['open', null])
         ->and(DB::table('subscriptions')->where('id', $subscription)->value('current_period_end'))->toBe($period)
         ->and(DB::table('einvoices')->count())->toBe(0)
-        ->and(DB::table('billing_attention_items')->count())->toBe(0)
-        ->and(DB::table('audit_logs')->count())->toBe($audits);
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });

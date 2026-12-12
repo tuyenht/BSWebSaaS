@@ -33,8 +33,15 @@ use Throwable;
  * custom set, the other cycle) is what it prices. Its composition records the next period it pays for
  * (`renewal`: from = current_period_end, item, cycle, set) and the AI it includes.
  *
- * It cannot be paid yet: ConfirmPayment refuses it (not_payable_here) until the period roll that applies
- * what it pays for exists, and billing:renew is not scheduled before then.
+ * A past due plan (its period ended unpaid: RollPeriod) is due too: its owed period, from its
+ * current_period_end (in the past), is opened and priced as any renewal, at what is in force at that end
+ * (a renewal order still waiting for it, open or expired, stays as it is). An active plan whose period is
+ * already over opens nothing: the roll moves it past due first.
+ *
+ * Paying it records the payment for that period only (ConfirmPayment, while it still fits what the
+ * subscription waits for: RenewalCheckouts::stillFits()); the period roll (RollPeriod) applies it once the
+ * period ends, from the old end, so a plan paid more than a period late is past due again for the next
+ * period it owes, one period at a time.
  *
  * Re-run safe. Read first with no lock: a renewal already waiting that prices the same next period → nothing,
  * and no lock is taken. Then, in one transaction along OpenCheckout's path (refused while checkout is
@@ -210,18 +217,22 @@ final readonly class OpenRenewal
     }
 
     /**
-     * Subscription $subscriptionId as the renewal reads it, when its renewal is due; null otherwise.
+     * Subscription $subscriptionId as the renewal reads it, when its renewal is due; null otherwise. Due: an
+     * active plan whose period ends within DAYS_AHEAD days and has not ended (one already over is the
+     * roll's, which moves it past due), or a past due plan, whose owed period (from its current_period_end,
+     * in the past) is renewed as any other; never one set to stop at its period end.
      *
      * @return array<string, mixed>|null
      */
     private static function due(int $subscriptionId): ?array
     {
         $row = DB::selectOne(<<<'SQL'
-            select s.tenant_id, s.site_id, s.item_id, s.price_id, s.cycle, s.next_item_id, s.next_cycle, s.current_period_end,
+            select s.tenant_id, s.site_id, s.item_id, s.price_id, s.cycle, s.next_item_id, s.next_cycle, s.status, s.current_period_end,
                 (s.commitment_ends_at is not null and s.commitment_ends_at <= s.current_period_end) as commitment_over
             from subscriptions s
-            where s.id = ? and s.kind = 'plan' and s.status = 'active' and not s.cancel_at_period_end and s.site_id is not null
-                and s.current_period_end <= now() + make_interval(days => ?)
+            where s.id = ? and s.kind = 'plan' and not s.cancel_at_period_end and s.site_id is not null
+                and ((s.status = 'active' and s.current_period_end > now() and s.current_period_end <= now() + make_interval(days => ?))
+                    or (s.status = 'past_due' and s.current_period_end <= now()))
             SQL, [$subscriptionId, self::DAYS_AHEAD]);
 
         if (! $row instanceof stdClass) {
@@ -233,6 +244,25 @@ final readonly class OpenRenewal
         }
 
         return $seen;
+    }
+
+    /**
+     * Why staff must price the next period of the running plan subscription $subscriptionId by hand (a
+     * RenewalHeldBack reason), or null when it can be priced: what the period roll names for a plan it
+     * moves past due unpaid. Reads only.
+     */
+    public static function heldBack(int $subscriptionId): ?string
+    {
+        $over = DB::scalar(<<<'SQL'
+            select (commitment_ends_at is not null and commitment_ends_at <= current_period_end) from subscriptions where id = ?
+            SQL, [$subscriptionId]);
+        try {
+            self::period($subscriptionId, ['commitment_over' => $over], 'vi');
+        } catch (RenewalHeldBack $e) {
+            return $e->reason;
+        }
+
+        return null;
     }
 
     /**

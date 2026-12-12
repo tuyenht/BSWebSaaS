@@ -29,7 +29,7 @@ use Throwable;
  * that transfer waits for staff on order :code, and can pay only another order of the same customer for the
  * same amount) · reference_settled (:code: that transfer was refunded or moved on order :code) ·
  * reference_dismissed (that transfer was once recorded by mistake and dismissed: using it again needs a note)
- * · not_payable_here (a renewal: its payment is applied by the step that opens such orders) ·
+ * · not_payable_here (an order of a kind sold from a later step, an AI top-up: nothing applies it yet) ·
  * bought_foreign (the website holds languages bought on top written by hand: an operator moves them to the
  * gift first) · not_applied (the payment could not be applied and nothing was written: try again) ·
  * paid_through_gateway (a checkout of a gateway that records its payments itself: nothing to confirm).
@@ -50,6 +50,9 @@ use Throwable;
  *
  * The next period paid already (a renewal paid early, RenewalCheckouts): renewal_paid (what the next period
  * is on cannot change any more, nor the plan stop at the period end: staff settle it by hand).
+ *
+ * A past due plan set to go on (CancelSubscription, staff): plan_past_due (its period is over and unpaid:
+ * it goes on once the renewal order for the period it owes is paid, or staff stop it).
  *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
  * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
@@ -144,6 +147,9 @@ final class CheckoutRefused extends RuntimeException
 
     /** The next period is paid already (a renewal paid early): what it is on stays as paid. */
     public const string RENEWAL_PAID = 'renewal_paid';
+
+    /** A past due plan set to go on: it goes on only once the renewal for the period it owes is paid. */
+    public const string PLAN_PAST_DUE = 'plan_past_due';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)
