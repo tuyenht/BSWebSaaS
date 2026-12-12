@@ -17,6 +17,7 @@ use App\Modules\Admin\Console\RekeySiteMedia;
 use App\Modules\Admin\Console\SetWritingGuide;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
+use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
@@ -195,6 +196,14 @@ final class AdminServiceProvider extends ServiceProvider
             $site = app(CurrentSite::class);
 
             return Limit::perMinute(BuilderPreviewController::PER_MINUTE)
+                ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
+        });
+
+        // The top-bar search's quick results: per member and website.
+        RateLimiter::for(QuickSearchController::LIMITER, static function (Request $request): Limit {
+            $site = app(CurrentSite::class);
+
+            return Limit::perMinute(QuickSearchController::PER_MINUTE)
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
 

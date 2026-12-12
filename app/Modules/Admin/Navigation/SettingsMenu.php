@@ -44,6 +44,19 @@ final class SettingsMenu
     }
 
     /**
+     * Every section the member may open, in menu order, without the «Chưa cấu hình» dots (nothing read
+     * past the rights): what the admin search matches its words against.
+     *
+     * @return list<array{key: string, route: string, label: string, icon: string, desc: string, dot: bool}>
+     */
+    public static function sections(): array
+    {
+        $groups = AdminPlane::isPlatform() ? self::platform() : self::site('');
+
+        return array_values(array_merge([], ...array_column($groups, 'items')));
+    }
+
+    /**
      * The board's orange dot («Chưa cấu hình») on a section that still needs setting up: Email while
      * no mail can leave (no sender of the site's own and none from the platform), «Email hệ thống»
      * while the platform has no sender, Tích hợp & Theo dõi while no service is on with a valid code.

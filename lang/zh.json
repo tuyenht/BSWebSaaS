@@ -823,6 +823,8 @@
     "admin.collapse_menu": "折叠菜单",
     "admin.expand_menu": "展开菜单",
     "admin.search": "搜索",
+    "admin.search_sku": "编码 :sku",
+    "admin.search_screens": "页面",
     "auth.not_configured": "未配置",
     "auth.two_factor_title": "双重身份验证",
     "auth.two_factor_subtitle": "请输入验证器应用中的6位代码。",

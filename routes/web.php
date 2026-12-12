@@ -8,6 +8,7 @@ use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
+use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
@@ -386,6 +387,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/hint-preference', [HintPreferenceController::class, 'store'])->name('admin.hint.dismiss');
         // "Tiếp tục làm việc" in the session-ending dialog: a signed-in request keeps the session.
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('admin.session.ping');
+        // The top-bar search's quick results (JSON): any member; each group asks its own right and module.
+        Route::get('/search/quick', [QuickSearchController::class, 'quick'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('admin.search.quick');
         // "Nhờ cấp quyền" on the no-permission page: any member, for a screen their roles cannot open
         // (AccessRequests reads the permission again from that screen's own route, and limits how often).
         Route::post('/access-requests', [AccessRequestController::class, 'store'])->middleware('throttle:20,1')->name('admin.access.request');
