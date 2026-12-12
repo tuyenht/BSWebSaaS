@@ -99,3 +99,21 @@ Nhiệm vụ: làm theo issue #1383: bộ đếm theo site_id (media_bytes + con
 Kiểm thử: tạo/sửa/xóa mềm/xóa vĩnh viễn cộng trừ đúng, reconcile khớp, chặn đúng ngưỡng, không tăng Query Budget ở trang lưu, cô lập A/B. Merge tier: owner.
 ```
 
+
+## Việc 10. Đăng ký và tạo website đầu tiên — phía khách (dòng 161)
+
+- **Issue:** #1312 (báo cáo bằng comment vào đây; mở issue con nếu cần)
+- **Điều kiện bắt đầu:** `git grep -lq QuoteSiteComposition origin/main -- app` thành công (máy chủ tính giá của #1312 đã merge).
+- **Xong khi:** luồng /dang-ky chạy hết cho gói Dùng thử và gói trả phí trên website đo; PR merge theo tầng owner.
+
+```
+Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797092302-f2d4): project/c-dang-ky-tao-website.dc.html — 4 bước: tạo tài khoản → xác minh số điện thoại → website đầu tiên → (gói trả phí) bước «Xác nhận và thanh toán» dùng lại nguyên của c-tao-website-chon-goi. Port 1:1.
+Đây là §2 (đăng ký, mật khẩu, mã xác minh, chống lạm dụng) + tiền: COUNCIL, comment đề xuất + 1 khuyến nghị vào #1312 rồi làm; PR tầng owner, review Opus + Fable 5.2.
+ - /dang-ky?goi={code}&ky={month|year}: khóa gói từ Bảng giá, mặc định Dùng thử; giá luôn do QuoteSiteComposition tính lại.
+ - Tài khoản: Argon2id + pepper (§2.6); đăng nhập Google dùng lại luồng «Đăng nhập nhanh và liên kết tài khoản»; email trùng → mời đăng nhập/lấy lại mật khẩu, không lộ thêm thông tin; ô điều khoản bắt buộc, ô tin khuyến mại không bắt buộc, cả hai trống sẵn; lưu thời điểm + phiên bản điều khoản đã đồng ý.
+ - Xác minh số điện thoại: hợp đồng Shared\Contracts\OtpSender (Zalo ZNS trước, SMS dự phòng); mã 6 số băm, hạn 5 phút, gửi lại sau 60 giây, tối đa 5 lần gửi/số/ngày, sai 5 lần khóa 15 phút; mỗi số một website Dùng thử. Nhà cung cấp gửi mã có tiền mỗi tin → chờ owner chọn: dựng xong với bản giả (log) sau hợp đồng, chưa bật trên prod khi owner chưa chọn.
+ - Chống máy: kiểm tra ẩn (Turnstile hoặc tương đương, COUNCIL chọn), giới hạn đăng ký theo IP/giờ.
+ - Website đầu tiên: tên miền con tự gợi ý từ tên website, kiểm trùng (citext), chép giao diện mẫu; tạo website chạy trong hàng đợi, màn tiến độ (mục 4a), lỗi giữa chừng giữ tài khoản và cho thử lại (4c), idempotent.
+ - Test: luồng đầy đủ trial + trả phí, email trùng, số đã dùng thử, mã sai/hết hạn/khóa, tên miền con trùng, cô lập A/B, Query Budget.
+Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
+```
