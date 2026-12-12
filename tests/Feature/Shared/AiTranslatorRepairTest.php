@@ -124,3 +124,36 @@ it('keeps the first answer when the repaired one is blank, even if the first has
     expect($out)->toBe(['Chúng tôi cung cấp các dịch vụ price 99']);
     TextTranslationAgent::assertPromptedTimes(2);
 });
+
+it('repairs the av1 English Google title and description once: the exact count, the limit and the brand to leave out', function (): void {
+    $title = 'Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh';   // 64 characters
+    $description = str_repeat('Safety training for every workshop team, every year. ', 3).'Book a course today.';   // 179
+    $prompts = [];
+    TextTranslationAgent::fake(function (string $prompt) use (&$prompts, $title, $description): array {
+        $prompts[] = $prompt;
+
+        return ['translations' => count($prompts) === 1
+            ? ['Periodic Safety Training', $title, $description]
+            : ['Periodic Occupational Safety Training', 'Yearly safety training for every workshop team: machines, fire and first aid.']];
+    });
+    $context = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::Title], 1 => [TranslationRole::SeoTitle], 2 => [TranslationRole::SeoDescription]]);
+
+    $out = (new AnthropicTextTranslator)->translate(['Huấn luyện an toàn định kỳ', 'Huấn luyện an toàn định kỳ | Cơ Khí Chính Xác An Vinh', 'Huấn luyện an toàn lao động định kỳ cho mọi tổ đội xưởng.'], 'vi', 'en', $context);
+
+    expect(mb_strlen($title))->toBe(64)->and(mb_strlen($description))->toBe(179)
+        ->and($prompts)->toHaveCount(2)
+        ->and(json_decode($prompts[1], true))->toBe(['Huấn luyện an toàn định kỳ | Cơ Khí Chính Xác An Vinh', 'Huấn luyện an toàn lao động định kỳ cho mọi tổ đội xưởng.'])
+        ->and($out)->toBe(['Periodic Safety Training', 'Periodic Occupational Safety Training', 'Yearly safety training for every workshop team: machines, fire and first aid.']);
+    // the first call already states the limits and the brand rule; the repair call lists what to fix
+    TextTranslationAgent::assertPrompted(fn ($prompt): bool => str_contains((string) $prompt->agent->instructions(), 'at most 60 characters, counting everything')
+        && str_contains((string) $prompt->agent->instructions(), 'leave the brand out of the Google title and the Google description'));
+    TextTranslationAgent::assertPrompted(function ($prompt): bool {
+        $instructions = (string) $prompt->agent->instructions();
+
+        return str_contains($instructions, 'failed an automatic check')
+            && str_contains($instructions, '- 1: Vietnamese letters remain')
+            && str_contains($instructions, 'The Google title has 64 characters, counting every letter, space and punctuation mark: write at most 60.')
+            && str_contains($instructions, 'leave "Cơ Khí Chính Xác An Vinh" out of the Google title.')
+            && str_contains($instructions, '- 2: The Google description has 179 characters, counting every letter, space and punctuation mark: write at most 160.');
+    });
+});

@@ -1,11 +1,13 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Entries\EntryTranslationContext;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
@@ -23,8 +25,11 @@ use Laravel\Ai\Prompts\AgentPrompt;
  * what each text is (title, short description, Google title and description, body), the website's
  * brand in both languages, the kind of entry, and whether a page is a navigation page (a menu target
  * or a top-level page), whose title is then asked for as the usual website label of the target
- * language, with the platform's preferred labels («Giới thiệu» → "About Us"). The texts themselves
- * still go as one plain list in one call; the link of the new version follows its translated title.
+ * language, with the platform's preferred labels («Giới thiệu» → "About Us"). Also the hard limits of
+ * the Google title and description, the rule against Vietnamese diacritics, the website's tagline and
+ * short description, and its fixed terms (the entry's categories named in both languages), read in a
+ * fixed number of queries. The texts themselves still go as one plain list in one call; the link of
+ * the new version follows its translated title.
  */
 
 beforeEach(function (): void {
@@ -135,7 +140,7 @@ it('tells the AI what each text is, the brand in both languages and that a page 
         ->and($en?->slug)->toBe('about-us');
 });
 
-it('gives a top-level page with no menu entry the navigation rule too, and keeps a brand with no own name as it is', function (): void {
+it('gives a top-level page with no menu entry the navigation rule too, and keeps a brand with no own name out of the Google texts', function (): void {
     aicFake();
     $member = aicMember();
 
@@ -146,7 +151,7 @@ it('gives a top-level page with no menu entry the navigation rule too, and keeps
     });
 
     expect(aicInstructions())
-        ->toContain('whose brand is "Cơ Khí An Vinh": keep the brand as it is.')
+        ->toContain('whose brand is "Cơ Khí An Vinh". The website has no English name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is')
         ->toContain("This page is one of the website's navigation pages")
         ->toContain('- "Tuyển dụng" → "Careers"');
 });
@@ -263,4 +268,96 @@ it('stores the repaired text when the first answer leaves a Vietnamese sentence 
     TextTranslationAgent::assertPromptedTimes(2);
     $stored = json_encode($en?->body, JSON_UNESCAPED_UNICODE);
     expect($stored)->toContain('We reply within the day')->not->toContain('được trong ngày');
+});
+
+it('states the Google limits as hard limits and the rule against Vietnamese diacritics, and keeps a brand with no Vietnamese letter', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        SiteProfile::query()->create(['brand_name' => 'BS Tech']);
+        aicTranslate($member, aicPage($member, 'Đào tạo', aicPage($member, 'Công ty')));
+    });
+
+    expect(aicInstructions())
+        ->toContain('- 3: the Google title (the title in search results: at most 60 characters, counting everything: letters, spaces and punctuation);')
+        ->toContain('- 4: the Google description (the text in search results: at most 160 characters, counting everything: letters, spaces and punctuation);')
+        ->not->toContain('about 60')->not->toContain('about 160')
+        ->toContain('Leave no Vietnamese word and no Vietnamese diacritics')
+        ->toContain('whose brand is "BS Tech": keep the brand as it is.');
+});
+
+/** A category of site 1 in $vocabulary named $vi in Vietnamese and, when given, $en in English. */
+function aicCategory(string $vi, ?string $en, string $vocabulary = 'post_cat'): Taxonomy
+{
+    $category = Taxonomy::query()->create(['vocabulary' => $vocabulary, 'position' => 0]);
+    $category->translations()->create(['locale' => 'vi', 'name' => $vi, 'slug' => Str::slug($vi).'-'.Str::lower(Str::random(4))]);
+    if ($en !== null) {
+        $category->translations()->create(['locale' => 'en', 'name' => $en, 'slug' => Str::slug($en).'-'.Str::lower(Str::random(4))]);
+    }
+
+    return $category;
+}
+
+it('sends the website\'s tagline and short description and the entry\'s categories named in English as fixed terms, nothing personal', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        $profile = SiteProfile::query()->create(['brand_name' => 'Cơ Khí An Vinh', 'email' => 'lienhe@example.test', 'phone' => '0912345678',
+            'address_line' => '12 Lê Lợi', 'representative' => 'Nguyễn Văn An']);
+        $profile->translations()->create(['site_id' => $profile->site_id, 'locale' => 'vi', 'tagline' => 'Gia công chính xác từ 2010', 'short_description' => 'Xưởng cơ khí chính xác cho ngành ô tô']);
+        $profile->translations()->create(['site_id' => $profile->site_id, 'locale' => 'en', 'tagline' => 'Precision machining since 2010']);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Huấn luyện an toàn định kỳ', 'slug' => 'hl-'.Str::lower(Str::random(6)), 'status' => 'draft',
+            'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Đào tạo an toàn</p>']]]]]);
+        $post->assignCategories([aicCategory('Đào tạo', 'Training')->id, aicCategory('Tin nội bộ', null)->id, aicCategory('Sự kiện', 'Events')->id]);
+        // a tag is a facet term, not a category
+        $tag = aicCategory('An toàn', 'Safety', Taxonomy::TAG);
+        $post->taxonomies()->attach($tag->id, ['position' => Entry::FACET_POSITION_BASE, 'site_id' => 1]);
+        aicTranslate($member, $post->fresh() ?? $post);
+    });
+
+    $instructions = aicInstructions();
+    expect($instructions)
+        ->toContain('About the website, as background only')
+        // the tagline in English, the short description in Vietnamese where English has none
+        ->toContain('- tagline: "Precision machining since 2010"')
+        ->toContain('- what it does: "Xưởng cơ khí chính xác cho ngành ô tô"')
+        ->toContain('Fixed terms, names the website already shows in English')
+        ->toContain('- "Đào tạo" → "Training"')
+        ->toContain('- "Sự kiện" → "Events"')
+        ->not->toContain('Tin nội bộ')->not->toContain('Safety')
+        ->not->toContain('lienhe@')->not->toContain('0912345678')->not->toContain('Lê Lợi')->not->toContain('Nguyễn Văn An');
+    expect(strpos($instructions, '"Đào tạo" → "Training"'))->toBeLessThan(strpos($instructions, '"Sự kiện" → "Events"'));
+});
+
+it('reads the website and the fixed terms in the same number of queries whatever the number of categories', function (): void {
+    $member = aicMember();
+
+    [$one, $many] = app(Tenancy::class)->enter(1, function () use ($member): array {
+        aicEnglish();
+        SiteProfile::query()->create(['brand_name' => 'Cơ Khí An Vinh']);
+        $count = function (int $categories) use ($member): int {
+            $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+            $post->translations()->create(['locale' => 'vi', 'title' => 'Tin', 'slug' => 'tin-'.Str::lower(Str::random(6)), 'status' => 'draft']);
+            $ids = [];
+            for ($i = 1; $i <= $categories; $i++) {
+                $ids[] = aicCategory("Mục {$i}", "Section {$i}")->id;
+            }
+            $post->assignCategories($ids);
+            $post = $post->fresh() ?? $post;
+            $context = app(EntryTranslationContext::class);
+            $context->for($post, 'vi', 'en', ['title' => 'Tin'], ['Tin']);   // the site's languages, read once per request
+
+            return countQueries(fn () => $context->for($post, 'vi', 'en', ['title' => 'Tin'], ['Tin']));
+        };
+
+        return [$count(1), $count(8)];
+    });
+
+    // a post: two queries for the website (one per language) and one for the fixed terms
+    expect($one)->toBe(3)->and($many)->toBe($one);
 });

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Catalog;
 
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
+use App\Modules\Admin\Support\Ai\SiteTranslationBrief;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
 use App\Modules\Catalog\Actions\RenameProduct;
@@ -18,7 +19,6 @@ use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\RichTextSanitizer;
-use App\Modules\Tenancy\Context\SiteIdentity;
 
 /**
  * One product as «Dịch bằng AI» fills its language versions (board 09, Ai\AiTranslationRun): the name,
@@ -110,10 +110,12 @@ final readonly class ProductAiItem implements AiTranslatable
                 $roles[$position][] = $role;
             }
         }
-        $brand = self::brand($from);
-        $own = self::brand($to);
+        // the website (brand, tagline, short description) and the product's categories as fixed terms
+        $brief = app(SiteTranslationBrief::class);
+        $site = $brief->site($from, $to);
 
-        return new TranslationContext(kind: 'product', brand: $brand, targetBrand: $own !== $brand ? $own : null, roles: $roles);
+        return new TranslationContext(kind: 'product', brand: $site['brand'], targetBrand: $site['targetBrand'], roles: $roles,
+            tagline: $site['tagline'], about: $site['about'], terms: $brief->productTerms($this->product->site_id, $this->product->id, $from, $to));
     }
 
     public function writable(array $segment, string $answer): bool
@@ -208,12 +210,5 @@ final readonly class ProductAiItem implements AiTranslatable
     {
         return ! PlainText::htmlHasVisible($html)
             && preg_match('/<(img|video|iframe)/i', $html) !== 1;
-    }
-
-    private static function brand(string $locale): ?string
-    {
-        $name = trim(Cast::string(app(SiteIdentity::class)->for($locale)['name'] ?? null));
-
-        return $name !== '' ? $name : null;
     }
 }

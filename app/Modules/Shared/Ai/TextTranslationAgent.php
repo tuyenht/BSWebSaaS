@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Ai\Content\TranslationLint;
 use App\Modules\Shared\Ai\Content\TranslationRules;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
@@ -16,8 +17,11 @@ use Locale;
  * texts from one language to another and answers `{"translations": [...]}`, one string per text in
  * the same order (structured output). Built per call with its two languages and, when the caller
  * gives one, what the texts are (TranslationContext: what each text is, the brand, the kind of page,
- * a navigation page) and the usual labels for a navigation page's title (WebLabels, as preferred
- * wording); holds nothing else.
+ * a navigation page, the website's tagline and short description, its fixed terms) and the usual labels
+ * for a navigation page's title (WebLabels, as preferred wording); holds nothing else. The Google
+ * title's and description's longest lengths are stated as hard limits, a target language other than
+ * Vietnamese gets the rule against Vietnamese diacritics, and a brand the website has no name for in
+ * that language is kept out of the Google title and description (TranslationLint checks all three).
  */
 final class TextTranslationAgent implements Agent, HasStructuredOutput
 {
@@ -41,6 +45,9 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         $to = self::languageName($this->to);
         $keep = TranslationRules::keepLines();
         $style = str_replace('{to}', $to, implode("\n", TranslationRules::STYLE));
+        if (! TranslationRules::isVietnamese($this->to)) {
+            $style .= "\n".str_replace('{to}', $to, TranslationRules::NO_VIETNAMESE);
+        }
 
         return <<<PROMPT
             You translate the text of a business website from {$from} ({$this->from}) into {$to} ({$this->to}).
@@ -88,13 +95,30 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         $site = 'The strings come from one '.$page.' of a website';
         if ($context->brand !== null && trim($context->brand) !== '') {
             $brand = self::quote($context->brand);
-            $site .= $context->targetBrand !== null && trim($context->targetBrand) !== '' && $context->targetBrand !== $context->brand
-                ? " whose brand is {$brand}: write the brand as ".self::quote($context->targetBrand)." in {$to}."
-                : " whose brand is {$brand}: keep the brand as it is.";
+            $site .= match (true) {
+                $context->targetBrand !== null && trim($context->targetBrand) !== '' && $context->targetBrand !== $context->brand => " whose brand is {$brand}: write the brand as ".self::quote($context->targetBrand)." in {$to}.",
+                ! TranslationRules::isVietnamese($this->to) && TranslationLint::hasLettersFor($context->brand, $this->to) => " whose brand is {$brand}. The website has no {$to} name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is (a proper name, the one exception to the rule on Vietnamese diacritics).",
+                default => " whose brand is {$brand}: keep the brand as it is.",
+            };
         } else {
             $site .= '.';
         }
         $lines[] = $site;
+        $brief = array_filter(['tagline' => $context->tagline, 'what it does' => $context->about], static fn (?string $value): bool => $value !== null && trim($value) !== '');
+        if ($brief !== []) {
+            $lines[] = '';
+            $lines[] = 'About the website, as background only (never translate it into an answer, never add it to a string):';
+            foreach ($brief as $label => $value) {
+                $lines[] = "- {$label}: ".self::quote(mb_substr(trim((string) $value), 0, TranslationRules::BRIEF_CHARS));
+            }
+        }
+        if ($context->terms !== []) {
+            $lines[] = '';
+            $lines[] = "Fixed terms, names the website already shows in {$to}: when a string holds one of these names, write exactly its {$to} name:";
+            foreach (array_slice($context->terms, 0, TranslationRules::FIXED_TERMS) as [$source, $target]) {
+                $lines[] = '- '.self::quote($source).' → '.self::quote($target);
+            }
+        }
         if ($context->roles !== []) {
             $lines[] = '';
             $lines[] = 'What the strings are, by their place in the list (the first string is 1); every string not listed is body text:';
@@ -138,8 +162,8 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         return match ($role) {
             TranslationRole::Title => "the {$page} title",
             TranslationRole::Excerpt => "the {$page}'s short description (shown under its title and in lists)",
-            TranslationRole::SeoTitle => 'the Google title (the title in search results: about 60 characters at most)',
-            TranslationRole::SeoDescription => 'the Google description (the text in search results: about 160 characters at most)',
+            TranslationRole::SeoTitle => 'the Google title (the title in search results: at most '.TranslationRules::range(TranslationRules::TITLE_RANGE, $this->to)[1].' characters, counting everything: letters, spaces and punctuation)',
+            TranslationRole::SeoDescription => 'the Google description (the text in search results: at most '.TranslationRules::range(TranslationRules::DESCRIPTION_RANGE, $this->to)[1].' characters, counting everything: letters, spaces and punctuation)',
         };
     }
 

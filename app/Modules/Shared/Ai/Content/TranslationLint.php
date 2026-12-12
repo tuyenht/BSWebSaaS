@@ -12,13 +12,22 @@ use Normalizer;
 /**
  * The deterministic check of a translation (no AI, no cost): compares each answer with its source and
  * reports LintIssues. Block: an empty answer, source-language leftovers (three or more lower-case Vietnamese
- * words, in ja/zh/ko, else at least a fifth of the answer), times, figures of three or more digits, percentages
- * or substituted small numbers that differ, placeholders the source lacks, an untranslated headline or sentence.
- * Warn: other Vietnamese words left, small numbers only lost or only added (weekday, month, ordinal), the Google
- * title / description length (hints only). Values of alt/title/aria-label attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
+ * words, in ja/zh/ko, else at least a fifth of the answer), any other Vietnamese letter in a text whose
+ * language is not Vietnamese, times, figures of three or more digits, percentages or substituted small numbers
+ * that differ, placeholders the source lacks, an untranslated headline or sentence, a Google title or
+ * description longer than its limit, and a Google title holding a brand the website has no name for in that
+ * language. Warn: small numbers only lost or only added (weekday, month, ordinal), a Google title / description
+ * shorter than its hint, and leftover-looking words that block nothing. Values of alt/title/aria-label
+ * attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
  *
  * Leftover words: lower-case words carrying Vietnamese-specific letters, minus the website's brand words
  * (source and target brand from the context); capitalized words are names of people and places and stay. Tags, web addresses and e-mail addresses are not read as words.
+ *
+ * Vietnamese letters (TranslationRules::vietnameseLetters() lists them, per target language): in a text
+ * whose language is not Vietnamese they block wherever they stand, names and addresses included, so the
+ * one repair call writes them in the target language or without diacritics. Only the brand is spared: the
+ * target-language brand anywhere, the source brand everywhere but the Google title and description (where
+ * the prompt tells the AI to leave a brand with no name of its own in that language out).
  */
 final class TranslationLint
 {
@@ -40,10 +49,11 @@ final class TranslationLint
 
                 continue;
             }
-            foreach (self::blocks($i, $source, $answer, $from, $to, $context) as $issue) {
+            $blocks = self::blocks($i, $source, $answer, $from, $to, $context);
+            foreach ($blocks as $issue) {
                 $issues[] = $issue;
             }
-            foreach (self::warnings($i, $answer, $from, $to, $context) as $issue) {
+            foreach (self::warnings($i, $answer, $from, $to, $context, $blocks) as $issue) {
                 $issues[] = $issue;
             }
         }
@@ -75,11 +85,35 @@ final class TranslationLint
         $issues = [];
         $brandWords = self::brandWords($context);
 
+        $roles = $context?->roles[$i] ?? [];
+        $seo = in_array(TranslationRole::SeoTitle, $roles, true) || in_array(TranslationRole::SeoDescription, $roles, true);
+
+        $leftover = false;
         if ($from === 'vi' && $to !== 'vi') {
             $left = self::lowerLeftovers($answer, $to, $brandWords);
             if (self::leftoverBlocks($answer, $left, $to)) {
+                $leftover = true;
                 $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $left)));
             }
+        }
+        if (! $leftover && ! TranslationRules::isVietnamese($to)) {
+            $letters = self::vietnameseWords($source, $answer, $to, $context, $seo);
+            if ($letters !== []) {
+                $issues[] = new LintIssue($i, 'vietnamese_letters', LintSeverity::Block, 'Vietnamese letters remain: '.self::quote(implode(' ', $letters)).'. Translate these words, or write a name without its diacritics.');
+            }
+        }
+
+        foreach ([[TranslationRole::SeoTitle, 'seo_title_too_long', 'Google title', TranslationRules::TITLE_RANGE], [TranslationRole::SeoDescription, 'seo_description_too_long', 'Google description', TranslationRules::DESCRIPTION_RANGE]] as [$role, $code, $what, $base]) {
+            $max = TranslationRules::range($base, $to)[1];
+            $length = self::length($answer);
+            if (in_array($role, $roles, true) && $length > $max) {
+                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}.");
+            }
+        }
+
+        $brand = self::brandWithoutOwnName($context, $to);
+        if ($brand !== null && in_array(TranslationRole::SeoTitle, $roles, true) && mb_stripos(self::nfc($answer), $brand) !== false) {
+            $issues[] = new LintIssue($i, 'brand_in_seo_title', LintSeverity::Block, 'The website has no name for its brand in this language: leave '.self::quote($brand).' out of the Google title.');
         }
 
         foreach (self::numberIssues($i, $source, $answer) as $issue) {
@@ -104,14 +138,17 @@ final class TranslationLint
         return $issues;
     }
 
-    /** @return list<LintIssue> */
-    private static function warnings(int $i, string $answer, string $from, string $to, ?TranslationContext $context): array
+    /**
+     * @param  list<LintIssue>  $blocks  the Block issues of the same text
+     * @return list<LintIssue>
+     */
+    private static function warnings(int $i, string $answer, string $from, string $to, ?TranslationContext $context, array $blocks): array
     {
         $issues = [];
-        if ($from === 'vi' && $to !== 'vi') {
-            $brandWords = self::brandWords($context);
-            $left = self::leftovers($answer, $to, $brandWords);
-            if ($left !== [] && ! self::leftoverBlocks($answer, self::lowerLeftovers($answer, $to, $brandWords), $to)) {
+        $lettersBlocked = array_filter($blocks, static fn (LintIssue $issue): bool => in_array($issue->code, ['source_language_left', 'vietnamese_letters'], true)) !== [];
+        if ($from === 'vi' && $to !== 'vi' && ! $lettersBlocked) {
+            $left = self::leftovers($answer, $to, self::brandWords($context));
+            if ($left !== []) {
                 $issues[] = new LintIssue($i, 'source_language_words', LintSeverity::Warn, 'Words with Vietnamese letters remain (names and kept terms are fine): '.self::quote(implode(' ', $left)));
             }
         }
@@ -119,18 +156,78 @@ final class TranslationLint
             return $issues;
         }
         $roles = $context->roles[$i] ?? [];
-        $length = mb_strlen(trim(self::plain($answer)));
+        $length = self::length($answer);
         foreach ([[TranslationRole::SeoTitle, 'seo_title_length', TranslationRules::TITLE_RANGE], [TranslationRole::SeoDescription, 'seo_description_length', TranslationRules::DESCRIPTION_RANGE]] as [$role, $code, $base]) {
-            if (! in_array($role, $roles, true)) {
-                continue;
-            }
             [$min, $max] = TranslationRules::range($base, $to);
-            if ($length < $min || $length > $max) {
-                $issues[] = new LintIssue($i, $code, LintSeverity::Warn, "Length {$length} is outside {$min}–{$max} characters.");
+            if (in_array($role, $roles, true) && $length < $min) {
+                $issues[] = new LintIssue($i, $code, LintSeverity::Warn, "Length {$length} is under {$min}–{$max} characters.");
             }
         }
 
         return $issues;
+    }
+
+    /** A Google title's or description's length: every character, spaces and punctuation included, in composed form. */
+    private static function length(string $answer): int
+    {
+        return mb_strlen(trim(self::nfc($answer)));
+    }
+
+    /**
+     * The words of an answer that hold a Vietnamese letter the target language must not hold
+     * (TranslationRules::vietnameseLetters(): the `shared` tier only in a word the source holds too), in
+     * order, after taking out the target-language brand and, outside a Google title and description
+     * ($seo), the source brand.
+     *
+     * @return list<string>
+     */
+    private static function vietnameseWords(string $source, string $answer, string $to, ?TranslationContext $context, bool $seo): array
+    {
+        $letters = TranslationRules::vietnameseLetters($to);
+        $text = self::plain($answer);
+        foreach ([$seo ? null : $context?->brand, $context?->targetBrand] as $brand) {
+            if ($brand !== null && trim($brand) !== '') {
+                $text = (string) preg_replace('/'.preg_quote(trim(self::nfc($brand)), '/').'/iu', ' ', $text);
+            }
+        }
+        $sourceWords = [];
+        if ($letters['shared'] !== null) {
+            preg_match_all('/[\p{L}\p{M}]+/u', mb_strtolower(self::plain($source)), $m);
+            $sourceWords = array_fill_keys($m[0], true);
+        }
+        preg_match_all('/[\p{L}\p{M}]+/u', $text, $words);
+        $found = [];
+        foreach ($words[0] as $word) {
+            if (preg_match('/'.$letters['only'].'/u', $word) === 1
+                || ($letters['shared'] !== null && isset($sourceWords[mb_strtolower($word)]) && preg_match('/'.$letters['shared'].'/u', $word) === 1)) {
+                $found[] = $word;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * The source brand, when the target language is not Vietnamese, the website has no name of its own
+     * for it in that language and the brand holds a letter that language must not hold; else null.
+     */
+    private static function brandWithoutOwnName(?TranslationContext $context, string $to): ?string
+    {
+        $brand = trim(self::nfc((string) $context?->brand));
+        if ($brand === '' || trim((string) $context?->targetBrand) !== '' || TranslationRules::isVietnamese($to)) {
+            return null;
+        }
+
+        return self::hasLettersFor($brand, $to) ? $brand : null;
+    }
+
+    /** Whether a name holds a Vietnamese letter of either tier the language must not hold. */
+    public static function hasLettersFor(string $name, string $to): bool
+    {
+        $letters = TranslationRules::vietnameseLetters($to);
+        $name = self::nfc($name);
+
+        return preg_match('/'.$letters['only'].'/u', $name) === 1 || ($letters['shared'] !== null && preg_match('/'.$letters['shared'].'/u', $name) === 1);
     }
 
     /**

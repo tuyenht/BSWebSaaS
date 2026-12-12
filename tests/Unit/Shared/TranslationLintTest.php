@@ -7,9 +7,10 @@ use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 
 /*
- * The deterministic translation check: Block rules (empty answer, source-language leftovers, numbers,
- * placeholders, untranslated), Warn rules (Google title / description length), and the guards against
- * blocking a good translation.
+ * The deterministic translation check: Block rules (empty answer, source-language leftovers, Vietnamese
+ * letters in another language, numbers, placeholders, untranslated, a Google title / description over its
+ * limit, a brand with no name of its own in the Google title), Warn rules (a short Google title /
+ * description), and the guards against blocking a good translation.
  */
 
 /** The codes of the Block issues of one pair. */
@@ -42,32 +43,34 @@ it('blocks an answer with leftover Vietnamese sentences, by count and share (or 
     expect(lintBlocks($source, $source, 'en'))->toContain('source_language_left')
         ->and(lintBlocks($source, $source, 'ja'))->toContain('source_language_left')
         ->and(lintBlocks('Chúng tôi gia công.', 'We provide services. Chúng tôi có đội ngũ kỹ sư giàu kinh nghiệm.', 'en'))->toContain('source_language_left')
-        // a few kept words in a long English sentence: under 20 %, a hint only
-        ->and(lintBlocks('Phở và bánh mì', 'We serve phở, bánh mì and many other dishes made fresh every morning for our guests here', 'en'))->toBe([])
+        // a few kept words in a long English sentence: under 20 %, not a leftover sentence (their letters block on their own)
+        ->and(lintBlocks('Phở và bánh mì', 'We serve phở, bánh mì and many other dishes made fresh every morning for our guests here', 'en'))->toBe(['vietnamese_letters'])
         // ja/zh/ko: three words are enough whatever the share
         ->and(lintBlocks('Phở và bánh mì', '私たちは phở và bánh mì を提供しています。ご来店をお待ちしております。', 'ja'))->toContain('source_language_left')
         ->and(lintBlocks('Phở và bánh mì', '我们提供 phở và bánh mì。欢迎光临。', 'zh-TW'))->toContain('source_language_left')
-        // fewer than three
-        ->and(lintBlocks('Chúng tôi gia công chính xác', 'We cung cấp precision machining', 'en'))->toBe([])
-        ->and(lintBlocks('Giờ làm việc và địa chỉ', 'Opening hours and địa chỉ', 'en'))->toBe([]);
+        // fewer than three: not a leftover sentence, and a leftover sentence is not counted twice
+        ->and(lintBlocks('Chúng tôi gia công chính xác', 'We cung cấp precision machining', 'en'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Giờ làm việc và địa chỉ', 'Opening hours and địa chỉ', 'en'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks($source, $source, 'en'))->not->toContain('vietnamese_letters');
 });
 
-it('lets kept Vietnamese terms, names and addresses through, and only warns about them', function (): void {
+it('blocks kept Vietnamese terms, names and addresses by their letters only, never as a leftover sentence', function (): void {
     $brand = new TranslationContext('page', false, 'An Vinh');
-    expect(lintBlocks('Phở và bánh mì', 'Phở and bánh mì'))->toBe([])
-        ->and(lintBlocks('Công ty TNHH Thương mại và Dịch vụ An Vinh, Nam Từ Liêm, Hà Nội', 'Công ty TNHH Thương mại và Dịch vụ An Vinh, Nam Từ Liêm, Hà Nội', 'en'))->toBe([])
-        ->and(lintBlocks('Hà Nội: 12 Lê Lợi', "Hà Nội: 12 Lê Lợi\nĐà Nẵng: 5 Trần Phú"))->toBe([])
-        ->and(lintBlocks('Công ty TNHH Cơ khí Chính xác An Vinh', 'Công ty TNHH Cơ khí Chính xác An Vinh', 'en', $brand))->toBe([]);
-    $warn = array_map(fn ($i) => $i->code, TranslationLint::check(['Phở và bánh mì'], ['Phở and bánh mì'], 'vi', 'en'));
-    expect($warn)->toBe(['source_language_words']);
-    // words are split at spaces, punctuation and hyphens: one leftover word is only a hint
-    expect(lintBlocks('Của hàng', 'Our của-shop', 'en'))->toBe([]);
+    expect(lintBlocks('Phở và bánh mì', 'Phở and bánh mì'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Công ty TNHH Thương mại và Dịch vụ An Vinh, Nam Từ Liêm, Hà Nội', 'Công ty TNHH Thương mại và Dịch vụ An Vinh, Nam Từ Liêm, Hà Nội', 'en'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Hà Nội: 12 Lê Lợi', "Hà Nội: 12 Lê Lợi\nĐà Nẵng: 5 Trần Phú"))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Công ty TNHH Cơ khí Chính xác An Vinh', 'Công ty TNHH Cơ khí Chính xác An Vinh', 'en', $brand))->toBe(['vietnamese_letters']);
+    // the Block replaces the hint: one issue per text
+    $codes = array_map(fn ($i) => $i->code, TranslationLint::check(['Phở và bánh mì'], ['Phở and bánh mì'], 'vi', 'en'));
+    expect($codes)->toBe(['vietnamese_letters']);
+    // words are split at spaces, punctuation and hyphens: one leftover word is no sentence, but its letters block
+    expect(lintBlocks('Của hàng', 'Our của-shop', 'en'))->toBe(['vietnamese_letters']);
 });
 
 it('does not count the brand, a name inside a sentence, tags or addresses as leftovers', function (): void {
     $brand = new TranslationContext('page', false, 'Bảo Sơn Ánh', 'Bảo Sơn Ánh');
     expect(lintBlocks('Công ty Bảo Sơn Ánh', 'Bảo Sơn Ánh company', 'en', $brand))->toBe([])
-        ->and(lintBlocks('Văn phòng ở Đường Nguyễn Huệ', 'Office on Đường Nguyễn Huệ street', 'en'))->toBe([])
+        ->and(lintBlocks('Văn phòng ở Đường Nguyễn Huệ', 'Office on Đường Nguyễn Huệ street', 'en'))->toBe(['vietnamese_letters'])
         ->and(lintBlocks('Xem <a href="/giới-thiệu-ơ">thêm</a>', 'See <a href="/giới-thiệu-ơ">more</a> at https://x.vn/đồ-gá', 'en'))->toBe([]);
 });
 
@@ -145,13 +148,13 @@ it('blocks an answer identical to a source of three words or more that has Vietn
         ->and(lintBlocks('Cơ Khí Chính Xác An Vinh', 'Cơ Khí Chính Xác An Vinh', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh')))->toBe([]);
 });
 
-it('warns, never blocks, on the length of a Google title and description, by role and language', function (): void {
+it('warns on a short Google title or description and blocks a long one, by role and language', function (): void {
     $context = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
     $issues = TranslationLint::check(['Tiêu đề', 'Mô tả'], ['Short', str_repeat('word ', 40)], 'vi', 'en', $context);
 
     expect(array_map(fn ($i) => [$i->index, $i->code, $i->severity], $issues))->toBe([
         [0, 'seo_title_length', LintSeverity::Warn],
-        [1, 'seo_description_length', LintSeverity::Warn],
+        [1, 'seo_description_too_long', LintSeverity::Block],
     ]);
     // the same 20 characters are a good title in Japanese (half the limits) and a short one in English
     $title = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle]]);
@@ -176,4 +179,94 @@ it('keeps no website, brand or customer name in the rule files, and a version', 
         $code = str_replace('Bảo Sơn Content Engine', '', $code);
         expect($code)->not->toMatch('/An Vinh|Bảo Sơn|baoson|anvinh/iu');
     }
+});
+
+it('blocks a Google title over 60 characters and a description over 160, counting every character, and lets the limit itself pass', function (): void {
+    $context = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
+    $title = str_repeat('Ab, cd ', 8).'Abcde';               // 61 characters, spaces and commas included
+    $description = str_repeat('Abc, def. ', 16).'A';        // 161
+
+    $issues = TranslationLint::check(['Tiêu đề', 'Mô tả'], [$title, $description], 'vi', 'en', $context);
+    expect(array_map(fn ($i) => [$i->index, $i->code, $i->severity], $issues))->toBe([
+        [0, 'seo_title_too_long', LintSeverity::Block],
+        [1, 'seo_description_too_long', LintSeverity::Block],
+    ])
+        ->and($issues[0]->detail)->toContain('has 61 characters')->toContain('at most 60')
+        ->and($issues[1]->detail)->toContain('has 161 characters')->toContain('at most 160');
+    // exactly at the limit: no issue; the limits are halved in Japanese, Chinese and Korean
+    expect(TranslationLint::check(['Tiêu đề', 'Mô tả'], [mb_substr($title, 0, 60), mb_substr($description, 0, 160)], 'vi', 'en', $context))->toBe([])
+        ->and(lintBlocks('Tiêu đề', str_repeat('安', 31), 'ja', new TranslationContext('page', roles: [0 => [TranslationRole::SeoTitle]])))->toBe(['seo_title_too_long'])
+        ->and(lintBlocks('Tiêu đề', str_repeat('安', 30), 'ja', new TranslationContext('page', roles: [0 => [TranslationRole::SeoTitle]])))->toBe([])
+        // only the Google title and description have a limit
+        ->and(lintBlocks('Tiêu đề', $description, 'en', new TranslationContext('page', roles: [0 => [TranslationRole::Title]])))->toBe([]);
+});
+
+it('blocks a Google title holding a Vietnamese brand the website has no name for in that language, and nothing else of the brand', function (): void {
+    $seo = [0 => [TranslationRole::SeoTitle]];
+    $none = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, $seo);
+    expect(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | Cơ Khí Chính Xác An Vinh', 'en', $none))->toBe(['vietnamese_letters', 'brand_in_seo_title'])
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training', 'en', $none))->toBe([])
+        // the website has its own English name: that one is used
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | An Vinh Precision', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', 'An Vinh Precision', $seo)))->toBe([])
+        // a brand with no Vietnamese letter reads the same in English: it may stay
+        ->and(lintBlocks('Đào tạo | BS Tech', 'Training | BS Tech', 'en', new TranslationContext('page', false, 'BS Tech', null, $seo)))->toBe([])
+        // the title, the short description and the body keep the brand as it is
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh tuyển dụng', 'Cơ Khí Chính Xác An Vinh is hiring', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::Title]])))->toBe([])
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh tuyển dụng', 'Cơ Khí Chính Xác An Vinh is hiring', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::Excerpt]])))->toBe([])
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh tuyển dụng', 'We at Cơ Khí Chính Xác An Vinh are hiring', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh')))->toBe([])
+        // the Google description has no exception for the brand's letters
+        ->and(lintBlocks('Mô tả', 'Training by Cơ Khí Chính Xác An Vinh', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::SeoDescription]])))->toBe(['vietnamese_letters'])
+        // in Vietnamese nothing of this applies
+        ->and(lintBlocks('Training | An Vinh', 'Đào tạo | Cơ Khí Chính Xác An Vinh', 'vi', $none, 'en'))->toBe([]);
+});
+
+it('blocks every Vietnamese-only letter, capitals included, in a text whose language is not Vietnamese', function (): void {
+    $only = 'ăđơưĩũĂĐƠƯĨŨ';
+    for ($code = 0x1EA0; $code <= 0x1EF9; $code++) {
+        $only .= mb_chr($code);
+    }
+    foreach (mb_str_split($only) as $letter) {
+        foreach (['en', 'de', 'fr', 'ja', 'zh'] as $to) {
+            expect(lintBlocks('Xưởng', 'Plant X'.$letter.'Y', $to))->toBe(['vietnamese_letters'], "{$letter} in {$to}");
+        }
+    }
+    // a decomposed letter counts as its composed form
+    expect(lintBlocks('Xưởng', "Plant Xu\u{031B}\u{0309}Y", 'en'))->toBe(['vietnamese_letters']);
+});
+
+it('counts â ê ô and the acute, grave and tilde vowels only in a word the source holds, and never in a language that writes them', function (): void {
+    expect(lintBlocks('Gia công cơ khí', 'Precision công machining', 'en'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Gia công chính xác', 'Precision machining xác', 'en'))->toBe(['vietnamese_letters'])
+        // the same letters in a word of the answer's own (a loanword, a name) are not Vietnamese
+        ->and(lintBlocks('Quán cà phê', 'A café with crêpes in the old town near the river', 'en'))->toBe([])
+        ->and(lintBlocks('Quán cà phê', 'Ein Café im Zentrum', 'de'))->toBe([])
+        // French, Spanish, Portuguese… write them: only the Vietnamese-only letters count there
+        ->and(lintBlocks('Gia công là chính', 'La fête est là, à côté du théâtre', 'fr'))->toBe([])
+        ->and(lintBlocks('Gia công', 'Mecanizado de precisión además', 'es'))->toBe([])
+        ->and(lintBlocks('Gia công', 'Usinagem de precisão', 'pt'))->toBe([])
+        // the Vietnamese-only letters a language writes itself: Romanian ă, Croatian đ
+        ->and(lintBlocks('Gia công', 'Prelucrare de precizie în țară', 'ro'))->toBe([])
+        ->and(lintBlocks('Gia công', 'Obrada u Đakovu', 'hr'))->toBe([])
+        // Japanese and Chinese letters are never Vietnamese
+        ->and(lintBlocks('Đào tạo an toàn định kỳ', '定期的な安全研修', 'ja'))->toBe([])
+        ->and(lintBlocks('Đào tạo an toàn định kỳ', '定期安全培训', 'zh'))->toBe([])
+        ->and(lintBlocks('Đào tạo an toàn định kỳ', '定期安全培训 Hà Nội', 'zh'))->toBe(['vietnamese_letters'])
+        ->and(lintBlocks('Gia công', '精密 công', 'ja'))->toBe(['vietnamese_letters']);
+});
+
+it('blocks the av1 English Google title and description: too long, the brand with no English name, its letters', function (): void {
+    $context = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
+    $title = 'Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh';
+    $description = 'Periodic occupational safety training for workers at precision mechanical workshops: safe operation of CNC machines, fire prevention and first aid, certified every year.';
+    $description .= str_repeat('.', 179 - mb_strlen($description));
+    expect(mb_strlen($title))->toBe(64)->and(mb_strlen($description))->toBe(179);
+
+    $issues = TranslationLint::check(['Huấn luyện an toàn định kỳ | Cơ Khí Chính Xác An Vinh', 'Huấn luyện an toàn lao động định kỳ'], [$title, $description], 'vi', 'en', $context);
+
+    expect(array_map(fn ($i) => [$i->index, $i->code], array_values(array_filter($issues, fn ($i) => $i->isBlock()))))->toBe([
+        [0, 'vietnamese_letters'],
+        [0, 'seo_title_too_long'],
+        [0, 'brand_in_seo_title'],
+        [1, 'seo_description_too_long'],
+    ]);
 });
