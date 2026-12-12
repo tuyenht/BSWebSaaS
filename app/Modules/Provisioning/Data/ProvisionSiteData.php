@@ -18,6 +18,17 @@ final readonly class ProvisionSiteData
      * @param  ?string  $newTenantName  create a new customer with this name for a NEW website
      *                                  (wins over both; refused when the hostname already has a website)
      * @param  bool  $allowSameName  with $newTenantName: create it even if a customer already has that name
+     * @param  ?int  $newTenantPlanId  with $newTenantName: the plan the new customer starts on (a plan on sale),
+     *                                 written with the customer, so its first website and its history carry it
+     * @param  ?string  $newTenantPhone  with $newTenantName: the new customer's contact phone, in any typed form
+     * @param  ?int  $actorUserId  the staff member making the website: the customer's history and the trail
+     *                             name them (null: the console or a seeder, "Hệ thống")
+     * @param  ?string  $newTenantUlid  with $newTenantName: the code (a ulid) the new customer gets, chosen by
+     *                                  the caller so a run that stops midway can tell whether it made it
+     * @param  bool  $allowOverLimit  make a NEW website even when the customer has every website its plan
+     *                                allows — staff only (the console's «Tạo website», which shows the limit
+     *                                first), and only with $actorUserId; recorded with who, the limit and
+     *                                the count. Every other caller keeps the limit.
      *
      * $tenantName alone (find-or-create by name) is kept for seeders and tests: names are not unique,
      * so operator-facing callers pass $tenantId or $newTenantName (see site:provision).
@@ -36,5 +47,10 @@ final readonly class ProvisionSiteData
         public array $profile = [],
         public ?string $newTenantName = null,
         public bool $allowSameName = false,
+        public ?int $newTenantPlanId = null,
+        public ?string $newTenantPhone = null,
+        public ?int $actorUserId = null,
+        public ?string $newTenantUlid = null,
+        public bool $allowOverLimit = false,
     ) {}
 }

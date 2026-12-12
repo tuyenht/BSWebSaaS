@@ -32,8 +32,10 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Domain;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
@@ -59,7 +61,10 @@ use Spatie\Permission\PermissionRegistrar;
  * (RLS) config + RBAC inside the tenant context, then flip the site to 'active'.
  *
  * The single path that creates a website, so the customer-wide `sites.max` holds whoever calls it:
- * a NEW website past the customer's plan limit is refused (SiteLimitReachedException). Every
+ * a NEW website past the customer's plan limit is refused (SiteLimitReachedException), unless a
+ * staff member who was shown the limit goes ahead (`allowOverLimit` with `actorUserId`, which only the
+ * console's «Tạo website» sets): the website is then made and the trail records who, the limit and the
+ * count, in the same transaction. Every
  * website not soft-deleted counts, whatever its status — suspended, archived, and one left at
  * `provisioning` by a run that failed midway. Re-running for a website that already exists (same
  * hostname) creates nothing and is never refused, which is also how a failed run is finished.
@@ -146,7 +151,9 @@ final readonly class ProvisionSite
                 $count = Site::query()->where('tenant_id', $tenant->id)->count();
                 $limit = (int) $this->entitlement->tenantFeatureValue($tenant->id, 'sites.max');
 
-                if ($count >= $limit) {
+                // staff past the limit: only with a person to name in the trail
+                $overLimit = $count >= $limit;
+                if ($overLimit && ! ($data->allowOverLimit && $data->actorUserId !== null)) {
                     throw new SiteLimitReachedException($count, $limit);
                 }
 
@@ -173,7 +180,18 @@ final readonly class ProvisionSite
                     throw new HostnameOwnedByAnotherTenantException($hostname);
                 }
 
-                $this->recordHistory($tenant, $site);
+                $this->recordHistory($tenant, $site, $data->actorUserId);
+
+                if ($overLimit) {
+                    // never made past the limit unrecorded: the row is written in this transaction or nothing is
+                    Audit::recordOrFail('provisioning.site.limit_overridden', [
+                        'site_id' => $site->id,
+                        'auditable_type' => $site::class,
+                        'auditable_id' => $site->id,
+                        'actor_id' => $data->actorUserId,
+                        'meta' => ['customer' => $tenant->ulid, 'site' => $site->ulid, 'limit' => $limit, 'count' => $count],
+                    ]);
+                }
 
                 return [$site, $tenant];
             });
@@ -280,6 +298,7 @@ final readonly class ProvisionSite
 
         Audit::record('provisioning.site.provisioned', [
             'site_id' => $site->id,
+            'actor_id' => $data->actorUserId,
             'auditable_type' => $site::class,
             'auditable_id' => $site->id,
             'meta' => ['hostname' => $hostname, 'owner' => $data->ownerEmail],
@@ -322,15 +341,17 @@ final readonly class ProvisionSite
     /**
      * The customer's history (tenant_history), in the same transaction as the rows it tells of: a new
      * customer's creation (with the plan it starts on), then the new website — by its ulid and its
-     * name as given, never its bigint id. Provisioning has no person behind it: "Hệ thống".
+     * name as given, never its bigint id. Both name the staff member who asked ($actorUserId, as
+     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống".
      */
-    private function recordHistory(Tenant $tenant, Site $site): void
+    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId): void
     {
         if ($tenant->wasRecentlyCreated) {
             TenantHistory::query()->create([
                 'tenant_id' => $tenant->id,
                 'kind' => TenantHistory::KIND_CUSTOMER_CREATED,
                 'to_plan_id' => $tenant->plan_id,
+                'actor_user_id' => $actorUserId,
             ]);
         }
 
@@ -338,6 +359,7 @@ final readonly class ProvisionSite
             'tenant_id' => $tenant->id,
             'kind' => TenantHistory::KIND_SITE_CREATED,
             'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+            'actor_user_id' => $actorUserId,
         ]);
     }
 
@@ -356,7 +378,28 @@ final readonly class ProvisionSite
                 }
             }
 
-            return Tenant::query()->create(['name' => $data->newTenantName]);
+            $tenant = new Tenant(['name' => $data->newTenantName]);
+            if ($data->newTenantUlid !== null) {
+                // the caller's code for it (a fresh ulid), so it can find out afterwards whether this run made it
+                if (! Str::isUlid($data->newTenantUlid)) {
+                    throw new \InvalidArgumentException('newTenantUlid is not a ulid.');
+                }
+                $tenant->ulid = $data->newTenantUlid;
+            }
+            if ($data->newTenantPhone !== null && trim($data->newTenantPhone) !== '') {
+                $tenant->contact_phone = $data->newTenantPhone;
+            }
+            if ($data->newTenantPlanId !== null) {
+                // only a plan on sale, read under a share lock so it cannot stop being sold meanwhile;
+                // forceFill: plan_id is never mass assigned (Tenant refuses it), and this is one of its writers
+                if (! Plan::query()->whereKey($data->newTenantPlanId)->where('is_active', true)->sharedLock()->exists()) {
+                    throw new PlanChangeRejectedException('plan_not_sold');
+                }
+                $tenant->forceFill(['plan_id' => $data->newTenantPlanId]);
+            }
+            $tenant->save();
+
+            return $tenant;
         }
 
         return $data->tenantId !== null

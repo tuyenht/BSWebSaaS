@@ -36,6 +36,7 @@ use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
@@ -616,6 +617,50 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach (['support-start' => $ready->html(), 'support-start-back' => $back->html(), 'support-start-locked' => $locked->html()] as $name => $open) {
         file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $sitesHtml));
     }
+
+    // «Tạo website mới»: the first step as it opens; then, the wizard's part rendered in each later state and put in
+    // place of the first step's part on that page (its steps are answers kept in the component, not URLs): a new
+    // customer with its errors, the name and address, the review, the website made, and the screen of a member
+    // who may only look
+    // the starting catalog's plans are not on sale yet: on sale here, so a new customer has plans to start on
+    $unsold = DB::connection('pgsql_admin')->table('plans')->where('is_active', false)->pluck('id')->all();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $unsold)->update(['is_active' => true]);
+    $this->flushSession();
+    $wizardHtml = $this->actingAs($top)->get($platform.'/sites/new')->assertOk()->getContent();
+    file_put_contents($dir.'/site-create.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $wizardHtml));
+    $wizardPage = (string) file_get_contents($dir.'/site-create.html');
+    expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.create/', $wizardPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
+    $from = $found[0][1];
+    preg_match_all('~<div\b|</div>~', $wizardPage, $tags, PREG_OFFSET_CAPTURE, $from);
+    $depth = 0;
+    $to = null;
+    foreach ($tags[0] as [$tag, $at]) {
+        $depth += $tag === '</div>' ? -1 : 1;
+        if ($depth === 0) {
+            $to = $at + 6;
+            break;
+        }
+    }
+    expect($to)->not->toBeNull();
+    $customerUlid = (string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid');
+    $wizardStates = [
+        'site-create-new' => fn () => Livewire::actingAs($top)->test(SiteCreate::class)->call('pickMode', 'new')->call('next')->assertSet('step', 1),
+        'site-create-name' => fn () => Livewire::actingAs($top)->test(SiteCreate::class)->call('pickCustomer', $customerUlid)
+            ->set('step', 3)->set('name', 'Nha khoa Tâm Đức')->assertSet('sub', 'nha-khoa-tam-duc'),
+        'site-create-review' => fn () => Livewire::actingAs($top)->test(SiteCreate::class)->call('pickMode', 'new')->set('newName', 'Nha khoa Tâm Đức')
+            ->set('newPhone', '0901 234 567')->set('name', 'Nha khoa Tâm Đức')->set('email', 'chu.website@tamduc.vn')->set('ownerName', 'Nguyễn Văn Đức')->set('step', 6),
+        'site-create-done' => fn () => Livewire::actingAs($top)->test(SiteCreate::class)->call('pickMode', 'new')->set('newName', 'Nha khoa Tâm Đức')
+            ->set('name', 'Nha khoa Tâm Đức')->set('email', 'chu.website@tamduc.vn')->set('step', 6)->call('createSite')->assertSet('done.host', 'nha-khoa-tam-duc.'.config('tenancy.primary_base')),
+    ];
+    foreach ($wizardStates as $name => $make) {
+        $this->flushSession();
+        $state = $make();
+        $snapshot = (fn () => $this->lastState->getSnapshot())->call($state);
+        $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $state->html(), 1);
+        expect($root)->toContain('wire:snapshot=');
+        file_put_contents($dir.'/'.$name.'.html', substr($wizardPage, 0, $from).$root.substr($wizardPage, (int) $to));
+    }
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $unsold)->update(['is_active' => false]);
 
     // «Đăng nhập nhanh»: the platform's face with Google connected and Facebook not yet (its policy
     // addresses configured), then a website's face on the same shared apps.
@@ -1817,6 +1862,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($billing)->get($platform.'/sites')->assertOk()->getContent();
     expect($html)->toContain('data-state="noperm"');
     file_put_contents($dir.'/sites-noperm.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // «Tạo website mới» for the support group, which may see websites but not create one: the locked card
+    $support = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Minh Hỗ']);
+    app(PlatformAccess::class)->onPlatform(fn () => $support->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $this->flushSession();
+    $html = $this->actingAs($support)->get($platform.'/sites/new')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"');
+    file_put_contents($dir.'/site-create-noperm.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // The product editor read only, for a member who may only see products (no new member: the plan's limit).
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'cat-viewer', ['catalog.view']));
     $this->flushSession();
@@ -2170,5 +2223,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 208);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 214);
 });
