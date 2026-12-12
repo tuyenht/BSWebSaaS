@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Middleware;
 
+use App\Http\Middleware\AddSecurityHeaders;
 use App\Modules\Tenancy\Support\SignupHost;
 use Closure;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Session\SessionManager;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * The customer sign-up host (tenancy.signup_host), first in the web group so it runs for every
@@ -21,6 +24,8 @@ use Symfony\Component\HttpFoundation\Response;
  * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
  *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
  *   as on the console host).
+ * - That "not found" is answered here, before the rest of the group, so it is passed through
+ *   AddSecurityHeaders itself (HSTS, the storefront CSP and the rest) like every other response.
  * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
  *   so no other host of the brand domain (a customer's website on a sibling subdomain included)
  *   can set or overwrite them.
@@ -34,7 +39,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class GuardSignupHost
 {
-    public function __construct(private SessionManager $sessions) {}
+    public function __construct(private SessionManager $sessions, private AddSecurityHeaders $headers) {}
 
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
@@ -43,7 +48,9 @@ final readonly class GuardSignupHost
             return $next($request);
         }
 
-        abort_unless(config('signup.enabled') === true && str_starts_with((string) $request->route()?->getName(), 'signup.'), 404);
+        if (config('signup.enabled') !== true || ! str_starts_with((string) $request->route()?->getName(), 'signup.')) {
+            return $this->headers->handle($request, $this->notFound(...));
+        }
 
         $store = $this->sessions->driver();
         assert($store instanceof Session);
@@ -63,6 +70,12 @@ final readonly class GuardSignupHost
         $this->renameXsrfCookie($response);
 
         return $response;
+    }
+
+    /** The application's own "not found" page, as an abort(404) would have drawn it. */
+    private function notFound(Request $request): Response
+    {
+        return app(ExceptionHandler::class)->render($request, new NotFoundHttpException);
     }
 
     private function renameXsrfCookie(Response $response): void

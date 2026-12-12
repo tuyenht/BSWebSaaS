@@ -4,6 +4,7 @@ use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
@@ -54,6 +55,57 @@ function signupLastCode(): string
     return (string) $code;
 }
 
+/**
+ * The cache store, with a hook that runs once when a key with a given prefix is incremented, before
+ * or after the increment: what another worker does at that very moment.
+ */
+final class SignupRaceStore extends ArrayStore
+{
+    /** @var list<array{string, string, Closure(): void}> */
+    public array $hooks = [];
+
+    public function on(string $when, string $prefix, Closure $then): void
+    {
+        $this->hooks[] = [$when, $prefix, $then];
+    }
+
+    public function increment($key, $value = 1)
+    {
+        $this->fire('before', $key);
+        $result = parent::increment($key, $value);
+        $this->fire('after', $key);
+
+        return $result;
+    }
+
+    private function fire(string $when, string $key): void
+    {
+        foreach ($this->hooks as $i => [$at, $prefix, $then]) {
+            if ($at === $when && str_starts_with($key, $prefix)) {
+                unset($this->hooks[$i]);
+                $then();
+            }
+        }
+    }
+}
+
+function signupRaceStore(): SignupRaceStore
+{
+    $store = new SignupRaceStore;
+    Cache::extend('signup-race', fn () => Cache::repository($store));
+    config(['cache.stores.signup-race' => ['driver' => 'signup-race'], 'signup.store' => 'signup-race']);
+    Cache::forgetDriver('signup-race');
+
+    return $store;
+}
+
+function signupPerson(string $identity = 'annguyen@gmail.com'): string
+{
+    $signups = app(PendingSignups::class);
+
+    return (fn (string $identity): string => $this->person($identity))->call($signups, $identity);
+}
+
 /** A six-digit code that is not $code. */
 function signupOtherCode(string $code): string
 {
@@ -77,7 +129,7 @@ it('starts a sign-up behind an opaque token, with the email and phone normalised
         ->and($pending->password())->toBe('mot cau de nho 2026');
 });
 
-it('keeps the password encrypted and neither the password nor the email in any cache key or value in the clear', function (): void {
+it('keeps the password, the token and the code out of every cache key and value, and the email out of every cache key', function (): void {
     $token = signupStart('an.nguyen@cokhitanphat.vn');
     app(PendingSignups::class)->sendCode($token);
     $code = signupLastCode();
@@ -276,7 +328,7 @@ it('counts a guess before comparing it, so a sixth guess in the window never rea
     $code = signupLastCode();
 
     // five guesses already counted for this person (as parallel requests would leave them)
-    $person = (fn (string $identity): string => $this->person($identity))->call($signups, 'annguyen@gmail.com');
+    $person = signupPerson();
     foreach (range(1, 5) as $ignored) {
         app(RateLimiter::class)->hit('signup:attempts:'.$person, 900);
     }
@@ -300,4 +352,111 @@ it('lets a waiting sign-up lapse after an hour', function (): void {
     $this->travel(61)->minutes();
 
     expect(app(PendingSignups::class)->find($token))->toBeNull();
+});
+
+it('leaves the wrong-code count standing when it locks, to lapse on its own', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token);
+    $wrong = signupOtherCode(signupLastCode());
+
+    foreach (range(1, 5) as $ignored) {
+        $signups->verify($token, $wrong);
+    }
+
+    expect($signups->lockedFor($token))->toBeGreaterThan(0)
+        ->and(app(RateLimiter::class)->attempts('signup:attempts:'.signupPerson()))->toBe(5);
+});
+
+it('refuses a check already past the lock check once a parallel burst has used up the five guesses', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token);
+    $code = signupLastCode();
+    $wrong = signupOtherCode($code);
+
+    // this check has passed the lock check and read the code; five wrong guesses land meanwhile
+    $store->on('before', 'signup:attempts:', function () use ($signups, $token, $wrong): void {
+        foreach (range(1, 5) as $ignored) {
+            $signups->verify($token, $wrong);
+        }
+    });
+
+    expect($signups->verify($token, $code))->toBe(SignupRefusal::Locked);
+});
+
+it('looks at the lock again after comparing: a right code loses to a lock set meanwhile', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token);
+    $code = signupLastCode();
+
+    // counted as the first guess; another worker locks the person before the compare is acted on
+    $store->on('after', 'signup:attempts:', function (): void {
+        (new RateLimiter(Cache::store('signup-race')))->hit('signup:lock:'.signupPerson(), PendingSignups::LOCK_MINUTES * 60);
+    });
+
+    expect($signups->verify($token, $code))->toBe(SignupRefusal::Locked);
+});
+
+it('lets only one of two checks with the right code at once pass', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token);
+    $code = signupLastCode();
+
+    // this check has read the code; a second one with the same code runs to the end meanwhile
+    $second = null;
+    $store->on('after', 'signup:attempts:', function () use ($signups, $token, $code, &$second): void {
+        $second = $signups->verify($token, $code);
+    });
+    $first = $signups->verify($token, $code);
+
+    expect($second)->toBeInstanceOf(PendingSignup::class)
+        ->and($first)->toBe(SignupRefusal::Expired);
+});
+
+it('never brings back a sign-up forgotten while a code was being sent or a lock set', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+
+    // forgotten while a code was on its way: the code is mailed, but the sign-up stays gone
+    $sending = signupStart();
+    $store->on('before', 'signup:resend:', fn () => $signups->forget($sending));
+    expect($signups->sendCode($sending))->toBeNull()
+        ->and($signups->find($sending))->toBeNull()
+        ->and($signups->verify($sending, signupLastCode()))->toBe(SignupRefusal::Unknown);
+
+    // forgotten while the fifth wrong code was locking it
+    $this->travel(61)->seconds();
+    Notification::fake();
+    $locking = signupStart('binh@example.vn');
+    $signups->sendCode($locking);
+    $wrong = signupOtherCode(signupLastCode());
+    foreach (range(1, 4) as $ignored) {
+        $signups->verify($locking, $wrong);
+    }
+    $store->on('before', 'signup:attempts:', fn () => $signups->forget($locking));
+    expect($signups->verify($locking, $wrong))->toBe(SignupRefusal::Locked)
+        ->and($signups->find($locking))->toBeNull();
+});
+
+it('counts sign-ups from IPv6 by the /64 and from IPv4 by the whole address', function (): void {
+    config(['signup.per_ip_per_hour' => 2]);
+    $signups = app(PendingSignups::class);
+    $start = fn (string $ip) => $signups->start('An', 'an@example.vn', null, 'pw-pw-pw-pw', null, null, 'v1', false, $ip);
+
+    expect($start('2001:db8:1:2::1'))->toBeString()
+        ->and($start('2001:DB8:1:2:ffff:ffff:ffff:9'))->toBeString()
+        ->and($start('2001:db8:1:2::abcd'))->toBe(SignupRefusal::IpLimit)
+        ->and($start('2001:db8:1:3::1'))->toBeString();
+
+    expect($start('203.0.113.7'))->toBeString()
+        ->and($start('203.0.113.7'))->toBeString()
+        ->and($start('203.0.113.7'))->toBe(SignupRefusal::IpLimit)
+        ->and($start('::ffff:203.0.113.7'))->toBe(SignupRefusal::IpLimit)
+        ->and($start('203.0.113.8'))->toBeString();
 });

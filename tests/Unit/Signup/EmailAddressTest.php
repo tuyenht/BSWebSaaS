@@ -21,6 +21,13 @@ it('normalises the address mail goes to', function (string $typed, ?string $addr
     'no dot in the domain' => ['an@localhost', null],
     'blank' => ['   ', null],
     'non-ASCII name part' => ['ân@example.vn', null],
+    'a quoted name part' => ['"victim"@gmail.com', null],
+    'a quoted name part with a backslash' => ['"vic\\tim"@gmail.com', null],
+    'a quoted name part with a tag' => ['"victim+a"@gmail.com', null],
+    'a quoted name part with a tab' => ["\"vic\tim\"@gmail.com", null],
+    'a backslash outside quotes' => ['vic\\tim@gmail.com', null],
+    'two dots in a row' => ['an..nguyen@example.vn', null],
+    'a leading dot' => ['.an@example.vn', null],
 ]);
 
 it('folds an address to the person behind it', function (string $typed, ?string $identity): void {
@@ -34,6 +41,10 @@ it('folds an address to the person behind it', function (string $typed, ?string 
     'a name that is only a tag keeps it' => ['+shop@example.vn', '+shop@example.vn'],
     'internationalised domain' => ['An+1@BảoSơn.vn', 'an@xn--bosn-ngb7665b.vn'],
     'invalid' => ['not an email', null],
+    // one inbox must not pass as many people: a quoted name part is refused, not folded
+    'a quoted name part' => ['"victim"@gmail.com', null],
+    'a quoted name part with a backslash' => ['"vic\\tim"@gmail.com', null],
+    'a quoted name part with a tag' => ['"victim+a"@gmail.com', null],
 ]);
 
 it('gives the ASCII domain of an address', function (): void {

@@ -7,9 +7,11 @@ use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Mailer\SentMessage;
 
 /*
@@ -28,6 +30,11 @@ beforeEach(function (): void {
     $this->signupTransport = new ArrayTransport;
     $transport = $this->signupTransport;
     Mail::extend('smtp', fn (): ArrayTransport => $transport);
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password',
+        'from_address' => 'khong-tra-loi@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
 });
 
 afterEach(function (): void {
@@ -40,11 +47,6 @@ function signupMailBody(SignupCodeNotification $mail): string
 }
 
 it('goes out through the platform outbox with the code in the subject and the board\'s wording', function (): void {
-    app(PlatformSettings::class)->put('email', 'config', [
-        'method' => 'smtp_password',
-        'from_address' => 'khong-tra-loi@nen-tang.test',
-        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
-    ]);
     app()->setLocale('vi');
     $signups = app(PendingSignups::class);
     $token = $signups->start('Nguyễn Văn An', 'an.nguyen@cokhitanphat.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
@@ -71,14 +73,29 @@ it('goes out through the platform outbox with the code in the subject and the bo
         ->and($signups->verify((string) $token, $code))->not->toBeInstanceOf(SignupRefusal::class);
 });
 
-it('never leaves through any other server when the platform has no outbox', function (): void {
+it('fails, and the failure is audited, when the platform has no outbox: never sent through any other server', function (): void {
+    DB::connection('pgsql_admin')->statement('truncate platform_settings, audit_logs restart identity cascade');
     $signups = app(PendingSignups::class);
     $token = $signups->start('An', 'an@example.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
 
-    $signups->sendCode((string) $token);
+    // the sync queue runs the job at once: its final failure surfaces here
+    expect(fn () => $signups->sendCode((string) $token))->toThrow(RuntimeException::class);
 
-    expect($this->signupTransport->messages())->toHaveCount(0)
-        ->and(config('mail.default'))->toBe('log');
+    expect($this->signupTransport->messages())->toHaveCount(0);
+    $audits = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'signup.code.send_failed')->get();
+    expect($audits)->toHaveCount(1)
+        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['error' => RuntimeException::class]);
+});
+
+it('queues the code encrypted, so it is never kept readable in the queue', function (): void {
+    Queue::fake();
+    $signups = app(PendingSignups::class);
+    $token = $signups->start('An', 'an@example.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
+
+    expect($signups->sendCode((string) $token))->toBeNull();
+
+    Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SignupCodeNotification
+        && $job->shouldBeEncrypted === true);
 });
 
 it('mails in the visitor\'s language', function (string $locale, string $subject): void {

@@ -8,9 +8,11 @@ use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -18,13 +20,16 @@ use Throwable;
  * mail 2f). Sent to an address that has no account yet (an on-demand notifiable), only through the
  * platform's own outbox: there is no website yet, and a code never leaves through a website's mail
  * server. Queued so the sign-up page never waits on SMTP, with a few quick retries that finish well
- * inside the code's 10 minutes; a final failure is audited.
+ * inside the code's 10 minutes; a final failure is audited. With no platform outbox set up the mail
+ * fails (it is never handed to the log mailer as if sent), so that failure is audited too. The code
+ * is in the job, so the queued job is encrypted: it is never kept readable in the queue or in
+ * failed_jobs.
  *
  * The name comes from the sign-up form, typed by whoever started it, and is mailed to an address
  * that may not be theirs: anything in it that could become a link or markup puts the plain greeting
  * in its place.
  */
-final class SignupCodeNotification extends Notification implements ShouldQueue
+final class SignupCodeNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
 
@@ -57,7 +62,9 @@ final class SignupCodeNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         // not QueuesTenantMail: that is a website's mail (site context, quota, the website's mail log)
-        app(TenantMailer::class)->applyPlatform();
+        if (! app(TenantMailer::class)->applyPlatform()) {
+            throw new RuntimeException('The platform has no outbox set up; the sign-up code was not sent.');
+        }
 
         $brand = Cast::string(config('admin.brand.name'));
         $name = $this->safeName();

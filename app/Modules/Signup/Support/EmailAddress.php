@@ -9,7 +9,10 @@ namespace App\Modules\Signup\Support;
  *
  *  - normalize(): the address itself, as mail is sent to it and the account keeps it: trimmed, lower
  *    case, its domain in ASCII (an internationalised domain such as «bảosơn.vn» becomes its
- *    xn-- form). Null when it is no valid address.
+ *    xn-- form). Null when it is no valid address, and null too when the name part is not a plain
+ *    dot-atom (letters, digits and the usual symbols, single dots between them): a quoted name such
+ *    as «"an"@gmail.com» or «"an+x"@gmail.com» reaches the same inbox as an@gmail.com, but no
+ *    folding below would see that, so one inbox could pass as any number of people.
  *  - identity(): the person behind the address, for "one sign-up, one trial per person" and the
  *    sign-up limits: as normalize(), with a `+tag` dropped from the name part (an@x.vn and
  *    an+2@x.vn are one inbox) and, for Gmail only (gmail.com, googlemail.com, which are one
@@ -20,6 +23,9 @@ final class EmailAddress
 {
     /** Domains whose name part ignores dots (one Google service under two names). */
     private const array GMAIL = ['gmail.com', 'googlemail.com'];
+
+    /** A plain dot-atom name part (RFC 5322 atext, single dots between): no quotes, no backslash. */
+    private const string DOT_ATOM = '/\A[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+)*\z/';
 
     public static function normalize(string $typed): ?string
     {
@@ -35,7 +41,7 @@ final class EmailAddress
         }
         $local = mb_strtolower(substr($typed, 0, $at));
         $domain = self::asciiDomain(substr($typed, $at + 1));
-        if ($local === '' || $domain === null) {
+        if ($domain === null || preg_match(self::DOT_ATOM, $local) !== 1) {
             return null;
         }
 

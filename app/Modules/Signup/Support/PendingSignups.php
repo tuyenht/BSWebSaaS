@@ -20,15 +20,19 @@ use SensitiveParameter;
  * proved leaves no row behind.
  *
  * Each sign-up is found by an opaque random token (never the email, which must not travel in an
- * address); the cache key is a hash of the token. The six-digit code is kept only as an HMAC under
- * a key derived from the application key, bound to the sign-up, and lives 10 minutes.
+ * address); the cache key is a hash of the token. The sign-up itself is written once, by start(),
+ * and never again, so nothing done in parallel can bring back one that was forget()-ten. Its code
+ * lives beside it under its own key: kept only as an HMAC under a key derived from the application
+ * key, bound to the sign-up, for 10 minutes. A sign-up passes its code once: the first right check
+ * claims it with one atomic add, and any other check, parallel or later, finds it used.
  *
  * The limits are the signed rules of the sign-up board, counted per person (EmailAddress::identity,
  * so an+1@… and an+2@… share them) and never per sign-up, so starting over resets nothing:
  *  - a new code at most every 60 seconds, and at most 5 codes per email in 24 hours;
  *  - 5 wrong codes lock the email for 15 minutes: no code is checked or sent meanwhile, and the
  *    code that was out is dropped;
- *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour.
+ *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour: an IPv4
+ *    address counts alone, an IPv6 address by its /64 (what one line or one machine is given).
  */
 final class PendingSignups
 {
@@ -74,7 +78,7 @@ final class PendingSignups
         }
 
         // counted before the check (one atomic increment), so parallel requests cannot slip past
-        if ($this->limiter()->hit('signup:ip:'.hash('sha256', $ip), 3600) > $this->perIpPerHour()) {
+        if ($this->limiter()->hit('signup:ip:'.$this->network($ip), 3600) > $this->perIpPerHour()) {
             return SignupRefusal::IpLimit;
         }
 
@@ -89,8 +93,6 @@ final class PendingSignups
             'cycle' => $cycle,
             'terms_version' => $termsVersion,
             'marketing_opt_in' => $marketingOptIn,
-            'code_hmac' => null,
-            'code_expires_at' => null,
         ]);
 
         return $token;
@@ -110,7 +112,7 @@ final class PendingSignups
     public function sendCode(string $token): ?SignupRefusal
     {
         $record = $this->record($token);
-        if ($record === null) {
+        if ($record === null || $this->used($token)) {
             return SignupRefusal::Unknown;
         }
 
@@ -128,9 +130,10 @@ final class PendingSignups
         }
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $record['code_hmac'] = $this->codeHmac($token, $code);
-        $record['code_expires_at'] = now()->addMinutes(self::CODE_MINUTES)->getTimestamp();
-        $this->put($token, $record);
+        $this->store()->put($this->codeKey($token), [
+            'code_hmac' => $this->codeHmac($token, $code),
+            'expires_at' => now()->addMinutes(self::CODE_MINUTES)->getTimestamp(),
+        ], now()->addMinutes(self::CODE_MINUTES));
 
         $mail = new SignupCodeNotification(Cast::string($record['name']), $code, self::CODE_MINUTES);
         $mail->locale(app()->getLocale());
@@ -140,9 +143,15 @@ final class PendingSignups
     }
 
     /**
-     * Checks a code. On success the code is used up and the sign-up is returned (the caller creates
-     * the account, then forget()s it); otherwise why not. Every check counts toward the lock before
-     * the code is compared, so parallel guesses cannot get past five.
+     * Checks a code. On success the sign-up is used up and returned (the caller creates the account
+     * from it, then forget()s it; a used sign-up passes no code again, so a failed account creation
+     * means starting over); otherwise why not.
+     *
+     * Each check is counted (one atomic increment) before the code is compared, and a check whose
+     * count is past five is refused uncompared, so however many run in parallel, at most five
+     * guesses per person reach a code in the window. The count is never reset (neither by the lock
+     * nor by a right code); it lapses on its own. The lock is looked at again after the compare, so a right code that raced
+     * the fifth wrong one still loses to the lock.
      */
     public function verify(string $token, string $code): PendingSignup|SignupRefusal
     {
@@ -155,30 +164,38 @@ final class PendingSignups
         if ($this->locked($person)) {
             return SignupRefusal::Locked;
         }
-        if (! is_string($record['code_hmac'] ?? null) || Cast::int($record['code_expires_at'] ?? null, 0) <= now()->getTimestamp()) {
+        $sent = $this->store()->get($this->codeKey($token));
+        if (! is_array($sent) || ! is_string($sent['code_hmac'] ?? null) || Cast::int($sent['expires_at'] ?? null, 0) <= now()->getTimestamp()) {
             return SignupRefusal::Expired;
         }
 
         $attempts = $this->limiter()->hit('signup:attempts:'.$person, self::LOCK_MINUTES * 60);
         if ($attempts > self::WRONG_CODES) {
-            $this->lock($token, $record, $person);
+            $this->lock($token, $person);
 
             return SignupRefusal::Locked;
         }
 
         // typed in groups or pasted with spaces ("482 913") is the same code
         $typed = (string) preg_replace('/\s+/u', '', $code);
-        if (preg_match('/\A\d{6}\z/', $typed) === 1 && hash_equals($record['code_hmac'], $this->codeHmac($token, $typed))) {
-            $this->limiter()->clear('signup:attempts:'.$person);
-            $record['code_hmac'] = null;
-            $record['code_expires_at'] = null;
-            $this->put($token, $record);
+        $right = preg_match('/\A\d{6}\z/', $typed) === 1 && hash_equals($sent['code_hmac'], $this->codeHmac($token, $typed));
+
+        if ($this->locked($person)) {
+            return SignupRefusal::Locked;
+        }
+
+        if ($right) {
+            // one atomic claim: of two checks with the right code at once, only the first passes
+            if (! $this->store()->add($this->usedKey($token), 1, now()->addMinutes(self::PENDING_MINUTES))) {
+                return SignupRefusal::Expired;
+            }
+            $this->store()->forget($this->codeKey($token));
 
             return $this->toSignup($token, $record);
         }
 
         if ($attempts >= self::WRONG_CODES) {
-            $this->lock($token, $record, $person);
+            $this->lock($token, $person);
 
             return SignupRefusal::Locked;
         }
@@ -189,6 +206,7 @@ final class PendingSignups
     public function forget(string $token): void
     {
         $this->store()->forget($this->key($token));
+        $this->store()->forget($this->codeKey($token));
     }
 
     /** Seconds until a new code may be sent for this sign-up (0 = now). */
@@ -211,16 +229,19 @@ final class PendingSignups
         return $this->locked($person) ? $this->limiter()->availableIn('signup:lock:'.$person) : 0;
     }
 
-    /** @param  array<string, mixed>  $record */
-    private function lock(string $token, array $record, string $person): void
+    /** Locks the person and drops the code that was out; the wrong-code count is left to lapse. */
+    private function lock(string $token, string $person): void
     {
         $this->limiter()->hit('signup:lock:'.$person, self::LOCK_MINUTES * 60);
-        $this->limiter()->clear('signup:attempts:'.$person);
-        $record['code_hmac'] = null;
-        $record['code_expires_at'] = null;
-        $this->put($token, $record);
+        $this->store()->forget($this->codeKey($token));
     }
 
+    /**
+     * Reads the shared store, which other workers change at any moment: asked twice, it may answer
+     * differently.
+     *
+     * @phpstan-impure
+     */
     private function locked(string $person): bool
     {
         return $this->limiter()->tooManyAttempts('signup:lock:'.$person, 1);
@@ -255,15 +276,53 @@ final class PendingSignups
         return is_array($record) && is_string($record['identity'] ?? null) ? $record : null;
     }
 
-    /** @param  array<string, mixed>  $record */
+    /**
+     * Written once, by start(): nothing else puts a sign-up, so a forgotten one stays gone.
+     *
+     * @param  array<string, mixed>  $record
+     */
     private function put(string $token, array $record): void
     {
         $this->store()->put($this->key($token), $record, now()->addMinutes(self::PENDING_MINUTES));
     }
 
+    private function used(string $token): bool
+    {
+        return $this->store()->has($this->usedKey($token));
+    }
+
     private function key(string $token): string
     {
         return 'signup:pending:'.hash('sha256', $token);
+    }
+
+    private function codeKey(string $token): string
+    {
+        return 'signup:code:'.hash('sha256', $token);
+    }
+
+    private function usedKey(string $token): string
+    {
+        return 'signup:used:'.hash('sha256', $token);
+    }
+
+    /**
+     * The network a sign-up comes from, hashed: an IPv4 address by itself, an IPv6 address by its
+     * first 64 bits (one line or one machine is handed a whole /64, so counting each address alone
+     * would give it billions of tries). An IPv4 address written as IPv6 (::ffff:a.b.c.d) counts as
+     * that IPv4 address.
+     */
+    private function network(string $ip): string
+    {
+        $binary = filter_var($ip, FILTER_VALIDATE_IP) === false ? false : inet_pton($ip);
+        if ($binary === false) {
+            return hash('sha256', 'raw|'.$ip);
+        }
+        if (strlen($binary) === 16 && str_starts_with($binary, str_repeat("\0", 10)."\xff\xff")) {
+            $binary = substr($binary, 12);
+        }
+
+        return hash('sha256', strlen($binary) === 16 ? 'v6|'.substr($binary, 0, 8) : 'v4|'.$binary);
     }
 
     /** The limits' key for a person: keyed, so the cache never holds the email in the clear. */

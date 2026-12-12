@@ -132,3 +132,23 @@ it('sends the platform\'s year-long HTTPS commitment from the sign-up host', fun
     $this->get('https://signup.test/dang-ky')
         ->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 });
+
+it('sends its "not found" with the same security headers as every page: closed, or a path not for sign-up', function (bool $open, string $path): void {
+    config(['signup.enabled' => $open]);
+
+    $response = $this->get('https://signup.test'.$path);
+
+    $response->assertNotFound()
+        ->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+        ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+        ->assertHeader('Content-Security-Policy');
+    expect($response->headers->get('Content-Security-Policy'))->toContain("default-src 'self'")
+        ->and(signupCookies($response->baseResponse))->toBe([]);
+})->with([
+    'closed, the sign-up page' => [false, '/dang-ky'],
+    'closed, the home page' => [false, '/'],
+    'open, the home page' => [true, '/'],
+    'open, a storefront path' => [true, '/tin-tuc'],
+]);
