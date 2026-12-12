@@ -13,6 +13,7 @@ use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -32,6 +33,8 @@ final class MailKinds
     /** @var array<class-string, string> notification class => kind */
     public const array KINDS = [
         ResetPasswordLinkNotification::class => 'password_reset',
+        // a set-password link too (the new owner's), under the kind the column's CHECK already lists
+        SiteOwnerInvitationNotification::class => 'password_reset',
         EmailOtpNotification::class => 'email_otp',
         EmailChangeCodeNotification::class => 'email_change_code',
         EmailChangedNotification::class => 'email_changed',
