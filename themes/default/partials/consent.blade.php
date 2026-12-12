@@ -5,11 +5,14 @@
      this notice (it moves the bar right after the skip link, so it is the next stop for Tab) and does
      the rest. A visitor with a session gets no bar (no tags run for them), only the dialog the
      footer link opens. Nothing pre-checked: every group's switch starts off. A group shows only when
-     one of the website's tools needs it, with their names. Prints nothing anywhere else. --}}
+     one of the website's tools needs it, with their names. `c` names the website's own parent domain
+     where a refusal also deletes Google's cookies (ConsentBanner), only when there is one. `s` marks a
+     platform subdomain, where the script never keeps or reads the plain `bs_consent`, even over
+     plain HTTP. Prints nothing anywhere else. --}}
 @php
     $sfConsent = app(\App\Modules\Storefront\Tracking\Consent\ConsentBanner::class)->forPage((string) ($lang ?? 'vi'));
     $sfCt = $sfConsent['text'] ?? [];
-    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 @endphp
 @if ($sfConsent !== null)
 @if ($sfConsent['bar'])

@@ -10,6 +10,8 @@ use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\ThirdPartyCode;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
 
@@ -28,8 +30,9 @@ use Illuminate\Http\Request;
  *
  * The edge keeps one copy of a page for every visitor, so the page carries the banner hidden and
  * resources/js/sf-consent.js decides in the browser: it shows the bar to a visitor without a choice for
- * this notice, records the choice through RecordConsent, writes it into the `bs_consent` cookie
- * (ConsentCookie) and tells the Google tag (GoogleTag) through a Consent Mode update.
+ * this notice, records the choice through RecordConsent, writes it into the `__Host-bs_consent` cookie
+ * (ConsentCookie; over plain HTTP on a customer's own domain, `bs_consent`, never on a platform
+ * subdomain: `platform`) and tells the Google tag (GoogleTag) through a Consent Mode update.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
  * dùng»). The words and the tools make the notice (ConsentNotices::shown()), and a choice answers
@@ -37,23 +40,26 @@ use Illuminate\Http\Request;
  *
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
  * for consent: the switched-on tools (one query), the notice (one query) and the privacy page
- * (PrivacyPolicyLink, up to three). Registered scoped: the decision is the request's.
+ * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
+ * (SiteResolver, from the shared cache, which keeps a found name 5 minutes and a missing one 60
+ * seconds; up to three queries on a cold cache). Registered scoped: the decision is the request's.
  */
 final class ConsentBanner
 {
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|false|null */
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
         private readonly StorefrontSettings $settings,
         private readonly ConsentNotices $notices,
         private readonly PrivacyPolicyLink $policy,
+        private readonly SiteResolver $sites,
     ) {}
 
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -62,7 +68,7 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
@@ -89,7 +95,52 @@ final class ConsentBanner
             'policy' => $this->policy->url($locale),
             'path' => RecordConsent::PATH,
             'bar' => $bar,
+            'cleanup' => $this->cleanup($request),
+            'platform' => self::platformSubdomain($request),
         ];
+    }
+
+    /**
+     * The parent domain of this page's host where the website's Google cookies may still be from
+     * before the tag kept them to the host (GoogleTag::INIT's cookie_domain; Google's `auto` wrote them
+     * on the domain above), so a refusal deletes them there too. Only a name that is provably the
+     * website's own: the host is exactly `www.` + that name, and that name is a verified domain of the
+     * same website (SiteResolver, the rule every request resolves by). Anything else may be shared with
+     * other websites (a platform subdomain's base domain; `hanoi.edu.vn` above `thpt-a.hanoi.edu.vn`;
+     * an agency's domain above its customers' subdomains) and is never named. Nothing either for a name
+     * with no dot (`www.localhost`), or for a name that is, sits under or holds one of the platform's own
+     * hosts (base domains, console, media…). An IP address cannot be the name: `www.` + an IPv4 address
+     * ends in a number without being an address, a host the request refuses before any page is built.
+     *
+     * @return list<string>
+     */
+    private function cleanup(Request $request): array
+    {
+        $resolved = $request->attributes->get(ResolvedHost::class);
+        $host = strtolower(rtrim($request->getHost(), '.'));
+        if (! $resolved instanceof ResolvedHost || $resolved->isPlatformSubdomain || ! str_starts_with($host, 'www.')) {
+            return [];
+        }
+        $apex = DomainName::pairKey($host);
+        if (! str_contains($apex, '.') || DomainName::isReserved($host) || DomainName::isReserved($apex) || DomainName::holdsPlatformHost($apex)) {
+            return [];
+        }
+        // the primary domain is known without a lookup; any other name is asked of the shared cache
+        $same = $resolved->primaryHost === $apex || $this->sites->resolve($apex)?->siteId === $resolved->siteId;
+
+        return $same ? [$apex] : [];
+    }
+
+    /**
+     * Whether this page's host is a platform subdomain, under a base domain shared with every other
+     * website on it: there the script keeps and reads the choice only in the `__Host-` cookie, even on
+     * a page over plain HTTP (a sibling website could write the plain name for this one).
+     */
+    private static function platformSubdomain(Request $request): bool
+    {
+        $resolved = $request->attributes->get(ResolvedHost::class);
+
+        return $resolved instanceof ResolvedHost && $resolved->isPlatformSubdomain;
     }
 
     /** A website's own page as anyone may open it: a website host, no preview, a GET or HEAD. */
