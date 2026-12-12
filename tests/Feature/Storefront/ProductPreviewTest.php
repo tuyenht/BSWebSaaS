@@ -237,9 +237,10 @@ it('previews a product in the public page’s queries plus the admin’s sign-in
     // own checks: the site membership (2), the permissions behind catalog.manage (4, read once and
     // then cached), the plan's modules (2), the permalink setting its address is built from (1) and the
     // member's product-category limits, asked about the product itself (1), and the admin address
-    // limit (1, read once per site and then served from the shared cache).
-    expect($preview - $public)->toBe(10)
-        ->and($preview)->toBeLessThanOrEqual(24);
+    // limit (1, read once per site and then served from the shared cache), and the day's first visit to
+    // the website's admin, noted (1 UPDATE, then nothing for a day).
+    expect($preview - $public)->toBe(11)
+        ->and($preview)->toBeLessThanOrEqual(25);
 });
 
 it('offers the preview on a draft row of the product list, and the website link on a published one', function (): void {

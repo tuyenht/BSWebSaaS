@@ -142,6 +142,7 @@ it('keeps the library route within one query of its budget with the meter on', f
     });
 
     expect($html)->toContain('role="progressbar"')
-        // measured 23 before the meter, 24 with it: the meter reads both totals and the ceiling in one statement
-        ->and($count)->toBeLessThanOrEqual(24);
+        // measured 23 before the meter, 24 with it: the meter reads both totals and the ceiling in one statement;
+        // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+        ->and($count)->toBeLessThanOrEqual(25);
 });

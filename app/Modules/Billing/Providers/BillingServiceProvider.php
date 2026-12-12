@@ -11,6 +11,7 @@ use App\Modules\Billing\Console\FillPriceTiers;
 use App\Modules\Billing\Console\IssueRequestedInvoices;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\MoveGiftLanguages;
+use App\Modules\Billing\Console\PauseIdleTrials;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\RenewSubscriptions;
@@ -64,6 +65,7 @@ final class BillingServiceProvider extends ServiceProvider
         Gate::policy(CustomerBilling::class, CustomerBillingPolicy::class);
 
         if ($this->app->runningInConsole()) {
+            $this->commands([PauseIdleTrials::class]);
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
             $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class]);
