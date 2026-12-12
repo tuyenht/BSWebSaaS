@@ -190,6 +190,7 @@
                     @php([$sfBefore, $sfAfter] = array_pad(explode($sfMark, $sfCredit, 2), 2, ''))
                     <span class="sf-footer__credit">- {{ $sfBefore }}@if ($footer['credit']['url'] !== null)<a href="{{ $footer['credit']['url'] }}" rel="noopener"><strong>{{ $footer['credit']['label'] }}</strong></a>@else<strong>{{ $footer['credit']['label'] }}</strong>@endif{{ $sfAfter }}</span>
                 @endif
+@include('theme::partials.consent-links')
             </p>
         </div>
     </div>

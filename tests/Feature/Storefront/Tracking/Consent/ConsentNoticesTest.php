@@ -3,14 +3,17 @@
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
+use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
- * ConsentNotices: the banner texts of the website in context. publish() keeps a text once per
- * (locale, version) and refuses the same version with other words; current() is the newest of a
- * locale; each website sees only its own; publishing needs settings.manage.
+ * ConsentNotices: the banner texts of the website in context. publish() keeps a snapshot once per
+ * (locale, version) — the website's words over the defaults, with the tools in use — and refuses the
+ * same version with other words; current() is the newest the website published of a locale; what a
+ * page shows (shown()) gets a new version when the words or the tools in use change; each website
+ * sees only its own; publishing needs settings.manage.
  */
 
 beforeEach(function (): void {
@@ -67,7 +70,41 @@ it('refuses another text under a version already published', function (): void {
 
     expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v1', ['title' => 'B'])))
         ->toThrow(InvalidArgumentException::class, 'already holds another text');
-    expect(DB::connection('pgsql_admin')->table('consent_notices')->pluck('text')->all())->toBe(['{"title": "A"}']);
+    $texts = DB::connection('pgsql_admin')->table('consent_notices')->pluck('text')->all();
+    expect($texts)->toHaveCount(1)
+        ->and(json_decode((string) $texts[0], true)['title'])->toBe('A');
+});
+
+it('keeps everything the banner shows: the website’s parts over the default words, and the tools in use', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->create(['provider' => 'ga4', 'enabled' => true, 'public_id' => 'G-AAAA1111']));
+
+    $notice = cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v1', ['title' => 'Cookie của Ánh Kim Hà', 'body' => ' ']));
+    $stored = json_decode((string) DB::connection('pgsql_admin')->table('consent_notices')->value('text'), true);
+
+    expect($stored)->toEqual([...ConsentNotices::defaultText('vi'), 'title' => 'Cookie của Ánh Kim Hà', 'tools' => ['analytics' => ['Google Analytics 4']]])
+        ->and(array_keys(array_diff_key($stored, ['tools' => 1])))->toEqualCanonicalizing(ConsentNotices::PARTS)
+        ->and($notice->text)->toEqual($stored);
+});
+
+it('asks again under a new version when a tool is switched on, keeping the website’s words', function (): void {
+    $on = fn (string $provider, string $id) => app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->create(['provider' => $provider, 'enabled' => true, 'public_id' => $id]));
+    $shown = fn (): array => cnsAs(1, fn (ConsentNotices $n) => $n->shown('vi', $n->tools()));
+    $on('ga4', 'G-AAAA1111');
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '2026-12-13', ['title' => 'Cookie của Ánh Kim Hà']));
+
+    $before = $shown();
+    $on('gads', 'AW-123456789');
+    $after = $shown();
+
+    expect($before['version'])->toBe('2026-12-13')
+        ->and($after['version'])->toStartWith(ConsentNotices::DEFAULT_PREFIX)
+        ->and($after['text'])->toBe($before['text'])
+        ->and($after['text']['title'])->toBe('Cookie của Ánh Kim Hà');
+
+    // the default words with one tool more are a new version too
+    expect(ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4']]))
+        ->not->toBe(ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4'], 'ads' => ['Google Ads']]))
+        ->not->toBe(ConsentNotices::defaultVersion('vi'));
 });
 
 it('refuses a malformed locale, version or text', function (string $locale, string $version, array $text): void {
@@ -78,6 +115,10 @@ it('refuses a malformed locale, version or text', function (string $locale, stri
     'an empty text' => ['vi', 'v1', []],
     'a list, not named parts' => ['vi', 'v1', ['A', 'B']],
     'a text over the cap' => ['vi', 'v1', ['body' => str_repeat('a', ConsentNotices::MAX_TEXT)]],
+    'a label of the platform’s own' => ['vi', ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', ['title' => 'A']],
+    'a part the banner does not have' => ['vi', 'v1', ['title' => 'A', 'script' => 'x']],
+    'the tools in use, which only the platform names' => ['vi', 'v1', ['title' => 'A', 'tools' => 'x']],
+    'a part that is not text' => ['vi', 'v1', ['title' => ['A']]],
 ]);
 
 it('keeps each website’s notices to itself', function (): void {

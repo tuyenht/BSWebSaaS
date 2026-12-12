@@ -85,6 +85,21 @@ it('removes a banner text past 36 months only when nothing points at it and a ne
         ->toBe(['used', 'current', 'young', 'unused-young']);
 });
 
+it('keeps a website’s newest own text however many platform versions came after it', function (): void {
+    $old = (string) now()->subMonths(40);
+    cprNotice(1, 'own-old', $old);                            // superseded by the website's newer own text
+    cprNotice(1, 'own', $old);                                // the words the website's pages still show
+    cprNotice(1, 'default-aaaaaaaaaaaa', $old);               // a platform version (another set of tools), superseded
+    cprNotice(1, 'default-bbbbbbbbbbbb', (string) now()->subMonths(39));
+
+    $this->artisan('consent:prune')
+        ->expectsOutputToContain('Removed 0 consent record(s) and 2 unused notice(s)')
+        ->assertSuccessful();
+
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->orderBy('id')->pluck('version')->all())
+        ->toBe(['own', 'default-bbbbbbbbbbbb']);
+});
+
 it('runs as the app inside each website, so the delete policy still guards the live rows', function (): void {
     $notice = cprNotice(1, 'v1', (string) now()->subMonths(48));
     cprRecord(1, $notice, (string) now()->subMonths(37), 'old');

@@ -4,17 +4,31 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Tracking\Consent;
 
+use App\Modules\Shared\Support\EdgeCachePause;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
 /**
- * The consent banner texts of the website in context (consent_notices, RLS-scoped). publish() keeps
- * a snapshot of a text once per (locale, version); current() is the notice a visitor's choice must
- * answer (RecordConsent checks it). A version names one text for good: publishing it again with the
- * same text changes nothing, with another text is refused — a record would otherwise point at words
- * the visitor never saw.
+ * The consent banner texts of the website in context (consent_notices, RLS-scoped). A notice is a
+ * snapshot of everything the banner of one language shows: every named part (PARTS) and, under
+ * `tools`, the names of the tools in use per group («Đang dùng»). A version names one snapshot for
+ * good: a record would otherwise point at words the visitor never saw.
+ *
+ * Two kinds of version:
+ *  - the website's own, published by the banner settings (publish(): any label but the reserved
+ *    DEFAULT_PREFIX), holding the website's parts laid over the platform's default words and the
+ *    tools in use when it was published;
+ *  - the platform's (DEFAULT_PREFIX + a hash of the snapshot), for what a page shows when no
+ *    published notice of the website matches it: the default words, or the website's words with
+ *    another set of tools (a tool switched on or off since). Recorded on the first choice made
+ *    under it (answered()).
+ * shown() is what a page shows and the version a choice made on it answers: a new published text, a
+ * new set of tools or new default words gives a new version, so every visitor is asked again.
  */
 final class ConsentNotices
 {
@@ -27,14 +41,35 @@ final class ConsentNotices
     /** Longest banner text kept, as JSON. */
     public const int MAX_TEXT = 65536;
 
+    /** The start of every version label the platform makes, and of no label a website publishes. */
+    public const string DEFAULT_PREFIX = 'default-';
+
     /**
-     * Records the banner text of $locale under $version, once; returns that notice. Needs
+     * The named parts of the banner and its «Cài đặt cookie» dialog, each a storefront translation
+     * `storefront.cookie.<part>`: what a snapshot holds, and the parts a website's own published
+     * text may replace.
+     */
+    public const array PARTS = [
+        'region', 'title', 'body', 'policy_before', 'policy', 'policy_after', 'reject', 'options', 'accept',
+        'settings', 'close', 'intro', 'gpc', 'necessary', 'necessary_desc', 'analytics', 'analytics_desc',
+        'ads', 'ads_desc', 'in_use', 'always_on', 'on', 'off', 'reject_all', 'save', 'saved_none',
+    ];
+
+    /** The groups a visitor chooses on the banner, as TrackingProviders names a tool's consent group. */
+    public const array GROUPS = ['analytics' => 'analytics', 'ads' => 'marketing'];
+
+    public function __construct(private readonly SiteLocale $locales, private readonly EdgeCachePause $pause) {}
+
+    /**
+     * Records the banner text of $locale under $version, once; returns that notice. The snapshot is
+     * the website's parts laid over the platform's default words, with the tools in use now. Needs
      * settings.manage, like every website-wide setting.
      *
-     * @param  array<mixed>  $text  the banner as shown, by named part (title, body, button labels…)
+     * @param  array<mixed>  $text  the website's own words, by named part (PARTS); a blank part keeps the default
      *
-     * @throws InvalidArgumentException a malformed locale, version or text, a version already
-     *                                  published with another text, or one older than the newest
+     * @throws InvalidArgumentException a malformed locale, version or text, a label of the platform's
+     *                                  own (DEFAULT_PREFIX), a version already published with
+     *                                  another snapshot, or one older than the newest
      */
     public function publish(string $locale, string $version, array $text): ConsentNotice
     {
@@ -43,10 +78,18 @@ final class ConsentNotices
         if (preg_match(self::LOCALE, $locale) !== 1 || preg_match(self::VERSION, $version) !== 1) {
             throw new InvalidArgumentException('A consent notice needs a locale code and a version label.');
         }
+        if (self::isDefault($version)) {
+            throw new InvalidArgumentException('A version label starting with ['.self::DEFAULT_PREFIX.'] is the platform’s own; choose another.');
+        }
         if ($text === [] || array_is_list($text)) {
             throw new InvalidArgumentException('A consent notice text is an object of named parts.');
         }
-        $json = json_encode($text, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        foreach ($text as $part => $value) {
+            if (! in_array($part, self::PARTS, true) || ! is_string($value)) {
+                throw new InvalidArgumentException("A consent notice has no part [{$part}], or its value is not text.");
+            }
+        }
+        $json = json_encode(self::snapshot(self::words(self::defaultText($locale), $text), $this->tools()), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         if (strlen($json) > self::MAX_TEXT) {
             throw new InvalidArgumentException('A consent notice text is at most '.self::MAX_TEXT.' bytes.');
         }
@@ -79,7 +122,128 @@ final class ConsentNotices
         return $notice;
     }
 
-    /** The notice of $locale a visitor's choice answers now: the newest published, or null. */
+    /**
+     * The platform's default words in $locale, by part.
+     *
+     * @return array<string, string>
+     */
+    public static function defaultText(string $locale): array
+    {
+        $text = [];
+        foreach (self::PARTS as $part) {
+            $text[$part] = (string) __('storefront.cookie.'.$part, [], $locale);
+        }
+
+        return $text;
+    }
+
+    /**
+     * The version label of the platform's default words in $locale with $tools in use.
+     *
+     * @param  array<string, list<string>>  $tools
+     */
+    public static function defaultVersion(string $locale, array $tools = []): string
+    {
+        return self::versionOf(self::defaultText($locale), $tools);
+    }
+
+    public static function isDefault(string $version): bool
+    {
+        return str_starts_with($version, self::DEFAULT_PREFIX);
+    }
+
+    /**
+     * The tools the website switched on that wait for consent, by banner group (GROUPS), each with
+     * their names in catalog order; only groups with a tool. One query.
+     *
+     * @return array<string, list<string>>
+     */
+    public function tools(): array
+    {
+        $byGroup = [];
+        foreach (TrackingProviders::all() as $key => $tool) {
+            if ($tool['consent'] !== null) {
+                $byGroup[$key] = $tool['consent'];
+            }
+        }
+
+        $on = [];
+        $rows = SiteIntegration::query()
+            ->select(['id', 'provider', 'public_id'])
+            ->where('enabled', true)
+            ->whereIn('provider', array_keys($byGroup))
+            ->whereNotNull('public_id')
+            ->get();
+        foreach ($rows as $row) {
+            // checked again here, as GoogleTag does: a hand-edited row never asks for anything
+            if (TrackingProviders::accepts($row->provider, (string) $row->public_id)) {
+                $on[$row->provider] = true;
+            }
+        }
+
+        $groups = [];
+        foreach (self::GROUPS as $group => $consent) {
+            $names = [];
+            foreach ($byGroup as $key => $toolGroup) {
+                if ($toolGroup === $consent && isset($on[$key])) {
+                    $names[] = TrackingProviders::all()[$key]['name'];
+                }
+            }
+            if ($names !== []) {
+                $groups[$group] = $names;
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * The words a page of $locale shows with $tools in use (tools()) and the version a choice made
+     * on it answers: the website's newest published notice when its snapshot names these tools,
+     * otherwise the platform's version of the same words with these tools. The words are the
+     * website's newest own parts over the default words, or the default words alone. One query.
+     *
+     * @param  array<string, list<string>>  $tools
+     * @return array{version: string, text: array<string, string>}
+     */
+    public function shown(string $locale, array $tools): array
+    {
+        $page = $this->page($locale, $tools);
+
+        return ['version' => $page['version'], 'text' => $page['text']];
+    }
+
+    /**
+     * The notice a visitor's choice of $locale under $version answers, or null when it answers none:
+     *  - what a page of $locale shows now (shown()) when $version is its version: the website's
+     *    published notice, or the platform's, recorded now when it is new and $locale is one of the
+     *    website's public languages;
+     *  - for a withdrawal (nothing granted), any notice of $locale under $version, so a visitor on a
+     *    page opened before a newer notice can still take their consent back.
+     */
+    public function answered(string $locale, string $version, bool $withdrawal): ?ConsentNotice
+    {
+        $tools = $this->tools();
+        $page = $this->page($locale, $tools);
+        if ($page['version'] === $version) {
+            return $page['notice'] ?? $this->ensure($locale, $version, self::snapshot($page['text'], $tools));
+        }
+        if (! $withdrawal) {
+            return null;
+        }
+
+        /** @var ConsentNotice|null */
+        return ConsentNotice::query()
+            ->select(['id', 'site_id', 'locale', 'version', 'created_at'])
+            ->where('locale', $locale)
+            ->where('version', $version)
+            ->first();
+    }
+
+    /**
+     * The newest notice of $locale the website published itself (never one of the platform's), or
+     * null: the words its pages lay over the defaults.
+     */
     public function current(string $locale): ?ConsentNotice
     {
         if (preg_match(self::LOCALE, $locale) !== 1) {
@@ -88,9 +252,120 @@ final class ConsentNotices
 
         /** @var ConsentNotice|null */
         return ConsentNotice::query()
-            ->select(['id', 'site_id', 'locale', 'version', 'created_at'])
+            ->select(['id', 'site_id', 'locale', 'version', 'text', 'created_at'])
             ->where('locale', $locale)
+            ->where('version', 'not like', self::DEFAULT_PREFIX.'%')
             ->orderByDesc('id')
             ->first();
+    }
+
+    /**
+     * What a page of $locale shows with $tools, and the published notice that holds exactly that
+     * (null when it is the platform's version).
+     *
+     * @param  array<string, list<string>>  $tools
+     * @return array{version: string, text: array<string, string>, notice: ConsentNotice|null}
+     */
+    private function page(string $locale, array $tools): array
+    {
+        $own = $this->current($locale);
+        $words = self::words(self::defaultText($locale), $own === null ? [] : $own->text);
+        if ($own !== null && self::sameTools($own->text['tools'] ?? [], $tools)) {
+            return ['version' => $own->version, 'text' => $words, 'notice' => $own];
+        }
+
+        return ['version' => self::versionOf($words, $tools), 'text' => $words, 'notice' => null];
+    }
+
+    /**
+     * Records the platform's version $version of $locale with $snapshot, once, and returns it; null
+     * for a language visitors cannot open on this website. The snapshot is built from the
+     * translations and the website's own rows, never from the request. Pages already show it, so no
+     * cached page is purged for it.
+     *
+     * @param  array<string, mixed>  $snapshot
+     */
+    private function ensure(string $locale, string $version, array $snapshot): ?ConsentNotice
+    {
+        if (! $this->locales->isPublic($locale)) {
+            return null;
+        }
+        $json = json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $this->pause->during(fn () => DB::insert(
+            'insert into consent_notices (site_id, locale, version, text) values (?, ?, ?, ?::jsonb) on conflict (site_id, locale, version) do nothing',
+            [app(CurrentSite::class)->id(), $locale, $version, $json],
+        ));
+
+        /** @var ConsentNotice|null */
+        return ConsentNotice::query()
+            ->select(['id', 'site_id', 'locale', 'version', 'created_at'])
+            ->where('locale', $locale)
+            ->where('version', $version)
+            ->first();
+    }
+
+    /**
+     * $own's non-blank parts laid over $default.
+     *
+     * @param  array<string, string>  $default
+     * @param  array<mixed>  $own
+     * @return array<string, string>
+     */
+    private static function words(array $default, array $own): array
+    {
+        foreach (self::PARTS as $part) {
+            $value = $own[$part] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                $default[$part] = $value;
+            }
+        }
+
+        return $default;
+    }
+
+    /**
+     * Everything the banner shows: the words, and the tools in use.
+     *
+     * @param  array<string, string>  $words
+     * @param  array<string, list<string>>  $tools
+     * @return array<string, mixed>
+     */
+    private static function snapshot(array $words, array $tools): array
+    {
+        return [...$words, 'tools' => $tools];
+    }
+
+    /**
+     * The platform's version label of $words with $tools.
+     *
+     * @param  array<string, string>  $words
+     * @param  array<string, list<string>>  $tools
+     */
+    private static function versionOf(array $words, array $tools): string
+    {
+        $json = json_encode(self::snapshot($words, $tools), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        return self::DEFAULT_PREFIX.substr(hash('sha256', $json), 0, 12);
+    }
+
+    /**
+     * Whether a stored tool list (jsonb keeps its own key order) names exactly $tools.
+     *
+     * @param  array<string, list<string>>  $tools
+     */
+    private static function sameTools(mixed $stored, array $tools): bool
+    {
+        if (! is_array($stored)) {
+            return false;
+        }
+        $ordered = [];
+        foreach (array_keys(self::GROUPS) as $group) {
+            if (array_key_exists($group, $stored)) {
+                $ordered[$group] = $stored[$group];
+            }
+        }
+
+        return count($ordered) === count($stored) && $ordered === $tools;
     }
 }
