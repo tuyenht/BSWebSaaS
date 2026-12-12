@@ -84,6 +84,18 @@ final class MemberDirectory
     }
 
     /**
+     * How many members match the search, counted up to $cap + 1 at most (the admin search's «100+»).
+     *
+     * @param  positive-int  $cap
+     */
+    public function matchCountUpTo(string $search, int $cap): int
+    {
+        $matches = $this->filtered($search, [])->select('users.id')->limit($cap + 1)->toBase();
+
+        return Cast::int(DB::query()->fromSub($matches, 'm')->count());
+    }
+
+    /**
      * The site's member total and, per role name, how many members hold it — one statement.
      *
      * @return array{total: int, roles: array<string, int>}
