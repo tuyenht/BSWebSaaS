@@ -458,11 +458,12 @@ final readonly class SchedulePlanChange
 
     /**
      * The price rows set $setId's lines hold, as the catalog gives a feature's price: lower-case feature
-     * code → its row (the line's unit and tax, the row's tiers).
+     * code → its row (the line's unit and tax, the row's tiers). A staff change applied now
+     * (ChangeSitePlanNow) keeps them the same way.
      *
      * @return array<string, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}>
      */
-    private static function heldRows(int $setId): array
+    public static function heldRows(int $setId): array
     {
         $lines = DB::select(<<<'SQL'
             select i.code, l.price_id, l.unit_price_vnd, l.tax_code, l.vat_rate_bp
@@ -486,7 +487,7 @@ final readonly class SchedulePlanChange
      *
      * @return array<string, int>
      */
-    private static function setFeatures(int $setId): array
+    public static function setFeatures(int $setId): array
     {
         $features = [];
         foreach (DB::select('select i.code, l.qty from subscription_items l join billing_items i on i.id = l.feature_item_id where l.set_id = ?', [$setId]) as $row) {
