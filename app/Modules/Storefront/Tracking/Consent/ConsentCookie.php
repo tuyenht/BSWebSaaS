@@ -14,11 +14,15 @@ namespace App\Modules\Storefront\Tracking\Consent;
  *    no Domain), so another website under a shared parent domain (a platform base domain, a
  *    province's `hanoi.edu.vn` above its schools) can neither plant nor shadow it, and the caller reads
  *    it only when the browser sent exactly one of the name (only a planted one can be a second);
- *  - name PLAIN on a page over plain HTTP only (a customer's own domain before its HTTPS is on, where
- *    the browser drops a `__Host-` cookie): the script writes it for the host alone (no Domain), and
- *    the caller reads it only for a request not over HTTPS that carries no NAME, again only when
- *    exactly one came. A request over HTTPS never reads it: a platform's shared parent domain, where
- *    one website could write it for every other, is always served over HTTPS;
+ *  - name PLAIN on a page over plain HTTP on a customer's own domain only (before its HTTPS is on,
+ *    where the browser drops a `__Host-` cookie): the script writes it for the host alone (no Domain),
+ *    and the caller reads it only for a request not over HTTPS when it is the one consent cookie that
+ *    came, NAME included (a browser sends no `__Host-` cookie over HTTP, so one there is planted).
+ *    Never on a platform subdomain, whatever the scheme: its base domain is shared, so one website
+ *    could write PLAIN for every other; there both the script (the page's `s` flag, ConsentBanner)
+ *    and the caller (ResolvedHost::$isPlatformSubdomain) keep to NAME. This fallback is unreachable
+ *    on prod today (the origin answers every HTTP request with a 308 to HTTPS); it is defence in depth
+ *    for a customer's domain served over HTTP;
  *  - value `v2.<analytics><ads><functional>.<answers>`: each digit `1` (granted) or `0` (not granted),
  *    in that order, the same three groups a consent record stores (ConsentRecord `choices`); then the
  *    notices the choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION), one per

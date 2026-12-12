@@ -50,11 +50,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * A page with the banner for $groups (and the Google tag for Ads), for a visitor with $cookie / $memo /
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
- * 'abort' or 'hold'); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
+ * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer.
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view } = {}) {
-    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}) }).replace(/"/g, '&quot;');
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform } = {}) {
+    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head><script data-sf-gtag="${tag}">${INIT}</script></head><body>
@@ -506,6 +506,29 @@ test('a page over plain HTTP: a second plain copy (one another host wrote on the
     assert.equal(p.bar.hidden, false);
     assert.deepEqual(p.configs(), []);
     assert.deepEqual(p.updates(), []);
+});
+
+test('a platform subdomain over plain HTTP never reads or keeps the plain name: a planted `bs_consent` grants nothing', async () => {
+    const url = 'http://b.baoson.net/';
+    // what a sibling website (a.baoson.net) can write for every website under baoson.net, alone
+    const planted = `bs_consent=${V('111')}; Path=/; Domain=baoson.net`;
+    // the same page without the flag would take it: the flag is what refuses it
+    assert.deepEqual(page({ url, others: [planted] }).configs(), [ADS]);
+
+    const p = page({ url, platform: true, others: [planted, `bs_consent=${V('111')}; Path=/`], status: 'offline' });
+    assert.equal(p.bar.hidden, false, 'asked: the plain name is no choice here');
+    assert.deepEqual(p.configs(), []);
+    assert.deepEqual(p.updates(), []);
+    // this host's own plain copy goes on load; the parent domain's is left (it is not this website's)
+    assert.deepEqual(p.jar.getCookiesSync(url).map((c) => [c.key, c.hostOnly]), [['bs_consent', false]]);
+
+    // a refusal is never written under the plain name (the `__Host-` one cannot be kept over HTTP), but
+    // it takes effect on this page
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.deepEqual(p.jar.getCookiesSync(url).map((c) => [c.key, c.hostOnly]), [['bs_consent', false]]);
+    assert.equal(p.bar.hidden, true);
+    assert.deepEqual(p.configs(), []);
+    assert.deepEqual(p.updates(), [NO]);
 });
 
 test('over HTTPS a plain `bs_consent` still grants nothing, planted on the parent domain or left by the HTTP pages', () => {
