@@ -108,15 +108,16 @@ function lcvNow(string $cookies, int $siteId = 1): string
     return str_replace('{now}', $version, $cookies);
 }
 
-/** Posts the contact form of $host with the cookies and headers given, as a visitor's browser would. */
-function lcvPost(string $cookies = '', array $headers = [], string $host = 'a.test', array $extra = []): void
+/** Posts the contact form of $host (over HTTPS when $secure) with the cookies and headers given, as a visitor's browser would. */
+function lcvPost(string $cookies = '', array $headers = [], string $host = 'a.test', array $extra = [], bool $secure = false): void
 {
+    $scheme = $secure ? 'https' : 'http';
     test()->withHeaders(array_filter([
         'Cookie' => lcvNow($cookies, $host === 'b.test' ? 2 : 1),
         'User-Agent' => LCV_UA,
-        'Referer' => "http://{$host}/lien-he?email=khach%40example.test#form",
+        'Referer' => "{$scheme}://{$host}/lien-he?email=khach%40example.test#form",
         ...$headers,
-    ], fn (string $value): bool => $value !== ''))->post("http://{$host}/forms/contact", [
+    ], fn (string $value): bool => $value !== ''))->post("{$scheme}://{$host}/forms/contact", [
         'name' => 'Khách Lead Riêng',
         'email' => '  Khach.Rieng@Example.TEST ',
         'phone' => '0912 345 678',
@@ -181,7 +182,8 @@ it('sends to each tool only what the visitor consented to', function (string $co
     lcvTools(mode: $mode);
     lcvFakeTools();
 
-    lcvPost($cookies, $headers);
+    // over HTTPS, the only way a browser sends a `__Host-` cookie
+    lcvPost($cookies, $headers, secure: true);
 
     expect(lcvRun())->toBe($expected);
 })->with([
@@ -208,6 +210,47 @@ it('sends to each tool only what the visitor consented to', function (string $co
     'a look-alike name grants nothing' => ['__host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
     'two of the name (only a planted one can be the second) grant nothing' => ['__Host-bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
 ]);
+
+// Over plain HTTP (a customer's own domain before its HTTPS is on) the browser drops a `__Host-`
+// cookie, so the script keeps the choice in a plain `bs_consent` for the host alone; it is read only
+// there, only with no `__Host-` copy sent, and only when exactly one came.
+it('reads the plain bs_consent only on a form posted over plain HTTP', function (string $cookies, bool $secure, array $expected): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost($cookies, secure: $secure);
+
+    expect(lcvRun())->toBe($expected);
+})->with([
+    'over HTTP the plain name counts' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, ['ga4', 'meta', 'tiktok']],
+    'over HTTP the plain name’s refusal counts too' => ['bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTPS the plain name grants nothing' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, true, []],
+    'over HTTP a `__Host-` copy outranks the plain one' => ['bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTP two plain copies (one written on the parent domain) grant nothing' => ['bs_consent=v2.111.vi:{now}; bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTP two `__Host-` copies grant nothing, whatever the plain one says' => ['__Host-bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+]);
+
+it('reads no consent from a Cookie header longer than it reads, whatever is in it', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+    $max = (new ReflectionClassConstant(LeadConversions::class, 'COOKIE_HEADER_MAX'))->getValue();
+    // the visitor's grant first, so a reader that cut the header would still see it
+    $cookies = lcvNow('__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS).'; pad=';
+    $fill = fn (int $length): string => $cookies.str_repeat('x', $length - strlen($cookies));
+
+    lcvPost($fill($max), secure: true);
+    expect(lcvRun())->toBe(['ga4', 'meta', 'tiktok']);
+
+    Queue::fake();
+    Http::fake();
+    lcvFakeTools();
+    lcvPost($fill($max + 1), secure: true);
+    expect(lcvQueued()[0]->lead->analytics)->toBeFalse()
+        ->and(lcvQueued()[0]->lead->ads)->toBeFalse()
+        ->and(lcvRun())->toBe([]);
+});
 
 it('takes a lead posted from a page in another language with that language’s answer, through the form request', function (): void {
     Queue::fake();

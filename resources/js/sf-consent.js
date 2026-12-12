@@ -8,10 +8,12 @@
 //    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
 //    language has no entry, or another version, there is no choice: the bar asks, and the cookie is left
 //    as it is, so a choice made in one language survives a visit to another. The cookie lives 12 months,
-//    then the visitor is asked again. Its `__Host-` prefix keeps it to this host over HTTPS (Secure,
-//    Path=/, no Domain), so another website under a shared parent domain can neither plant nor shadow
-//    it; two of the name (only a planted one can be the second) count as no choice, and the name it had
-//    before the prefix (`bs_consent`) is never read and is deleted on this host;
+//    then the visitor is asked again. Over HTTPS its `__Host-` prefix keeps it to this host (Secure,
+//    Path=/, no Domain), so another website under a shared parent domain (a platform's, always HTTPS)
+//    can neither plant nor shadow it, and a plain `bs_consent` is never read and is deleted on this
+//    host. A page over plain HTTP (a customer's own domain before its HTTPS is on, where the browser
+//    drops a `__Host-` cookie) keeps the choice in a plain `bs_consent` for this host alone (no Domain,
+//    no Secure) instead. Two of the name read (only a planted one can be the second) count as no choice;
 //  - «Từ chối», «Đồng ý tất cả», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside,
 //    Esc or × closes it and changes nothing); the footer's «Cài đặt cookie» opens it with the saved choice.
 //    A page for a visitor with a session has no bar, only the dialog;
@@ -42,6 +44,8 @@
 //  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one.
 // Storage keeps only the visitor's key (`k`, sent with each choice).
 const COOKIE = '__Host-bs_consent';
+// the name on a page over plain HTTP, where the browser drops a `__Host-` cookie
+const PLAIN = 'bs_consent';
 const STORE = 'bs_consent';
 const MAX_AGE = 31536000;
 const GROUPS = ['analytics', 'ads', 'functional'];
@@ -89,15 +93,25 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // the choice that took effect on this page, for a browser that keeps no cookie
     let held = null;
     const host = w.location.hostname;
+    const http = w.location.protocol === 'http:';
+    // the cookie this page keeps the choice in
+    const own = http ? PLAIN : COOKIE;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
     const gpc = () => nav.globalPrivacyControl === true || nav.doNotTrack === '1' || w.doNotTrack === '1';
+    // the values of the cookies named $n this page can read
+    const copies = (n) =>
+        d.cookie
+            .split(';')
+            .map((pair) => pair.trim())
+            .filter((pair) => pair.startsWith(`${n}=`))
+            .map((pair) => pair.slice(n.length + 1));
     // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null. Two cookies of
     // the name (only a planted one can be the second) are no choice.
     const stored = () => {
-        const all = d.cookie.split(';').filter((pair) => pair.trim().startsWith(`${COOKIE}=`));
-        const m = all.length === 1 ? /^\s*__Host-bs_consent=v2\.([01])([01])([01])\.([^;\s]+)$/.exec(all[0]) : null;
+        const all = copies(own);
+        const m = all.length === 1 ? /^v2\.([01])([01])([01])\.([^;\s]+)$/.exec(all[0]) : null;
         const n = m ? m[4].split('~').filter((a) => ANSWER.test(a)) : [];
         return n.length > 0 ? { analytics: m[1] === '1', ads: m[2] === '1', functional: m[3] === '1', n } : null;
     };
@@ -132,8 +146,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         return value;
     });
     const write = (value, age) => {
-        // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it (so it needs HTTPS)
-        d.cookie = `${COOKIE}=${value}; Max-Age=${age}; Path=/; Secure; SameSite=Lax`;
+        // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it; over HTTP the plain name, to
+        // this host alone as well (no Domain)
+        d.cookie = `${own}=${value}; Max-Age=${age}; Path=/${http ? '' : '; Secure'}; SameSite=Lax`;
     };
     const digits = (choice) => GROUPS.map((group) => (choice[group] ? '1' : '0')).join('');
     const here = `${cfg.l}:${cfg.v}`;
@@ -430,9 +445,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         opener = null;
     });
 
-    // the cookie's name before the `__Host-` prefix: never read; this host's own copy goes
-    if (/(?:^|;\s*)bs_consent=/.test(d.cookie)) {
-        d.cookie = 'bs_consent=; Max-Age=0; Path=/';
+    // over HTTPS the plain name is never read: this host's own copy goes
+    if (!http && copies(PLAIN).length > 0) {
+        d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
     const choice = valid();
     if (choice) {

@@ -42,6 +42,8 @@ const KEY_B = 'B'.repeat(24);
 const memoOf = (key = KEY_B) => ({ k: key });
 /** The `__Host-bs_consent` value of a choice ($digits: analytics, ads, functional) answering $notices. */
 const V = (digits, notices = [`vi:${VERSION}`]) => `v2.${digits}.${notices.join('~')}`;
+/** The cookie a page at $url keeps the choice in: `__Host-bs_consent` over HTTPS, `bs_consent` over plain HTTP. */
+const ownName = (url) => (url.startsWith('http:') ? 'bs_consent' : '__Host-bs_consent');
 /** Lets the island's awaited answer and what follows it run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -81,7 +83,7 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
             runScripts: 'dangerously',
             beforeParse(win) {
                 if (gpc !== undefined) Object.defineProperty(win.navigator, 'globalPrivacyControl', { configurable: true, get: () => gpc });
-                if (cookie !== undefined) win.document.cookie = `__Host-bs_consent=${cookie}; Path=/; Secure`;
+                if (cookie !== undefined) win.document.cookie = `${ownName(url)}=${cookie}; Path=/${url.startsWith('http:') ? '' : '; Secure'}`;
                 for (const other of others) win.document.cookie = other;
                 if (memo !== undefined) win.localStorage.setItem('bs_consent', JSON.stringify(memo));
                 if (said !== undefined) win.sessionStorage.setItem('bs_consent_said', said);
@@ -115,10 +117,10 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
     };
     const configs = () => Array.from(win.dataLayer, (args) => Array.from(args)).filter((c) => c[0] === 'config').map((c) => c[1]);
     const updates = () => JSON.parse(JSON.stringify(Array.from(win.dataLayer, (args) => Array.from(args)).filter((c) => c[0] === 'consent' && c[1] === 'update').map((c) => c[2])));
-    const consentCookie = () => /(?:^|; )__Host-bs_consent=([^;]*)/.exec(d.cookie)?.[1] ?? null;
+    const consentCookie = () => new RegExp(`(?:^|; )${ownName(url)}=([^;]*)`).exec(d.cookie)?.[1] ?? null;
     const memoNow = () => JSON.parse(win.localStorage.getItem('bs_consent'));
 
-    return { win, d, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
+    return { win, d, jar: dom.cookieJar, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
 }
 
 test('no choice yet: the bar shows right after the skip link, and the Ads tag stays held', () => {
@@ -461,6 +463,59 @@ test('only this host’s `__Host-bs_consent` counts: a plain `bs_consent`, one a
     assert.equal(next.bar.hidden, true);
     assert.deepEqual(next.configs(), [], 'the refusal sticks');
     assert.deepEqual(next.updates(), [NO]);
+});
+
+// A customer's own domain before its HTTPS is on: the browser drops a `__Host-` cookie on a plain-HTTP
+// page, so the choice is kept in a plain `bs_consent` for that host alone.
+const KHACH = 'http://www.khach.vn/';
+
+test('a page over plain HTTP: a refusal is kept for this host alone and sticks across pages', async () => {
+    const p = page({ url: KHACH, status: 'offline' });
+    assert.equal(p.bar.hidden, false);
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+
+    assert.equal(p.consentCookie(), V('000'));
+    const [kept, ...more] = p.jar.getCookiesSync(KHACH);
+    assert.deepEqual(more, [], 'one cookie, no `__Host-` copy');
+    assert.equal(kept.key, 'bs_consent');
+    assert.equal(kept.hostOnly, true, 'no Domain: the parent domain and its other hosts never get it');
+    assert.equal(kept.secure, false);
+    assert.equal(kept.path, '/');
+    assert.deepEqual(p.jar.getCookiesSync('http://shop.khach.vn/'), []);
+
+    const next = page({ url: `${KHACH}gioi-thieu`, cookie: p.consentCookie() });
+    assert.equal(next.bar.hidden, true, 'not asked again');
+    assert.deepEqual(next.configs(), []);
+    assert.deepEqual(next.updates(), [NO]);
+    assert.equal(next.consentCookie(), V('000'), 'the plain cookie is this page’s own: kept');
+});
+
+test('a page over plain HTTP: a grant recorded by the website persists to the next page', async () => {
+    const p = page({ url: KHACH });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.consentCookie(), V('110'));
+    assert.deepEqual(p.configs(), [ADS]);
+
+    const next = page({ url: `${KHACH}lien-he`, cookie: p.consentCookie() });
+    assert.equal(next.bar.hidden, true);
+    assert.deepEqual(next.configs(), [ADS]);
+});
+
+test('a page over plain HTTP: a second plain copy (one another host wrote on the parent domain) is no choice', () => {
+    const p = page({ url: KHACH, cookie: V('000'), others: [`bs_consent=${V('111')}; Path=/; Domain=khach.vn`] });
+    assert.equal(p.bar.hidden, false);
+    assert.deepEqual(p.configs(), []);
+    assert.deepEqual(p.updates(), []);
+});
+
+test('over HTTPS a plain `bs_consent` still grants nothing, planted on the parent domain or left by the HTTP pages', () => {
+    const https = 'https://www.khach.vn/';
+    const p = page({ url: https, others: [`bs_consent=${V('111')}; Path=/; Domain=khach.vn`, `bs_consent=${V('111')}; Path=/`] });
+    assert.equal(p.bar.hidden, false);
+    assert.deepEqual(p.configs(), []);
+    assert.deepEqual(p.updates(), []);
+    // this host's own plain copy goes; the parent domain's stays (it is the parent's to delete)
+    assert.deepEqual(p.jar.getCookiesSync(https).map((c) => [c.key, c.hostOnly]), [['bs_consent', false]]);
 });
 
 test('two cookies of the name (only a planted one can be the second) are no choice', () => {

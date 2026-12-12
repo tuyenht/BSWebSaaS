@@ -40,8 +40,8 @@ use Illuminate\Http\Request;
  * Reads, once per request and only for a website whose «Tích hợp» screen was ever saved and that asks
  * for consent: the switched-on tools (one query), the notice (one query) and the privacy page
  * (PrivacyPolicyLink, up to three); on a `www.` host, whether the name without it is the website's too
- * (SiteResolver, from the shared cache; one query when it has forgotten). Registered scoped: the
- * decision is the request's.
+ * (SiteResolver, from the shared cache, which keeps a found name 5 minutes and a missing one 60
+ * seconds; up to three queries on a cold cache). Registered scoped: the decision is the request's.
  */
 final class ConsentBanner
 {
@@ -105,9 +105,10 @@ final class ConsentBanner
      * website's own: the host is exactly `www.` + that name, and that name is a verified domain of the
      * same website (SiteResolver, the rule every request resolves by). Anything else may be shared with
      * other websites (a platform subdomain's base domain; `hanoi.edu.vn` above `thpt-a.hanoi.edu.vn`;
-     * an agency's domain above its customers' subdomains) and is never named. Nothing either for an IP
-     * address, or for a name that is, sits under or holds one of the platform's own hosts (base
-     * domains, console, media…).
+     * an agency's domain above its customers' subdomains) and is never named. Nothing either for a name
+     * with no dot (`www.localhost`), or for a name that is, sits under or holds one of the platform's own
+     * hosts (base domains, console, media…). An IP address cannot be the name: `www.` + an IPv4 address
+     * ends in a number without being an address, a host the request refuses before any page is built.
      *
      * @return list<string>
      */
@@ -119,8 +120,7 @@ final class ConsentBanner
             return [];
         }
         $apex = DomainName::pairKey($host);
-        if (! str_contains($apex, '.') || filter_var($apex, FILTER_VALIDATE_IP) !== false
-            || DomainName::isReserved($host) || DomainName::isReserved($apex) || DomainName::holdsPlatformHost($apex)) {
+        if (! str_contains($apex, '.') || DomainName::isReserved($host) || DomainName::isReserved($apex) || DomainName::holdsPlatformHost($apex)) {
             return [];
         }
         // the primary domain is known without a lookup; any other name is asked of the shared cache

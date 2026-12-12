@@ -28,7 +28,7 @@ use Throwable;
  *  - A browser that asks not to be tracked (`Sec-GPC: 1` or `DNT: 1`) sends nothing, whatever its
  *    consent cookie says: the rule the tags follow in the browser (GoogleTag).
  *  - Consent comes from the `__Host-bs_consent` cookie (ConsentCookie), when the browser sent exactly
- *    one, and counts only when it answers the notice the website shows now in the language of the
+ *    one (over plain HTTP, with none of it, from one `bs_consent`), and counts only when it answers the notice the website shows now in the language of the
  *    form's page (ConsentNotices::shown()): a choice made for older words, or in another language
  *    only, grants nothing here, as the page's own script treats it. Ads need its ads digit: only then are the email and phone hashed (LeadHashes)
  *    and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google Analytics needs analytics consent and the
@@ -183,7 +183,7 @@ final readonly class LeadConversions
         if (self::doNotTrack($request)) {
             return ConsentCookie::none();
         }
-        $consent = ConsentCookie::parse(self::only($request, ConsentCookie::NAME));
+        $consent = ConsentCookie::parse(self::only($request));
         $locale = app()->getLocale();
         $answered = $consent->answering($locale);
         if (! $consent->grantsTracking() || $answered === null) {
@@ -221,21 +221,44 @@ final readonly class LeadConversions
     }
 
     /**
-     * The value of the cookie $name when the browser sent exactly one of it, else null: a `__Host-`
-     * cookie is one per host, so a second of the name can only be planted (a nameless cookie whose value
-     * spells the name, which an older browser still takes from a sibling host).
+     * The consent cookie's value, or null (nothing granted): the `__Host-` cookie when the browser sent
+     * exactly one of it; for a request not over HTTPS that sent none of it, the plain name when exactly
+     * one of that came (ConsentCookie::PLAIN). One cookie of a name per host is all a browser keeps, so a
+     * second can only be planted (a nameless cookie whose value spells the name, which an older browser
+     * still takes from a sibling host; over HTTP, one written on the parent domain). A Cookie header
+     * longer than COOKIE_HEADER_MAX is not read at all: padding could push the visitor's own cookie past
+     * any cut and leave a planted one before it.
      */
-    private static function only(Request $request, string $name): ?string
+    private static function only(Request $request): ?string
+    {
+        $header = (string) $request->headers->get('cookie', '');
+        if (strlen($header) > self::COOKIE_HEADER_MAX) {
+            return null;
+        }
+        $found = self::copies($header, ConsentCookie::NAME);
+        if ($found === [] && ! $request->isSecure()) {
+            $found = self::copies($header, ConsentCookie::PLAIN);
+        }
+
+        return count($found) === 1 ? $found[0] : null;
+    }
+
+    /**
+     * The values of the cookies named $name in the Cookie $header.
+     *
+     * @return list<string>
+     */
+    private static function copies(string $header, string $name): array
     {
         $found = [];
-        foreach (explode(';', substr((string) $request->headers->get('cookie', ''), 0, self::COOKIE_HEADER_MAX)) as $pair) {
+        foreach (explode(';', $header) as $pair) {
             $eq = strpos($pair, '=');
             if ($eq !== false && trim(substr($pair, 0, $eq)) === $name) {
                 $found[] = trim(substr($pair, $eq + 1));
             }
         }
 
-        return count($found) === 1 ? $found[0] : null;
+        return $found;
     }
 
     /** The client id in a `_ga` cookie (GA1.1.1234567890.1700000000 → 1234567890.1700000000). */

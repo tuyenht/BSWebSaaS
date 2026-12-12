@@ -18,6 +18,7 @@ use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 
 /*
  * The consent banner on a website's public pages (ConsentBanner, theme::partials.consent and
@@ -197,8 +198,8 @@ it('names a parent domain for a refusal to clear Google’s older cookies only w
         ->and($page('www.y.vn'))->toBe([])
         ->and($page('www.wait.vn'))->toBe([])
         ->and($page('www.other.vn'))->toBe([])
-        // an IP address
-        ->and($page('203.0.113.5'))->toBe([])
+        // a name with no dot after `www.`: never a domain to name, even as the primary
+        ->and($page('www.localhost', primary: 'localhost'))->toBe([])
         // a platform subdomain, however the names line up: its parent is every website's
         ->and($page('www.x.vn', true))->toBe([])
         ->and($page('www.av1.baoson.net'))->toBe([])
@@ -206,6 +207,9 @@ it('names a parent domain for a refusal to clear Google’s older cookies only w
         ->and($page('www.baoson.vn'))->toBe([])
         ->and($page('www.media.vn'))->toBe([])
         ->and($page('www.console.vn'))->toBe([]);
+
+    // an IP address after `www.` never reaches the page: such a host is refused with the request
+    expect(fn () => (new Request(server: ['HTTP_HOST' => 'www.203.0.113.5']))->getHost())->toThrow(SuspiciousOperationException::class);
 
     // the page hands it to the island, and only where there is one
     expect($page('www.x.vn', what: 'html'))->toContain(e('"c":["x.vn"]'))
