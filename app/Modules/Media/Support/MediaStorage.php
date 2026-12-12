@@ -8,6 +8,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Services\SiteCounters;
 
 /**
@@ -28,7 +29,9 @@ use App\Modules\Tenancy\Services\SiteCounters;
  * The plan's ceiling is the `media.storage_mb` limit (a website's own override wins). Refusing an
  * upload that would pass it is behind the platform switch `media.storage_enforce`, OFF until the
  * plans' numbers are settled: while it is off every upload is counted and none is refused, and a
- * website may hold more than its plan says. Nothing is ever deleted to make room.
+ * website may hold more than its plan says — except a website on the free trial, whose 300 MB are
+ * settled (billing-pricing-spec §12.9): it is refused past its ceiling whatever the switch says
+ * (refuses(), TrialRules::isTrial()). Nothing is ever deleted to make room.
  */
 final readonly class MediaStorage
 {
@@ -47,19 +50,26 @@ final readonly class MediaStorage
     public function __construct(
         private SiteCounters $counters,
         private Entitlement $entitlement,
+        private TrialRules $trial,
     ) {}
 
-    /** Whether an upload past the plan's ceiling is refused (the platform switch; off by default). */
+    /** Whether an upload past the plan's ceiling is refused on every website (the platform switch; off by default). */
     public static function enforcing(): bool
     {
         return config('media.storage_enforce', false) === true;
+    }
+
+    /** Whether an upload past the plan's ceiling is refused on the current website: the switch, or the free trial (one query while the switch is off). */
+    public function refuses(): bool
+    {
+        return self::enforcing() || $this->trial->isTrial();
     }
 
     /** Count a row just created, refusing it (storage_full) when enforcing and it does not fit. */
     public function charge(Media $media): void
     {
         $size = max(0, $media->size);
-        if (! self::enforcing()) {
+        if (! $this->refuses()) {
             $this->counters->add(self::BYTES, $size);
 
             return;
@@ -86,7 +96,7 @@ final readonly class MediaStorage
         if ($more === 0) {
             return;
         }
-        if ($more < 0 || ! self::enforcing()) {
+        if ($more < 0 || ! $this->refuses()) {
             $this->counters->add(self::BYTES, $more);
 
             return;
@@ -96,14 +106,14 @@ final readonly class MediaStorage
         }
     }
 
-    /** Whether $bytes more would still fit, for the early answer before an upload (always true while not enforcing). */
+    /** Whether $bytes more would still fit, for the early answer before an upload (always true while not refusing). */
     public function fits(int $bytes): bool
     {
-        if (! self::enforcing()) {
-            return true;
-        }
         if ($bytes <= 0) {
             return true; // a replacement no larger than the file it takes the place of
+        }
+        if (! $this->refuses()) {
+            return true;
         }
         $usage = $this->usage();
 

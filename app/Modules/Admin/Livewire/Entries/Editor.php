@@ -66,6 +66,7 @@ use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryTags;
@@ -4361,6 +4362,16 @@ final class Editor extends Component
             // Opening the editor needs only `create`; what is saved must lie inside the member's
             // category limits (a page has no category, so a limited member writes no page).
             $this->authorize('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
+            // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
+            $full = app(EntryCap::class)->refusal();
+            if ($full !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $full]);
+            }
             // the picture first: one gone from the library since the pick makes no entry
             $cover = $this->coverToStore(null, [], true);
             $share = $cover !== null ? $this->shareToStore() : null;

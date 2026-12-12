@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Theming;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -27,11 +28,18 @@ use Throwable;
  * the worker: one Octane worker could not invalidate another). A write to the setting drops that
  * copy once committed (ThemeServiceProvider); the five-minute TTL is only the backstop (a read that
  * raced the write). If the cache is down the database answers.
+ *
+ * `indexable` is what the website is: its own setting AND its plan's `seo.indexable` (TrialRules: the
+ * free trial is never found, whatever the setting says), read in the same settings query. So a trial
+ * website's pages say noindex, its robots.txt closes it and it has no sitemap. A change of the
+ * website's plan drops the shared copy (ThemeServiceProvider, on PublicSiteChanged); a change of a
+ * plan's own grants reaches robots.txt and the sitemap within the TTL. The admin's «Cho Google tìm
+ * thấy website» switch reads the stored setting (normalize()), never this answer.
  */
 final class SiteSeo
 {
     /** Bump when the SHAPE of the cached value changes — the old value outlives the deploy. */
-    private const string KEY = 'site-seo:v1:';
+    private const string KEY = 'site-seo:v2:';
 
     private const int TTL = 300;
 
@@ -57,6 +65,7 @@ final class SiteSeo
         private readonly CurrentSite $current,
         private readonly StorefrontSettings $settings,
         private readonly Cache $cache,
+        private readonly TrialRules $trial,
     ) {}
 
     /**
@@ -86,7 +95,7 @@ final class SiteSeo
             return self::normalize(null);
         }
 
-        return $this->pageMemo[$this->current->id()] ??= self::normalize($this->settings->get('seo', 'config'));
+        return $this->pageMemo[$this->current->id()] ??= $this->read();
     }
 
     public function indexable(): bool
@@ -226,6 +235,20 @@ final class SiteSeo
         ];
     }
 
+    /**
+     * The website's settings as it is found: its own, with `indexable` off when its plan does not let
+     * search engines find it. From the one settings read (StorefrontSettings).
+     *
+     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}
+     */
+    private function read(): array
+    {
+        $settings = self::normalize($this->settings->get('seo', 'config'));
+        $settings['indexable'] = $settings['indexable'] && $this->trial->indexableFrom($this->settings->plan(TrialRules::INDEXABLE));
+
+        return $settings;
+    }
+
     /** @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string} */
     private function load(int $siteId): array
     {
@@ -239,7 +262,7 @@ final class SiteSeo
             report($e);
         }
 
-        $settings = self::normalize($this->settings->get('seo', 'config'));
+        $settings = $this->read();
         try {
             $this->cache->put($key, $settings, self::TTL);
         } catch (Throwable $e) {

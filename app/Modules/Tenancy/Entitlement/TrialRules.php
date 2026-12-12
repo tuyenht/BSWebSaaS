@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tenancy\Entitlement;
+
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Carbon\CarbonImmutable;
+use Closure;
+use DateTimeInterface;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The free trial's limits for the current website (billing-pricing-spec §12.9, §12.12), read through
+ * Entitlement, so a website's own override wins over its plan and every other plan keeps the
+ * registry's default: no cap, found by search engines, no ad. Only the trial plan grants the `trial.*`
+ * keys and `seo.indexable` off; `media.storage_mb` and `users.max` are every plan's limits, the trial's
+ * being 300 MB and 2 accounts.
+ *
+ * Where each one bites:
+ *  - `trial.entries_max`, `trial.products_max`: a new page or post, a new product (hasRoom(), called by
+ *    the module that writes the row, in the transaction that writes it);
+ *  - `media.storage_mb`: MediaStorage refuses an upload past it on a trial website even while the
+ *    platform switch `media.storage_enforce` is off (isTrial());
+ *  - `users.max`: SiteHeadcount, for every plan;
+ *  - `seo.indexable`: SiteSeo (noindex on every page, robots.txt closed, no sitemap), its value riding the
+ *    storefront's one settings read (indexableExpression(), indexableFrom());
+ *  - `trial.ads_after_days`: adsFrom(), for the platform ad block (not built: no design yet).
+ *
+ * No site context → the registry defaults (no cap, indexable, no ad), as Entitlement answers.
+ */
+final readonly class TrialRules
+{
+    public const string ENTRIES = 'trial.entries_max';
+
+    public const string PRODUCTS = 'trial.products_max';
+
+    public const string STORAGE = 'media.storage_mb';
+
+    public const string ACCOUNTS = 'users.max';
+
+    public const string INDEXABLE = 'seo.indexable';
+
+    public const string ADS = 'trial.ads_after_days';
+
+    public function __construct(
+        private Entitlement $entitlement,
+        private CurrentSite $current,
+    ) {}
+
+    /** How many pages and posts the website may hold, its Trash included. */
+    public function entriesMax(): int
+    {
+        return $this->limit(self::ENTRIES);
+    }
+
+    /** How many products the website may hold, its Trash included. */
+    public function productsMax(): int
+    {
+        return $this->limit(self::PRODUCTS);
+    }
+
+    /** The media library's room, in megabytes. */
+    public function storageMb(): int
+    {
+        return $this->limit(self::STORAGE);
+    }
+
+    /** How many people may hold an account on the website, pending invitations included (SiteHeadcount). */
+    public function accountsMax(): int
+    {
+        return $this->limit(self::ACCOUNTS);
+    }
+
+    /** Whether the website's plan lets search engines find it (the website's own «Cho Google tìm thấy» setting comes on top, SiteSeo). */
+    public function indexable(): bool
+    {
+        if (! $this->current->hasId()) {
+            return $this->indexableFrom(null);
+        }
+        [$sql, $bindings] = $this->indexableExpression();
+
+        return $this->indexableFrom(DB::scalar("select {$sql}", $bindings));
+    }
+
+    /**
+     * indexable() as one SQL expression, for a read that already goes to the database (the storefront's
+     * settings read): pass what it yields to indexableFrom(). Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function indexableExpression(): array
+    {
+        return $this->entitlement->featureValueExpression(self::INDEXABLE);
+    }
+
+    /** indexable() from what indexableExpression() yielded (the stored jsonb, or null for the default). */
+    public function indexableFrom(mixed $stored): bool
+    {
+        return (bool) $this->entitlement->valueFrom($stored, self::INDEXABLE);
+    }
+
+    /**
+     * From when the platform's ad block shows on the website: its creation plus `trial.ads_after_days`
+     * days, or null for never — the key's default (FeatureRegistry::LIMIT_MAX, which is never added to a
+     * date), a moment past any calendar, no site context, a website in the trash.
+     */
+    public function adsFrom(): ?CarbonImmutable
+    {
+        if (! $this->current->hasId()) {
+            return null;
+        }
+        $days = $this->limit(self::ADS);
+        if ($days >= FeatureRegistry::LIMIT_MAX) {
+            return null;
+        }
+        $created = Site::query()->whereKey($this->current->id())->value('created_at');
+        if (! $created instanceof DateTimeInterface) {
+            return null;
+        }
+        $from = CarbonImmutable::instance($created)->utc();
+        // a number of days no calendar reaches is never, like the default
+        if ($days > (9999 - $from->year) * 366) {
+            return null;
+        }
+
+        return $from->addDays($days);
+    }
+
+    /**
+     * Whether the website is on the free trial: the plan it carries (else its customer's) is the free one
+     * (plans.is_free). One query. No site context, no plan, a website in the trash → false.
+     */
+    public function isTrial(): bool
+    {
+        if (! $this->current->hasId()) {
+            return false;
+        }
+
+        return (bool) DB::scalar(
+            'select p.is_free from sites s join tenants t on t.id = s.tenant_id
+            join plans p on p.id = coalesce(s.plan_id, t.plan_id)
+            where s.id = ? and s.deleted_at is null',
+            [$this->current->id()],
+        );
+    }
+
+    /**
+     * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS) on the current website. Call it in
+     * the transaction that writes the row, before the write. A website without a cap (every plan but the
+     * trial) costs one query and waits for nobody. A capped one takes the cap's lock for the website,
+     * held to the end of the transaction, so two saves cannot both take the last place, then counts the
+     * rows it holds: $count is given the cap and need not count past it. Take the lock before any other
+     * lock the write takes (the page tree's, PageRules::lock).
+     *
+     * @param  Closure(int): int  $count
+     */
+    public function hasRoom(string $key, Closure $count): bool
+    {
+        $limit = $this->limit($key);
+        if ($limit >= FeatureRegistry::LIMIT_MAX) {
+            return true;
+        }
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['trial-cap:'.$key.':'.$this->current->id()]);
+
+        return $count($limit) < $limit;
+    }
+
+    /** A limit's value for the current website, in one query (a site context), else the registry default. */
+    private function limit(string $key): int
+    {
+        if (! $this->current->hasId()) {
+            return Cast::int(FeatureRegistry::default($key));
+        }
+        [$sql, $bindings] = $this->entitlement->featureValueExpression($key);
+
+        return Cast::int($this->entitlement->valueFrom(DB::scalar("select {$sql}", $bindings), $key));
+    }
+}

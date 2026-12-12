@@ -31,8 +31,9 @@ use Throwable;
  *    cancelled (the gateway told after the commit), its custom plan's sets retired, and the website goes
  *    back to its customer's plan (SetSitePlan::backToCustomer: what every website of a customer that pays
  *    for none of its own carries, the trial for a customer on it), its data kept: what the plan gave it is
- *    taken away (SiteComposition). Nothing beyond the trial's limits is hidden yet: the `trial.*` limits
- *    are declared only, with no reader.
+ *    taken away (SiteComposition). Back on the trial, the website is held to its limits (TrialRules): no
+ *    new page, post or product past the caps, no upload past its room, hidden from search engines;
+ *    what it already holds beyond them is kept, not hidden.
  *  - Its next period paid (a renewal order paid for the period from this current_period_end, on the item,
  *    cycle and set the subscription still waits for): the period moves on by its cycle, kept on the day of
  *    the month it started on (nextEnd()); a change waiting for the next period (next_item_id, next_cycle,

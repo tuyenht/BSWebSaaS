@@ -5,6 +5,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Identity\Models\User;
@@ -25,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  * categories. No route is created: a draft has no public URL until PublishEntry runs. Requires
  * the `create` ability, the original's category inside the actor's category limits (a limited
  * member copies no page), and a source that is not in the Trash (trashed content stays there until
- * it is restored — a copy would bring it back as a live draft); the whole copy runs in one
+ * it is restored — a copy would bring it back as a live draft) and room under the plan's cap on pages
+ * and posts (EntryCap: the free trial's); the whole copy runs in one
  * transaction so a half-copied entry can never surface. Block image usage (mediables) is the caller's concern — reconcile the returned copy
  * exactly as the editor does on save (EntryBlockMediaReconciler). Returns the new draft for a
  * redirect-to-edit.
@@ -51,6 +53,11 @@ final class DuplicateEntry
 
         /** @var Entry $copy */
         $copy = DB::transaction(function () use ($entry, $actor): Entry {
+            // the plan's cap on pages and posts (the free trial's), under its lock: a copy is a new entry
+            $full = app(EntryCap::class)->refusal();
+            if ($full !== null) {
+                throw new AuthorizationException($full);
+            }
             // the same picture, named by its row (a glyph or an outside address stays in the meta)
             [$coverId, $meta] = EntryCover::stored($entry->cover_media_id, Cast::arr($entry->meta), true);
             $copy = Entry::query()->create([

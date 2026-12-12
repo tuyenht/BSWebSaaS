@@ -15,9 +15,9 @@ use Illuminate\Support\Facades\DB;
  * The keys the free trial («Dùng thử») holds back — `seo.indexable` and the `trial.*` limits and switches
  * (billing-pricing-spec §12.9, §12.12) — are declared so the trial plan can be composed from the sales
  * catalog. Only the trial grants them, so every other website keeps today's answer with nothing written:
- * found by search engines, no cap, no ad, no notice, nothing read-only. Nothing reads them yet: a website on
- * the trial plan is told noindex by Entitlement, and the storefront does not hide it until the step that
- * reads the key.
+ * found by search engines, no cap, no ad, no notice, nothing read-only. A website on the trial plan is hidden
+ * from search engines (TrialRules → SiteSeo): noindex on its pages, robots.txt closed, no sitemap; its caps
+ * are TrialLimitsTest's.
  */
 
 beforeEach(function (): void {
@@ -170,7 +170,7 @@ it('composes the trial plan from the catalog, and the release step derives it on
     expect(PlanComposition::inStep((int) $free->id, (int) $free->plan_id))->toBeTrue();
 });
 
-it('tells a website on the trial plan its limits, while the storefront does not read them yet', function (): void {
+it('tells a website on the trial plan its limits, and hides it from search engines', function (): void {
     $this->seed(BillingCatalogSeeder::class);
     Artisan::call('billing:rederive-plans');
     $free = (int) tkItem('plan.free')->plan_id;
@@ -182,8 +182,8 @@ it('tells a website on the trial plan its limits, while the storefront does not 
     Cache::flush();
 
     expect(tkAnswers(1))->toBe(tkOnTrial())
-        // declared only: the page, robots.txt and sitemap stay as the website's own SEO setting says
-        ->and(tkSearchOutput('a.test'))->toBe(tkIndexable('a.test'))
+        // the website's own «Cho Google tìm thấy website» is on, the plan says no: hidden
+        ->and(tkSearchOutput('a.test'))->toBe(['meta' => true, 'header' => null, 'robots' => "User-agent: *\nDisallow: /", 'sitemap' => 404])
         ->and(tkAnswers(2))->toBe(tkToday())
         ->and(tkSearchOutput('b.test'))->toBe(tkIndexable('b.test'));
 
