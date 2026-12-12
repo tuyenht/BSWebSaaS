@@ -8,9 +8,12 @@ use Illuminate\Support\Facades\DB;
  *
  *   last_admin_seen_at — timestamptz, nullable, no default: when a member of the website last opened
  *       its admin, written at most once a day per website (Admin\Http\Middleware\RecordAdminVisit).
- *       NULL for a website no member has opened since this column exists; the pause job then counts
- *       from the website's creation. No index: the daily job walks `sites` by id (keyset) and filters
- *       each batch; an index comes only if a measurement asks for one.
+ *       Every website that exists when this runs gets now() (one UPDATE of every row, same
+ *       transaction): nobody has been counted as visiting before this release, so counting from a
+ *       website's creation would pause every free trial older than the idle days on the first night.
+ *       NULL only for a website made later that no member has opened yet; the pause job then counts
+ *       from its creation. No index: the daily job walks `sites` by id (keyset) and filters each batch;
+ *       an index comes only if a measurement asks for one.
  *   sites_status_check — gains `paused`: a trial website idle past `trial.idle_pause_days`, set by the
  *       daily job (billing:pause-idle-trials) and lifted when its owner or an admin signs in. Separate
  *       from `suspended`, which only staff set and lift.
@@ -21,7 +24,8 @@ use Illuminate\Support\Facades\DB;
  * Locks: every request reads `sites` (the domain lookup), and both ALTERs take its ACCESS EXCLUSIVE
  * lock. The column add (nullable, no default: metadata only on PG17, no rewrite) and the CHECK swap
  * run in this migration's one short transaction; the CHECK is added NOT VALID (no scan: it checks every
- * write from now on), so the lock is held for no read of the table. The wait for the lock gives up
+ * write from now on). The backfill UPDATE then writes each row once (about 10,000 rows today) while
+ * that lock is still held, so requests wait for the length of that one write. The wait for the lock gives up
  * after 3 s (SET LOCAL: this transaction only) rather than queue every request behind it; a run that
  * gives up changed nothing and is re-runnable (IF NOT EXISTS / DROP IF EXISTS). VALIDATE comes in
  * 2134_01_01_000100, in its own transaction, under a lock that blocks neither reads nor writes.
@@ -47,6 +51,8 @@ return new class extends Migration
         DB::statement("SET LOCAL lock_timeout = '3s'");
         DB::statement('ALTER TABLE sites ADD COLUMN IF NOT EXISTS last_admin_seen_at timestamptz NULL');
         $this->listStatuses([...self::STATUSES, self::ADDED]);
+        // every website already here starts its idle days at this release, not at its creation
+        DB::statement('UPDATE sites SET last_admin_seen_at = now() WHERE last_admin_seen_at IS NULL');
     }
 
     public function down(): void

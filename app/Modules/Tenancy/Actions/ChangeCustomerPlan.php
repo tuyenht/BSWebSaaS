@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Shared\Contracts\PausedSiteReopener;
 use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -30,6 +31,10 @@ use Illuminate\Support\Facades\DB;
  * A website that pays for a plan of its own (SitePlanHolder: a plan subscription active or past due) keeps
  * the plan it pays for: a staff change of the customer's plan never overwrites it, and the result names
  * it. Its plan is SetSitePlan's to write.
+ *
+ * The free trial's idle pause follows the plan in the same transaction: moving the customer onto the free
+ * plan starts the idle days of each website that comes onto it (sites.last_admin_seen_at = now), and
+ * moving it off opens again its websites paused as idle trials (PausedSiteReopener, audited).
  *
  * A real change leaves a `plan_changed` row in the customer's history (tenant_history) in the same
  * transaction, so the plan and its history never disagree; staying on the same plan changes
@@ -68,6 +73,15 @@ final readonly class ChangeCustomerPlan
             // read under the customer's lock: a payment putting a plan on a website waits for it (SetSitePlan)
             $paid = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIds($customer->id) : [];
 
+            // a website coming onto the free trial starts its idle days now (read before its plan is
+            // written: the plan it carried, else the customer's old one, was not the free one)
+            $toTrial = $to !== null && (bool) Plan::query()->whereKey($to)->value('is_free');
+            if ($toTrial) {
+                Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)
+                    ->whereRaw('not coalesce((select p.is_free from plans p where p.id = coalesce(sites.plan_id, ?)), false)', [$was])
+                    ->toBase()->update(['last_admin_seen_at' => now()]);
+            }
+
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
             // every website of the customer, trashed ones too, carries its plan: same transaction, so
             // the two never disagree (the websites' own updated_at is left as it was); a website paying
@@ -82,6 +96,11 @@ final readonly class ChangeCustomerPlan
                 'reason' => $reason,
                 'actor_user_id' => $actorUserId,
             ]);
+
+            // only a free trial is ever paused: a paused website of the customer now off it opens again (audited)
+            if (! $toTrial && app()->bound(PausedSiteReopener::class)) {
+                app(PausedSiteReopener::class)->reopenCustomerSites($customer->id);
+            }
 
             // the values kept while the customer had no plan give way to the plan now bought
             if ($was === null) {

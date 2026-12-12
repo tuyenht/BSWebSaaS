@@ -2555,6 +2555,7 @@
     "admin.audit.act.provisioning.site.feature_overridden": "Ghi đè tính năng của website",
     "admin.audit.act.provisioning.site.ai_unpaused": "Gỡ tạm dừng AI của website",
     "admin.audit.act.billing.site.paused_idle": "Tạm dừng website dùng thử vì lâu không dùng",
+    "admin.audit.act.billing.site.reopened_paid": "Mở lại website tạm dừng vì đã có gói trả phí",
     "admin.audit.act.billing.site.resumed": "Mở lại website dùng thử đã tạm dừng khi đăng nhập",
     "admin.audit.act.tenancy.site.feature_override_cleared": "Bỏ ghi đè tính năng của website",
     "admin.audit.act.provisioning.site.feature_override_cleared": "Bỏ ghi đè tính năng của website",
