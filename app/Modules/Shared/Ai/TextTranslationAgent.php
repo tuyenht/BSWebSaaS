@@ -94,7 +94,7 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             $brand = self::quote($context->brand);
             $site .= match (true) {
                 $context->targetBrand !== null && trim($context->targetBrand) !== '' && $context->targetBrand !== $context->brand => " whose brand is {$brand}: write the brand as ".self::quote($context->targetBrand)." in {$to}.",
-                ! TranslationRules::isVietnamese($this->to) && TranslationLint::hasLettersFor($context->brand) => " whose brand is {$brand}. The website has no {$to} name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is.",
+                ! TranslationRules::isVietnamese($this->to) && TranslationLint::hasLettersFor($context->brand, $this->to) => " whose brand is {$brand}. The website has no {$to} name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is.",
                 default => " whose brand is {$brand}: keep the brand as it is.",
             };
         } else {

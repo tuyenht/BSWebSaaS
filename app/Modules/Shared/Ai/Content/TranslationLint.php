@@ -95,7 +95,7 @@ final class TranslationLint
         }
 
         $brand = self::brandWithoutOwnName($context, $to);
-        if ($brand !== null && in_array(TranslationRole::SeoTitle, $roles, true) && str_contains(VietnameseFold::text($answer), VietnameseFold::text($brand))) {
+        if ($brand !== null && in_array(TranslationRole::SeoTitle, $roles, true) && self::holdsName($answer, $brand)) {
             $issues[] = new LintIssue($i, 'brand_in_seo_title', LintSeverity::Block, 'The website has no name for its brand in this language: leave '.self::quote($brand).' out of the Google title, whatever its accents.');
         }
 
@@ -164,13 +164,26 @@ final class TranslationLint
             return null;
         }
 
-        return self::hasLettersFor($brand) ? $brand : null;
+        return self::hasLettersFor($brand, $to) ? $brand : null;
     }
 
-    /** Whether a name holds a Vietnamese letter (a Vietnamese-only one, or â ê ô á à…). */
-    public static function hasLettersFor(string $name): bool
+    /**
+     * Whether a name holds a letter the target language does not write: a Vietnamese-only letter, or,
+     * for a language without â ê ô á à…, one of those too (so "Café Paris" stays a French brand).
+     */
+    public static function hasLettersFor(string $name, string $to): bool
     {
-        return preg_match('/(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')/u', self::nfc($name)) === 1;
+        $letters = TranslationRules::sharesLetters($to) ? TranslationRules::STRONG_LETTERS : '(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')';
+
+        return preg_match('/'.$letters.'/u', self::nfc($name)) === 1;
+    }
+
+    /** Whether an answer holds the name as whole words, ignoring accents and case ("Đức" is not in "Product"). */
+    private static function holdsName(string $answer, string $name): bool
+    {
+        $folded = trim(VietnameseFold::text($name));
+
+        return $folded !== '' && preg_match('/(?<![\p{L}\p{N}])'.preg_quote($folded, '/').'(?![\p{L}\p{N}])/u', VietnameseFold::text($answer)) === 1;
     }
 
     /**

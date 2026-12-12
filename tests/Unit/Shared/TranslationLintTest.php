@@ -218,6 +218,20 @@ it('blocks a Google title holding a Vietnamese brand the website has no name for
         ->and(lintBlocks('Training | An Vinh', 'Đào tạo | Cơ Khí Chính Xác An Vinh', 'vi', $none, 'en'))->toBe([]);
 });
 
+it('matches the brand only as whole words, and keeps a brand the target language writes itself', function (): void {
+    $seo = [0 => [TranslationRole::SeoTitle]];
+    $brand = fn (string $name): TranslationContext => new TranslationContext('page', false, $name, null, $seo);
+    // a short brand inside a longer word is not the brand
+    expect(lintBlocks('Đào tạo sản phẩm', 'Product Training', 'en', $brand('Đức')))->toBe([])
+        ->and(lintBlocks('Cà phê Việt', 'Vietnamese Coffee', 'en', $brand('Việt')))->toBe([])
+        ->and(lintBlocks('Bài học mùa', 'Lessons of the Season', 'en', $brand('Sơn')))->toBe([])
+        ->and(lintBlocks('Khách Hungary', 'Hungarian Guests', 'en', $brand('Hưng')))->toBe([])
+        // the brand as a word of its own still is
+        ->and(lintBlocks('Đào tạo | Đức', 'Training | Duc', 'en', $brand('Đức')))->toBe(['brand_in_seo_title'])
+        // a brand whose only marks French writes too stays in a French title
+        ->and(lintBlocks('Đào tạo | Café Paris', 'Formation | Café Paris', 'fr', $brand('Café Paris')))->toBe([]);
+});
+
 it('blocks an English Google title and description that are too long, and a title holding the brand with no English name', function (): void {
     $context = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
     $title = 'Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh';
