@@ -249,7 +249,7 @@ final readonly class SignupController
         } catch (Throwable $e) {
             report($e);
 
-            return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.check_failed')]);
+            return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.check_failed')])->with('su_soft_error', true);
         }
 
         // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a

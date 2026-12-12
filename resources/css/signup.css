@@ -399,10 +399,6 @@ button.su-lk {
     border-color: var(--bad);
 }
 
-.su-otp input:disabled {
-    background: #f5f7fb;
-}
-
 /* resend and change email */
 .su-lnks {
     display: flex;
@@ -420,7 +416,6 @@ button.su-lk {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
-    text-decoration: none;
 }
 
 .su-lnks span {
@@ -441,7 +436,7 @@ button.su-lk {
 /* the board's phone frames (390 px) */
 @media (max-width: 480px) {
     .su-hd {
-        padding: 0 12px;
+        padding: 0 24px;
     }
 
     .su-hd__t {
@@ -457,10 +452,11 @@ button.su-lk {
     }
 
     .su-otp {
-        gap: 6px;
+        gap: 10px;
     }
 
     .su-otp input {
+        flex: 0 0 44px;
         height: 54px;
     }
 }

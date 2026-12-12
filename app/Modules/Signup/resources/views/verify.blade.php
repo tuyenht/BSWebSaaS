@@ -34,6 +34,8 @@
     @php
         $locked = $lockedMinutes > 0;
         $codeError = $errors->first('code');
+        // «check_failed» is a temporary server error, not a wrong code: the boxes keep their normal look.
+        $wrongCode = $codeError !== '' && ! session('su_soft_error');
         $typed = str_split(str_pad(substr((string) old('code', ''), 0, 6), 6, ' '));
     @endphp
     @if ($errors->has('form'))
@@ -56,14 +58,14 @@
         @csrf
         <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY }}" value="{{ $formKey }}">
         <p class="su-fl" id="su-code-label">{{ __('signup.page.verify.code') }}</p>
-        <div @class(['su-otp', 'bad' => $codeError !== '']) role="group" aria-labelledby="su-code-label"
+        <div @class(['su-otp', 'bad' => $wrongCode]) role="group" aria-labelledby="su-code-label"
             @if ($codeError !== '') aria-describedby="su-code-err" @endif>
             @foreach ($typed as $i => $digit)
                 <input name="code[]" type="text" inputmode="numeric" pattern="[0-9]*" data-su-digit
                     autocomplete="{{ $i === 0 ? 'one-time-code' : 'off' }}"
                     aria-label="{{ __('signup.page.verify.digit', ['n' => $i + 1]) }}"
                     value="{{ trim($digit) }}"
-                    @if ($codeError !== '') aria-invalid="true" @endif
+                    @if ($wrongCode) aria-invalid="true" @endif
                     @disabled($locked) @if ($i === 0 && ! $locked) autofocus @endif>
             @endforeach
         </div>

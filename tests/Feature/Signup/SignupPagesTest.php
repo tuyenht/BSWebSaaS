@@ -319,7 +319,8 @@ it('keeps a proved code when a read after it fails, so «Xác minh» again finis
         ->and(app(PendingSignups::class)->proved($token)?->email)->toBe($email);
     $page = suPage();
     expect(suText($page))->toContain(__('signup.page.error.check_failed'))
-        ->and($page->getContent())->toContain('name="code[]"')->toContain('value="'.$code[0].'"');
+        ->and($page->getContent())->toContain('name="code[]"')->toContain('value="'.$code[0].'"')
+        ->and($page->getContent())->not->toContain('su-otp bad')->not->toContain('aria-invalid');
 
     // the key is back: the same press finishes it, with a new session id
     config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
