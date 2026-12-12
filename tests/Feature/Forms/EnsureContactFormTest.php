@@ -78,14 +78,17 @@ it('gives a form changed on the forms screen the examples it lacks, only where a
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên', 'en' => 'Name'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Số máy bàn công ty'], 'sort_order' => 2],
             ['key' => 'email', 'type' => 'email', 'label' => ['vi' => 'Email'], 'sort_order' => 3, 'options' => ['placeholder' => ['vi' => '']]],
-            ['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý'], 'is_required' => true, 'sort_order' => 4],
+            ['key' => 'message', 'type' => 'select', 'label' => ['vi' => 'Nội dung'], 'sort_order' => 4, 'options' => ['choices' => [['value' => 'a', 'label' => ['vi' => 'A']]]]],
+            ['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý'], 'is_required' => true, 'sort_order' => 5],
         ]);
     });
 
     app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
     $after = contactFieldsOfSite1();
 
-    expect(array_keys($after))->toBe(['name', 'phone', 'email', 'consent'])
+    expect(array_keys($after))->toBe(['name', 'phone', 'email', 'message', 'consent'])
+        // a field turned into another kind keeps no default example
+        ->and($after['message']['options'])->not->toHaveKey('placeholder')
         // the default label is kept, so the default example fits: it is added (the screen cannot edit examples)
         ->and($after['name']['options']['placeholder']['vi'])->toBe('Nguyễn Văn An')
         // a relabelled field asks for something else: no example is put in it
@@ -94,7 +97,17 @@ it('gives a form changed on the forms screen the examples it lacks, only where a
         ->and($after['email']['options']['placeholder']['vi'])->toBe('ten@congty.vn')
         // nothing else of the site's form moves: no field brought back, labels as written
         ->and(app(Tenancy::class)->enter(1, fn () => Form::query()->where('key', 'contact')->firstOrFail()->fields()->pluck('label', 'key')->all()))
-        ->toBe(['name' => ['en' => 'Name', 'vi' => 'Họ tên'], 'phone' => ['vi' => 'Số máy bàn công ty'], 'email' => ['vi' => 'Email'], 'consent' => ['vi' => 'Tôi đồng ý']]);
+        ->toBe(['name' => ['en' => 'Name', 'vi' => 'Họ tên'], 'phone' => ['vi' => 'Số máy bàn công ty'], 'email' => ['vi' => 'Email'], 'message' => ['vi' => 'Nội dung'], 'consent' => ['vi' => 'Tôi đồng ý']]);
+});
+
+it('leaves a field of a changed form alone when its label is in a language the defaults have no wording for', function (): void {
+    app(Tenancy::class)->enter(1, fn () => Form::query()->create(['key' => 'contact', 'name' => ['fr' => 'Contact'], 'status' => 'active', 'settings' => ['edited' => true]])->fields()->create(
+        ['key' => 'name', 'type' => 'text', 'label' => ['fr' => "Nom de l'entreprise"], 'is_required' => true, 'sort_order' => 1],
+    ));
+
+    app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
+
+    expect(contactFieldsOfSite1()['name']['options'])->not->toHaveKey('placeholder');
 });
 
 it('keeps a field whose example is not a per-language list as it is', function (): void {

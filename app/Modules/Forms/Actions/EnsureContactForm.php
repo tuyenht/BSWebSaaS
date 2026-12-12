@@ -156,15 +156,22 @@ final class EnsureContactForm
      * existed), keeping every example the site already has word for word. A blank example counts as
      * none; an example that is not a per-language list is the site's own and stays. With
      * $onlyUnderDefaultLabel, a field the site relabelled (any language differing from the default
-     * label) is left alone: the default example may not fit what it now asks for.
+     * label, or written in a language the defaults have no wording for) or turned into another kind of
+     * field is left alone: the default example may not fit what it now asks for.
      */
     private function fillMissingExamples(Form $form, bool $onlyUnderDefaultLabel): void
     {
         $labels = array_column(self::FIELDS, 'label', 'key');
+        $types = array_column(self::FIELDS, 'type', 'key');
         foreach ($form->fields()->whereIn('key', array_keys(self::PLACEHOLDERS))->get() as $field) {
             if ($onlyUnderDefaultLabel) {
                 $default = $this->inEveryLanguage($labels[$field->key]);
-                $own = array_intersect_key(Cast::arr($field->label), $default);
+                $label = Cast::arr($field->label);
+                // another kind of field, or a label in a language the defaults have no wording for
+                if ($field->type !== $types[$field->key] || array_diff_key($label, $default) !== []) {
+                    continue;
+                }
+                $own = array_intersect_key($label, $default);
                 $shared = array_intersect_key($default, $own);
                 ksort($own);
                 ksort($shared);
