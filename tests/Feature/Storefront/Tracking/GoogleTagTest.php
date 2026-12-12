@@ -117,11 +117,11 @@ it('prints Google Analytics and Google Ads through one gtag.js load, in the head
         // all four signals start denied, before any config, and the tags wait for an update
         ->and(GoogleTag::INIT)->toContain("gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500})")
         ->and(strpos(GoogleTag::INIT, "gtag('consent','default'"))->toBeLessThan(strpos(GoogleTag::INIT, "gtag('config',c.ga4)"))
-        // Global Privacy Control or Do Not Track: nothing loads, nothing is configured, no grant passes
-        // (the behaviour itself runs in tests/js/sf-gtag-init.test.mjs)
-        ->and(GoogleTag::INIT)->toContain("g=n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'")
+        // Global Privacy Control or Do Not Track: nothing loads, nothing is configured, no grant passes,
+        // read again at each update (the behaviour itself runs in tests/js/sf-gtag-init.test.mjs)
+        ->and(GoogleTag::INIT)->toContain("function p(){return n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'}")->toContain('g=p()')
         ->toContain('function load(){if(l||g)return')->toContain('if(a||g||!c.ads)return')->toContain("if(c.ga4&&!g){gtag('config',c.ga4)")
-        ->toContain("if(u&&g)for(var k in u)if(u[k]==='granted')return;")
+        ->toContain("if(u&&(g=g||p()))for(var k in u)if(u[k]==='granted')return;")
         // Ads (basic mode) is configured only once a consent update grants ad_storage
         ->and(GoogleTag::INIT)->toContain("if(u&&u.ad_storage==='granted')ads()");
 });
@@ -203,14 +203,13 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
     $enforced = gtCsp($response);
     $report = (string) $response->headers->get(PageCsp::REPORT_ONLY_HEADER);
 
-    // enforced: the scripts exactly (the boot hash, the init hash, Analytics' loader; never the Ads hosts,
-    // whose code cannot run before a consent update), the rest open to https
+    // enforced: the scripts exactly (the boot hash, the init hash, the tools' loaders: the Ads hosts too,
+    // as the page's consent banner can grant Ads), the rest open to https
     expect($enforced)->toBe(StorefrontCsp::header([
-        'script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com'],
+        'script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://www.google.com'],
         'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:'],
     ]))
         ->toContain(StorefrontChrome::textSizeBootHash())
-        ->not->toContain('googleadservices')->not->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.GoogleTag::initHash().' https://www.googletagmanager.com https://www.google.com')
         ->not->toContain("'unsafe-inline' https:")->not->toContain('unsafe-eval')->not->toContain('strict-dynamic')->not->toContain('nonce-');
 
     // Report-Only: every host Google's guide names, regional Google domains one by one, reported to /_csp-report
@@ -230,8 +229,10 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
         ->and($other->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBeFalse();
 });
 
-it('allows no Ads script host in the enforced policy of a website with Ads alone, and names them Report-Only', function (): void {
+it('allows no Ads script host in the enforced policy of a website with Ads alone that never asks for consent, and names them Report-Only', function (): void {
     gtOn(1, 'gads', 'AW-123456789');
+    // «Tắt hỏi»: no banner on the page, so nothing can grant Ads
+    gtConsent(1, 'off');
 
     $response = gtGet($this, 'http://a.test/')->assertOk();
 
@@ -242,6 +243,8 @@ it('allows no Ads script host in the enforced policy of a website with Ads alone
 it('ends the Report-Only round when the switch says so: the exact list enforced, no Report-Only, a new ETag', function (): void {
     gtOn(1, 'ga4', 'G-AAAA1111');
     gtOn(1, 'gads', 'AW-123456789');
+    // a website that never asks: the held Ads hosts stay out of the exact list too
+    gtConsent(1, 'off');
 
     $round = gtGet($this, 'http://a.test/')->assertOk();
     config(['storefront.tracking_csp.enforce_exact' => true]);

@@ -78,7 +78,7 @@
     },
     "resources/css/sf-floating.css": {
       "js": 0,
-      "css": 3243
+      "css": 3348
     },
     "resources/css/sf-404.css": {
       "js": 0,
@@ -87,6 +87,10 @@
     "resources/css/sf-search.css": {
       "js": 0,
       "css": 2317
+    },
+    "resources/css/sf-consent.css": {
+      "js": 0,
+      "css": 1690
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
@@ -166,6 +170,10 @@
     },
     "resources/js/sf-search-suggest.js": {
       "js": 3960,
+      "css": 0
+    },
+    "resources/js/sf-consent.js": {
+      "js": 1907,
       "css": 0
     },
     "resources/js/storefront.js": {

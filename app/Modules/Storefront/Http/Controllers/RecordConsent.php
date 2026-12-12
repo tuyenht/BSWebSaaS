@@ -30,8 +30,11 @@ use Symfony\Component\HttpFoundation\Response;
  *    past it;
  *  - 422 for a body that is not exactly the shape above: visitor_key a random base64url string of
  *    22–64 characters, the three groups each a boolean, gpc a boolean, source one of
- *    ConsentRecord::SOURCES, no other field — or whose (locale, version) is not the website's
- *    current notice for that locale (ConsentNotices::current());
+ *    ConsentRecord::SOURCES, no other field — or whose (locale, version) answers no notice of the
+ *    website (ConsentNotices::answered()): the current one; the platform's default words while the
+ *    website shows them (recorded on first use); or, for a withdrawal (nothing granted), any
+ *    earlier notice of that language, so a page opened before a newer notice can still take
+ *    consent back;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
  *    within DEDUPE_SECONDS stores nothing; any other is one new row.
  * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
@@ -88,8 +91,8 @@ final readonly class RecordConsent
         }
 
         $choice = $this->parse($body);
-        $notice = $choice === null ? null : $notices->current($choice['locale']);
-        if ($choice === null || $notice === null || $notice->version !== $choice['version']) {
+        $notice = $choice === null ? null : $notices->answered($choice['locale'], $choice['version'], ! in_array(true, $choice['choices'], true));
+        if ($choice === null || $notice === null) {
             return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 

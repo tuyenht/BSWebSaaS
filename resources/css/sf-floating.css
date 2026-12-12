@@ -9,11 +9,12 @@
 /* ───── Floating contact (theme::partials.floating-contact) ──────────────── */
 /* Round buttons fixed in a corner or along the bottom: 44px on a phone, 50px from 768px, each a disc of
    its channel's colour (--fc-fill, already darkened on the server so the white mark reads at 3:1) with a
-   white ring and a soft shadow. Labels show on hover and keyboard focus. */
+   white ring and a soft shadow. Labels show on hover and keyboard focus. While the consent bar shows, the
+   buttons sit above it (--sf-consent-h, its height, set by sf-consent.js; 0 otherwise). */
 .sf-fc__float {
     position: fixed;
     z-index: 40;
-    bottom: calc(var(--fc-oy, 24px) + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--fc-oy, 24px) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px));
     --fc-size: max(44px, 2.75rem);
     --fc-gap: 0.625rem;
     --fc-glyph: 1.5rem;
@@ -369,7 +370,7 @@
         position: fixed;
         top: auto;
         right: calc(var(--fc-ox, 20px) + env(safe-area-inset-right, 0px));
-        bottom: calc(var(--fc-oy, 24px) + env(safe-area-inset-bottom, 0px) + var(--fc-size, 44px) + 4px + var(--fc-gap, 0.625rem));
+        bottom: calc(var(--fc-oy, 24px) + env(safe-area-inset-bottom, 0px) + var(--sf-consent-h, 0px) + var(--fc-size, 44px) + 4px + var(--fc-gap, 0.625rem));
         left: auto;
         padding: 0.5rem;
     }

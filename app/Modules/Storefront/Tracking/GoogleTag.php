@@ -19,7 +19,8 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *  - for a visitor whose browser asks not to be tracked — Global Privacy Control
  *    (navigator.globalPrivacyControl) or Do Not Track (navigator.doNotTrack / window.doNotTrack
  *    '1') — loads nothing and configures nothing, and drops any later consent update that grants a
- *    signal, so no consent banner can switch tracking on for them;
+ *    signal, so no consent banner can switch tracking on for them; the signal is read again at each
+ *    update, so one switched on after the page loaded still stops the next grant;
  *  - for everyone else, sets Google Consent Mode v2 to `denied` for all four signals before any tag
  *    runs, waiting 500 ms for an update;
  *  - grants `analytics_storage` only where the website chose «Tắt hỏi» (consent_mode off), which
@@ -27,7 +28,8 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *  - configures Google Analytics at once, and loads gtag.js with the page (`now`) or once the page
  *    has loaded and the browser is idle (`idle`, the recommended strategy);
  *  - holds Google Ads back entirely (basic mode: nothing loads, no id is sent) until a consent
- *    update grants ad_storage — which only the consent records of a later change can give.
+ *    update grants ad_storage — which the website's consent banner (Consent\ConsentBanner) sends
+ *    when the visitor allows ads.
  *
  * Reads the website's switched-on Google tools in one query, once per request, only when the partial
  * asks and only for a website whose «Tích hợp» screen was ever saved: that save writes the tools and
@@ -58,8 +60,9 @@ final class GoogleTag
      * (initHash()); its input is the data-sf-gtag JSON: {"ga4"?: id, "ads"?: id, "a": analytics
      * granted by default, "now": load gtag.js with the page}.
      */
-    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),n=w.navigator,g=n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1',l=0,a=0,q=w.dataLayer=w.dataLayer||[];"
-        ."function gtag(){var u=arguments[0]==='consent'&&arguments[1]==='update'&&arguments[2];if(u&&g)for(var k in u)if(u[k]==='granted')return;q.push(arguments);if(u&&u.ad_storage==='granted')ads()}"
+    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),n=w.navigator,g=p(),l=0,a=0,q=w.dataLayer=w.dataLayer||[];"
+        ."function p(){return n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'}"
+        ."function gtag(){var u=arguments[0]==='consent'&&arguments[1]==='update'&&arguments[2];if(u&&(g=g||p()))for(var k in u)if(u[k]==='granted')return;q.push(arguments);if(u&&u.ad_storage==='granted')ads()}"
         ."function load(){if(l||g)return;l=1;var e=d.createElement('script');e.async=true;e.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(c.ga4||c.ads);d.head.appendChild(e)}"
         ."function ads(){if(a||g||!c.ads)return;a=1;gtag('config',c.ads);load()}"
         .'w.gtag=gtag;'
@@ -69,13 +72,19 @@ final class GoogleTag
         .'})(window,document);';
 
     /**
-     * The tools INIT never loads until a consent update grants them (Google Ads, basic mode). Nothing
-     * sends that update yet, so their sources are named only in the Report-Only policy, never in the
-     * enforced one: no script host is allowed for code that cannot run.
+     * The tools INIT never loads until a consent update grants them (Google Ads, basic mode). Only
+     * the website's consent banner sends that update, and it is printed exactly where the website
+     * asks for consent (consent mode not «Tắt hỏi»), as this page's tags are: there, their sources
+     * are in the enforced policy like any tool's. Where the website does not ask, nothing can grant
+     * them, so their sources are named only in the Report-Only policy: no script host is allowed for
+     * code that cannot run.
      */
     private const array HELD = ['gads'];
 
     private bool $printed = false;
+
+    /** Whether the website asks its visitors for consent (its tracking setting is not «Tắt hỏi»). */
+    private bool $asks = false;
 
     /** @var array{ga4?: string, ads?: string, a: bool, now: bool}|false|null the tags for this response, once decided (false = none) */
     private array|false|null $forPage = null;
@@ -118,7 +127,8 @@ final class GoogleTag
     /**
      * The sources the printed tags need in the page's policy, per directive (the tools' hosts plus
      * INIT's hash); empty when none was printed. $enforced leaves out the tools held back until a
-     * consent update (HELD): what the enforced policy may allow, where the Report-Only one names all.
+     * consent update (HELD) on a website that never asks for consent, as nothing can grant them
+     * there: what the enforced policy may allow, where the Report-Only one names all.
      *
      * @return array<string, list<string>>
      */
@@ -130,7 +140,7 @@ final class GoogleTag
 
         $sources = ['script-src' => [self::initHash()]];
         foreach ($this->tools as $tool) {
-            if ($enforced && in_array($tool, self::HELD, true)) {
+            if ($enforced && ! $this->asks && in_array($tool, self::HELD, true)) {
                 continue;
             }
             foreach (TrackingProviders::cspSources($tool) as $directive => $hosts) {
@@ -209,6 +219,7 @@ final class GoogleTag
         sort($this->tools);
 
         $config['a'] = ($stored['consent_mode'] ?? null) === 'off';
+        $this->asks = ! $config['a'];
         $config['now'] = $now;
 
         return $config;

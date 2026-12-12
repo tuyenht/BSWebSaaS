@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -131,7 +132,37 @@ it('refuses a choice that does not answer the website’s current notice for its
     'a language with no notice' => [['locale' => 'fr', 'version' => 'v2']],
     'another language’s version' => [['locale' => 'en', 'version' => 'v2']],
     'another website’s notice' => [['version' => 'b1']],
+    'a withdrawal under a version the website never had' => [['version' => 'v3', 'source' => 'withdraw', 'choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]],
+    // read once the app has booted: the words are translations
+    'the platform’s default words once the website has its own' => [fn (): array => ['version' => ConsentNotices::defaultVersion('vi')]],
 ]);
+
+it('takes a withdrawal made on a page that still showed an older notice', function (): void {
+    rcPost($this, rcJson(['version' => 'v1', 'source' => 'withdraw', 'choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]))->assertNoContent();
+
+    expect(rcRows())->toHaveCount(1)
+        ->and(rcRows()[0]['version'])->toBe('v1')
+        ->and(rcRows()[0]['source'])->toBe('withdraw');
+});
+
+it('records the platform’s default words as the notice a first choice answers, once, for a public language only', function (): void {
+    DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('locale', 'vi')->delete();
+    $version = ConsentNotices::defaultVersion('vi');
+
+    rcPost($this, rcJson(['version' => $version]))->assertNoContent();
+    rcPost($this, rcJson(['version' => $version, 'choices' => ['analytics' => false, 'ads' => true, 'functional' => false]]))->assertNoContent();
+
+    $notices = DB::connection('pgsql_admin')->select("select version, text::text as text from consent_notices where site_id = 1 and locale = 'vi'");
+    expect($notices)->toHaveCount(1)
+        ->and($notices[0]->version)->toBe($version)
+        // jsonb keeps its own key order: the same parts and words
+        ->and(json_decode($notices[0]->text, true))->toEqual(ConsentNotices::defaultText('vi'))
+        ->and(array_column(rcRows(), 'version'))->toBe([$version, $version]);
+
+    // a language this website does not open to visitors: refused, and no notice is written for it
+    rcPost($this, rcJson(['locale' => 'fr', 'version' => ConsentNotices::defaultVersion('fr')]))->assertStatus(422);
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->where('locale', 'fr')->count())->toBe(0);
+});
 
 it('stores nothing for a repeat of the visitor’s latest choice within 10 minutes', function (): void {
     rcPost($this, rcJson())->assertNoContent();

@@ -113,3 +113,26 @@ test('signals that do not ask for privacy change nothing', () => {
     assert.equal(p.calls()[0][2].analytics_storage, 'granted');
     assert.deepEqual(p.loaded(), [`${GTAG}G-AAAA1111`]);
 });
+
+test('a privacy signal switched on after the page loaded still stops the next grant', () => {
+    let gpc = false;
+    const attr = JSON.stringify({ ads: 'AW-123456789', a: false, now: false }).replace(/"/g, '&quot;');
+    const dom = new JSDOM(`<!doctype html><head><script data-sf-gtag="${attr}">${INIT}</script></head><body></body>`, {
+        runScripts: 'dangerously',
+        beforeParse(win) {
+            Object.defineProperty(win.navigator, 'globalPrivacyControl', { configurable: true, get: () => gpc });
+        },
+    });
+    const win = dom.window;
+    const configs = () => Array.from(win.dataLayer, (args) => Array.from(args)).filter((c) => c[0] === 'config');
+
+    gpc = true;
+    win.gtag('consent', 'update', { ad_storage: 'granted' });
+    assert.deepEqual(configs(), []);
+    assert.deepEqual(Array.from(win.document.querySelectorAll('script[src]')), []);
+
+    // and it stays on for the rest of the page, even if the signal flips back
+    gpc = false;
+    win.gtag('consent', 'update', { ad_storage: 'granted' });
+    assert.deepEqual(configs(), []);
+});

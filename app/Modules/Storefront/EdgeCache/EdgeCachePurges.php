@@ -23,11 +23,11 @@ final class EdgeCachePurges
 {
     /**
      * Tables whose rows reach a public page (content, catalogue, menus, settings, theme, addresses,
-     * the block library a page places, the words the search suggestions match, the tracking tags). Every tenant table
-     * is here or in NOT_SHOWN (a test holds it).
+     * the block library a page places, the words the search suggestions match, the tracking tags,
+     * the consent banner's words). Every tenant table is here or in NOT_SHOWN (a test holds it).
      */
     public const array TABLES = [
-        'content_block_translations', 'content_blocks',
+        'consent_notices', 'content_block_translations', 'content_blocks',
         'content_section_categories', 'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
         'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
         'product_images', 'product_site_words', 'product_taxonomies', 'product_translations', 'products', 'redirects', 'routes',
@@ -42,9 +42,9 @@ final class EdgeCachePurges
         'ai_usage_events', 'ai_usage_holds', 'ai_word_usage',
         // where a library block is placed: written with the page that places it, read by the admin
         'block_usages',
-        // visitors' consent choices and the banner texts they answered: written by visitors and the
-        // banner settings, read as proof; the banner a page prints carries no stored choice
-        'consent_notices', 'consent_records',
+        // visitors' consent choices: written by visitors, read as proof; the banner a page prints
+        // carries no stored choice (its words, consent_notices, are shown)
+        'consent_records',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
         // which pages show which form: written with the page that shows it, read by the admin

@@ -19,6 +19,7 @@ use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Storefront\Tracking\Webhook\SystemHostResolver;
@@ -58,6 +59,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(SiteEmbedCode::class);
         // Per request: whether this response printed the website's Google tags (its CSP follows them).
         $this->app->scoped(GoogleTag::class);
+        // Per request: the consent banner this page shows, decided once for the bar and the footer link.
+        $this->app->scoped(ConsentBanner::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
         // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
