@@ -31,6 +31,9 @@ use Spatie\Permission\Traits\HasRoles;
  * @property list<string>|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
  * @property array<string, mixed> $preferences
+ * @property string|null $terms_version the terms and privacy version accepted at sign-up (NULL: none, staff-made or invited)
+ * @property Carbon|null $terms_accepted_at
+ * @property Carbon|null $marketing_opt_in_at
  */
 class User extends Authenticatable implements MustVerifyEmail
 {
@@ -47,9 +50,11 @@ class User extends Authenticatable implements MustVerifyEmail
      * stays out of mass assignment so it is written only through an explicit,
      * allow-list-validated setter — never a request-data spread. job_title and phone likewise:
      * the member's own profile (Account) checks and normalises them, then writes them by name.
+     * The terms version, when they were accepted and the marketing opt-in record what the person
+     * agreed to at sign-up: written by name by the sign-up, never from a form's data.
      */
     #[\Override]
-    protected $guarded = ['preferences', 'job_title', 'phone'];
+    protected $guarded = ['preferences', 'job_title', 'phone', 'terms_version', 'terms_accepted_at', 'marketing_opt_in_at'];
 
     /** @var list<string> */
     #[\Override]
@@ -137,6 +142,8 @@ class User extends Authenticatable implements MustVerifyEmail
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',
             'preferences' => 'array',
+            'terms_accepted_at' => 'datetime',
+            'marketing_opt_in_at' => 'datetime',
         ];
     }
 }

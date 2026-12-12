@@ -1,0 +1,36 @@
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Trial claim keys
+    |--------------------------------------------------------------------------
+    |
+    | One free trial per person: trial_claims stores an HMAC of each email or phone that started a
+    | trial, never the value (Billing\Support\TrialClaims). The key is used for nothing else: never
+    | APP_KEY, never the password pepper (both are refused). `base64:` and 32 random bytes encoded,
+    | or a string of at least 32 bytes. Its version is stored with every claim.
+    |
+    | Rotating: move the current key and its version to TRIAL_CLAIM_PREVIOUS_KEY and
+    | TRIAL_CLAIM_PREVIOUS_KEY_VERSION, set a new TRIAL_CLAIM_KEY with the next version. Lookups run
+    | under both, new claims are written under the new one. A stored claim cannot be re-keyed (the
+    | value is not stored), so the previous key stays as long as its claims must count; dropping it
+    | frees those people to start another trial. `php artisan billing:trial-claim-keys` lists the
+    | claims per key version and fails on claims under a key that is no longer set. The previous key
+    | must differ from the current one in version and in value (refused otherwise).
+    |
+    */
+
+    'trial_claim_keys' => [
+        'current' => [
+            'version' => (int) env('TRIAL_CLAIM_KEY_VERSION', 1),
+            'key' => env('TRIAL_CLAIM_KEY', ''),
+        ],
+        'previous' => [
+            'version' => (int) env('TRIAL_CLAIM_PREVIOUS_KEY_VERSION', 0),
+            'key' => env('TRIAL_CLAIM_PREVIOUS_KEY', ''),
+        ],
+    ],
+
+];

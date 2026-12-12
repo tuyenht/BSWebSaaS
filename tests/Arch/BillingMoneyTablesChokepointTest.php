@@ -29,7 +29,8 @@ use Illuminate\Support\Facades\File;
  * table at run time (setTable) and SQL that is not inside a string token.
  *
  * The list holds the eight tables of this series (a check below fails when a migration creates another
- * table of the series that is not listed).
+ * table of the series that is not listed), and trial_claims: not money, but the same RLS-less site_id
+ * (issue #1312), so the same rule: only Billing (Billing\Support\TrialClaims) names it.
  */
 
 /** @return list<string> the tables only the Billing module may name */
@@ -37,7 +38,7 @@ function moneyTables(): array
 {
     return [
         'billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices',
-        'billing_attention_items', 'subscription_item_sets',
+        'billing_attention_items', 'subscription_item_sets', 'trial_claims',
     ];
 }
 
