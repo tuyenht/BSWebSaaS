@@ -12,7 +12,10 @@ use Throwable;
 /**
  * Retention of visitors' consent: a record is kept 36 months (12 valid + 24 kept as proof), then
  * removed; so is a banner text past 36 months that no record points at any more and that is no
- * longer its language's current one. Scheduled daily (routes/console.php).
+ * longer its language's current one: a newer notice of its language exists, and for a text the
+ * website published itself (ConsentNotices), a newer one it published (its pages lay the newest
+ * own words over the defaults, however many platform versions came after). Scheduled daily
+ * (routes/console.php).
  *
  * Website by website, as the app's role, inside each website's tenant context (RLS): the RESTRICTIVE
  * delete policy of the two tables still decides what may go, so this command cannot remove a live
@@ -51,6 +54,7 @@ final class PruneConsentRecords extends Command
           and exists (
               select 1 from consent_notices newer
               where newer.site_id = n.site_id and newer.locale = n.locale and newer.id > n.id
+                and (n.version like 'default-%' or newer.version not like 'default-%')
           )
         SQL;
 
