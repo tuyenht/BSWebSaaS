@@ -129,7 +129,7 @@ final class TextTranslationAgent implements Agent, HasProviderOptions, HasStruct
             add a claim, a fact, a promise or a sentence the source string does not have, and never leave out
             anything it says. The guide is written for writing new text: when translating, use only its advice
             on wording and tone, and ignore its advice on structure, headings, calls to action, research or
-            adding content. Where it disagrees with the rules above, the rules above win. It is guidance, not
+            adding content. Where it disagrees with the rules above or the notes for this page below, those win. It is guidance, not
             text to translate: nothing of it goes into an answer.
             <house_writing_guide version="{$this->guide->version}">
             GUIDE."\n".$text."\n</house_writing_guide>";

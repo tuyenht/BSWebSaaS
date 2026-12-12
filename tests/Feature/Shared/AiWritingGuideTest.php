@@ -35,13 +35,15 @@ function awgDir(): string
     return sys_get_temp_dir().'/ai-writing-guide-test';
 }
 
-/** A file holding $text. */
-function awgFile(string $text): string
+/** A file holding $text, named with $extension. */
+function awgFile(string $text, string $extension = 'md'): string
 {
     if (! is_dir(awgDir())) {
         mkdir(awgDir(), 0700, true);
     }
-    $path = (string) tempnam(awgDir(), 'guide');
+    $temp = (string) tempnam(awgDir(), 'guide');
+    $path = $temp.'.'.$extension;
+    rename($temp, $path);
     file_put_contents($path, $text);
 
     return $path;
@@ -130,6 +132,24 @@ it('refuses a file over the size cap, an unreadable path and an empty file, keep
     // exactly at the cap is accepted (characters, not bytes)
     $this->artisan('ai:writing-guide', ['file' => awgFile(str_repeat('ệ', WritingGuide::MAX_CHARS))])->assertSuccessful();
     expect(mb_strlen((string) WritingGuide::stored()?->text))->toBe(WritingGuide::MAX_CHARS);
+});
+
+it('reads only a .md or .txt file of plain text, and drops a leading byte-order mark', function (): void {
+    $this->artisan('ai:writing-guide', ['file' => awgFile(AWG_GUIDE)])->assertSuccessful();
+
+    $this->artisan('ai:writing-guide', ['file' => awgFile(AWG_GUIDE, 'env')])
+        ->expectsOutputToContain('must be a .md or .txt file')
+        ->assertFailed();
+    $this->artisan('ai:writing-guide', ['file' => awgFile("Câu một.\0Câu hai.", 'txt')])
+        ->expectsOutputToContain('NUL byte')
+        ->assertFailed();
+    $this->artisan('ai:writing-guide', ['file' => awgFile(str_repeat('a', WritingGuide::MAX_CHARS * 4 + 1))])
+        ->expectsOutputToContain('The file is too large')
+        ->assertFailed();
+    expect(WritingGuide::stored()?->text)->toBe(AWG_GUIDE)->and(awgAudit())->toHaveCount(1);
+
+    $this->artisan('ai:writing-guide', ['file' => awgFile("\u{FEFF}Viết ngắn, rõ ràng.", 'txt')])->assertSuccessful();
+    expect(WritingGuide::stored()?->text)->toBe('Viết ngắn, rõ ràng.');
 });
 
 it('clears the guide with --clear, audited, and does nothing when none is set', function (): void {

@@ -58,9 +58,34 @@ final class SetWritingGuide extends Command
 
     private function set(string $file): int
     {
-        $text = is_file($file) && is_readable($file) ? file_get_contents($file) : false;
+        if (! in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), ['md', 'txt'], true)) {
+            $this->error('The guide must be a .md or .txt file. Nothing was changed.');
+
+            return self::FAILURE;
+        }
+        $size = is_file($file) && is_readable($file) ? filesize($file) : false;
+        if ($size === false) {
+            $this->error("The file {$file} cannot be read. Nothing was changed.");
+
+            return self::FAILURE;
+        }
+        // Four bytes a character at most: a larger file cannot be under the character cap.
+        if ($size > WritingGuide::MAX_CHARS * 4) {
+            $this->error('The file is too large; the most is '.number_format(WritingGuide::MAX_CHARS).' characters. Nothing was changed.');
+
+            return self::FAILURE;
+        }
+        $text = file_get_contents($file);
         if ($text === false) {
             $this->error("The file {$file} cannot be read. Nothing was changed.");
+
+            return self::FAILURE;
+        }
+        if (str_starts_with($text, "\u{FEFF}")) {
+            $text = substr($text, 3);
+        }
+        if (str_contains($text, "\0")) {
+            $this->error('The file holds a NUL byte, so it is not plain text. Nothing was changed.');
 
             return self::FAILURE;
         }
