@@ -6,12 +6,15 @@
 #   feat(billing): staff request replacement and adjustment e-invoices (#1512); round 3 Opus 5.5 and Fable 5.2
 #   passed (verdicts in the PR comments).
 # What changes:
-#   - new: RequestReplacement, RequestAdjustment, WithdrawInvoiceRequest (staff actions), InvoiceDesk,
-#     AdjustmentTurn; changed: RecordInvoiceIssued, IssueEInvoiceJob, InvoiceLocks, InvoiceQueue,
-#     InvoiceRefused, the original-invoice listener (now through InvoiceDesk); 17 texts in each of 4 lang files.
+#   - new: RequestReplacement, RequestAdjustment, WithdrawInvoiceRequest (staff actions), AdjustmentTurn;
+#     changed: InvoiceDesk (helpers added), RecordInvoiceIssued, IssueEInvoiceJob, InvoiceLocks, InvoiceQueue,
+#     InvoiceRefused, the sweep command; 17 texts in each of 4 lang files. The original-invoice listener is not
+#     in the range (it already went through InvoiceDesk).
 #   - schedule (routes/console.php): billing:issue-invoices keeps its name and every-15-minutes slot; its
 #     overlap lock goes from the default day to 30 minutes, and the sweep now covers every requested kind, not
-#     only originals. Names are unchanged, so step 8 expects nothing added or removed.
+#     only originals. Names are unchanged, so step 8 expects nothing added or removed. The lock name does not
+#     hold its expiry, so a lock left by a killed sweep under the old day-long expiry would hold off the next
+#     sweeps until it ends; on prod the sweep does nothing (below), so that would cost nothing.
 #   Live paths on prod: the three staff actions have no caller outside tests (no screen, route or command).
 #   The listener runs only on CheckoutPaid, which only ConfirmPayment raises, and nothing outside
 #   app/Modules/Billing reaches ConfirmPayment. The sweep runs every 15 minutes, but the bound issuer is the
