@@ -10936,5 +10936,8 @@
     "billing.refusal.plan_changed": "The current plan changed while the order was being made. Please try again.",
     "billing.refusal.nothing_added": "The new custom plan adds nothing to the current one. Please add a feature or raise a quantity.",
     "billing.refusal.period_ending": "The current period is about to end, so the difference for the days left cannot be worked out. Please change the plan once the next period has started.",
+    "billing.refusal.not_a_downgrade": "The plan chosen for the next period costs no less than the current one. To use a bigger plan, upgrade now and pay the difference.",
+    "billing.refusal.committed": "This website is committed to its current plan for a while yet. You can move to a smaller plan or remove features once the commitment ends.",
+    "billing.refusal.reason_required": "Please give the reason for changing the plan (at most 500 characters).",
     "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)"
 }

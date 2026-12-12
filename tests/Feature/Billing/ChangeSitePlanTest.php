@@ -29,7 +29,7 @@ use Illuminate\Support\Str;
  * A website's running plan changed in the middle of its period and paid now (ChangeSitePlan), and the
  * payment applied (ConfirmPayment → ApplyPaidCheckout): one bill line, the new plan for the days left less
  * what is left of the old one, rounded half up, VAT at the plan's rate, the days counted from the
- * checkout's expiry (3 days after it opens) to the period's end, rounded down; nothing of the plan changes
+ * checkout's expiry (3 days after it opens, or one day before the period ends when that is sooner) to the period's end, rounded down; nothing of the plan changes
  * until it is paid, and a payment after the expiry is recorded for staff, never applied; then the
  * subscription, the custom plan's sets and the website move in the transaction that marks it paid,
  * dropping whatever waited for the next period. An add-on keeps what the set in force holds at its price
@@ -220,19 +220,23 @@ it('prices a yearly plan on its yearly figures, by the days of the year left', f
     ])->and($checkout['snapshot']['days'])->toBe(['left' => 262, 'total' => 365]);
 });
 
-it('bills the one whole day left after the time to pay, and refuses a change with none left, in plain words', function (): void {
+it('shortens the time to pay to one day before the period ends, bills that day, and refuses a change in the last day, in plain words', function (): void {
     $staff = chgStaff();
-    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '26 days' + interval '1 hour'", "now() + interval '4 days' + interval '1 hour'");
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '28 days' + interval '1 hour'", "now() + interval '2 days' + interval '1 hour'");
 
     $checkout = chgCheckout($opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+    $expiry = (bool) DB::scalar(<<<'SQL'
+        select c.expires_at = s.current_period_end - interval '1 day' from billing_checkouts c join subscriptions s on s.id = c.subscription_id where c.ulid = ?
+        SQL, [$opened->ulid]);
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
     DB::table('subscriptions')->where('id', $sub)->update([
-        'current_period_start' => DB::raw("now() - interval '27 days'"), 'current_period_end' => DB::raw("now() + interval '3 days' + interval '23 hours'"),
+        'current_period_start' => DB::raw("now() - interval '29 days' - interval '1 hour'"), 'current_period_end' => DB::raw("now() + interval '23 hours'"),
     ]);
     $late = chgRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
 
     // 200 000 / 30 = 6 666.67 and 499 000 / 30 = 16 633.33, each rounded half up
-    expect($checkout)->toMatchArray(['net' => 6_667, 'vat' => 667, 'amount' => 7_334])
+    expect($expiry)->toBeTrue()
+        ->and($checkout)->toMatchArray(['net' => 6_667, 'vat' => 667, 'amount' => 7_334])
         ->and($checkout['line'])->toMatchArray(['unit' => 16_633, 'credit' => 9_966, 'net' => 6_667])
         ->and($checkout['snapshot']['days'])->toBe(['left' => 1, 'total' => 30])
         ->and($late?->reason)->toBe(CheckoutRefused::PERIOD_ENDING)
@@ -530,6 +534,9 @@ it('tells a change that still fits its subscription from one that does not, by e
             ]);
             DB::table('subscriptions')->where('id', $sub)->update(['price_id' => chgPrice('plan.biz')]);
             break;
+        case 'past due':
+            DB::table('subscriptions')->where('id', $sub)->update(['status' => 'past_due']);
+            break;
         case 'time to pay':
             $id = chgClone($staff, $opened, "now() + interval '1 millisecond'")['id'];
             usleep(20_000);
@@ -538,7 +545,7 @@ it('tells a change that still fits its subscription from one that does not, by e
 
     expect($fitsBefore)->toBeTrue()
         ->and(ApplyPaidCheckout::changeStillFits($id, $sub))->toBeFalse();
-})->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'time to pay']);
+})->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'past due', 'time to pay']);
 
 it('refuses a change whose running plan moved between the first read and its lock', function (): void {
     $staff = chgStaff();
@@ -643,10 +650,11 @@ it('adds more of a held feature on its own line and price row, and refuses an ad
         ->toBe([(int) $held->price_id, 2, 199_000, 50_000, (int) $held->net_vnd + 120_000]);
 });
 
-it('retires the custom plan set and clears its commitment when a move to a ready plan is paid', function (): void {
+it('retires the custom plan set and keeps its commitment, without its discount, when a move to a ready plan is paid', function (): void {
     $staff = chgStaff();
     $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
     DB::table('subscriptions')->where('id', $sub)->update(['commitment_months' => 12, 'commitment_ends_at' => DB::raw("now() + interval '12 months'")]);
+    $endsAt = DB::table('subscriptions')->where('id', $sub)->value('commitment_ends_at');
     $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
 
     expect(chgPay($staff, $opened, 'FT5IREADY')->result)->toBe(ConfirmedPayment::APPLIED);
@@ -655,7 +663,37 @@ it('retires the custom plan set and clears its commitment when a move to a ready
     $meta = json_decode(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->value('meta'), true);
     expect(chgSets($sub))->toBe(['retired'])
         ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->exists())->toBeFalse()
-        ->and([(int) $s->item_id, (int) $s->price_id, $s->commitment_months, $s->commitment_ends_at])->toBe([chgItem('plan.ind'), chgPrice('plan.ind'), null, null])
-        ->and($meta['commitment_dropped'])->toBe(12)
+        ->and([(int) $s->item_id, (int) $s->price_id, (int) $s->commitment_months, $s->commitment_ends_at])->toBe([chgItem('plan.ind'), chgPrice('plan.ind'), 12, $endsAt])
+        ->and($meta['commitment_discount_dropped'])->toBe(12)
         ->and($meta['sets_retired'][0]['was'])->toBe('current');
+
+    // the commitment kept gives nothing a ready plan's quote: a custom plan bought from it later is quoted
+    // without it (no custom_pack step is offered for it)
+    $custom = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, [
+        'feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.prod' => 1, 'feature.docs' => 1, 'feature.rfq' => 1, 'feature.lang' => 1,
+    ], CHG_RETURN);
+    expect(chgCheckout($custom)['snapshot']['quote']['commitment_months'])->toBeNull();
+});
+
+it('prices an add-on with the custom plan\'s commitment step only while the commitment runs', function (): void {
+    $staff = chgStaff();
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+        'group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+    ]);
+    CatalogSettings::bumpVersion();
+    $opened = app(OpenCheckout::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1], 12, 'monthly', CHG_RETURN);
+    expect(chgPay($staff, $opened, 'FT5ICOMMIT')->result)->toBe(ConfirmedPayment::APPLIED);
+    $sub = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
+    // the twelve months ended a day ago; the subscription still records them
+    DB::table('subscriptions')->where('id', $sub)->update(['commitment_ends_at' => DB::raw("now() - interval '1 day'")]);
+    $more = ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1, 'feature.svc' => 1];
+
+    $addon = chgCheckout(app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $more, CHG_RETURN));
+
+    expect($addon['purpose'])->toBe('addon')
+        ->and($addon['snapshot']['quote']['commitment_months'])->toBeNull()
+        ->and($addon['snapshot']['added']['quoted_vnd'])->toBe(app(QuoteSiteComposition::class)->composition($more)->totals['net'])
+        ->and($addon['snapshot']['added']['quoted_vnd'])->toBeGreaterThan(app(QuoteSiteComposition::class)->composition($more, 12)->totals['net'])
+        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('commitment_months'))->toBe(12);
 });
