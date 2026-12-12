@@ -33,9 +33,11 @@ use stdClass;
  *    price of the checkout's line now, its period unchanged; the set staged on the checkout comes into
  *    force (the custom plan), the set in force it replaces is retired, and a change waiting for the next
  *    period (a downgrade, its next set, a cycle change) is dropped: the plan paid for now is what renews.
- *    A commitment stays only when the new composition's price takes it (its quote records it): a ready
- *    plan takes none, so moving to one, or to a composition the commitment lowers nothing for, clears it
- *    (billing-pricing-spec step 5 §7: a commitment is recorded only when it lowers the price). The website
+ *    A commitment is never shortened nor cleared by a move up (commitment_ends_at stays, and with it
+ *    commitment_months, which the database ties to it): it still holds a move down back until it ends
+ *    (SchedulePlanChange: committed). Only its discount goes when the new plan's price takes none (a ready
+ *    plan never does; a composition's quote records it only when it lowers the price): a ready plan's
+ *    price, and what is quoted from one, ignore it. The website
  *    is put on the new plan (SetSitePlan) and given what it gives (SiteComposition). The caller checks
  *    first that the subscription is still what the checkout was priced from and that it is paid in time
  *    (changeStillFits());
@@ -179,8 +181,8 @@ final readonly class ApplyPaidCheckout
         $itemId = Cast::int($line->item_id);
         $priceId = $line->price_id === null ? null : Cast::int($line->price_id);
         $waiting = DB::selectOne('select next_item_id, next_cycle, commitment_months from subscriptions where id = ?', [$subscriptionId]);
-        // the new composition's quote records the commitment only when it lowers its price; a ready plan's
-        // checkout records no quote
+        // the new composition's quote records the commitment only when it lowers its price (a ready plan's
+        // checkout records no quote): its discount is then kept, else it goes; the commitment itself stays
         $binds = DB::selectOne(<<<'SQL'
             select ((composition->'quote'->>'commitment_months') is not null)::int as binds from billing_checkouts where id = ?
             SQL, [$checkoutId]);
@@ -206,12 +208,9 @@ final readonly class ApplyPaidCheckout
             throw new LogicException('A change to the custom plan brings its staged set into force; a change to a ready plan has none.');
         }
         $moved = DB::update(<<<'SQL'
-            update subscriptions set item_id = ?, price_id = ?, next_item_id = null, next_cycle = null,
-                commitment_months = case when ?::int = 1 then commitment_months end,
-                commitment_ends_at = case when ?::int = 1 then commitment_ends_at end,
-                updated_at = now()
+            update subscriptions set item_id = ?, price_id = ?, next_item_id = null, next_cycle = null, updated_at = now()
             where id = ? and status = 'active'
-            SQL, [$itemId, $priceId, (int) $keepsCommitment, (int) $keepsCommitment, $subscriptionId]);
+            SQL, [$itemId, $priceId, $subscriptionId]);
         if ($moved !== 1) {
             throw new LogicException('An active plan held for update is moved by this update.');
         }
@@ -234,7 +233,7 @@ final readonly class ApplyPaidCheckout
             'dropped_next' => $waiting instanceof stdClass && ($waiting->next_item_id !== null || $waiting->next_cycle !== null)
                 ? ['item' => $waiting->next_item_id === null ? null : Cast::int($waiting->next_item_id), 'cycle' => $waiting->next_cycle]
                 : null,
-            'commitment_dropped' => ! $keepsCommitment && $waiting instanceof stdClass && $waiting->commitment_months !== null
+            'commitment_discount_dropped' => ! $keepsCommitment && $waiting instanceof stdClass && $waiting->commitment_months !== null
                 ? Cast::int($waiting->commitment_months)
                 : null,
         ]);

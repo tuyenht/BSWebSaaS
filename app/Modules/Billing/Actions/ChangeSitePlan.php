@@ -44,8 +44,8 @@ use stdClass;
  *
  * What the running plan is worth a period: a ready plan's held price row (× its yearly months when yearly),
  * a custom plan's set in force (the sum of its lines' net). What the new one is worth: today's quote at the
- * running cycle (for a composition, with the subscription's commitment). Moving to the custom plan, the
- * composition waits as a set `staged` on this checkout (its lines are the quote's, one per feature at its
+ * running cycle (for a composition, with the custom plan's commitment; a ready plan's counts for
+ * nothing). Moving to the custom plan, the composition waits as a set `staged` on this checkout (its lines are the quote's, one per feature at its
  * price row) and comes into force when the checkout is paid; cancelling the checkout retires it.
  *
  * An add-on (the custom plan given more) never reprices what the set in force holds: its features keep
@@ -162,7 +162,10 @@ final readonly class ChangeSitePlan
     private static function running(int $siteId): array
     {
         $row = DB::selectOne(<<<'SQL'
-            select s.id, s.item_id, i.code, s.cycle, s.commitment_months, s.status,
+            select s.id, s.item_id, i.code, s.cycle, s.status,
+                -- a ready plan's price takes no commitment: one kept from a custom plan moved up from gives
+                -- what is quoted from it no discount (it still holds a move down back, SchedulePlanChange)
+                case when i.is_composition then s.commitment_months end as commitment_months,
                 (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current') as set_id
             from subscriptions s join billing_items i on i.id = s.item_id
             where s.site_id = ? and s.kind = 'plan' and s.status in ('pending', 'active', 'past_due')

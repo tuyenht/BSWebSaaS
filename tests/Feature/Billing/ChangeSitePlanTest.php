@@ -650,10 +650,11 @@ it('adds more of a held feature on its own line and price row, and refuses an ad
         ->toBe([(int) $held->price_id, 2, 199_000, 50_000, (int) $held->net_vnd + 120_000]);
 });
 
-it('retires the custom plan set and clears its commitment when a move to a ready plan is paid', function (): void {
+it('retires the custom plan set and keeps its commitment, without its discount, when a move to a ready plan is paid', function (): void {
     $staff = chgStaff();
     $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
     DB::table('subscriptions')->where('id', $sub)->update(['commitment_months' => 12, 'commitment_ends_at' => DB::raw("now() + interval '12 months'")]);
+    $endsAt = DB::table('subscriptions')->where('id', $sub)->value('commitment_ends_at');
     $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
 
     expect(chgPay($staff, $opened, 'FT5IREADY')->result)->toBe(ConfirmedPayment::APPLIED);
@@ -662,7 +663,14 @@ it('retires the custom plan set and clears its commitment when a move to a ready
     $meta = json_decode(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->value('meta'), true);
     expect(chgSets($sub))->toBe(['retired'])
         ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->exists())->toBeFalse()
-        ->and([(int) $s->item_id, (int) $s->price_id, $s->commitment_months, $s->commitment_ends_at])->toBe([chgItem('plan.ind'), chgPrice('plan.ind'), null, null])
-        ->and($meta['commitment_dropped'])->toBe(12)
+        ->and([(int) $s->item_id, (int) $s->price_id, (int) $s->commitment_months, $s->commitment_ends_at])->toBe([chgItem('plan.ind'), chgPrice('plan.ind'), 12, $endsAt])
+        ->and($meta['commitment_discount_dropped'])->toBe(12)
         ->and($meta['sets_retired'][0]['was'])->toBe('current');
+
+    // the commitment kept gives nothing a ready plan's quote: a custom plan bought from it later is quoted
+    // without it (no custom_pack step is offered for it)
+    $custom = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, [
+        'feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.prod' => 1, 'feature.docs' => 1, 'feature.rfq' => 1, 'feature.lang' => 1,
+    ], CHG_RETURN);
+    expect(chgCheckout($custom)['snapshot']['quote']['commitment_months'])->toBeNull();
 });

@@ -42,9 +42,10 @@ use Throwable;
  * changed while the order was being made: try again) · period_ending (the period's last day is under way:
  * change the plan in the next period).
  *
- * A change from the next period (SchedulePlanChange): not_a_downgrade (the plan chosen costs no less a
- * month than the one running: a bigger plan is paid now) · committed (the website's commitment runs past
- * this period: it changes once the commitment ends) · reason_required (staff changing a plan by hand say
+ * A change from the next period (SchedulePlanChange): not_a_downgrade (the next period chosen, at its
+ * cycle, costs no less than the running plan's next period at its own: a bigger plan is paid now) ·
+ * committed (the website's commitment runs past this period, a paid move up included: it changes once the
+ * commitment ends) · reason_required (staff changing a plan by hand say
  * why), and plan_not_running, plan_changed as above.
  *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·

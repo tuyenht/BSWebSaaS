@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Exceptions\NoYearlyFigure;
 use App\Modules\Shared\Billing\CheckoutLine;
 use App\Modules\Shared\Billing\TaxCode;
 use App\Modules\Shared\Billing\VatLine;
@@ -70,6 +71,8 @@ final readonly class HeldPeriod
      * The next period of the running (active or past due) plan subscription $subscriptionId, labelled in
      * $locale.
      *
+     * @throws NoYearlyFigure a yearly ready plan whose price row in force when the period ends has no
+     *                        yearly figure
      * @throws LogicException for a subscription that is not a running plan with a period, or holds what
      *                        the database never lets it hold
      */
@@ -176,29 +179,12 @@ final readonly class HeldPeriod
     private static function fromPrice(int $subscriptionId, stdClass $item, string $cycle, ?int $heldPriceId, CarbonImmutable $at, string $locale): self
     {
         $itemId = Cast::int($item->id);
-        $query = DB::table('billing_item_prices as p')->where('p.item_id', $itemId)->whereNull('p.cancelled_at')
-            ->where('p.effective_from', '<=', Catalog::at($at));
-        if ($heldPriceId !== null) {
-            $held = DB::table('billing_item_prices')->where('id', $heldPriceId)->first(['id', 'effective_from']);
-            if (! $held instanceof stdClass) {
-                throw new LogicException("Price {$heldPriceId} does not exist.");
-            }
-            $query->where('p.apply_to', 'renewal')
-                ->whereRaw('(p.effective_from, p.id) > (?::timestamptz, ?)', [Cast::string($held->effective_from), $heldPriceId]);
-        }
-        $price = $query->orderByDesc('p.effective_from')->orderByDesc('p.id')
-            ->first(['p.id', 'p.price_vnd', 'p.yearly_months', 'p.tax_code', 'p.vat_rate_bp']);
-        $repriced = $heldPriceId !== null && $price instanceof stdClass ? [$itemId] : [];
-        if (! $price instanceof stdClass && $heldPriceId !== null) {
-            $price = DB::table('billing_item_prices')->where('id', $heldPriceId)->first(['id', 'price_vnd', 'yearly_months', 'tax_code', 'vat_rate_bp']);
-        }
-        if (! $price instanceof stdClass) {
-            throw new LogicException("Item {$itemId} has no price in force at {$at->toIso8601String()}.");
-        }
+        $price = self::readyPrice($itemId, $heldPriceId, $at);
+        $repriced = $heldPriceId !== null && Cast::int($price->id) !== $heldPriceId ? [$itemId] : [];
 
         $unit = Cast::int($price->price_vnd);
         if ($cycle === 'yearly') {
-            $months = $price->yearly_months ?? throw new LogicException('Price '.Cast::int($price->id).' has no yearly figure.');
+            $months = $price->yearly_months ?? throw new NoYearlyFigure(Cast::int($price->id));
             $unit *= Cast::int($months);
         }
         $code = Cast::string($item->code);
@@ -211,5 +197,34 @@ final readonly class HeldPeriod
 
         return new self($subscriptionId, $itemId, $cycle, null, [$line], $repriced,
             Cast::int($item->ai_words_monthly), Cast::int($item->ai_images_monthly), $at);
+    }
+
+    /**
+     * The price row a ready plan $itemId's next period is priced at (id, price_vnd, yearly_months, tax_code,
+     * vat_rate_bp): staying on it, its held row $heldPriceId unless a newer row meant for renewals is in force
+     * at $at (the period's end); moving to it ($heldPriceId null), its row in force at $at.
+     *
+     * @throws LogicException when it has none
+     */
+    public static function readyPrice(int $itemId, ?int $heldPriceId, CarbonImmutable $at): stdClass
+    {
+        $query = DB::table('billing_item_prices as p')->where('p.item_id', $itemId)->whereNull('p.cancelled_at')
+            ->where('p.effective_from', '<=', Catalog::at($at));
+        if ($heldPriceId !== null) {
+            $held = DB::table('billing_item_prices')->where('id', $heldPriceId)->first(['id', 'effective_from']);
+            if (! $held instanceof stdClass) {
+                throw new LogicException("Price {$heldPriceId} does not exist.");
+            }
+            $query->where('p.apply_to', 'renewal')
+                ->whereRaw('(p.effective_from, p.id) > (?::timestamptz, ?)', [Cast::string($held->effective_from), $heldPriceId]);
+        }
+        $price = $query->orderByDesc('p.effective_from')->orderByDesc('p.id')
+            ->first(['p.id', 'p.price_vnd', 'p.yearly_months', 'p.tax_code', 'p.vat_rate_bp']);
+        if (! $price instanceof stdClass && $heldPriceId !== null) {
+            $price = DB::table('billing_item_prices')->where('id', $heldPriceId)->first(['id', 'price_vnd', 'yearly_months', 'tax_code', 'vat_rate_bp']);
+        }
+
+        return $price instanceof stdClass ? $price
+            : throw new LogicException("Item {$itemId} has no price in force at {$at->toIso8601String()}.");
     }
 }

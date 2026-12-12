@@ -94,6 +94,44 @@ final class QuoteSiteComposition
     {
         self::cycle($cycle);
         [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
+
+        return $this->compose($catalog, $version, $features, $commitmentMonths, $cycle, $locale);
+    }
+
+    /**
+     * The custom plan of $features as a website holding some of them has it from its next period (fewer
+     * features, SchedulePlanChange), monthly: a feature in $held keeps the price row its line holds (unit,
+     * tiers, tax), whatever row is in force today and even off sale; everything else is as composition()
+     * works it out now, the task-count step of the new number of tasks, the plans it may go through and the
+     * floor included. $commitmentMonths is the commitment still running when that period starts; one the
+     * catalog no longer offers a step for gives no discount (it is still held, never refused).
+     *
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     * @param  array<string, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}>  $held  lower-case code → the held price row
+     */
+    public function held(array $features, array $held, ?int $commitmentMonths, string $locale = 'vi'): Quote
+    {
+        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
+        $priced = $catalog->features;
+        foreach ($held as $code => $row) {
+            if (isset($priced[$code])) {
+                $priced[$code]['price'] = $row;
+                $priced[$code]['on_sale'] = true;
+            }
+        }
+        $catalog = new SiteCatalog($priced, $catalog->plans, $catalog->includedCostVnd, $catalog->steps, $catalog->ai, $catalog->at);
+        if ($commitmentMonths !== null && ! in_array($commitmentMonths, $catalog->steps->commitments([SiteCatalog::GROUP]), true)) {
+            $commitmentMonths = null;
+        }
+
+        return $this->compose($catalog, $version, $features, $commitmentMonths, 'monthly', $locale);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     */
+    private function compose(SiteCatalog $catalog, int $version, array $features, ?int $commitmentMonths, string $cycle, string $locale): Quote
+    {
         $price = $this->price($catalog, $features, $commitmentMonths);
         $want = self::wanted($features);
 

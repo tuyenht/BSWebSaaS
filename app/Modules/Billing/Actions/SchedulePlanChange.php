@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\NoYearlyFigure;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\HeldPeriod;
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -29,10 +32,14 @@ use stdClass;
  * it starts, not now.
  *
  * Written on the subscription: next_item_id (the plan moved to; the custom plan for a composition) and
- * next_cycle (the cycle moved to); a composition is a `next` set of today's quote of it (reason `downgrade`,
- * `manual` by staff). Never a price row: the renewal reads the price in force when the period ends. A later
- * change replaces a waiting one (its next set retired); choosing what runs now, or cancel(), drops it. An
- * upgrade or add-on paid later drops it too (ApplyPaidCheckout), and one may wait for payment meanwhile.
+ * next_cycle (the cycle moved to); a composition is a `next` set (reason `downgrade`, `manual` by staff)
+ * whose features the custom plan holds now keep the price rows their lines hold (unit, tiers, tax), even
+ * after a rise for new buyers, while the task-count step, the plans it may go through and the floor are
+ * worked out again for what is left (QuoteSiteComposition::held; the commitment counts only while it still
+ * runs when the next period starts). Never a price row: the renewal reads the price in force when the
+ * period ends. A later change replaces a waiting one (its next set retired); choosing what runs now, or
+ * cancel(), drops it. An upgrade or add-on paid later drops it too (ApplyPaidCheckout), and one may wait
+ * for payment meanwhile.
  *
  * Who: as OpenCheckout (staff, or a member who may pay while checkout is switched on; never in a support
  * session). byHand(): staff only, with a reason, and none of the customer's limits (a bigger plan, a
@@ -40,11 +47,17 @@ use stdClass;
  * (and the custom plan, and the plan a composition is priced through), ascending; then the subscription,
  * read again: anything moved since the first read → plan_changed. Audit `billing.subscription.next_set`.
  *
+ * A downgrade is judged, under the locks, by what the renewal will charge: the next period as written
+ * (HeldPeriod::forNextPeriod, at the cycle moved to) must cost strictly less before tax than the next
+ * period of what runs now, at its own cycle, with nothing waiting. A change of cycle alone is no downgrade
+ * and is not judged.
+ *
  * Refused (CheckoutRefused): plan_not_running (not active in a paid period), plan_changed, not_a_downgrade
- * (another plan costing no less a month than the one held, or a composition that is not the held one with
- * fewer features), committed (a commitment running past this period, unless only the cycle changes),
- * reason_required (byHand); QuoteRefused for what the catalog does not sell (a yearly custom plan, a plan
- * with no yearly figure, one not on sale).
+ * (a next period costing no less than the one held, or, custom plan to custom plan, a composition that is
+ * not the held one with fewer features), committed (a commitment running past this period, unless only
+ * the cycle changes; a paid move up keeps it), reason_required (byHand); QuoteRefused for what the catalog
+ * does not sell (a yearly custom plan, a ready plan whose price row in force when the period ends has no
+ * yearly figure, one not on sale).
  */
 final readonly class SchedulePlanChange
 {
@@ -133,7 +146,10 @@ final readonly class SchedulePlanChange
         $quote = null;
         if (isset($to['features'])) {
             $features = $to['features'];
-            $quote = fn (): Quote => $this->plans->composition($features, null, 'monthly', $locale);
+            // what the custom plan holds keeps its price rows; its commitment counts while it runs then
+            $held = $running['custom'] && $running['set'] !== null ? self::heldRows($running['set']) : [];
+            $commitment = $running['custom'] && $running['committed'] ? $running['commitment'] : null;
+            $quote = fn (): Quote => $this->plans->held($features, $held, $commitment, $locale);
         } elseif (isset($to['plan']) && mb_strtolower($to['plan']) !== mb_strtolower($running['code'])) {
             $planCode = $to['plan'];
             $quote = fn (): Quote => $this->plans->plan($planCode, 'monthly', $locale);
@@ -168,9 +184,10 @@ final readonly class SchedulePlanChange
             }
             $target = $this->target($running, $to, $quote === null ? null : OpenCheckout::pricedUnder($quote(), $locked), $custom, $reason === null);
             $subscriptionId = Cast::int($sub->id);
-            $stays = $target['item'] === $running['item'] && $target['lines'] === null && $target['cycle'] === $running['cycle'];
-            if ($stays && $running['next_item'] === null && $running['next_cycle'] === null) {
-                return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+            // the running plan, at a cycle: a change of cycle alone is no downgrade
+            $same = $target['item'] === $running['item'] && $target['lines'] === null;
+            if ($same && $target['cycle'] === $running['cycle'] && $running['next_item'] === null && $running['next_cycle'] === null) {
+                return self::next($subscriptionId, $locale);
             }
 
             $locks->counted($subscriptionId);
@@ -180,13 +197,23 @@ final readonly class SchedulePlanChange
                 where subscription_id = ? and state = 'next'
                 returning id
                 SQL, [$subscriptionId]);
+            // what the renewal would charge with nothing waiting, to judge a downgrade by (staff by hand: none)
+            $held = null;
+            if ($reason === null && ! $same) {
+                DB::update('update subscriptions set next_item_id = null, next_cycle = null, updated_at = now() where id = ?', [$subscriptionId]);
+                $held = self::next($subscriptionId, $locale);
+            }
             DB::update('update subscriptions set next_item_id = ?, next_cycle = ?, updated_at = now() where id = ?', [
-                $target['item'] === $running['item'] && $target['lines'] === null ? null : $target['item'],
+                $same ? null : $target['item'],
                 $target['cycle'] === $running['cycle'] ? null : $target['cycle'],
                 $subscriptionId,
             ]);
             $set = $target['lines'] === null ? null : self::holdNext($subscriptionId, $reason === null ? 'downgrade' : 'manual', $target['ai'], $target['lines']);
             DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
+            $next = self::next($subscriptionId, $locale);
+            if ($held !== null && $next->totals['net'] >= $held->totals['net']) {
+                throw new CheckoutRefused(CheckoutRefused::NOT_A_DOWNGRADE);
+            }
 
             Catalog::audit($actor, 'billing.subscription.next_set', [
                 'subscription' => Cast::string($sub->ulid), 'site' => $site['id'],
@@ -197,15 +224,32 @@ final readonly class SchedulePlanChange
                 'reason' => $reason,
             ]);
 
-            return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+            return $next;
         });
+    }
+
+    /**
+     * The next period of subscription $subscriptionId as the renewal run reads it; a yearly figure missing
+     * from the price row in force when the period ends is the yearly cycle not offered, never an error.
+     *
+     * @throws QuoteRefused yearly_not_offered
+     */
+    private static function next(int $subscriptionId, string $locale): HeldPeriod
+    {
+        try {
+            return HeldPeriod::forNextPeriod($subscriptionId, $locale);
+        } catch (NoYearlyFigure $e) {
+            $code = DB::table('billing_item_prices as p')->join('billing_items as i', 'i.id', '=', 'p.item_id')->where('p.id', $e->priceId)->value('i.code');
+
+            throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED, ['items' => [Cast::string($code)]]);
+        }
     }
 
     /**
      * What the next period is on, under the locks: its item and cycle, and for the custom plan its lines and
      * AI allowance. The customer's limits ($limits) hold unless staff set it by hand.
      *
-     * @param  array{id: int, item: int, code: string, cycle: string, custom: bool, held_monthly: int, set: int|null, committed: bool}  $running
+     * @param  array{id: int, item: int, code: string, cycle: string, custom: bool, price: int|null, end: string, set: int|null, committed: bool}  $running
      * @param  array{plan?: string, cycle?: string|null, features?: array<array-key, mixed>}  $to
      * @return array{item: int, cycle: string, lines: list<QuoteLine>|null, ai: array{words: int, images: int}}
      */
@@ -217,10 +261,10 @@ final readonly class SchedulePlanChange
         }
         $none = ['words' => 0, 'images' => 0];
         if ($quote === null) {
-            // the running plan, at a cycle: a yearly one needs its price row's yearly figure (the custom plan
-            // has no row: monthly only)
-            if ($cycle === 'yearly' && $cycle !== $running['cycle'] && ! self::yearly($running['id'])) {
-                throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED, ['items' => [$running['code']]]);
+            // the running plan, at a cycle: a yearly one needs the yearly figure of the row it renews at (the
+            // custom plan has no row: monthly only)
+            if ($cycle === 'yearly' && $cycle !== $running['cycle']) {
+                self::sellsYearly($running['custom'] ? null : $running['item'], $running['price'], $running['end'], $running['code']);
             }
 
             return ['item' => $running['item'], 'cycle' => $cycle, 'lines' => null, 'ai' => $none];
@@ -234,17 +278,15 @@ final readonly class SchedulePlanChange
             return $this->target($running, [], null, $custom, $limits);
         }
         if ($cycle === 'yearly') {
-            // its yearly figure, as the catalog offers it now
-            $this->plans->plan($quote->lines[0]->line->itemCode, 'yearly');
+            // the yearly figure of its row in force when the period ends (a composition is monthly only)
+            self::sellsYearly($composed ? null : $item, null, $running['end'], $quote->lines[0]->line->itemCode);
         }
         if ($limits) {
             if ($running['committed']) {
                 throw new CheckoutRefused(CheckoutRefused::COMMITTED);
             }
-            $smaller = $composed && $running['custom']
-                ? self::fewer(self::setFeatures(Cast::int($running['set'])), $quote)
-                : $quote->totals['net'] < $running['held_monthly'];
-            if (! $smaller) {
+            // custom plan to custom plan: fewer features too (what it costs is judged once written)
+            if ($composed && $running['custom'] && ! self::fewer(self::setFeatures(Cast::int($running['set'])), $quote)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_A_DOWNGRADE);
             }
         }
@@ -284,7 +326,7 @@ final readonly class SchedulePlanChange
      * The website's running plan, read before the transaction to tell what to lock; its state is read again
      * under the lock.
      *
-     * @return array{id: int, item: int, code: string, cycle: string, custom: bool, held_monthly: int, set: int|null, committed: bool, next_item: int|null, next_code: string|null, next_cycle: string|null, state: string}
+     * @return array{id: int, item: int, code: string, cycle: string, custom: bool, price: int|null, end: string, set: int|null, committed: bool, commitment: int|null, next_item: int|null, next_code: string|null, next_cycle: string|null, state: string}
      *
      * @throws CheckoutRefused plan_not_running
      */
@@ -307,19 +349,17 @@ final readonly class SchedulePlanChange
      * Subscription $id as a change from the next period reads it; `state` is what must not move between
      * the first read and the lock.
      *
-     * @return array{id: int, item: int, code: string, cycle: string, custom: bool, held_monthly: int, set: int|null, committed: bool, next_item: int|null, next_cycle: string|null, state: string, in_period: bool}|null
+     * @return array{id: int, item: int, code: string, cycle: string, custom: bool, price: int|null, end: string, set: int|null, committed: bool, commitment: int|null, next_item: int|null, next_cycle: string|null, state: string, in_period: bool}|null
      */
     private static function state(int $id): ?array
     {
         $row = DB::selectOne(<<<'SQL'
             select s.id, s.item_id, i.code, i.is_composition, s.cycle, s.price_id, s.next_item_id, s.next_cycle,
-                (s.current_period_end > now()) as in_period,
-                coalesce(s.commitment_ends_at > s.current_period_end, false) as committed,
-                st.id as set_id, nx.id as next_set_id,
-                coalesce(p.price_vnd, (select sum(l.net_vnd) from subscription_items l where l.set_id = st.id))::bigint as held_monthly
+                s.current_period_end::text as period_end, (s.current_period_end > now()) as in_period,
+                coalesce(s.commitment_ends_at > s.current_period_end, false) as committed, s.commitment_months,
+                st.id as set_id, nx.id as next_set_id
             from subscriptions s
             join billing_items i on i.id = s.item_id
-            left join billing_item_prices p on p.id = s.price_id
             left join subscription_item_sets st on st.subscription_id = s.id and st.state = 'current'
             left join subscription_item_sets nx on nx.subscription_id = s.id and nx.state = 'next'
             where s.id = ?
@@ -327,20 +367,54 @@ final readonly class SchedulePlanChange
         if (! $row instanceof stdClass) {
             return null;
         }
-        $state = (string) json_encode([$row->item_id, $row->cycle, $row->price_id, $row->set_id, $row->next_item_id, $row->next_cycle, $row->next_set_id, $row->committed]);
+        $state = (string) json_encode([$row->item_id, $row->cycle, $row->price_id, $row->set_id, $row->next_item_id, $row->next_cycle, $row->next_set_id,
+            $row->committed, $row->commitment_months, $row->period_end]);
 
         return ['id' => Cast::int($row->id), 'item' => Cast::int($row->item_id), 'code' => Cast::string($row->code), 'cycle' => Cast::string($row->cycle),
-            'custom' => Cast::bool($row->is_composition), 'held_monthly' => Cast::int($row->held_monthly ?? 0),
+            'custom' => Cast::bool($row->is_composition), 'price' => $row->price_id === null ? null : Cast::int($row->price_id), 'end' => Cast::string($row->period_end),
             'set' => $row->set_id === null ? null : Cast::int($row->set_id), 'committed' => Cast::bool($row->committed),
+            'commitment' => $row->commitment_months === null ? null : Cast::int($row->commitment_months),
             'next_item' => $row->next_item_id === null ? null : Cast::int($row->next_item_id), 'next_cycle' => $row->next_cycle === null ? null : Cast::string($row->next_cycle),
             'state' => $state, 'in_period' => Cast::bool($row->in_period)];
     }
 
-    /** Whether the ready plan subscription $id's price row has a yearly figure. */
-    private static function yearly(int $id): bool
+    /**
+     * Refused unless the ready plan $item is sold yearly at the row its next period is priced at, as
+     * HeldPeriod reads it: staying on it, the held row $heldPriceId or a newer row for renewals in force at
+     * $end; moving to it, its row in force at $end. A null $item (the custom plan) is monthly only.
+     *
+     * @throws QuoteRefused yearly_not_offered
+     */
+    private static function sellsYearly(?int $item, ?int $heldPriceId, string $end, string $code): void
     {
-        return DB::table('subscriptions as s')->join('billing_item_prices as p', 'p.id', '=', 's.price_id')
-            ->where('s.id', $id)->whereNotNull('p.yearly_months')->exists();
+        if ($item === null || HeldPeriod::readyPrice($item, $heldPriceId, CarbonImmutable::parse($end)->utc())->yearly_months === null) {
+            throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED, ['items' => [$code]]);
+        }
+    }
+
+    /**
+     * The price rows set $setId's lines hold, as the catalog gives a feature's price: lower-case feature
+     * code → its row (the line's unit and tax, the row's tiers).
+     *
+     * @return array<string, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}>
+     */
+    private static function heldRows(int $setId): array
+    {
+        $lines = DB::select(<<<'SQL'
+            select i.code, l.price_id, l.unit_price_vnd, l.tax_code, l.vat_rate_bp
+            from subscription_items l join billing_items i on i.id = l.feature_item_id
+            where l.set_id = ?
+            SQL, [$setId]);
+        $tiers = PriceTiers::of(array_values(array_map(static fn (mixed $l): int => Cast::int(((array) $l)['price_id']), $lines)));
+        $rows = [];
+        foreach ($lines as $line) {
+            $r = (array) $line;
+            $priceId = Cast::int($r['price_id']);
+            $rows[mb_strtolower(Cast::string($r['code']))] = ['id' => $priceId, 'vnd' => Cast::int($r['unit_price_vnd']), 'yearly_months' => null,
+                'tax_code' => Cast::string($r['tax_code']), 'vat_rate_bp' => Cast::int($r['vat_rate_bp']), 'tiers' => $tiers[$priceId] ?? []];
+        }
+
+        return $rows;
     }
 
     /**
@@ -360,7 +434,7 @@ final readonly class SchedulePlanChange
     }
 
     /**
-     * The next set of subscription $subscriptionId, written now with $lines (today's quote of it); its id.
+     * The next set of subscription $subscriptionId, written now with $lines (QuoteSiteComposition::held); its id.
      *
      * @param  array{words: int, images: int}  $ai
      * @param  list<QuoteLine>  $lines
