@@ -130,15 +130,18 @@ final readonly class SiteTranslationBrief
      * ignored, VietnameseFold, as TranslationLint matches a brand), in one query whatever their number:
      *
      *  - its categories of every kind but tags (free keywords, often common words): at most
-     *    SITE_NAMES, the busiest first;
+     *    SITE_NAMES, the busiest first (items_count has no index: this part reads the website's
+     *    taxonomies through the (site_id, vocabulary) index and sorts them, which stays cheap because
+     *    a website has few taxonomies compared with its entries or products);
      *  - the titles of its navigation pages, published in both languages: the top-level pages (at most
      *    SITE_NAMES, in the page tree's order) and the posts or pages a live menu item links to (at most
      *    SITE_NAMES);
      *  - its product names: among the PRODUCT_NAMES published products updated last, those named in
      *    both languages.
      *
-     * Each part takes its rows from an index led by site_id and stops at its limit before the names
-     * are joined, so a website with millions of products reads at most PRODUCT_NAMES of them. The item
+     * The pages and products parts take their rows from an index led by site_id and stop at their
+     * limit before the names are joined, so a website with millions of products reads at most
+     * PRODUCT_NAMES of them. Only items the storefront shows (published, publish time passed) count. The item
      * being translated is left out (its own name would hold its old translation). Categories first,
      * then pages, then products; within each, the longer name first (the more precise one).
      *
@@ -149,19 +152,20 @@ final readonly class SiteTranslationBrief
     {
         // the texts as a reader sees them: tags out (a word on each side of one stays a word), entities decoded
         $plain = html_entity_decode((string) preg_replace('/<[^>]*>/u', ' ', implode("\n", $texts)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $haystack = VietnameseFold::text($plain);
+        $haystack = self::fold($plain);
         if (trim($haystack) === '') {
             return [];
         }
 
         $categories = DB::table('taxonomies')->where('site_id', $siteId)->where('vocabulary', '<>', Taxonomy::TAG)
             ->orderByDesc('items_count')->orderBy('id')->limit(self::SITE_NAMES)->select('id');
-        $topPages = DB::table('entries')->where('site_id', $siteId)->where('type', 'page')->whereNull('parent_id')->whereNull('deleted_at')
+        $topPages = DB::table('entries')->where('site_id', $siteId)->whereRaw("type = 'page'")->whereNull('parent_id')->whereNull('deleted_at')
             ->where('status', 'published')->orderBy('position')->orderBy('id')->limit(self::SITE_NAMES)->select('id');
         $menuTargets = DB::table('menu_items')->where('site_id', $siteId)->where('routable_type', (new Entry)->getMorphClass())
             ->whereNull('deleted_at')->whereNotNull('routable_id')->distinct()
             ->orderBy('routable_id')->limit(self::SITE_NAMES)->select('routable_id as id');
         $products = DB::table('products')->where('site_id', $siteId)->where('status', 'published')->whereNull('deleted_at')
+            ->whereRaw('(published_at IS NULL OR published_at <= now())')
             ->when($exceptProduct !== null, static fn (Builder $query) => $query->where('id', '<>', $exceptProduct))
             ->orderByRaw('updated_at DESC NULLS LAST')->orderByDesc('id')->limit(self::PRODUCT_NAMES)->select('id');
 
@@ -171,24 +175,30 @@ final readonly class SiteTranslationBrief
             ->unionAll(self::named($products, 3, 'product_translations', 'product_id', 'name', $siteId, $from, $to))
             ->get();
 
-        $found = [];
+        $candidates = [];
         foreach ($rows as $row) {
             $source = self::text($row->source ?? null);
             $target = self::text($row->target ?? null);
-            if ($source === null || $target === null || $source === $target || isset($found[$source])) {
+            if ($source === null || $target === null || $source === $target) {
                 continue;
             }
-            $folded = trim(VietnameseFold::text($source));
+            $folded = self::fold($source);
             if (mb_strlen($folded) < self::NAME_CHARS || ! str_contains($haystack, $folded)
                 || preg_match('/(?<![\p{L}\p{N}])'.preg_quote($folded, '/').'(?![\p{L}\p{N}])/u', $haystack) !== 1) {
                 continue;
             }
-            $found[$source] = ['kind' => Cast::int($row->kind ?? 0), 'pair' => [$source, $target]];
+            $candidates[] = ['kind' => Cast::int($row->kind ?? 0), 'folded' => $folded, 'pair' => [$source, $target]];
         }
-        uasort($found, static fn (array $a, array $b): int => [$a['kind'], mb_strlen($b['pair'][0]), $a['pair'][0]]
-            <=> [$b['kind'], mb_strlen($a['pair'][0]), $b['pair'][0]]);
+        // a fixed order whatever the row order: kind, longer name first, then the names themselves
+        usort($candidates, static fn (array $a, array $b): int => [$a['kind'], mb_strlen($b['pair'][0]), $a['pair'][0], $a['pair'][1]]
+            <=> [$b['kind'], mb_strlen($a['pair'][0]), $b['pair'][0], $b['pair'][1]]);
 
-        return array_values(array_map(static fn (array $name): array => $name['pair'], $found));
+        $found = [];
+        foreach ($candidates as $candidate) {
+            $found[$candidate['folded']] ??= $candidate['pair'];
+        }
+
+        return array_values($found);
     }
 
     /**
@@ -219,6 +229,7 @@ final readonly class SiteTranslationBrief
             ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'x.id')->where('e.site_id', '=', $siteId))
             ->whereNull('e.deleted_at')->where('e.status', 'published')
             ->where('s.status', 'published')->where('t.status', 'published')
+            ->whereRaw('(e.published_at IS NULL OR e.published_at <= now())')
             ->when($except !== null, static fn (Builder $query) => $query->where('e.id', '<>', $except));
     }
 
@@ -234,10 +245,16 @@ final readonly class SiteTranslationBrief
     {
         $terms = [];
         foreach ([...$own, ...$site] as [$source, $target]) {
-            $terms[$source] ??= [$source, $target];
+            $terms[self::fold($source)] ??= [$source, $target];
         }
 
         return array_slice(array_values($terms), 0, TranslationRules::FIXED_TERMS);
+    }
+
+    /** A name or text as it is matched: accents and case folded, no-break spaces and runs of spaces as one space. */
+    private static function fold(string $value): string
+    {
+        return trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', VietnameseFold::text($value)));
     }
 
     private static function text(mixed $value): ?string

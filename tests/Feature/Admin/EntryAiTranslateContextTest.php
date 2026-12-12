@@ -455,7 +455,9 @@ it('keeps the entry\'s own categories first and sends at most 40 fixed terms', f
         $words = [];
         for ($i = 1; $i <= 45; $i++) {
             aicCategory("Mục {$i}", "Section {$i}");
-            $words[] = "mục {$i}";
+            if ($i !== 1) {
+                $words[] = "mục {$i}";   // «mục 1» itself is never written, only «mục 10» to «mục 19» that start with it
+            }
         }
         $post = aicPost('Tin', '<p>'.implode(', ', $words).'</p>');
         $post->assignCategories([$own->id]);
@@ -468,7 +470,8 @@ it('keeps the entry\'s own categories first and sends at most 40 fixed terms', f
         ->and($terms[0])->toBe(['Đào tạo', 'Training'])
         ->and(array_unique(array_column($terms, 0)))->toHaveCount(40)
         // «Mục 1» is not read inside «Mục 10»: each name only as a whole word
-        ->and(collect($terms)->filter(fn (array $pair): bool => $pair[0] === 'Mục 1')->count())->toBe(1);
+        ->and(collect($terms)->filter(fn (array $pair): bool => $pair[0] === 'Mục 1')->count())->toBe(0)
+        ->and(collect($terms)->filter(fn (array $pair): bool => $pair[0] === 'Mục 10')->count())->toBe(1);
 });
 
 it('reads the website\'s names in the same number of queries whatever their number', function (): void {
@@ -503,4 +506,27 @@ it('reads the website\'s names in the same number of queries whatever their numb
     expect($few)->toBe(4)->and($many)->toBe($few)
         ->and($fewTerms)->toHaveCount(3)
         ->and(count($manyTerms))->toBeGreaterThanOrEqual(30);
+});
+
+it('sends no trashed, scheduled or half-translated name, nor the entry\'s own title, and reads no-break spaces and case variants as one name', function (): void {
+    $terms = app(Tenancy::class)->enter(1, function (): array {
+        aicEnglish();
+        aicNamedPage('Bị xóa', 'Trashed page')->delete();
+        aicProduct('Hàng xóa', 'Trashed product')->delete();
+        $future = aicProduct('Hàng hẹn giờ', 'Scheduled product');
+        $future->forceFill(['published_at' => now()->addDay()])->save();
+        $scheduledPage = aicNamedPage('Trang hẹn giờ', 'Scheduled page');
+        $scheduledPage->forceFill(['published_at' => now()->addDay()])->save();
+        $draftTarget = aicNamedPage('Trang nháp dịch', 'Draft target page');
+        $draftTarget->translations()->where('locale', 'en')->update(['status' => 'draft']);
+        $self = aicNamedPage('Chính nó', 'Itself');
+        aicNamedPage('Gia công nhôm', 'Aluminium machining');
+        aicCategory('GIA CÔNG NHÔM', 'Aluminium work');   // the same word in another case, from a category: kind 1 wins
+
+        $html = '<p>Bị xóa, hàng xóa, hàng hẹn giờ, trang hẹn giờ, trang nháp dịch, chính nó, gia&nbsp;công   nhôm.</p>';
+
+        return app(EntryTranslationContext::class)->for($self, 'vi', 'en', ['title' => 'Chính nó'], ['Chính nó', $html])->terms;
+    });
+
+    expect($terms)->toBe([['GIA CÔNG NHÔM', 'Aluminium work']]);
 });
