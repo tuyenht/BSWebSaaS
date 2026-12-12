@@ -110,11 +110,14 @@ final readonly class PauseIdleTrialSites
                 return 0;
             }
 
-            // The rows are locked and checked: the write names only them.
-            DB::update(
-                "update sites set status = 'paused' where id = any(?::bigint[]) and status = 'active'",
+            // The rows are locked and checked: the write names only them, and only what it changed is
+            // put on record.
+            $paused = DB::select(
+                "update sites set status = 'paused' where id = any(?::bigint[]) and status = 'active' returning id",
                 ['{'.implode(',', array_map(static fn (object $row): int => Cast::int($row->id), $rows)).'}'],
             );
+            $changed = array_flip(array_map(static fn (object $row): int => Cast::int($row->id), $paused));
+            $rows = array_values(array_filter($rows, static fn (object $row): bool => isset($changed[Cast::int($row->id)])));
 
             foreach ($rows as $row) {
                 $siteId = Cast::int($row->id);

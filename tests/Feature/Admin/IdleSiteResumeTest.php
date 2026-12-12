@@ -10,8 +10,11 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Support\AdminVisits;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -202,11 +205,14 @@ it('keeps a paused website paused for platform staff', function (): void {
     expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null]);
 });
 
-it('keeps a paused website paused when the owner of another website comes', function (): void {
+it('keeps a paused website paused when the owner of another website comes, even one who works on it', function (): void {
     $other = idleMember(2, 'owner');
+    app(Tenancy::class)->enter(1, fn () => grantRole($other, 'editor', ['entries.view']));
+    app(TeamContext::class)->forget();
     idleStatus(1, 'paused');
     idleStatus(2, 'paused');
 
+    // a member of A, but its owner only on B: no reopening of A
     $this->actingAs($other)->get('http://a.test/admin')->assertForbidden();
     expect(idleRow(1)['status'])->toBe('paused')
         ->and(idleRow(2)['status'])->toBe('paused');
@@ -229,6 +235,25 @@ it('never opens a paused website from a support session, even as its owner', fun
     expect(idleRow(1)['status'])->toBe('paused')
         ->and(idleAudit())->not->toContain('billing.site.resumed');
     $this->assertGuest();
+});
+
+it('refuses to reopen a paused website for a request carrying a support session, should one reach it', function (): void {
+    // EnforceSupportSession ends a support session on a website that is not open before this check
+    // runs; the check itself refuses too, so the order of the two never decides it.
+    $owner = idleMember(1, 'owner');
+    idleStatus(1, 'paused');
+    $request = Request::create('http://a.test/admin');
+    $request->setLaravelSession(app('session.store'));
+    $request->setUserResolver(fn () => $owner);
+    $request->attributes->set(EnsureSiteActive::PAUSED, true);
+    app()->instance('request', $request);
+    $this->actingAs($owner);
+    $request->session()->put('support_session', ['member_id' => $owner->getKey(), 'staff_id' => 1, 'site_id' => 1, 'expires_at' => now()->addHour()->getTimestamp()]);
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(ResumePausedSite::class)->handle($request, fn () => response('open'))))
+        ->toThrow(SiteNotActive::class);
+    expect(idleRow(1)['status'])->toBe('paused')
+        ->and(idleAudit())->toBe([]);
 });
 
 // ── staff suspension is unchanged ────────────────────────────────────────────────────────────
