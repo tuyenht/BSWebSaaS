@@ -23,7 +23,8 @@ use Illuminate\Testing\TestResponse;
  * The consent banner on a website's public pages (ConsentBanner, theme::partials.consent and
  * consent-links, resources/js/sf-consent.js): printed only where the website asks for consent for a
  * tool it switched on, the same bytes for every visitor (the browser decides, as the edge keeps one
- * copy), and the Ads tag held until the visitor allows it. What the browser does with a choice (no
+ * copy), and the Ads tag held until the visitor allows it. A visitor with a session gets no bar and no
+ * tags, but the dialog and the footer link, so they can withdraw. What the browser does with a choice (no
  * choice, accept, refusal, GPC) runs in tests/js/sf-consent.test.mjs with the Google tag's own init
  * script.
  */
@@ -65,10 +66,12 @@ it('prints the bar, the dialog and the footer link where the website asks for co
     cgOn(1, 'gads', 'AW-123456789', $mode);
 
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
-    $version = ConsentNotices::defaultVersion('vi');
+    // the words and the tools in use make the notice
+    $version = ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4'], 'ads' => ['Google Ads']]);
 
     expect(substr_count($html, 'data-sf-consent='))->toBe(1)
-        ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads']], JSON_UNESCAPED_SLASHES)).'" hidden>')
+        ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
+        ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads']], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
         ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý tất cả</button>')
         ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
@@ -112,11 +115,24 @@ it('prints nothing of it, and keeps the page as it was, where nothing needs cons
     'a switched-on row with a malformed id' => [fn () => cgOn(1, 'ga4', 'not-an-id')],
 ]);
 
-it('prints nothing for a session, in a preview, or for a request with no website host', function (): void {
+it('gives a visitor with a session the dialog and the footer link, never the bar or the tags, and keeps that page private', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
 
+    // the shared copy every visitor without a session gets carries the bar and the link alike
+    $public = cgGet($this, 'http://a.test/')->assertOk();
+    expect((string) $public->getContent())->toContain('data-sf-consent-bar')->toContain('data-sf-consent-open')
+        ->and((string) $public->headers->get('Cache-Control'))->toContain('public');
+
     $session = cgGet($this->withCookie((string) config('session.cookie'), 'member'), 'http://a.test/')->assertOk();
-    expect((string) $session->getContent())->not->toContain('data-sf-consent');
+    $html = (string) $session->getContent();
+    expect($html)->toContain('<dialog class="sf-cookie-dlg"')->toContain('data-sf-consent="')->toContain('data-sf-consent-open')
+        ->not->toContain('data-sf-consent-bar')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
+        // its own copy: the edge never keeps it, so no visitor gets a page without the bar from it
+        ->and((string) $session->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+});
+
+it('prints nothing in a preview or for a request with no website host, and no bar for a session cookie', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
 
     $banner = function (Closure $shape): ?array {
         $request = Request::create('http://a.test/');
@@ -128,7 +144,11 @@ it('prints nothing for a session, in a preview, or for a request with no website
     };
     $host = fn (Request $r) => $r->attributes->set(ResolvedHost::class, new ResolvedHost(1, true, false, 'a.test'));
 
-    expect($banner($host))->not->toBeNull()
+    expect($banner($host)['bar'] ?? null)->toBeTrue()
+        ->and($banner(function (Request $r) use ($host): void {
+            $host($r);
+            $r->cookies->set((string) config('session.cookie'), 'member');
+        })['bar'] ?? null)->toBeFalse()
         ->and($banner(function (Request $r) use ($host): void {
             $host($r);
             PreviewMode::enable($r);
@@ -184,7 +204,8 @@ it('allows the Ads hosts in the enforced policy exactly where the banner can gra
 it('shows the website’s newest own words over the defaults, and the language of the page', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
     DB::connection('pgsql_admin')->table('consent_notices')->insert([
-        'site_id' => 1, 'locale' => 'vi', 'version' => '2026-12-13', 'text' => json_encode(['title' => 'Cookie của Ánh Kim Hà', 'body' => ''], JSON_THROW_ON_ERROR),
+        'site_id' => 1, 'locale' => 'vi', 'version' => '2026-12-13',
+        'text' => json_encode(['title' => 'Cookie của Ánh Kim Hà', 'body' => '', 'tools' => ['analytics' => ['Google Analytics 4']]], JSON_THROW_ON_ERROR),
     ]);
 
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
@@ -192,6 +213,13 @@ it('shows the website’s newest own words over the defaults, and the language o
         // a blank part keeps the default
         ->toContain('Cookie cần thiết giúp website chạy.')
         ->not->toContain('Website dùng cookie');
+
+    // a tool switched on since: the same words under a new version, so every visitor is asked again
+    cgOn(1, 'gads', 'AW-123456789');
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+    preg_match('~&quot;v&quot;:&quot;([^&]+)&quot;~', $html, $version);
+    expect($html)->toContain('Cookie của Ánh Kim Hà')->toContain('Đang dùng: Google Ads')
+        ->and($version[1] ?? null)->toStartWith(ConsentNotices::DEFAULT_PREFIX);
 
     // another website keeps the defaults (and asks nothing: no tools)
     expect((string) cgGet($this, 'http://b.test/')->getContent())->not->toContain('data-sf-consent');

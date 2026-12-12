@@ -156,12 +156,31 @@ it('records the platform’s default words as the notice a first choice answers,
     expect($notices)->toHaveCount(1)
         ->and($notices[0]->version)->toBe($version)
         // jsonb keeps its own key order: the same parts and words
-        ->and(json_decode($notices[0]->text, true))->toEqual(ConsentNotices::defaultText('vi'))
+        ->and(json_decode($notices[0]->text, true))->toEqual([...ConsentNotices::defaultText('vi'), 'tools' => []])
         ->and(array_column(rcRows(), 'version'))->toBe([$version, $version]);
 
     // a language this website does not open to visitors: refused, and no notice is written for it
     rcPost($this, rcJson(['locale' => 'fr', 'version' => ConsentNotices::defaultVersion('fr')]))->assertStatus(422);
     expect(DB::connection('pgsql_admin')->table('consent_notices')->where('locale', 'fr')->count())->toBe(0);
+});
+
+it('takes a grant only under what the website’s pages show now: a tool switched on is a new notice', function (): void {
+    DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('locale', 'vi')->delete();
+    $before = ConsentNotices::defaultVersion('vi');
+    rcPost($this, rcJson(['version' => $before]))->assertNoContent();
+
+    DB::connection('pgsql_admin')->table('site_integrations')->insert(['site_id' => 1, 'provider' => 'ga4', 'enabled' => true, 'public_id' => 'G-AAAA1111']);
+    $tools = ['analytics' => ['Google Analytics 4']];
+    $after = ConsentNotices::defaultVersion('vi', $tools);
+
+    rcPost($this, rcJson(['version' => $before, 'visitor_key' => 'another-visitor-key-0000']))->assertStatus(422);
+    rcPost($this, rcJson(['version' => $after, 'visitor_key' => 'another-visitor-key-0000']))->assertNoContent();
+    // a withdrawal under the notice the visitor answered is still taken
+    rcPost($this, rcJson(['version' => $before, 'source' => 'withdraw', 'choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]))->assertNoContent();
+
+    $notice = DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('version', $after)->value('text');
+    expect(json_decode((string) $notice, true)['tools'])->toBe($tools)
+        ->and(array_column(rcRows(), 'version'))->toBe([$before, $after, $before]);
 });
 
 it('stores nothing for a repeat of the visitor’s latest choice within 10 minutes', function (): void {
