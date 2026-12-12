@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Notifications;
 
-use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
+use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
@@ -27,7 +27,6 @@ use Throwable;
 final class SignupCodeNotification extends Notification implements ShouldQueue
 {
     use Queueable;
-    use QueuesTenantMail;
 
     public int $tries = 3;
 
@@ -55,14 +54,10 @@ final class SignupCodeNotification extends Notification implements ShouldQueue
         return ['mail'];
     }
 
-    protected function platformOutboxOnly(): bool
-    {
-        return true;
-    }
-
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyPlatformMailer();
+        // not QueuesTenantMail: that is a website's mail (site context, quota, the website's mail log)
+        app(TenantMailer::class)->applyPlatform();
 
         $brand = Cast::string(config('admin.brand.name'));
         $name = $this->safeName();
