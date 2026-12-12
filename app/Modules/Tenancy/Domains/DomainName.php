@@ -222,14 +222,14 @@ final class DomainName
     }
 
     /**
-     * The hosts the platform itself serves on: its console, the host customers point at, the
-     * app URL, the sign-in callback and media.
+     * The hosts the platform itself serves on: its console, the customer sign-up host, the host
+     * customers point at, the app URL, the sign-in callback and media.
      *
      * @return list<string>
      */
     private static function serviceHosts(): array
     {
-        $candidates = [config('tenancy.platform_host'), config('tenancy.custom_domains.target')];
+        $candidates = [config('tenancy.platform_host'), config('tenancy.signup_host'), config('tenancy.custom_domains.target')];
 
         foreach ([config('app.url'), config('admin.oauth_callback_url'), config('media.cloudflare.base'), config('media.imgproxy.base')] as $url) {
             $candidates[] = is_string($url) ? parse_url($url, PHP_URL_HOST) : null;

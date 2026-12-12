@@ -11043,5 +11043,12 @@
     "billing.refusal.plan_past_due": "This plan's paid period is over and its renewal is unpaid, so it cannot be set to go on. It goes on once the renewal order for the period it owes is paid; otherwise it can be stopped.",
     "billing.refusal.no_change": "The website is already on this plan (or on exactly these features), so there is nothing to change.",
     "billing.refusal.reason_required": "Please give the reason for changing the plan (at most 500 characters).",
-    "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)"
+    "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)",
+    "signup.code_mail.subject": "Your :brand verification code: :code",
+    "signup.code_mail.greeting": "Hi :name,",
+    "signup.code_mail.greeting_plain": "Hi there,",
+    "signup.code_mail.intro": "Here is the code to verify your email and create your account:",
+    "signup.code_mail.expiry": "The code expires in :minutes minutes. Never share it with anyone, even someone who says they work for :brand.",
+    "signup.code_mail.not_you": "Didn't sign up? Ignore this email and no account will be created.",
+    "admin.audit.act.signup.code.send_failed": "Sign-up verification code email could not be sent"
 }

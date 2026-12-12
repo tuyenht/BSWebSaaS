@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Signup\Http\Middleware;
+
+use App\Modules\Tenancy\Support\SignupHost;
+use Closure;
+use Illuminate\Contracts\Session\Session;
+use Illuminate\Http\Request;
+use Illuminate\Session\SessionManager;
+use Symfony\Component\HttpFoundation\Cookie;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * The customer sign-up host (tenancy.signup_host), first in the web group so it runs for every
+ * request on that host before a session starts; every other host is left as it was.
+ *
+ * - While sign-up is switched off (config signup.enabled), every address on the host answers "not
+ *   found", with no session and no cookie.
+ * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
+ *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
+ *   as on the console host).
+ * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
+ *   so no other host of the brand domain (a customer's website on a sibling subdomain included)
+ *   can set or overwrite them.
+ *
+ * The session store is one object for the whole worker under Octane, and its cookie name is set
+ * when it is built, so the name is switched for this request and put back afterwards, whatever
+ * happens; the session config (Secure, path, Domain) is read per request and restored the same way.
+ *
+ * Laravel names the XSRF cookie itself, so the one it sets is renamed on the way out. Its value is
+ * only ever read back from the X-XSRF-TOKEN header, which does not depend on the cookie's name.
+ */
+final readonly class GuardSignupHost
+{
+    public function __construct(private SessionManager $sessions) {}
+
+    /** @param  Closure(Request): Response  $next */
+    public function handle(Request $request, Closure $next): Response
+    {
+        if (! SignupHost::matches($request)) {
+            return $next($request);
+        }
+
+        abort_unless(config('signup.enabled') === true && str_starts_with((string) $request->route()?->getName(), 'signup.'), 404);
+
+        $store = $this->sessions->driver();
+        assert($store instanceof Session);
+        $name = $store->getName();
+        $config = ['session.secure' => config('session.secure'), 'session.path' => config('session.path'), 'session.domain' => config('session.domain')];
+
+        $store->setName(SignupHost::SESSION_COOKIE);
+        config(['session.secure' => true, 'session.path' => '/', 'session.domain' => null]);
+
+        try {
+            $response = $next($request);
+        } finally {
+            $store->setName($name);
+            config($config);
+        }
+
+        $this->renameXsrfCookie($response);
+
+        return $response;
+    }
+
+    private function renameXsrfCookie(Response $response): void
+    {
+        foreach ($response->headers->getCookies() as $cookie) {
+            if ($cookie->getName() !== 'XSRF-TOKEN') {
+                continue;
+            }
+
+            $response->headers->removeCookie($cookie->getName(), $cookie->getPath(), $cookie->getDomain());
+            $response->headers->setCookie(new Cookie(
+                SignupHost::XSRF_COOKIE,
+                $cookie->getValue(),
+                $cookie->getExpiresTime(),
+                '/',
+                null,
+                true,
+                false,
+                false,
+                $cookie->getSameSite(),
+                $cookie->isPartitioned(),
+            ));
+        }
+    }
+}

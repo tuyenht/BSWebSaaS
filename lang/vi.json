@@ -11043,5 +11043,12 @@
     "billing.refusal.plan_past_due": "Gói này đã hết kỳ đã trả và chưa trả tiền gia hạn, nên không đặt tiếp tục được. Gói chạy tiếp khi đơn gia hạn của kỳ còn nợ được thanh toán; nếu không, có thể cho gói dừng.",
     "billing.refusal.no_change": "Website đã dùng đúng gói này (hoặc đúng các tính năng này) rồi, nên không có gì để đổi.",
     "billing.refusal.reason_required": "Vui lòng ghi lý do đổi gói (tối đa 500 ký tự).",
-    "billing.change.line": "Nâng lên :plan (:left/:total ngày còn lại của kỳ)"
+    "billing.change.line": "Nâng lên :plan (:left/:total ngày còn lại của kỳ)",
+    "signup.code_mail.subject": "Mã xác minh :brand: :code",
+    "signup.code_mail.greeting": "Chào :name,",
+    "signup.code_mail.greeting_plain": "Chào bạn,",
+    "signup.code_mail.intro": "Mã xác minh email để tạo tài khoản của bạn:",
+    "signup.code_mail.expiry": "Mã hết hạn sau :minutes phút. Không đưa mã này cho ai, kể cả người tự nhận là nhân viên :brand.",
+    "signup.code_mail.not_you": "Bạn không đăng ký? Bỏ qua thư này, sẽ không có tài khoản nào được tạo.",
+    "admin.audit.act.signup.code.send_failed": "Không gửi được mã xác minh email khi đăng ký"
 }
