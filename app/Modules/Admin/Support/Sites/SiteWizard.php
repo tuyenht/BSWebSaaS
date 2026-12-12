@@ -9,8 +9,8 @@ use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Entitlement\Entitlement;
-use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
@@ -70,7 +70,7 @@ final class SiteWizard
             return ['admin.psites.wz_err_sub_dash', []];
         }
         $host = $sub.'.'.self::base();
-        if (! DomainName::isPlatformSubdomain($host) || Domain::query()->where('hostname', $host)->exists()) {
+        if (! DomainName::isPlatformSubdomain($host) || HostnameRegistry::isTaken($host)) {
             return ['admin.psites.wz_err_sub_taken', ['sub' => $sub]];
         }
 
@@ -82,7 +82,7 @@ final class SiteWizard
      * search (CustomerDirectory's search: diacritics and case ignored), each with its plan and how many
      * websites it has.
      *
-     * @return list<array{ulid: string, name: string, plan_id: int|null, sites: int}>
+     * @return list<array{ulid: string, name: string, plan: int|null, sites: int}>
      */
     public function customers(string $search): array
     {
@@ -93,7 +93,7 @@ final class SiteWizard
             $rows[] = [
                 'ulid' => $tenant->ulid,
                 'name' => $tenant->name,
-                'plan_id' => $tenant->plan_id === null ? null : Cast::int($tenant->plan_id),
+                'plan' => $tenant->plan_id === null ? null : Cast::int($tenant->plan_id),
                 'sites' => Cast::int($tenant->getAttribute('sites_count')),
             ];
         }

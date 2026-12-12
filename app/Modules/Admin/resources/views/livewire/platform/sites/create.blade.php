@@ -10,7 +10,6 @@
     $whyIcon = 'mt-0.5 size-4 shrink-0';
     $lab = 'mb-1.5 flex flex-wrap items-center gap-1.5 text-small font-semibold leading-[1.45] text-text-strong';
     $req = '<span class="font-bold text-danger-text" aria-hidden="true">*</span>';
-    $field = 'field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text';
     // .wn-opt: one choice as a row (icon, name, a line under it); chosen = the accent edge on a light accent fill
     $opt = 'flex min-h-14 w-full cursor-pointer items-start gap-2.5 rounded-md border bg-surface px-3.5 py-3 text-start text-body text-text transition-colors';
     // the chosen look and the plain one, as x-bs-admin::choice-cards draws them
@@ -175,7 +174,7 @@
                                                         'flex min-h-12 shrink-0 cursor-pointer items-center gap-2.5 border-0 border-b border-border bg-transparent px-3 py-1.5 text-start text-body text-text-strong last:border-b-0 hover:bg-surface-hover',
                                                         'bg-[color-mix(in_srgb,var(--color-primary-text)_6%,var(--color-surface))] font-semibold' => $sel,
                                                     ])>
-                                                <span class="min-w-0 flex-auto [overflow-wrap:anywhere]">{{ $c['name'] }}<span class="block text-small font-normal text-text-muted">{{ $c['plan_id'] === null || ! $planNames->has($c['plan_id']) ? __('admin.psites.wz_kh_row_none', ['n' => $num($c['sites'])]) : __('admin.psites.wz_kh_row', ['plan' => $planName($c['plan_id']), 'n' => $num($c['sites'])]) }}</span></span>
+                                                <span class="min-w-0 flex-auto [overflow-wrap:anywhere]">{{ $c['name'] }}<span class="block text-small font-normal text-text-muted">{{ $c['plan'] === null || ! $planNames->has($c['plan']) ? __('admin.psites.wz_kh_row_none', ['n' => $num($c['sites'])]) : __('admin.psites.wz_kh_row', ['plan' => $planName($c['plan']), 'n' => $num($c['sites'])]) }}</span></span>
                                                 @if ($sel)
                                                     <x-bs-admin::icon name="ri-check" class="size-5 shrink-0 text-primary-text" />
                                                 @endif
@@ -192,7 +191,7 @@
                                 <div class="grid grid-cols-1 gap-4 @min-[32.5rem]/wn:grid-cols-2">
                                     <div>
                                         <label class="{{ $lab }}" for="wn-nk">{{ __('admin.psites.wz_new_name') }} {!! $req !!}</label>
-                                        <input id="wn-nk" class="{{ $field }}" wire:model="newName" maxlength="255" placeholder="{{ __('admin.psites.wz_new_name_ph') }}"
+                                        <input id="wn-nk" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" wire:model="newName" maxlength="255" placeholder="{{ __('admin.psites.wz_new_name_ph') }}"
                                                aria-invalid="{{ isset($wzErr['newName']) ? 'true' : 'false' }}" @if (isset($wzErr['newName'])) aria-describedby="wn-nk-e" @endif aria-required="true">
                                         @if (isset($wzErr['newName']))
                                             <x-bs-admin::field-error id="wn-nk-e" class="mt-1.5">{{ $wzErr['newName'] }}</x-bs-admin::field-error>
@@ -200,7 +199,7 @@
                                     </div>
                                     <div>
                                         <label class="{{ $lab }}" for="wn-np">{{ __('admin.psites.wz_phone') }}</label>
-                                        <input id="wn-np" class="{{ $field }}" type="tel" inputmode="tel" wire:model="newPhone" maxlength="40" placeholder="0901 234 567"
+                                        <input id="wn-np" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" type="tel" inputmode="tel" wire:model="newPhone" maxlength="40" placeholder="0901 234 567"
                                                aria-invalid="{{ isset($wzErr['newPhone']) ? 'true' : 'false' }}" @if (isset($wzErr['newPhone'])) aria-describedby="wn-np-e" @endif>
                                         @if (isset($wzErr['newPhone']))
                                             <x-bs-admin::field-error id="wn-np-e" class="mt-1.5">{{ $wzErr['newPhone'] }}</x-bs-admin::field-error>
@@ -243,7 +242,7 @@
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ __('admin.psites.wz_name_h') }}</h2>
                             <div>
                                 <label class="{{ $lab }}" for="wn-name">{{ __('admin.psites.wz_name') }} {!! $req !!}</label>
-                                <input id="wn-name" class="{{ $field }}" wire:model.live.debounce.400ms="name" maxlength="255" placeholder="{{ __('admin.psites.wz_name_ph') }}"
+                                <input id="wn-name" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" wire:model.live.debounce.400ms="name" maxlength="255" placeholder="{{ __('admin.psites.wz_name_ph') }}"
                                        aria-invalid="{{ isset($wzErr['name']) ? 'true' : 'false' }}" @if (isset($wzErr['name'])) aria-describedby="wn-name-e" @endif aria-required="true">
                                 @if (isset($wzErr['name']))
                                     <x-bs-admin::field-error id="wn-name-e" class="mt-1.5">{{ $wzErr['name'] }}</x-bs-admin::field-error>
@@ -255,15 +254,17 @@
                                         'border-danger-text' => $subShown !== null, 'border-border-input' => $subShown === null])>
                                     <input id="wn-sub" wire:model.live.debounce.400ms="sub" maxlength="63" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="{{ __('admin.psites.wz_sub_ph') }}"
                                            aria-invalid="{{ $subShown !== null ? 'true' : 'false' }}" aria-describedby="wn-sub-h wn-sub-hint" aria-required="true"
-                                           class="min-h-[2.625rem] min-w-0 flex-auto border-0 bg-transparent px-3 text-body text-text-strong outline-0 placeholder:text-placeholder focus:outline-0 focus-visible:outline-0">
+                                           class="field min-w-0 flex-auto border-0 bg-transparent px-3 text-text-strong outline-0 placeholder:text-placeholder focus:outline-0 focus-visible:outline-0">
                                     <span class="min-w-0 shrink px-3 text-text-muted [overflow-wrap:anywhere]">.{{ $base }}</span>
                                 </div>
                                 @if ($subOk)
-                                    <p id="wn-sub-h" role="status" class="m-0 mt-1.5 flex items-start gap-1.5 text-small text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="{{ $whyIcon }}" />{{ __('admin.psites.wz_sub_ok', ['host' => $host()]) }}</p>
+                                    <p id="wn-sub-h" class="m-0 mt-1.5 flex items-start gap-1.5 text-small text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="{{ $whyIcon }}" />{{ __('admin.psites.wz_sub_ok', ['host' => $host()]) }}</p>
                                 @elseif ($subShown !== null)
                                     <x-bs-admin::field-error id="wn-sub-h" class="mt-1.5" role="status">{{ $subShown }}</x-bs-admin::field-error>
                                 @endif
                                 <p id="wn-sub-hint" class="m-0 mt-1.5 text-small text-text-muted">{{ __('admin.psites.wz_sub_hint') }}</p>
+                                {{-- the address is free: read out as it is typed (the line above shows it) --}}
+                                <x-bs-admin::sr-live>{{ $subOk ? __('admin.psites.wz_sub_ok', ['host' => $host()]) : '' }}</x-bs-admin::sr-live>
                             </div>
                         @elseif ($step === 4)
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ __('admin.psites.wz_lang_h') }}</h2>
@@ -280,7 +281,7 @@
                             <div class="grid grid-cols-1 gap-4 @min-[32.5rem]/wn:grid-cols-2">
                                 <div>
                                     <label class="{{ $lab }}" for="wn-em">{{ __('admin.psites.wz_email') }} {!! $req !!}</label>
-                                    <input id="wn-em" class="{{ $field }}" type="email" inputmode="email" autocapitalize="off" maxlength="254" wire:model.blur="email" placeholder="{{ __('admin.psites.wz_email_ph') }}"
+                                    <input id="wn-em" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" type="email" inputmode="email" autocapitalize="off" maxlength="254" wire:model.blur="email" placeholder="{{ __('admin.psites.wz_email_ph') }}"
                                            aria-invalid="{{ isset($wzErr['email']) ? 'true' : 'false' }}" @if (isset($wzErr['email'])) aria-describedby="wn-em-e" @endif aria-required="true">
                                     @if (isset($wzErr['email']))
                                         <x-bs-admin::field-error id="wn-em-e" class="mt-1.5">{{ $wzErr['email'] }}</x-bs-admin::field-error>
@@ -288,7 +289,7 @@
                                 </div>
                                 <div>
                                     <label class="{{ $lab }}" for="wn-on">{{ __('admin.psites.wz_owner_name') }}</label>
-                                    <input id="wn-on" class="{{ $field }}" wire:model="ownerName" maxlength="255" placeholder="{{ __('admin.psites.wz_owner_name_ph') }}">
+                                    <input id="wn-on" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" wire:model="ownerName" maxlength="255" placeholder="{{ __('admin.psites.wz_owner_name_ph') }}">
                                 </div>
                             </div>
                             <p class="{{ $why }}"><x-bs-admin::icon name="ri-mail-send" class="{{ $whyIcon }}" /><span>{{ __('admin.psites.wz_owner_why') }}</span></p>

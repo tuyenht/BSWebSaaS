@@ -16,7 +16,8 @@
   sẽ viết vào đây ở prompt riêng — hiện để trống.)*
 - **`Shared/Contracts/`** = interface liên-module ở điểm **swap/external** mà design đã chốt bọc
   interface (DomainProvisioner, WHMCS License, AI SDK) VÀ ở cạnh nào mà thiếu nó sẽ thành chu trình
-  (vd `Component` cho Theme, `TenantMailConfigurator` cho Forms gửi thư qua cấu hình mail của Admin).
+  (vd `Component` cho Theme, `TenantMailConfigurator` cho Forms gửi thư qua cấu hình mail của Admin,
+  `SiteProvisioner` cho màn «Tạo website» của Admin nhờ Provisioning tạo website).
   KHÔNG ép interface mọi cạnh nội bộ.
 - **`Shared/Support/`, `Shared/Concerns/`** = tiện ích thuần dùng chung (`Cast`, `TurnstileVerifier`,
   `RichTextSanitizer`, `VideoEmbed`, `HasUlidColumn`) — chỉ phụ thuộc Laravel/PHP, KHÔNG phụ thuộc

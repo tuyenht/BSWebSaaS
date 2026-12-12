@@ -8,7 +8,7 @@
         'wait' => ['ri-checkbox-blank-circle', '', __('admin.psites.wz_run_wait')],
     ];
 @endphp
-<ol class="m-0 flex list-none flex-col p-0" aria-live="polite">
+<ol class="m-0 flex list-none flex-col p-0">
     @foreach ($runSteps as $i => $s)
         @php $state = $live ? ($i === 0 ? 'run' : 'wait') : $s['state']; [$icon, $tone, $sr] = $states[$state]; @endphp
         <li data-s="{{ $state }}" @class(['flex min-h-11 items-center gap-2.5 border-b border-border last:border-b-0', 'text-text-muted' => $state === 'wait'])>

@@ -9,17 +9,14 @@ use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Identity\Models\User;
-use App\Modules\Provisioning\Actions\FindTenant;
-use App\Modules\Provisioning\Actions\ProvisionSite;
-use App\Modules\Provisioning\Data\ProvisionSiteData;
-use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
-use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
-use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
-use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Shared\Contracts\SiteProvisioner;
+use App\Modules\Shared\Sites\NewSite;
+use App\Modules\Shared\Sites\SiteRefused;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
-use App\Modules\Tenancy\Models\Domain;
+use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Support\ContactPhone;
 use Illuminate\Support\Str;
@@ -342,17 +339,15 @@ final class Create extends Component
         $plan = $new ? Plan::query()->where('key', $this->newPlan)->where('is_active', true)->first(['id']) : null;
         // an address that already has a website before this run is someone else's, unless this run
         // finishes the website a stopped run of this customer started
-        $existed = Domain::query()->where('hostname', $host)->exists();
+        $existed = HostnameRegistry::isTaken($host);
 
         try {
-            $site = app(ProvisionSite::class)->handle(new ProvisionSiteData(
-                tenantName: $customer === null ? trim($this->newName) : $customer->name,
+            $site = app(SiteProvisioner::class)->provision(new NewSite(
                 siteName: trim($this->name),
                 hostname: $host,
+                locale: $this->lang,
                 ownerEmail: $email,
                 ownerName: $ownerName,
-                defaultLocale: $this->lang,
-                locales: [$this->lang],
                 tenantId: $customer?->id,
                 newTenantName: $new ? trim($this->newName) : null,
                 newTenantPlanId: $plan?->id,
@@ -365,7 +360,7 @@ final class Create extends Component
         }
 
         session()->forget(self::DRAFT);
-        $this->done = ['ulid' => $site->ulid, 'name' => $site->name, 'host' => $host];
+        $this->done = ['ulid' => $site['ulid'], 'name' => $site['name'], 'host' => $host];
         $this->stopped = null;
         $this->createdCustomer = '';
         $this->reset(...self::FIELDS);
@@ -380,10 +375,10 @@ final class Create extends Component
      */
     private function stopAt(string $host, bool $new, ?int $retryTenant, bool $existed, Throwable $e): void
     {
-        $hostRefused = $e instanceof HostnameNotPlatformSubdomainException // a reserved label too (a subclass)
-            || $e instanceof HostnamePendingVerificationException || $e instanceof HostnameOwnedByAnotherTenantException;
-        $site = $hostRefused ? null
-            : Domain::query()->where('hostname', $host)->whereNotNull('verified_at')->first(['id', 'site_id'])?->site()->first(['id', 'tenant_id', 'status']);
+        $refused = $e instanceof SiteRefused ? $e->reason : null;
+        $hostRefused = $refused === SiteRefused::ADDRESS;
+        $siteId = $hostRefused ? null : HostnameRegistry::verifiedSiteId($host);
+        $site = $siteId === null ? null : Site::query()->whereKey($siteId)->first(['id', 'tenant_id']);
         // only the website this run (or the stopped run it finishes) created counts as done
         if ($site !== null && $existed && $site->tenant_id !== $retryTenant) {
             $site = null;
@@ -395,11 +390,11 @@ final class Create extends Component
         $done = $site === null ? 0 : $first + 2;
 
         $message = match (true) {
-            $e instanceof SiteLimitReachedException => __('provisioning.sites_limit_reached', ['limit' => $e->limit, 'count' => $e->count]),
+            $e instanceof SiteRefused && $refused === SiteRefused::LIMIT => __('provisioning.sites_limit_reached', ['limit' => $e->limit, 'count' => $e->count]),
             $hostRefused => __('admin.psites.wz_err_sub_taken', ['sub' => Str::before($host, '.')]),
             default => __('admin.psites.wz_run_failed'),
         };
-        if (! $e instanceof SiteLimitReachedException && ! $hostRefused) {
+        if ($refused === null) {
             report($e);
         }
 
@@ -432,7 +427,7 @@ final class Create extends Component
                 $errors['newName'] = __('admin.psites.wz_err_new_name');
             } elseif (mb_strlen($name) > SiteWizard::NAME_MAX) {
                 $errors['newName'] = __('admin.psites.wz_err_new_name_long', ['max' => SiteWizard::NAME_MAX]);
-            } elseif ($this->createdCustomer === '' && app(FindTenant::class)->namesakes($name) !== '') {
+            } elseif ($this->createdCustomer === '' && app(SiteProvisioner::class)->namesakes($name) !== '') {
                 $errors['newName'] = __('admin.psites.wz_err_new_name_taken', ['name' => $name]);
             }
             if (trim($this->newPhone) !== '' && ContactPhone::normalize(trim($this->newPhone)) === null) {
