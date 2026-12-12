@@ -2,6 +2,9 @@
 
 use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -20,6 +23,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Livewire\Livewire;
 
 /*
  * A free trial paused as idle (status `paused`) and the visits that keep one open:
@@ -184,6 +188,58 @@ it('opens a paused website again when its owner or an admin signs in, on record'
         ->and($row->site_id)->toBe(1)
         ->and($row->impersonator_id)->toBeNull();
 })->with(['owner', 'admin']);
+
+it('opens a paused website when its owner signs in through the sign-in form and code, and not for an editor', function (string $role, bool $opens): void {
+    $member = idleMember(1, $role);
+    idleStatus(1, 'paused');
+
+    // the sign-in page is open on the paused website; the form and the emailed code sign the member in
+    $this->get('http://a.test/admin/login')->assertOk();
+    $this->app->instance('request', Request::create('http://a.test/admin/login', 'GET'));
+    Livewire::test(Login::class)->set('email', $member->email)->set('password', 'password')->call('login')
+        ->assertHasNoErrors()->assertRedirectContains('/admin/otp/challenge');
+    $code = null;
+    Notification::assertSentTo($member, EmailOtpNotification::class, function (EmailOtpNotification $note) use (&$code): bool {
+        $code = (new ReflectionProperty($note, 'code'))->getValue($note);
+
+        return true;
+    });
+    $this->app->instance('request', Request::create('http://a.test/admin/otp/challenge', 'GET'));
+    Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code)->call('verify')
+        ->assertHasNoErrors();
+    $this->assertAuthenticatedAs($member);
+    expect(idleRow(1)['status'])->toBe('paused');
+
+    // where the sign-in lands: the admin
+    $response = $this->get('http://a.test/admin');
+
+    if ($opens) {
+        $response->assertOk();
+        expect(idleRow(1)['status'])->toBe('active')
+            ->and(idleAudit())->toContain('billing.site.resumed');
+    } else {
+        $response->assertForbidden();
+        expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null])
+            ->and(idleAudit())->not->toContain('billing.site.resumed');
+    }
+})->with(['owner' => ['owner', true], 'editor' => ['editor', false]]);
+
+it('keeps a paused website paused for a role the website made itself under a built-in role\'s name', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $role = Role::findOrCreate('admin', PermissionRegistry::GUARD);
+        $role->forceFill(['level' => 10, 'is_system' => false])->save();
+        $role->syncPermissions(['entries.view']);
+        $user->assignRole($role);
+    });
+    app(TeamContext::class)->forget();
+    idleStatus(1, 'paused');
+
+    $this->actingAs($user)->get('http://a.test/admin')->assertForbidden();
+
+    expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null])
+        ->and(idleAudit())->toBe([]);
+});
 
 it('keeps a paused website paused for any other member, and shows them the paused page', function (): void {
     $editor = idleMember(1, 'editor');

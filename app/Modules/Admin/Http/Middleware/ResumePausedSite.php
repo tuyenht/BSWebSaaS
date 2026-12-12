@@ -19,8 +19,8 @@ use Symfony\Component\HttpFoundation\Response;
  * A free-trial website paused as idle (billing:pause-idle-trials) opens again when its owner or an
  * admin signs in: the signed-in admin's routes let a paused website through `site.active:paused`
  * (EnsureSiteActive), and this check, after the sign-in and membership checks (auth, auth.session,
- * tenant.member), decides. The owner or an admin of the website (a role named `owner` or `admin` on
- * it, not in the trash) reopens it (ResumeIdleSite, audited) and goes on to the page; everyone else
+ * tenant.member), decides. The owner or an admin of the website (the built-in role `owner` or `admin`
+ * on it — a role of the system, not one the website made and named so — not in the trash) reopens it (ResumeIdleSite, audited) and goes on to the page; everyone else
  * (another member, platform staff, a support session — staff signed in as a member) gets the same
  * 403 as before (SiteNotActive, the admin's «Website đang tạm ngưng» page) and the website stays
  * paused. On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
@@ -60,6 +60,7 @@ final readonly class ResumePausedSite
         return DB::table('model_has_roles as m')
             ->join('roles as r', 'r.id', '=', 'm.role_id')
             ->whereNull('r.deleted_at')
+            ->where('r.is_system', true)
             ->whereIn('r.name', self::ROLES)
             ->where('m.site_id', $siteId)
             ->where('m.model_type', User::class)
