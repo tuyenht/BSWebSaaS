@@ -10,6 +10,10 @@ namespace App\Modules\Shared\Ai;
  * read the usage of (an answer in the wrong shape included); a call that threw before it answered
  * reports nothing, so nothing is added for it. AiGateway::settle() records the sum and its cost.
  *
+ * The input tokens are ALL of a call's input tokens (laravel/ai's TextUsage::$inputTokens); the cache
+ * read and cache write tokens are the part of them Anthropic read from or wrote to the prompt cache,
+ * kept apart because each is priced on its own (AiGateway::costMicroUsd()).
+ *
  * One part's object (AiSlot::$usage), never shared between requests.
  */
 final class AiUsageMeter
@@ -20,12 +24,22 @@ final class AiUsageMeter
 
     private int $output = 0;
 
-    /** One more provider call answered, with the tokens it used (a negative count is read as 0). */
-    public function add(int $inputTokens, int $outputTokens): void
+    private int $cacheRead = 0;
+
+    private int $cacheWrite = 0;
+
+    /**
+     * One more provider call answered, with the tokens it used (a negative count is read as 0):
+     * $inputTokens all of them, $cacheReadTokens and $cacheWriteTokens the part read from and written
+     * to the prompt cache.
+     */
+    public function add(int $inputTokens, int $outputTokens, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): void
     {
         $this->calls++;
         $this->input += max(0, $inputTokens);
         $this->output += max(0, $outputTokens);
+        $this->cacheRead += max(0, $cacheReadTokens);
+        $this->cacheWrite += max(0, $cacheWriteTokens);
     }
 
     /** How many provider calls answered. */
@@ -42,5 +56,17 @@ final class AiUsageMeter
     public function outputTokens(): int
     {
         return $this->output;
+    }
+
+    /** Of the input tokens, those read from the prompt cache. */
+    public function cacheReadTokens(): int
+    {
+        return $this->cacheRead;
+    }
+
+    /** Of the input tokens, those written to the prompt cache. */
+    public function cacheWriteTokens(): int
+    {
+        return $this->cacheWrite;
     }
 }

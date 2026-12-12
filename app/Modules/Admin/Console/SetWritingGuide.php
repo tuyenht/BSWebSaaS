@@ -11,8 +11,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Sets the platform's house writing guide for AI translation (WritingGuide) from a Markdown file on the
- * server, or clears it with --clear; with neither, shows the guide set. The file must be readable UTF-8
- * text of at most WritingGuide::MAX_CHARS characters, else nothing is written and the command says why.
+ * server, or clears it with --clear; with neither, shows the guide set. The file must be a readable .md
+ * or .txt file of UTF-8 text holding no NUL byte, of at most WritingGuide::MAX_CHARS characters, else
+ * nothing is written and the command says why; a leading UTF-8 byte-order mark is dropped.
  * The same text again writes nothing. A change is written in one transaction with its line of the Audit
  * log, named `console`, holding the versions and the length, never the text.
  */
@@ -84,13 +85,14 @@ final class SetWritingGuide extends Command
         if (str_starts_with($text, "\u{FEFF}")) {
             $text = substr($text, 3);
         }
-        if (str_contains($text, "\0")) {
-            $this->error('The file holds a NUL byte, so it is not plain text. Nothing was changed.');
+        // the encoding first: a UTF-16 file holds NUL bytes too, and its fix is to save it as UTF-8
+        if (! mb_check_encoding($text, 'UTF-8')) {
+            $this->error('The file is not UTF-8 text. Save it as UTF-8 and run the command again. Nothing was changed.');
 
             return self::FAILURE;
         }
-        if (! mb_check_encoding($text, 'UTF-8')) {
-            $this->error('The file is not UTF-8 text. Save it as UTF-8 and run the command again. Nothing was changed.');
+        if (str_contains($text, "\0")) {
+            $this->error('The file holds a NUL byte, so it is not plain text. Nothing was changed.');
 
             return self::FAILURE;
         }

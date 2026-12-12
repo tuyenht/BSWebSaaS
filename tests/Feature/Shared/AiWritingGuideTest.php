@@ -152,6 +152,18 @@ it('reads only a .md or .txt file of plain text, and drops a leading byte-order 
     expect(WritingGuide::stored()?->text)->toBe('Viết ngắn, rõ ràng.');
 });
 
+it('asks for UTF-8 when the file is saved as UTF-16, though its bytes hold NULs too', function (): void {
+    $this->artisan('ai:writing-guide', ['file' => awgFile(AWG_GUIDE)])->assertSuccessful();
+    $utf16 = "\xFF\xFE".mb_convert_encoding('Viết ngắn, rõ ràng.', 'UTF-16LE', 'UTF-8');
+    expect(str_contains($utf16, "\0"))->toBeTrue();
+
+    $this->artisan('ai:writing-guide', ['file' => awgFile($utf16, 'txt')])
+        ->expectsOutputToContain('Save it as UTF-8')
+        ->doesntExpectOutputToContain('NUL byte')
+        ->assertFailed();
+    expect(WritingGuide::stored()?->text)->toBe(AWG_GUIDE)->and(awgAudit())->toHaveCount(1);
+});
+
 it('clears the guide with --clear, audited, and does nothing when none is set', function (): void {
     $this->artisan('ai:writing-guide', ['file' => awgFile(AWG_GUIDE)])->assertSuccessful();
     $version = WritingGuide::stored()?->version;

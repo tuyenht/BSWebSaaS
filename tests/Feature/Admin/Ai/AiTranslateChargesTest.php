@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\Meta;
@@ -334,4 +335,115 @@ it('prices tokens at the model\'s list price, rounded up, and 0 for a model with
 
     config(['bs-ai.translate.model' => 'a-model-without-a-price']);
     expect(AiGateway::costMicroUsd(AiTask::Translate, 1000, 1000))->toBe(0);
+});
+
+/** One answer of the Anthropic Messages API (faked over HTTP) with the cache buckets it reports. */
+function atcHttpAnswer(array $translations, int $plain, int $output, int $cacheRead, int $cacheWrite): array
+{
+    return [
+        'id' => 'msg_test',
+        'type' => 'message',
+        'role' => 'assistant',
+        'model' => 'claude-haiku-4-5',
+        'content' => [['type' => 'text', 'text' => json_encode(['translations' => $translations], JSON_UNESCAPED_UNICODE)]],
+        'stop_reason' => 'end_turn',
+        // Anthropic counts `input_tokens` without the cache buckets; laravel/ai adds them back
+        'usage' => ['input_tokens' => $plain, 'output_tokens' => $output, 'cache_read_input_tokens' => $cacheRead, 'cache_creation_input_tokens' => $cacheWrite],
+    ];
+}
+
+/** @return list<array<string, int>> each event's input, cache and cost columns, oldest first */
+function atcCacheEvents(): array
+{
+    return DB::connection('pgsql_admin')->table('ai_usage_events')->orderBy('id')
+        ->get(['units_charged', 'input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'output_tokens', 'cost_micro_usd'])
+        ->map(fn (object $row): array => array_map('intval', (array) $row))->all();
+}
+
+const ATC_EN = ['CNC milling and turning', 'From prototype to series production', 'Contact us now', 'Same-day quote'];
+
+it('prices prompt-cache writes at 1.25× and reads at 0.1× the input price, the plain input and the output as before', function (): void {
+    // Haiku 4.5: input 1, cache write 1.25, cache read 0.10, output 5 USD per million tokens
+    expect(config('bs-ai.prices.claude-haiku-4-5'))->toBe(['input' => 1_000_000, 'output' => 5_000_000, 'cache_write' => 1_250_000, 'cache_read' => 100_000])
+        // 2,100 input tokens of which 2,000 written to the cache: 100 × 1 + 2,000 × 1.25 + 20 × 5 = 2,700 micro-USD
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 2_100, 20, 0, 2_000))->toBe(2_700)
+        // the same 2,000 read back from the cache: 100 × 1 + 2,000 × 0.1 + 20 × 5 = 400
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 2_100, 20, 2_000, 0))->toBe(400)
+        // no cache: exactly the plain price, as before
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 2_100, 20, 0, 0))->toBe(atcCost(2_100, 20))
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 2_100, 20))->toBe(2_200)
+        // a cache write is never priced below the plain input it would otherwise be
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 2_100, 20, 0, 2_000))->toBeGreaterThan(atcCost(2_100, 20))
+        // rounded up once, on the sum: 1 cache-read token is 0.1 micro-USD → 1
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 1, 0, 1, 0))->toBe(1)
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 0, 0, 0, 0))->toBe(0)
+        // a cache count past the total is priced in full (never less than it says), with no plain part
+        ->and(AiGateway::costMicroUsd(AiTask::Translate, 10, 0, 0, 2_000))->toBe(2_500);
+
+    // every priced model: cache write = 1.25 × input and read = 0.1 × input, exactly
+    foreach (config('bs-ai.prices') as $model => $price) {
+        expect($price['cache_write'] * 4)->toBe($price['input'] * 5, $model)
+            ->and($price['cache_read'] * 10)->toBe($price['input'], $model);
+    }
+
+    config(['bs-ai.translate.model' => 'claude-sonnet-4-6']);
+    expect(AiGateway::costMicroUsd(AiTask::Translate, 1_000_000, 1_000_000, 400_000, 500_000))
+        // 100,000 plain × 3 + 500,000 written × 3.75 + 400,000 read × 0.30 + 1,000,000 out × 15 USD per million
+        ->toBe(300_000 + 1_875_000 + 120_000 + 15_000_000);
+
+    // a model priced without cache prices: writes at 1.25 × input (rounded up), reads at the full input price
+    config(['bs-ai.translate.model' => 'claude-no-cache-price', 'bs-ai.prices.claude-no-cache-price' => ['input' => 3, 'output' => 0]]);
+    expect(AiGateway::costMicroUsd(AiTask::Translate, 3_000_000, 0, 1_000_000, 1_000_000))->toBe(intdiv(1_000_000 * 3 + 1_000_000 * 4 + 1_000_000 * 3 + 999_999, 1_000_000));
+});
+
+it('adds the prompt cache\'s read and written tokens of every call to the meter, apart from the total', function (): void {
+    config(['bs-ai.translate.repair' => false, 'bs-ai.translate.timeout' => 20, 'bs-ai.translate.budget' => 25]);
+    $calls = 0;
+    TextTranslationAgent::fake(function () use (&$calls): StructuredTextResponse {
+        $calls++;
+        $structured = ['translations' => $calls === 1 ? ['only one'] : ['Our machining', 'Contact']];
+
+        // the first call writes the cache, the retry reads it
+        return new StructuredTextResponse($structured, (string) json_encode($structured), $calls === 1
+            ? new TextUsage(2_100, 10, cacheReadInputTokens: null, cacheWriteInputTokens: 2_000)
+            : new TextUsage(2_150, 12, cacheReadInputTokens: 2_000, cacheWriteInputTokens: 0), new Meta('anthropic', 'claude-haiku-4-5'));
+    });
+    $meter = new AiUsageMeter;
+
+    expect((new AnthropicTextTranslator)->translate(['Gia công', 'Liên hệ'], 'vi', 'en', null, $meter))->toBe(['Our machining', 'Contact'])
+        ->and($meter->calls())->toBe(2)
+        ->and($meter->inputTokens())->toBe(4_250)
+        ->and($meter->cacheWriteTokens())->toBe(2_000)
+        ->and($meter->cacheReadTokens())->toBe(2_000)
+        ->and($meter->outputTokens())->toBe(22);
+});
+
+it('records the prompt cache\'s tokens on the attempt and prices them, the words charged as with no cache', function (): void {
+    config(['bs-ai.translate.provider' => 'anthropic', 'bs-ai.translate.repair' => false]);
+    $member = atcMember();
+    $words = AiWordQuota::words(ATC_TEXTS);
+    Http::fake(['*' => Http::sequence()
+        // no cache: the cost and the words as before this change
+        ->push(atcHttpAnswer(ATC_EN, 2_100, 20, 0, 0))
+        // the first call with the guide writes 2,000 tokens to the cache; the next reads them
+        ->push(atcHttpAnswer(ATC_EN, 100, 20, 0, 2_000))
+        ->push(atcHttpAnswer(ATC_EN, 100, 20, 2_000, 0))]);
+    for ($i = 0; $i < 3; $i++) {
+        app(Tenancy::class)->enter(1, function () use ($member): void {
+            expect(atcPart($member, atcPage($member))['ok'])->toBeTrue();
+        });
+    }
+    Http::assertSentCount(3);
+
+    expect(atcCacheEvents())->toBe([
+        ['units_charged' => $words, 'input_tokens' => 2_100, 'cache_read_tokens' => 0, 'cache_write_tokens' => 0, 'output_tokens' => 20, 'cost_micro_usd' => atcCost(2_100, 20)],
+        ['units_charged' => $words, 'input_tokens' => 2_100, 'cache_read_tokens' => 0, 'cache_write_tokens' => 2_000, 'output_tokens' => 20, 'cost_micro_usd' => 2_700],
+        ['units_charged' => $words, 'input_tokens' => 2_100, 'cache_read_tokens' => 2_000, 'cache_write_tokens' => 0, 'output_tokens' => 20, 'cost_micro_usd' => 400],
+    ])
+        // the customer pays the words, the same three times whatever the cache did
+        ->and(atcUsed())->toBe(3 * $words)
+        ->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->where('tenant_id', 1)->sum('cost_micro_usd'))->toBe(2_200 + 2_700 + 400);
+    // the day's rollup keeps all the input tokens and the priced cost
+    $day = (array) DB::connection('pgsql_admin')->table('ai_usage_daily')->sole();
+    expect($day)->toMatchArray(['calls' => 3, 'input_tokens' => 6_300, 'output_tokens' => 60, 'cost_micro_usd' => 5_300, 'words_charged' => 3 * $words]);
 });
