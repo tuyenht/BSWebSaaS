@@ -14,9 +14,11 @@
 # Config: config/auth.php gains `owner_invites` (the engine rebuilds the config cache; Horizon restarts, as on
 #   every deploy). No migration, schedule, env, one-off or PgBouncer step. No billing code; step 0 and the smoke
 #   keep release 57's billing checks.
-# Step 0 also: the platform outbox is set up (a stored platform email setting that is not the shared-outbox
-#   placeholder), so an invitation does not end in the mail log; the platform's sent/failed mail over 30 days is
-#   printed (counts only).
+# Step 0 also: the platform outbox is set up as TenantMailer::usable() reads it (smtp: password, plus server and
+#   login as MailRelay::ready() needs for the relay; oauth: provider and refresh token), so an invitation does not
+#   end in the mail log. SQL cannot prove the secret still decrypts or the server accepts it: only a real send does.
+#   Printed, not gated: mail sent through the platform outbox for websites over 30 days (mail_daily; counts only,
+#   console mail is not counted there).
 # Smoke also: the config cache has the owner invitation broker at seven days.
 # Rollback: code only; an invitation sent before a rollback stops working (the old code has no such broker).
 # shellcheck shell=bash disable=SC2034
@@ -41,7 +43,7 @@ BUILD_MARKERS=()
 ONEOFFS_PRE=()
 ONEOFFS=()
 
-PLATFORM_MAIL_SQL="select count(*) from platform_settings where group_name = 'email' and key = 'config' and jsonb_typeof(value) = 'object' and coalesce(value->>'provider', '') <> 'platform'"
+PLATFORM_MAIL_SQL="select count(*) from platform_settings p cross join lateral (select p.value as v) c where p.group_name = 'email' and p.key = 'config' and jsonb_typeof(c.v) = 'object' and case when coalesce(c.v->>'method', 'smtp_password') = 'smtp_password' then coalesce(c.v->'smtp'->>'password', '') <> '' and case when c.v->>'relay' in ('sendgrid', 'postmark', 'resend', 'mailtrap') then true when c.v->>'relay' = 'brevo' then coalesce(c.v->'smtp'->>'username', '') <> '' when c.v->>'relay' = 'mailgun' then coalesce(c.v->'smtp'->>'username', '') <> '' and coalesce(c.v->>'relay_region', '') in ('us', 'eu') when c.v->>'relay' = 'ses' then coalesce(c.v->'smtp'->>'username', '') <> '' and coalesce(c.v->>'relay_region', '') <> '' else coalesce(c.v->'smtp'->>'host', '') <> '' and coalesce(c.v->'smtp'->>'username', '') <> '' end else coalesce(c.v->'oauth'->>'provider', '') <> '' and coalesce(c.v->'oauth'->>'refresh_token', '') <> '' end"
 PLATFORM_SENT_SQL="select coalesce(sum(sent), 0) || ' gửi được, ' || coalesce(sum(failed), 0) || ' không gửi được' from mail_daily where via = 'platform' and day >= current_date - 30"
 GUIDE_VERSION=8df0806854d6
 GUIDE_OTHER_SQL="select count(*) from platform_settings where group_name = 'ai' and key = 'writing_guide' and value->>'version' not like '${GUIDE_VERSION}-%'"
@@ -64,9 +66,9 @@ release_before() { # read-only, step 0, old code serving
     expect "đơn đã trả chưa có hoá đơn gốc đã xuất" "$(q "$PAID_WITHOUT_ISSUED_SQL")" "0"
     # the guide release 55 loaded is still the one stored
     expect "không có hướng dẫn viết cho AI của phiên bản khác" "$(q "$GUIDE_OTHER_SQL")" "0"
-    # the owner invitation leaves through the platform outbox: with none set up it would end in the mail log
-    expect "hộp thư gửi của nền tảng đã cài" "$(q "$PLATFORM_MAIL_SQL")" "1"
-    echo "     thư qua hộp thư nền tảng 30 ngày qua: $(q "$PLATFORM_SENT_SQL")"
+    # the owner invitation leaves through the platform outbox: with none usable it would end in the mail log
+    expect "hộp thư gửi của nền tảng đã cài đủ (máy chủ, tài khoản, mật khẩu hoặc đăng nhập OAuth)" "$(q "$PLATFORM_MAIL_SQL")" "1"
+    echo "     thư của các website qua hộp thư nền tảng 30 ngày qua: $(q "$PLATFORM_SENT_SQL")"
     local s
     s=$(q "$EINVOICES_BY_KIND_SQL")
     [[ -n "$s" ]] || die "đếm hoá đơn điện tử theo loại và trạng thái không ra kết quả"
