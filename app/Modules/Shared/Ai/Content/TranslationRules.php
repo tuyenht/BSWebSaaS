@@ -74,8 +74,11 @@ final class TranslationRules
     /** Languages measured by half those limits (a character carries more). */
     public const HALF_LIMIT_LANGUAGES = ['ja', 'zh', 'ko'];
 
-    /** The most fixed terms (a category's name in both languages) one call is given. */
-    public const FIXED_TERMS = 20;
+    /**
+     * The most fixed terms (a name the website shows in both languages: the item's categories, then
+     * the website's categories, navigation pages and products its texts hold) one call is given.
+     */
+    public const FIXED_TERMS = 40;
 
     /** The most characters of the website's tagline or short description one call is given. */
     public const BRIEF_CHARS = 300;

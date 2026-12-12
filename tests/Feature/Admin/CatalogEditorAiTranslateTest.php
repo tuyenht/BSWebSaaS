@@ -1046,6 +1046,23 @@ it('gives the AI the product\'s categories named in the target language as fixed
     expect($first->terms)->toBe([['Mũi khoan 1', 'Drill bits 1']])
         ->and($second->terms)->toHaveCount(6)
         ->and($second->terms[0])->toBe(['Mũi khoan 1', 'Drill bits 1'])
-        // two queries for the website (one per language) and one for the fixed terms
-        ->and($one)->toBe(3)->and($many)->toBe($one);
+        // two queries for the website (one per language) and two for the fixed terms (the product's
+        // categories, then the website's names the texts hold)
+        ->and($one)->toBe(4)->and($many)->toBe($one);
+});
+
+it('gives the AI another product\'s name the texts hold as a fixed term, never the product\'s own old name', function (): void {
+    $terms = app(Tenancy::class)->enter(1, function (): array {
+        paitLanguages('en');
+        $product = paitProduct('published');
+        $product->translations()->create(['locale' => 'en', 'name' => 'Old drill bit name', 'slug' => 'old-'.Str::lower(Str::random(6))]);
+        $other = Product::query()->create(['status' => 'published', 'price' => 900000, 'stock' => 3, 'sku' => 'AV-'.Str::upper(Str::random(6))]);
+        $other->translations()->create(['locale' => 'vi', 'name' => 'Thép gió', 'slug' => 'thep-gio-'.Str::lower(Str::random(6))]);
+        $other->translations()->create(['locale' => 'en', 'name' => 'High-speed steel', 'slug' => 'hss-'.Str::lower(Str::random(6))]);
+        $texts = ['Mũi khoan hợp kim', '<p>Mũi khoan hợp kim làm từ <strong>thép gió</strong></p>'];
+
+        return (new ProductAiItem($product->fresh() ?? $product))->context('vi', 'en', ['name' => $texts[0]], $texts)->terms;
+    });
+
+    expect($terms)->toBe([['Thép gió', 'High-speed steel']]);
 });

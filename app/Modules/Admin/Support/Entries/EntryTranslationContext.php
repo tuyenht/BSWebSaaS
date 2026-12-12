@@ -17,15 +17,16 @@ use App\Modules\Shared\Support\Cast;
  * paragraph: what each field is by its place in the list sent (the fields come first, each distinct
  * text once, so a text two fields share carries both roles), the entry's kind, whether the page is a
  * navigation page, the website's brand name in both languages, its tagline and short description, and
- * the entry's categories named in both languages as fixed terms (SiteTranslationBrief).
+ * as fixed terms the entry's categories named in both languages, then the website's other categories,
+ * navigation pages and products the texts hold (SiteTranslationBrief).
  *
  *  - A navigation page: a page some menu item links to, or a page at the top level (no parent page)
  *    whose source title has at most four words, so a page with no menu entry yet is one too when it
  *    sits at the top and is named like a label.
  *  - The brand: the name the website shows in the source language and, when the target language has
  *    its own name (SiteIdentity falls back to the source's), that one.
- *  - Queries: the navigation check (one to three), two for the website, one for the fixed terms,
- *    whatever the number of categories.
+ *  - Queries: the navigation check (one to three), two for the website, two for the fixed terms
+ *    (the entry's categories, the website's names), whatever the number of categories or names.
  *
  * Reads in the current site's tenant context (BelongsToSite + RLS). Holds no state.
  */
@@ -60,7 +61,7 @@ final readonly class EntryTranslationContext
             roles: $roles,
             tagline: $site['tagline'],
             about: $site['about'],
-            terms: $this->brief->entryTerms($entry->site_id, $entry->id, $from, $to),
+            terms: $this->brief->entryTerms($entry->site_id, $entry->id, $from, $to, $texts),
         );
     }
 

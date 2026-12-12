@@ -12,7 +12,8 @@ namespace App\Modules\Shared\Ai;
  * its own one, in the target language, and what each text is by its position in the list (a text
  * with no role is body text). Also, as background only: the website's tagline and short description
  * (in the target language, else the source's), and fixed terms, names the website already shows in
- * both languages (the item's categories: source name → target name). Nothing personal. A translator
+ * both languages (the item's categories, and the website's categories, navigation pages and products
+ * the texts hold: source name → target name). Nothing personal. A translator
  * may ignore it. Holds values only.
  */
 final readonly class TranslationContext
