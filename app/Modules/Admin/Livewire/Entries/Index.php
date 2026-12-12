@@ -46,6 +46,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
@@ -1806,6 +1807,11 @@ final class Index extends Component
                 $reconciler->reconcile($duplicate->handle($entry, $user));
 
                 return true;
+            },
+            // The cap's lock before any row lock, as the editor's first save takes it: else a first
+            // save under a selected row and this run could each wait on the other's lock.
+            first: static function (): void {
+                app(EntryCap::class)->refusal();
             },
         ), 'entries.bulk_duplicated', 'entries.bulk_skipped');
     }

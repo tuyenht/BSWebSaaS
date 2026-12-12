@@ -3653,7 +3653,7 @@ final class Editor extends Component
      * A new page's first save in the website's page tree, in its own savepoint of the request's
      * transaction (the page-tree lock is held to the end of the request, through the translation and a
      * publish). The save has already taken the plan's cap lock (EntryCap, held to the request's end);
-     * here the site's page-tree lock comes next, before any row lock (PageRules::lock), as every writer
+     * here the site's page-tree lock comes next, before any page row is locked (PageRules::lock), as every writer
      * of the tree takes it, then the page made the last of the top-level pages, or, under the picked
      * parent, the parent read again and checked — a live page of this website, not the Home page, with
      * room for one more level — and the page made the last of its sub-pages. A refusal writes nothing
