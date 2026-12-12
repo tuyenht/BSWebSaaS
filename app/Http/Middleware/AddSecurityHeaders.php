@@ -84,16 +84,20 @@ final readonly class AddSecurityHeaders
      */
     private function hsts(Request $request): string
     {
+        $strong = 'max-age=31536000; includeSubDomains';
         $resolved = $request->attributes->get(ResolvedHost::class);
         $host = rtrim(strtolower($request->getHost()), '.');
+
+        // A platform name is decided from config alone: no lookup (the sign-up host reads no table).
+        if (DomainName::isReserved($host)) {
+            return $strong;
+        }
 
         if (! $resolved instanceof ResolvedHost) {
             $resolved = $this->sites->resolve($host);
         }
 
-        return $resolved?->isPlatformSubdomain === true || DomainName::isReserved($host)
-            ? 'max-age=31536000; includeSubDomains'
-            : 'max-age=2592000';
+        return $resolved?->isPlatformSubdomain === true ? $strong : 'max-age=2592000';
     }
 
     /**
