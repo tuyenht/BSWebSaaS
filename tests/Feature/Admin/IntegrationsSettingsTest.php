@@ -329,3 +329,13 @@ it('opens one explanation and one guide at a time across the page, as the board 
             ->not->toContain('info = ! info')->not->toContain('guide = ! guide')->not->toContain('info: false');
     });
 });
+
+it('sends the Page ID guide to Facebook’s current help article, not the retired Business settings page', function (): void {
+    $links = IntegrationsSettings::LINKS;
+
+    expect($links['messenger'][1])->toBe('https://www.facebook.com/help/1503421039731588')
+        ->and($links['messenger'][2])->toBe('https://www.facebook.com/help/1503421039731588')
+        ->and($links['reddit'][1])->toBe('https://business.reddithelp.com/s/article/Install-the-Reddit-Pixel-on-your-website')
+        ->and(collect($links)->flatten()->filter(fn (mixed $url): bool => str_contains((string) $url, 'business.facebook.com/settings/pages')))->toBeEmpty()
+        ->and(__('admin.int.t.messenger.step2', [], 'vi'))->toContain('Chính sách quyền riêng tư và tính minh bạch');
+});
