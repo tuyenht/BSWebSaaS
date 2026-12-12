@@ -2,7 +2,8 @@
 // script (GoogleTag::INIT, read from the PHP constant): `node --test tests/js/sf-consent.test.mjs`. The
 // markup mirrors theme::partials.consent; jsdom has no native <dialog>, so the island's own fallback opens
 // and closes it (Esc and the focus ring of the real one are checked in a browser). The website's answer
-// to a choice is the fetch stub's `status`; a reload is counted, not done.
+// to a choice is the fetch stub's `status` ('hold' keeps the request waiting until the test answers it
+// through `held`); a reload is counted, not done.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -44,10 +45,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * A page with the banner for $groups (and the Google tag for Ads), for a visitor with $cookie / $memo /
- * $gpc / $others (more cookies); $status is what the website answers a choice (a number, or 'offline');
- * $bar false is the page of a visitor with a session (no bar, the dialog only).
+ * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline' or
+ * 'hold'); $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
+ * long a grant waits for its answer.
  */
-function page({ groups = ['analytics', 'ads'], version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said } = {}) {
+function page({ groups = ['analytics', 'ads'], version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait } = {}) {
     const cfg = JSON.stringify({ l: 'vi', v: version, p: '/_consent', g: groups }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
@@ -87,12 +89,18 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
     const win = dom.window;
     const posts = [];
     const answer = { status };
+    // requests kept waiting ('hold'): answer one with held[i].resolve(status); the stub ignores its abort
+    // signal, as a response already on its way would
+    const held = [];
     win.fetch = (url, init) => {
         posts.push({ url, ...init, body: JSON.parse(init.body) });
+        if (answer.status === 'hold') {
+            return new Promise((resolve) => held.push({ resolve: (code) => resolve({ ok: code < 300, status: code }) }));
+        }
         return answer.status === 'offline' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve({ ok: answer.status < 300, status: answer.status });
     };
     const reloads = [];
-    start(win, { reload: () => reloads.push(win.document.cookie) });
+    start(win, { reload: () => reloads.push(win.document.cookie), ...(wait === undefined ? {} : { wait }) });
     const d = win.document;
     const $ = (selector) => d.querySelector(selector);
     const click = async (selector) => {
@@ -104,7 +112,7 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
     const consentCookie = () => /(?:^|; )bs_consent=([^;]*)/.exec(d.cookie)?.[1] ?? null;
     const memoNow = () => JSON.parse(win.localStorage.getItem('bs_consent'));
 
-    return { win, d, $, click, posts, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
+    return { win, d, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
 }
 
 test('no choice yet: the bar shows right after the skip link, and the Ads tag stays held', () => {
@@ -197,13 +205,74 @@ test('a grant under a notice the website no longer shows (422) writes nothing an
     assert.equal(p.consentCookie(), null);
 });
 
-test('one choice at a time: a second click while the first waits for its answer sends nothing', async () => {
+test('the same grant clicked again while it waits for its answer is sent once', async () => {
     const p = page();
     const first = p.click('.sf-cookie [data-sf-consent-do="accept"]');
     p.$('.sf-cookie [data-sf-consent-do="accept"]').dispatchEvent(new p.win.MouseEvent('click', { bubbles: true }));
     await first;
 
     assert.equal(p.posts.length, 1);
+    assert.equal(p.posts[0].signal.aborted, false);
+    assert.equal(p.consentCookie(), 'v1.110');
+});
+
+test('a refusal while a grant waits takes effect at once; the grant is aborted, and its late 2xx is ignored', async () => {
+    const p = page({ status: 'hold' });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.consentCookie(), null, 'the grant waits');
+
+    p.answer.status = 'offline';
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(p.posts.length, 2, 'the refusal is sent too');
+    assert.equal(p.posts[0].signal.aborted, true, 'the waiting grant is aborted');
+    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.bar.hidden, true);
+
+    // the website records the grant after all, and answers late
+    p.held[0].resolve(204);
+    await settle();
+    assert.equal(p.consentCookie(), 'v1.000');
+    assert.deepEqual(p.configs(), [], 'Ads never starts');
+    assert.deepEqual(p.updates(), [{ ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' }]);
+    assert.equal(p.memoNow().n.vi, VERSION);
+});
+
+test('a different grant while one waits replaces it: only the newest answer counts', async () => {
+    const p = page({ status: 'hold' });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    await p.click('.sf-cookie [data-sf-consent-do="options"]');
+    await p.click('[data-sf-consent-group="analytics"]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
+    assert.equal(p.posts.length, 2);
+    assert.equal(p.posts[0].signal.aborted, true);
+
+    p.held[1].resolve(204);
+    await settle();
+    p.held[0].resolve(204);
+    await settle();
+    assert.equal(p.consentCookie(), 'v1.100', 'the analytics-only choice, not the earlier «accept all»');
+    assert.deepEqual(p.configs(), []);
+});
+
+test('a grant with no answer in time grants nothing; its request is aborted and a later answer is ignored', async () => {
+    const p = page({ status: 'hold', wait: 20 });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    assert.equal(p.posts[0].signal.aborted, true);
+    assert.equal(p.consentCookie(), null);
+    assert.deepEqual(p.configs(), []);
+    assert.equal(p.bar.hidden, false);
+
+    p.held[0].resolve(204);
+    await settle();
+    assert.equal(p.consentCookie(), null);
+    assert.equal(p.memoNow(), null);
+
+    // asking again sends again
+    p.answer.status = 204;
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.consentCookie(), 'v1.110');
 });
 
 test('«Từ chối»: written at once, nothing granted, nothing configured, the saved line for 4 seconds', async () => {
@@ -257,13 +326,16 @@ test('a new notice is asked again, per language: an older version of this langua
     assert.deepEqual(stale.updates(), []);
 });
 
-test('a choice made on another language’s page, or with no notice kept, is no choice on this page', () => {
-    for (const memo of [memoOf({ en: VERSION }), undefined, { k: KEY_B, l: 'vi', v: VERSION }]) {
+test('a choice made on another language’s page, or with no notice kept, is no choice here, and its cookie goes', () => {
+    for (const memo of [memoOf({ en: VERSION }), undefined, { k: KEY_B, l: 'vi', v: VERSION }, memoOf({})]) {
         const p = page({ cookie: 'v1.110', memo });
         assert.equal(p.bar.hidden, false, JSON.stringify(memo));
         assert.deepEqual(p.configs(), [], 'a cookie alone grants nothing');
         assert.deepEqual(p.updates(), []);
-        assert.equal(p.consentCookie(), 'v1.110', 'the other language’s answer is kept');
+        assert.equal(p.consentCookie(), null, 'the website never reads a cookie this page’s notice does not back');
+        if (memo?.n?.en) {
+            assert.equal(p.memoNow().n.en, VERSION, 'the other language’s answer stays in the memo');
+        }
     }
 });
 
@@ -338,29 +410,82 @@ test('after that reload the page says the refusal was saved, once', () => {
     assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), null);
 });
 
-test('Google’s cookies go from the parent domain too', async () => {
-    const p = page({ url: 'https://www.a.test/', cookie: 'v1.100', memo: memoOf(), others: ['_ga=GA1.1.1.1; Path=/; Domain=a.test', '_ga_X=1; Path=/; Domain=www.a.test'] });
-    assert.deepEqual(cookieNames(p), ['_ga', '_ga_X', 'bs_consent']);
+test('Google’s cookies go from this host only: a parent domain’s belong to the other websites under it', async () => {
+    const p = page({
+        url: 'https://shop.a.test/',
+        cookie: 'v1.100',
+        memo: memoOf(),
+        others: ['_ga=GA1.1.1.1; Path=/; Domain=a.test', '_ga_X=1; Path=/; Domain=shop.a.test', '_gid=1; Path=/'],
+    });
+    assert.deepEqual(cookieNames(p), ['_ga', '_ga_X', '_gid', 'bs_consent']);
     await p.click('[data-sf-consent-open]');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
 
-    assert.deepEqual(cookieNames(p), ['bs_consent']);
+    assert.deepEqual(cookieNames(p), ['_ga', 'bs_consent'], 'the parent domain’s _ga stays');
+    assert.equal(p.reloads.length, 1);
+
+    // another website's cookies on the parent domain are no reason to reload a first refusal
+    const fresh = page({ url: 'https://shop.a.test/', others: ['_ga=GA1.1.1.1; Path=/; Domain=a.test', '_gcl_au=1; Path=/; Domain=a.test'] });
+    await fresh.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.deepEqual(cookieNames(fresh), ['_ga', '_gcl_au', 'bs_consent']);
+    assert.equal(fresh.reloads.length, 0);
+    assert.equal(fresh.$('.sf-cookie-toast__box').hidden, false);
 });
 
-test('turning one granted group off keeps the other and deletes only the dropped group’s cookies, once recorded', async () => {
-    const p = page({ cookie: 'v1.110', memo: memoOf(), others: GOOGLE_COOKIES });
+test('every Google cookie of a group goes: _gat* with Analytics, _gac_* (including _gac_gb_*) with Ads', async () => {
+    const others = ['_gat=1; Path=/', '_gat_UA123=1; Path=/', '_gac_UA-1-1=1.2; Path=/', '_gac_gb_ABC=1.2; Path=/', '_gacx=1; Path=/'];
+    const p = page({ cookie: 'v1.110', memo: memoOf(), others });
     await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+
+    // _gacx is not Google Ads' (no underscore after _gac)
+    assert.deepEqual(cookieNames(p), ['_gacx', 'bs_consent']);
+});
+
+for (const [answer, status] of [['recorded', 204], ['429', 429], ['no network', 'offline'], ['500', 500], ['no answer yet', 'hold']]) {
+    test(`turning one granted group off takes effect at once (${answer}): the other is kept, the dropped group’s cookies go`, async () => {
+        const p = page({ cookie: 'v1.110', memo: memoOf(), others: GOOGLE_COOKIES, status });
+        await p.click('[data-sf-consent-open]');
+        await p.click('[data-sf-consent-group="ads"]');
+        await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
+
+        assert.equal(p.consentCookie(), 'v1.100');
+        assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' });
+        assert.equal(p.posts[0].body.source, 'settings');
+        assert.deepEqual(p.posts[0].body.choices, { analytics: true, ads: false, functional: false });
+        assert.deepEqual(cookieNames(p), ['_ga', '_ga_ABC123', '_gid', 'bs_consent', 'other']);
+        assert.equal(p.dialog.hasAttribute('open'), false);
+        assert.equal(p.reloads.length, 1, 'the loaded Ads tag goes with the reload');
+        assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'the saved line is for a refusal');
+    });
+}
+
+test('a choice that grants one group and drops another: the drop takes effect at once, the grant only once recorded', async () => {
+    const p = page({ cookie: 'v1.100', memo: memoOf(), others: GOOGLE_COOKIES, status: 'offline' });
+    await p.click('[data-sf-consent-open]');
+    await p.click('[data-sf-consent-group="analytics"]');
     await p.click('[data-sf-consent-group="ads"]');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
 
-    assert.equal(p.consentCookie(), 'v1.100');
-    assert.equal(p.posts[0].body.source, 'settings');
-    assert.deepEqual(cookieNames(p), ['_ga', '_ga_ABC123', '_gid', 'bs_consent', 'other']);
+    // the website did not record it: Analytics is off all the same, Ads is not granted
+    assert.equal(p.consentCookie(), 'v1.000');
+    assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
+    assert.deepEqual(cookieNames(p), ['_gcl_au', 'bs_consent', 'other']);
+    assert.deepEqual(p.configs(), []);
+    assert.ok(p.dialog.hasAttribute('open'), 'the dialog stays with the visitor’s switches');
+    assert.equal(p.reloads.length, 0);
+
+    // recorded: Ads is granted, and the page loads again without the Analytics tag
+    p.answer.status = 204;
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
+    assert.equal(p.consentCookie(), 'v1.010');
+    assert.deepEqual(p.configs(), [ADS]);
     assert.equal(p.reloads.length, 1);
 });
 
 test('a refusal under a new notice still clears cookies left by a grant under the old one', async () => {
     const p = page({ cookie: 'v1.110', memo: memoOf({ vi: 'default-000000000000' }), others: GOOGLE_COOKIES });
+    assert.equal(p.consentCookie(), null, 'the old answer’s cookie went on load');
     await p.click('.sf-cookie [data-sf-consent-do="reject"]');
 
     assert.equal(p.posts[0].body.source, 'banner', 'a first answer to this notice');

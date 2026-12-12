@@ -27,6 +27,9 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *    exempts non-identifying measurement alone; the ad signals stay denied there too;
  *  - configures Google Analytics at once, and loads gtag.js with the page (`now`) or once the page
  *    has loaded and the browser is idle (`idle`, the recommended strategy);
+ *  - keeps Google's cookies on this website's own host (`cookie_domain`, for Analytics and Ads alike):
+ *    by default gtag.js writes them on the highest parent domain it may, where every website under
+ *    the same platform domain would share — and the consent banner delete — one another's;
  *  - holds Google Ads back entirely (basic mode: nothing loads, no id is sent) until a consent
  *    update grants ad_storage — which the website's consent banner (Consent\ConsentBanner) sends
  *    when the visitor allows ads.
@@ -60,15 +63,15 @@ final class GoogleTag
      * (initHash()); its input is the data-sf-gtag JSON: {"ga4"?: id, "ads"?: id, "a": analytics
      * granted by default, "now": load gtag.js with the page}.
      */
-    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),n=w.navigator,g=p(),l=0,a=0,q=w.dataLayer=w.dataLayer||[];"
+    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),n=w.navigator,g=p(),l=0,a=0,q=w.dataLayer=w.dataLayer||[],o={cookie_domain:w.location.hostname};"
         ."function p(){return n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'}"
         ."function gtag(){var u=arguments[0]==='consent'&&arguments[1]==='update'&&arguments[2];if(u&&(g=g||p()))for(var k in u)if(u[k]==='granted')return;q.push(arguments);if(u&&u.ad_storage==='granted')ads()}"
         ."function load(){if(l||g)return;l=1;var e=d.createElement('script');e.async=true;e.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(c.ga4||c.ads);d.head.appendChild(e)}"
-        ."function ads(){if(a||g||!c.ads)return;a=1;gtag('config',c.ads);load()}"
+        ."function ads(){if(a||g||!c.ads)return;a=1;gtag('config',c.ads,o);load()}"
         .'w.gtag=gtag;'
         ."gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500});"
         ."gtag('set','ads_data_redaction',true);gtag('js',new Date());"
-        ."if(c.ga4&&!g){gtag('config',c.ga4);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
+        ."if(c.ga4&&!g){gtag('config',c.ga4,o);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
         .'})(window,document);';
 
     /**

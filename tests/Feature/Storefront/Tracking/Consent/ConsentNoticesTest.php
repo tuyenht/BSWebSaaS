@@ -107,6 +107,23 @@ it('asks again under a new version when a tool is switched on, keeping the websi
         ->not->toBe(ConsentNotices::defaultVersion('vi'));
 });
 
+it('shows the published version while the tools it was published with stay on, Analytics and Ads together', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteIntegration::query()->create(['provider' => 'ga4', 'enabled' => true, 'public_id' => 'G-AAAA1111']);
+        SiteIntegration::query()->create(['provider' => 'gads', 'enabled' => true, 'public_id' => 'AW-123456789']);
+    });
+    $published = cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '2026-12-13', ['title' => 'Cookie của Ánh Kim Hà']));
+    $shown = cnsAs(1, fn (ConsentNotices $n) => [$n->tools(), $n->shown('vi', $n->tools())]);
+
+    // the stored list comes back from jsonb in its own key order (ads before analytics), the page's in
+    // the banner's order: the same tools all the same
+    $stored = json_decode((string) DB::connection('pgsql_admin')->table('consent_notices')->where('id', $published->id)->value('text'), true)['tools'];
+    expect(array_keys($stored))->toBe(['ads', 'analytics'])
+        ->and(array_keys($shown[0]))->toBe(['analytics', 'ads'])
+        ->and($shown[1]['version'])->toBe('2026-12-13')
+        ->and($shown[1]['text']['title'])->toBe('Cookie của Ánh Kim Hà');
+});
+
 it('refuses a malformed locale, version or text', function (string $locale, string $version, array $text): void {
     expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publish($locale, $version, $text)))->toThrow(InvalidArgumentException::class);
 })->with([

@@ -33,9 +33,10 @@ function initScript() {
 const INIT = initScript();
 
 /** A page with the tag printed for $config, in a browser that sends $signals. */
-function page(config, { gpc, dnt, windowDnt } = {}) {
+function page(config, { gpc, dnt, windowDnt, url = 'https://shop.a.test/' } = {}) {
     const attr = JSON.stringify(config).replace(/"/g, '&quot;');
     const dom = new JSDOM(`<!doctype html><head><script data-sf-gtag="${attr}">${INIT}</script></head><body></body>`, {
+        url,
         runScripts: 'dangerously',
         beforeParse(win) {
             if (gpc !== undefined) Object.defineProperty(win.navigator, 'globalPrivacyControl', { configurable: true, get: () => gpc });
@@ -67,6 +68,19 @@ test('a visitor with no signal: consent denied first, Analytics configured and l
     p.win.gtag('consent', 'update', { ad_storage: 'granted' });
     assert.deepEqual(p.configs(), ['G-AAAA1111', 'AW-123456789']);
     assert.deepEqual(p.loaded(), [`${GTAG}G-AAAA1111`], 'gtag.js loads once');
+});
+
+test('Analytics and Ads keep their cookies on the website’s own host, never on a parent domain others share', () => {
+    const p = page({ ga4: 'G-AAAA1111', ads: 'AW-123456789', a: false, now: true }, { url: 'https://av1.baoson.test/tin-tuc' });
+    p.win.gtag('consent', 'update', { ad_storage: 'granted' });
+
+    assert.deepEqual(
+        p.calls().filter((c) => c[0] === 'config'),
+        [
+            ['config', 'G-AAAA1111', { cookie_domain: 'av1.baoson.test' }],
+            ['config', 'AW-123456789', { cookie_domain: 'av1.baoson.test' }],
+        ],
+    );
 });
 
 test('the idle strategy loads gtag.js only after the page has loaded', async () => {

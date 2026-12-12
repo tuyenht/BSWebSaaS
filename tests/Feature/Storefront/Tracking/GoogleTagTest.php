@@ -116,14 +116,19 @@ it('prints Google Analytics and Google Ads through one gtag.js load, in the head
         ->and(GoogleTag::INIT)->not->toContain('G-AAAA1111')->not->toContain('AW-123456789')
         // all four signals start denied, before any config, and the tags wait for an update
         ->and(GoogleTag::INIT)->toContain("gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500})")
-        ->and(strpos(GoogleTag::INIT, "gtag('consent','default'"))->toBeLessThan(strpos(GoogleTag::INIT, "gtag('config',c.ga4)"))
+        ->and(strpos(GoogleTag::INIT, "gtag('consent','default'"))->toBeLessThan(strpos(GoogleTag::INIT, "gtag('config',c.ga4,o)"))
         // Global Privacy Control or Do Not Track: nothing loads, nothing is configured, no grant passes,
         // read again at each update (the behaviour itself runs in tests/js/sf-gtag-init.test.mjs)
         ->and(GoogleTag::INIT)->toContain("function p(){return n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'}")->toContain('g=p()')
-        ->toContain('function load(){if(l||g)return')->toContain('if(a||g||!c.ads)return')->toContain("if(c.ga4&&!g){gtag('config',c.ga4)")
+        ->toContain('function load(){if(l||g)return')->toContain('if(a||g||!c.ads)return')->toContain("if(c.ga4&&!g){gtag('config',c.ga4,o)")
         ->toContain("if(u&&(g=g||p()))for(var k in u)if(u[k]==='granted')return;")
         // Ads (basic mode) is configured only once a consent update grants ad_storage
-        ->and(GoogleTag::INIT)->toContain("if(u&&u.ad_storage==='granted')ads()");
+        ->and(GoogleTag::INIT)->toContain("if(u&&u.ad_storage==='granted')ads()")
+        // both tools keep their cookies on the website's own host, never on a parent domain other
+        // websites of the platform share
+        ->and(GoogleTag::INIT)->toContain('o={cookie_domain:w.location.hostname}')
+        ->toContain("gtag('config',c.ga4,o)")->toContain("gtag('config',c.ads,o)")
+        ->and(substr_count(GoogleTag::INIT, "gtag('config',"))->toBe(2);
 });
 
 it('loads gtag.js with the page only for the «now» strategy, and names Ads alone when Analytics is off', function (): void {
@@ -220,8 +225,9 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
         ->toEndWith('; report-uri '.PageCsp::REPORT_PATH)
         ->not->toContain('https:;')->not->toContain('https: ')->not->toContain('strict-dynamic');
 
-    // the hash is the printed script's
-    expect(GoogleTag::initHash())->toBe("'sha256-".base64_encode(hash('sha256', GoogleTag::INIT, true))."'");
+    // the hash is the printed script's, and pinned: a change to the script must be a deliberate one here
+    expect(GoogleTag::initHash())->toBe("'sha256-".base64_encode(hash('sha256', GoogleTag::INIT, true))."'")
+        ->toBe("'sha256-j00CIB5qeBVhZPQ8+cbqh6HQRQZ/izRR5tsaqvKihB4='");
 
     // the other website keeps the strict policy, byte for byte
     $other = gtGet($this, 'http://b.test/')->assertOk();
