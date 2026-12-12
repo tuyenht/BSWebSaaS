@@ -31,6 +31,8 @@ use Throwable;
  * issues. The log line of each check holds counts only. Every call that answered (the first, a retry,
  * the repair call), an answer in the wrong shape included, is added to the caller's AiUsageMeter with
  * the tokens it used: the provider bills each one. Holds no state (safe as a per-call binding under Octane).
+ * Every call carries the house writing guide when one is set (CurrentWritingGuide: one read per request or
+ * job); its tokens, read from the prompt cache after the first call, count in the call's input tokens.
  */
 final readonly class AnthropicTextTranslator implements TextTranslator
 {
@@ -95,7 +97,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             return $answers;
         }
         if ($outcome['calls'] > 0) {
-            $meter?->add($outcome['input'], $outcome['output']);
+            $meter?->add($outcome['input'], $outcome['output'], $outcome['cache_read'], $outcome['cache_write']);
         }
         Log::info('AI translation checked', ['task' => 'translate', 'to' => $to, 'lint_version' => TranslationRules::VERSION, 'blocks_first' => $outcome['blocks_first'], 'blocks_after' => $outcome['blocks_after'], 'repaired' => $outcome['repaired']]);
 
@@ -107,31 +109,32 @@ final readonly class AnthropicTextTranslator implements TextTranslator
      *
      * @param  list<string>  $texts
      * @param  list<string|null>  $answers
-     * @return array{answers: list<string|null>, blocks_first: int, blocks_after: int, repaired: bool, input: int, output: int, calls: int}
+     * @return array{answers: list<string|null>, blocks_first: int, blocks_after: int, repaired: bool, input: int, output: int, cache_read: int, cache_write: int, calls: int}
      */
     private static function unrepaired(array $texts, array $answers, string $from, string $to, ?TranslationContext $context): array
     {
         $blocks = array_sum(TranslationLint::blockCounts(TranslationLint::check($texts, $answers, $from, $to, $context)));
 
-        return ['answers' => $answers, 'blocks_first' => $blocks, 'blocks_after' => $blocks, 'repaired' => false, 'input' => 0, 'output' => 0, 'calls' => 0];
+        return ['answers' => $answers, 'blocks_first' => $blocks, 'blocks_after' => $blocks, 'repaired' => false, 'input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0, 'calls' => 0];
     }
 
     /**
      * Checks the answers and, when a text has a Block issue, asks ONCE more for only those texts (same
      * model, the context's roles mapped to the new positions, what to fix listed); an answer is replaced
      * only by a repaired one with fewer Block issues ($repair false: only counts). Never a second repair. A failed repair call is thrown
-     * to the caller. `calls` is 1 when the repair call answered (its tokens in `input`/`output`), else 0.
+     * to the caller. `calls` is 1 when the repair call answered (its tokens in `input`/`output`, and of
+     * the input the prompt cache's in `cache_read`/`cache_write`), else 0.
      *
      * @param  list<string>  $texts
      * @param  list<string|null>  $answers
-     * @return array{answers: list<string|null>, blocks_first: int, blocks_after: int, repaired: bool, input: int, output: int, calls: int}
+     * @return array{answers: list<string|null>, blocks_first: int, blocks_after: int, repaired: bool, input: int, output: int, cache_read: int, cache_write: int, calls: int}
      */
     public static function repair(array $texts, array $answers, string $from, string $to, string $model, int $timeout, ?TranslationContext $context = null, bool $repair = true): array
     {
         $issues = TranslationLint::check($texts, $answers, $from, $to, $context);
         $counts = TranslationLint::blockCounts($issues);
         $first = array_sum($counts);
-        $result = ['answers' => $answers, 'blocks_first' => $first, 'blocks_after' => $first, 'repaired' => false, 'input' => 0, 'output' => 0, 'calls' => 0];
+        $result = ['answers' => $answers, 'blocks_first' => $first, 'blocks_after' => $first, 'repaired' => false, 'input' => 0, 'output' => 0, 'cache_read' => 0, 'cache_write' => 0, 'calls' => 0];
         if ($counts === [] || ! $repair) {
             return $result;
         }
@@ -151,6 +154,8 @@ final readonly class AnthropicTextTranslator implements TextTranslator
         $call = self::once($subTexts, $from, $to, $model, $timeout, $subContext, $fixes);
         $result['input'] = $call['input'];
         $result['output'] = $call['output'];
+        $result['cache_read'] = $call['cache_read'];
+        $result['cache_write'] = $call['cache_write'];
         $result['calls'] = 1;
         if ($call['answers'] === null) {
             return $result;
@@ -179,7 +184,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
     private function ask(array $texts, string $from, string $to, int $timeout, ?TranslationContext $context, ?AiUsageMeter $meter): ?array
     {
         $call = self::once($texts, $from, $to, Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), $timeout, $context);
-        $meter?->add($call['input'], $call['output']);
+        $meter?->add($call['input'], $call['output'], $call['cache_read'], $call['cache_write']);
 
         return $call['answers'];
     }
@@ -187,11 +192,13 @@ final readonly class AnthropicTextTranslator implements TextTranslator
     /**
      * One call with $model, and the tokens it used (read by `ai:eval` through AiGateway::probe() to
      * compare models; the website's path goes through translate()). The answers are null when the answer
-     * is not exactly one string per text. An error of the call is thrown to the caller.
+     * is not exactly one string per text. An error of the call is thrown to the caller. `input` counts
+     * all the input tokens; `cache_read` and `cache_write` the part of them Anthropic read from or wrote
+     * to the prompt cache (0 when it reports none).
      *
      * @param  list<string>  $texts
      * @param  array<int, list<string>>  $fixes  a repair call: position → what to fix
-     * @return array{answers: list<string|null>|null, input: int, output: int}
+     * @return array{answers: list<string|null>|null, input: int, output: int, cache_read: int, cache_write: int}
      */
     public static function once(array $texts, string $from, string $to, string $model, int $timeout, ?TranslationContext $context = null, array $fixes = []): array
     {
@@ -205,13 +212,20 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             }
             $labels = WebLabels::for($titles, $from, $to);
         }
-        $response = (new TextTranslationAgent($from, $to, $context, $labels, $fixes))->prompt(
+        // the house writing guide, read once per request or job (scoped), whatever the number of calls
+        $guide = app(CurrentWritingGuide::class)->get();
+        $response = (new TextTranslationAgent($from, $to, $context, $labels, $fixes, $guide))->prompt(
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
             model: $model,
             timeout: $timeout,
         );
-        $usage = ['input' => max(0, $response->usage->inputTokens), 'output' => max(0, $response->usage->outputTokens)];
+        $usage = [
+            'input' => max(0, $response->usage->inputTokens),
+            'output' => max(0, $response->usage->outputTokens),
+            'cache_read' => max(0, $response->usage->cacheReadInputTokens ?? 0),
+            'cache_write' => max(0, $response->usage->cacheWriteInputTokens ?? 0),
+        ];
         $list = $response->structured['translations'] ?? null;
         if (! is_array($list) || ! array_is_list($list) || count($list) !== count($texts)) {
             return ['answers' => null, ...$usage];

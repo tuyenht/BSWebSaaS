@@ -6,6 +6,7 @@ namespace App\Modules\Shared\Providers;
 
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
+use App\Modules\Shared\Ai\CurrentWritingGuide;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
@@ -34,6 +35,10 @@ final class SharedServiceProvider extends ServiceProvider
         $this->app->bind(TextTranslator::class, static fn (): TextTranslator => AnthropicTextTranslator::configured()
             ? new AnthropicTextTranslator
             : new UntranslatedTextTranslator);
+
+        // The house writing guide, read once per request or queued job by the first translation that
+        // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
+        $this->app->scoped(CurrentWritingGuide::class);
     }
 
     public function boot(): void
