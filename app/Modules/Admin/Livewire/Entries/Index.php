@@ -389,8 +389,9 @@ final class Index extends Component
         $this->xbtn = ($view['xbtn'] ?? false) === true;
         $this->mineFirst = ($view['mine'] ?? true) !== false;
         // a member who may edit only their own records opens on «Của tôi» (the design's first view for
-        // them), unless the address already chooses filters or they took that filter off before
-        if ($this->mineFirst && $this->ownOnly() && $this->creatorF === [] && $this->catF === [] && $this->langF === []
+        // them), unless the address already chooses filters or a search (the admin search opens a row of
+        // someone else's here, by its title) or they took that filter off before
+        if ($this->mineFirst && $this->ownOnly() && $this->search === '' && $this->creatorF === [] && $this->catF === [] && $this->langF === []
             && $this->templateF === [] && $this->transF === [] && $this->when === '' && $this->from === '' && $this->to === '') {
             $this->creatorF = [(string) $this->actingUser()->ulid];
         }

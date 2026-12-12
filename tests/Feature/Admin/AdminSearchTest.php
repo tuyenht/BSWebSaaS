@@ -1,22 +1,27 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
+use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Search\AdminSearch;
 use App\Modules\Admin\Support\Search\SearchContext;
+use App\Modules\Admin\Support\Search\SearchCursor;
 use App\Modules\Admin\Support\Search\SearchGroup;
 use App\Modules\Admin\Support\Search\SearchHit;
 use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 
 /*
  * The admin top-bar search (AdminSearch and its sources, the quick JSON route): what each group finds,
@@ -65,6 +70,15 @@ function adminFindEntry(string $title, string $status = 'draft', ?User $author =
     }
 
     return $entry;
+}
+
+/** A product category of the current site. */
+function adminFindProductCategory(string $name): Taxonomy
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+    $category->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => Str::slug($name).'-'.$category->id]);
+
+    return $category;
 }
 
 function adminFindProduct(string $name, ?string $sku = null, string $status = 'published'): Product
@@ -118,6 +132,27 @@ function adminFindGroups(int $site, User $user, string $q): array
 
         return $out;
     });
+}
+
+/**
+ * Where each row of the results page opens, as key => title => "editor {ulid}" or "list {section} {q}".
+ *
+ * @return array<string, array<string, string>>
+ */
+function adminFindOpens(int $site, User $user, string $q): array
+{
+    $out = [];
+    foreach (adminFindGroups($site, $user, $q) as $key => $group) {
+        foreach ($group->hits as $hit) {
+            $path = (string) parse_url($hit->url, PHP_URL_PATH);
+            parse_str((string) parse_url($hit->url, PHP_URL_QUERY), $query);
+            $out[$key][$hit->title] = preg_match('#/content/([0-9A-Z]{26})/edit$#', $path, $m) === 1
+                ? "editor {$m[1]}"
+                : (str_ends_with($path, '/content') ? 'list '.($query['section'] ?? '').' '.($query['q'] ?? '') : $hit->url);
+        }
+    }
+
+    return $out;
 }
 
 function adminFindMore(int $site, User $user, string $q, string $group, ?string $after): ?SearchGroup
@@ -205,19 +240,143 @@ it('finds every status but the Trash, for pages, posts and products', function (
         ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['products']->hits))->toBe(['Bơm nước']);
 });
 
-it('shows a member who may edit only their own records only their own entries, and no entry group without an edit right', function (): void {
+it('shows what the list shows: the editor on a row it would open, the list searching for its title on any other', function (): void {
     $writer = adminFindMember(1, ['entries.view', 'entries.edit.own']);
     $viewer = adminFindMember(1, ['entries.view']);
     $other = adminFindMember(1, ['entries.view', 'entries.edit.any']);
-    app(Tenancy::class)->enter(1, function () use ($writer, $other): void {
+    $editOnly = adminFindMember(1, ['entries.edit.own']);
+    [$mine, $theirs] = app(Tenancy::class)->enter(1, function () use ($writer, $other): array {
         adminFindSections();
-        adminFindEntry('Bảng giá của tôi', 'draft', $writer);
-        adminFindEntry('Bảng giá của người khác', 'draft', $other);
+
+        return [adminFindEntry('Bảng giá của tôi', 'draft', $writer)->ulid, adminFindEntry('Bảng giá của người khác', 'draft', $other)->ulid];
+    });
+    $toList = static fn (string $title): string => 'list pages '.$title;
+
+    expect(adminFindOpens(1, $writer, 'bang gia'))->toBe(['type:pages' => ['Bảng giá của người khác' => $toList('Bảng giá của người khác'), 'Bảng giá của tôi' => "editor {$mine}"]])
+        ->and(adminFindOpens(1, $viewer, 'bang gia'))->toBe(['type:pages' => ['Bảng giá của người khác' => $toList('Bảng giá của người khác'), 'Bảng giá của tôi' => $toList('Bảng giá của tôi')]])
+        ->and(adminFindOpens(1, $other, 'bang gia'))->toBe(['type:pages' => ['Bảng giá của người khác' => "editor {$theirs}", 'Bảng giá của tôi' => "editor {$mine}"]])
+        // the menu shows no content to a member without entries.view: no group either
+        ->and(adminFindOpens(1, $editOnly, 'bang gia'))->toBe([]);
+
+    // the list the row opens shows it to the member who may edit only their own (no «Của tôi» over a search)
+    $url = adminFindGroups(1, $writer, 'bang gia')['type:pages']->hits[0]->url;
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+    $rows = app(Tenancy::class)->enter(1, fn (): array => collect(Livewire::withQueryParams($query)->actingAs($writer->fresh())->test(EntriesIndex::class)
+        ->assertOk()->viewData('rows')->items())->map(fn (array $row): string => (string) $row['entry']->translations->firstWhere('locale', 'vi')?->title)->all());
+    expect($query)->toBe(['section' => 'pages', 'q' => 'Bảng giá của người khác'])
+        ->and($rows)->toBe(['Bảng giá của người khác']);
+});
+
+it('opens the editor only on posts inside a limited member’s categories, and finds no more without the list', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    $listed = adminFindMember(1, ['entries.view', 'entries.edit.any']);
+    $unlisted = adminFindMember(1, ['forms.view', 'entries.edit.any']);
+    $ulids = app(Tenancy::class)->enter(1, function () use ($admin, $listed, $unlisted): array {
+        $news = adminFindSections();
+        $jobs = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $news->id, 'position' => 0]);
+        $jobs->translations()->create(['locale' => 'vi', 'name' => 'Tuyển dụng', 'slug' => 'tuyen-dung']);
+        foreach ([$listed, $unlisted] as $member) {
+            DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $member->id, 'taxonomy_id' => $jobs->id]);
+        }
+
+        return [
+            'inside' => adminFindEntry('Máy tiện tuyển dụng', 'draft', $admin, $jobs)->ulid,
+            'outside' => adminFindEntry('Máy tiện tin tức', 'draft', $admin, $news)->ulid,
+            'page' => adminFindEntry('Máy tiện trang', 'draft', $admin)->ulid,
+        ];
+    });
+    app(CategoryScopes::class)->forget();
+
+    // with the list: every row, the editor only on the post inside the limits
+    expect(adminFindOpens(1, $listed, 'may tien'))->toEqualCanonicalizing([
+        'type:pages' => ['Máy tiện trang' => 'list pages Máy tiện trang'],
+        'type:tin-tuc' => ['Máy tiện tuyển dụng' => "editor {$ulids['inside']}", 'Máy tiện tin tức' => 'list tin-tuc Máy tiện tin tức'],
+    ]);
+
+    // without the list (the sections ask forms.view here): only the post inside the limits, no page
+    app(Tenancy::class)->enter(1, fn () => ContentSection::query()->update(['permission_prefix' => 'forms']));
+    expect(adminFindOpens(1, $unlisted, 'may tien'))->toBe(['type:tin-tuc' => ['Máy tiện tuyển dụng' => "editor {$ulids['inside']}"]]);
+});
+
+it('finds for a member limited to some product categories only the products inside them', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    $limited = adminFindMember(1, ['catalog.view']);
+    app(Tenancy::class)->enter(1, function () use ($limited): void {
+        [$moulds, $jigs] = [adminFindProductCategory('Khuôn'), adminFindProductCategory('Đồ gá')];
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $limited->id, 'taxonomy_id' => $moulds->id]);
+        adminFindProduct('Bàn kẹp khuôn', 'BK-1')->assignCategories([$moulds->id]);
+        adminFindProduct('Bàn kẹp gá', 'BK-2')->assignCategories([$jigs->id]);
+        adminFindProduct('Bàn kẹp lẻ', 'BK-3');
+    });
+    app(CategoryScopes::class)->forget();
+
+    expect(adminFindOverview(1, $limited, 'ban kep')['products'] ?? [])->toBe(['Bàn kẹp khuôn'])
+        ->and(adminFindOverview(1, $admin, 'ban kep')['products'] ?? [])->toHaveCount(3);
+});
+
+it('reads no title of a section the member may not view, nor hands its posts to another section', function (): void {
+    $member = adminFindMember(1, ['entries.view', 'entries.edit.any']);
+    $admin = adminFindMember(1, [...ADMIN_FIND_RIGHTS, 'forms.view']);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $news = adminFindSections();
+        $projects = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $projects->translations()->create(['locale' => 'vi', 'name' => 'Dự án', 'slug' => 'du-an']);
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'forms', 'sort_order' => 2]);
+        // a post section that covers no category: it takes the posts no section's categories hold
+        ContentSection::query()->create(['key' => 'bai-viet', 'label' => 'Bài viết', 'entry_type' => 'post', 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        adminFindEntry('Cầu trục dự án', 'draft', $admin, $projects);
+        adminFindEntry('Cầu trục tin tức', 'draft', $admin, $news);
+        adminFindEntry('Cầu trục chưa xếp', 'draft', $admin, null, 'post');
     });
 
-    expect(adminFindOverview(1, $writer, 'bang gia'))->toBe(['type:pages' => ['Bảng giá của tôi']])
-        ->and(adminFindOverview(1, $other, 'bang gia')['type:pages'])->toHaveCount(2)
-        ->and(adminFindOverview(1, $viewer, 'bang gia'))->toBe([]);
+    expect(adminFindOverview(1, $member, 'cau truc'))->toBe(['type:tin-tuc' => ['Cầu trục tin tức'], 'type:bai-viet' => ['Cầu trục chưa xếp']])
+        ->and(adminFindOverview(1, $admin, 'cau truc'))->toBe(['type:tin-tuc' => ['Cầu trục tin tức'], 'type:du-an' => ['Cầu trục dự án'], 'type:bai-viet' => ['Cầu trục chưa xếp']]);
+});
+
+it('keeps the walk going on only from an item the member may see', function (): void {
+    $member = adminFindMember(1, ['entries.view', 'entries.edit.any']);
+    $limited = adminFindMember(1, ['catalog.view']);
+    [$hidden, $outside] = app(Tenancy::class)->enter(1, function () use ($member, $limited): array {
+        adminFindSections();
+        $projects = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $projects->translations()->create(['locale' => 'vi', 'name' => 'Dự án', 'slug' => 'du-an']);
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'forms', 'sort_order' => 2]);
+        $moulds = adminFindProductCategory('Khuôn');
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $limited->id, 'taxonomy_id' => $moulds->id]);
+
+        // one match each, its first word more common than the gather limit: the newest items are walked
+        $entry = adminFindEntry('Phớt chặn dầu', 'draft', $member);
+        DB::statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+            select 1, 'vi', 'pho' || lpad(g::text, 5, '0'), ?, 3 from generate_series(1, ?) as g", [$entry->id, SearchContext::GATHER + 1]);
+        $product = adminFindProduct('Phớt chịu nhiệt', 'PH-1');
+        $product->assignCategories([$moulds->id]);
+        DB::statement("insert into product_search_words (site_id, word, product_id)
+            select 1, 'pho' || lpad(g::text, 5, '0'), ? from generate_series(1, ?) as g", [$product->id, SearchContext::GATHER + 1]);
+
+        // older than the match, as many as one walk examines: posts of a section the member may not
+        // view, products outside the limits
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at)
+            select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'draft', now(), now() - interval '1 day' - g * interval '1 second' from generate_series(1, ?) as g", [SearchContext::EXAMINE]);
+        DB::statement("insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position, created_at, updated_at)
+            select 1, e.id, ?, 0, now(), now() from entries e where e.site_id = 1 and e.ulid like 'H%'", [$projects->id]);
+        DB::statement("insert into products (ulid, site_id, status, created_at, updated_at)
+            select 'O' || lpad(g::text, 25, '0'), 1, 'draft', now(), now() - interval '1 day' - g * interval '1 second' from generate_series(1, ?) as g", [SearchContext::EXAMINE]);
+
+        return [
+            DB::table('entries')->where('site_id', 1)->where('ulid', 'like', 'H%')->pluck('ulid')->all(),
+            DB::table('products')->where('site_id', 1)->where('ulid', 'like', 'O%')->pluck('ulid')->all(),
+        ];
+    });
+    app(CategoryScopes::class)->forget();
+
+    $pages = adminFindGroups(1, $member, 'pho')['type:pages'];
+    $products = adminFindGroups(1, $limited, 'pho')['products'];
+    expect($pages->lower)->toBeTrue()
+        ->and(array_map(fn (SearchHit $h): string => $h->title, $pages->hits))->toBe(['Phớt chặn dầu'])
+        ->and($hidden)->toHaveCount(SearchContext::EXAMINE)->not->toContain(SearchCursor::parse($pages->next)?->ulid)
+        ->and($products->lower)->toBeTrue()
+        ->and(array_map(fn (SearchHit $h): string => $h->title, $products->hits))->toBe(['Phớt chịu nhiệt'])
+        ->and($outside)->toHaveCount(SearchContext::EXAMINE)->not->toContain(SearchCursor::parse($products->next)?->ulid);
 });
 
 it('leaves out a group without its right, and without its module on the site', function (): void {
@@ -243,6 +402,24 @@ it('leaves out a group without its right, and without its module on the site', f
     DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->whereIn('module_key', ['catalog', 'users'])->delete();
     $this->app->forgetInstance(Entitlement::class);
     expect(array_keys(adminFindOverview(1, $admin, 'quan')))->toBe(['type:pages']);
+});
+
+it('shows a site’s own members only to who may manage them there, as the members screen judges it', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS, 'Quản trị');
+    adminFindMember(1, ['entries.view'], 'Khuôn Site Một');
+    adminFindMember(2, ['entries.view'], 'Khuôn Site Hai');
+    // a platform super_admin who is only an editor on site 1 manages nobody there (MembershipLock)
+    $staff = adminFindMember(1, ['entries.view', 'entries.edit.any'], 'Nhân viên hỗ trợ');
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    $members = adminFindGroups(1, $admin, 'khuon site')['members'];
+    parse_str((string) parse_url($members->hits[0]->url, PHP_URL_QUERY), $query);
+    expect(array_map(fn (SearchHit $h): string => $h->title, $members->hits))->toBe(['Khuôn Site Một'])
+        // the members screen searching for the name: no email in an address (access logs)
+        ->and($query)->toBe(['q' => 'Khuôn Site Một'])
+        ->and($members->hits[0]->url)->not->toContain('@')->not->toContain('%40')
+        ->and(adminFindGroups(1, $staff->fresh() ?? $staff, 'khuon site'))->not->toHaveKey('members');
 });
 
 it('never returns another site’s rows, and nothing without a site', function (): void {
@@ -383,11 +560,15 @@ it('keeps guests out of the quick results', function (): void {
     $this->get('http://a.test/admin/search/quick?q=dao')->assertRedirect(route('admin.login'));
 });
 
-it('refuses a query longer than 100 characters', function (): void {
+it('refuses a query longer than 100 characters once its spaces are squeezed', function (): void {
     $member = adminFindMember(1, ['entries.view']);
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q='.str_repeat('a', SearchQuery::MAX_LENGTH + 1))
         ->assertUnprocessable()->assertJsonValidationErrors('q');
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q='.str_repeat('a', SearchQuery::MAX_LENGTH))->assertOk();
+    // the length is judged on the text as it is read: spaces squeezed, padding trimmed
+    $padded = '  '.str_repeat('a', 50).str_repeat(' ', 60).str_repeat('b', 49).'  ';
+    $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q='.rawurlencode($padded))
+        ->assertOk()->assertJsonPath('q', str_repeat('a', 50).' '.str_repeat('b', 49));
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q[]=a')->assertUnprocessable();
 });
 
@@ -421,8 +602,11 @@ it('answers the quick results on a flat query budget, whatever the number of mat
     $count = countQueries(fn () => $this->actingAs($admin)->getJson('http://a.test/admin/search/quick?q=lo+hoi')->assertOk()
         ->assertJsonPath('groups.0.key', 'type:pages'));
 
-    // measured 11 for 3 and for 30 matches of each kind (the plan, one statement per group, the members)
-    expect($count)->toBeLessThanOrEqual(11);
+    // measured 9 for 3 and for 30 matches of each kind: the request's tenant stack (its transaction, the
+    // dev/CI tenancy check, the site), the member's roles, the menu's sections and the search's, the
+    // plan, one statement for every content group, one for the products; the drop-down is full by then,
+    // so the members and the settings are not read
+    expect($count)->toBeLessThanOrEqual(9);
 })->with([3, 30]);
 
 it('searches the tenant tables through their word tables only, never a pattern scan', function (): void {

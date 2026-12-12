@@ -40,17 +40,23 @@ final readonly class SearchQuery
 
     public static function from(mixed $raw, ?string $locale = null): self
     {
-        $text = is_string($raw) ? trim((string) preg_replace('/\s+/u', ' ', $raw)) : '';
-        if (preg_match('//u', $text) !== 1) {
-            $text = '';   // not valid UTF-8
-        }
-        $text = trim(mb_substr($text, 0, self::MAX_LENGTH));
+        $text = trim(mb_substr(is_string($raw) ? self::squeeze($raw) : '', 0, self::MAX_LENGTH));
         if (mb_strlen($text) < self::MIN_LENGTH) {
             return new self($text, [], $locale);
         }
         $words = array_slice(SiteSearchWords::sequence($text), 0, self::MAX_WORDS);
 
         return new self($text, ProductSearchWords::needles(implode(' ', $words)), $locale);
+    }
+
+    /** $raw as it is read: runs of spaces squeezed to one, trimmed; empty when it is not valid UTF-8. */
+    public static function squeeze(string $raw): string
+    {
+        if (preg_match('//u', $raw) !== 1) {
+            return '';   // not valid UTF-8
+        }
+
+        return trim((string) preg_replace('/\s+/u', ' ', $raw));
     }
 
     /** Whether there is something to search for. */

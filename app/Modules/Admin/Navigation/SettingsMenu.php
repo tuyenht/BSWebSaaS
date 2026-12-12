@@ -53,7 +53,7 @@ final class SettingsMenu
     {
         $groups = AdminPlane::isPlatform() ? self::platform() : self::site('');
 
-        return array_values(array_merge([], ...array_column($groups, 'items')));
+        return array_merge([], ...array_column($groups, 'items'));
     }
 
     /**

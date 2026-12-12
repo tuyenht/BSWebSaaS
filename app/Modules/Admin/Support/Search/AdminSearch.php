@@ -59,6 +59,9 @@ final readonly class AdminSearch
         $out = $this->screens->groups($ctx, self::QUICK_SCREENS, false);
         $left = self::QUICK_ROWS;
         foreach ([$this->entries, $this->products, $this->members, $this->settings] as $source) {
+            if ($left <= 0) {
+                return $out;   // the drop-down is full: the sources after it are not read at all
+            }
             foreach ($source->groups($ctx, self::QUICK_PER_GROUP, false) as $group) {
                 if ($left <= 0) {
                     return $out;

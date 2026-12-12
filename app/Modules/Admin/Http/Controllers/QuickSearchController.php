@@ -36,6 +36,11 @@ final class QuickSearchController
         $user = Auth::user();
         abort_unless($user instanceof User, 403);
 
+        // the length is judged on the text as it is read (spaces squeezed), not on padding around it
+        $raw = $request->query('q');
+        if (is_string($raw)) {
+            $request->query->set('q', SearchQuery::squeeze($raw));
+        }
         try {
             $validated = $request->validate(['q' => ['nullable', 'string', 'max:'.SearchQuery::MAX_LENGTH]]);
         } catch (ValidationException $e) {

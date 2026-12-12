@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * Matching: every needle starts a word of a name (any language) or of the SKU, its endings included
  * (product_search_words, the admin products search's own table), or the product sits in a category
  * whose own words hold them all (ranked after a name). With a language filter, only products that
- * have a translation in it. Then the newest edit first. Candidates, walk and counts as EntrySource.
+ * have a translation in it. Then the newest edit first. Candidates, walk and counts as EntrySource
+ * (the walk examines only products inside the member's limits, so where it goes on names none outside).
  */
 final readonly class ProductSource implements SearchSource
 {
@@ -86,12 +87,18 @@ final readonly class ProductSource implements SearchSource
         $walk = $byWords && SearchContext::walks($counts);
         $allowed = $this->scopes->allowedTaxonomyIds($ctx->user, CategoryScopes::PRODUCTS);
 
+        // the main category (position 0) is one the member may see products in
+        $within = 'exists (select 1 from product_taxonomies m where m.site_id = ? and m.product_id = p.id and m.position = 0 and m.taxonomy_id = any (?::bigint[]))';
+        $withinBindings = $allowed === null ? [] : [$site, SearchContext::pgInts($allowed)];
+
         $b = [];
         if ($walk) {
+            // the newest products the member may see: where the walk ends is one of them, never one outside their limits
             [$past, $pastBindings] = $after === null ? ['', []] : $after->walkedPast('p', 'products', $site);
             $sql = 'with c as (select p.id, p.updated_at from products p where p.site_id = ? and p.deleted_at is null'
+                .($allowed === null ? '' : " and {$within}")
                 .($past === '' ? '' : " and {$past}").' order by p.updated_at desc nulls last, p.id desc limit ?)';
-            $b = [$site, ...$pastBindings, SearchContext::EXAMINE];
+            $b = [$site, ...$withinBindings, ...$pastBindings, SearchContext::EXAMINE];
         } else {
             $parts = [];
             if ($byWords) {
@@ -125,9 +132,8 @@ final readonly class ProductSource implements SearchSource
         $sql .= ' from products p where p.site_id = ? and p.id = any (array(select id from c)) and p.deleted_at is null';
         $b[] = $site;
         if ($allowed !== null) {
-            // the main category (position 0) is one the member may see products in
-            $sql .= ' and exists (select 1 from product_taxonomies m where m.site_id = ? and m.product_id = p.id and m.position = 0 and m.taxonomy_id = any (?::bigint[]))';
-            $b = [...$b, $site, SearchContext::pgInts($allowed)];
+            $sql .= " and {$within}";
+            $b = [...$b, ...$withinBindings];
         }
         if ($q->locale !== null) {
             $sql .= ' and exists (select 1 from product_translations t where t.site_id = ? and t.product_id = p.id and t.locale = ?)';
@@ -204,7 +210,7 @@ final readonly class ProductSource implements SearchSource
         return new SearchGroup(
             self::KEY,
             self::label(),
-            array_values(array_map(static fn (array $item): SearchHit => $item['hit'], $items)),
+            array_map(static fn (array $item): SearchHit => $item['hit'], $items),
             $count ? min($n, AdminSearch::CAP) : null,
             $count && $n > AdminSearch::CAP,
             $walk,

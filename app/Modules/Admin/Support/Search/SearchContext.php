@@ -71,6 +71,10 @@ final class SearchContext
      */
     public static function rarest(array $counts): int
     {
+        if ($counts === []) {
+            return 0;
+        }
+
         return (int) array_search(min($counts), $counts, true);
     }
 
