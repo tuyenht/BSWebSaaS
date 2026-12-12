@@ -24,7 +24,9 @@ use Throwable;
 /**
  * A website's running plan set to stop when its paid period ends («Huỷ gia hạn»), or set to go on again:
  * the customer (who may pay for the website: CustomerBilling `pay`) or staff (platform.billing.manage),
- * never in a support session. Only an active plan: a period already over (past due) is staff's to end.
+ * never in a support session. The customer: an active plan only. Staff: a past due plan too (its period
+ * over and unpaid), set to stop only, which the next period roll ends (RollPeriod); setting a past due plan
+ * to go on is refused (plan_past_due): it goes on only once the renewal for the period it owes is paid.
  *
  * Stopping cancels, in the same transaction, the plan's renewal orders still waiting (open, or expired and
  * payable late): they price a period that will not come, and only cancelling releases the prices they
@@ -49,17 +51,20 @@ final readonly class CancelSubscription
      * @return bool whether this call changed it
      *
      * @throws AuthorizationException
-     * @throws CheckoutRefused site_not_found · plan_not_running · renewal_paid
+     * @throws CheckoutRefused site_not_found · plan_not_running · plan_past_due · renewal_paid
      */
     public function atPeriodEnd(User $actor, string $siteUlid, bool $stop = true): bool
     {
-        $siteId = $this->authorizedSite($actor, $siteUlid);
+        [$siteId, $staff] = $this->authorizedSite($actor, $siteUlid);
 
         /** @var list<string>|null $dropped */
-        $dropped = BillingLocks::run(static function (BillingLocks $locks) use ($actor, $siteId, $stop): ?array {
+        $dropped = BillingLocks::run(static function (BillingLocks $locks) use ($actor, $siteId, $stop, $staff): ?array {
             $sub = $locks->sitePlanSubscription($siteId);
-            if ($sub === null || $sub->status !== 'active') {
+            if ($sub === null || ! ($sub->status === 'active' || ($staff && $sub->status === 'past_due'))) {
                 throw new CheckoutRefused(CheckoutRefused::PLAN_NOT_RUNNING);
+            }
+            if ($sub->status === 'past_due' && ! $stop) {
+                throw new CheckoutRefused(CheckoutRefused::PLAN_PAST_DUE);
             }
             $id = Cast::int($sub->id);
             if (Cast::bool(DB::table('subscriptions')->where('id', $id)->value('cancel_at_period_end')) === $stop) {
@@ -88,12 +93,15 @@ final readonly class CancelSubscription
     }
 
     /**
-     * The website's id, once $actor may change its plan: staff, or someone who may pay for it.
+     * The website's id, once $actor may change its plan: staff, or someone who may pay for it; and whether
+     * $actor acts as staff.
+     *
+     * @return array{0: int, 1: bool}
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused site_not_found (staff only: a customer is told nothing of another website)
      */
-    private function authorizedSite(User $actor, string $siteUlid): int
+    private function authorizedSite(User $actor, string $siteUlid): array
     {
         $this->support->forbid();
         $staff = $this->access->allows($actor);
@@ -107,6 +115,6 @@ final readonly class CancelSubscription
             throw new AuthorizationException;
         }
 
-        return $siteId;
+        return [$siteId, $staff];
     }
 }

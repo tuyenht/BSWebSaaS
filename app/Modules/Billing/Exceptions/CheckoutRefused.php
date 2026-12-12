@@ -51,6 +51,9 @@ use Throwable;
  * The next period paid already (a renewal paid early, RenewalCheckouts): renewal_paid (what the next period
  * is on cannot change any more, nor the plan stop at the period end: staff settle it by hand).
  *
+ * A past due plan set to go on (CancelSubscription, staff): plan_past_due (its period is over and unpaid:
+ * it goes on once the renewal order for the period it owes is paid, or staff stop it).
+ *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
  * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
  * says why) · not_a_transfer (missing invoice details are put right by requesting the invoice, not here) ·
@@ -144,6 +147,9 @@ final class CheckoutRefused extends RuntimeException
 
     /** The next period is paid already (a renewal paid early): what it is on stays as paid. */
     public const string RENEWAL_PAID = 'renewal_paid';
+
+    /** A past due plan set to go on: it goes on only once the renewal for the period it owes is paid. */
+    public const string PLAN_PAST_DUE = 'plan_past_due';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)

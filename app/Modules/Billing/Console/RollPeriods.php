@@ -16,9 +16,11 @@ use Throwable;
 /**
  * The period roll (scheduled): every running plan whose period has ended is rolled (RollPeriod decides,
  * under its locks): renewed when its next period is paid, cancelled when it was set to stop then, past due
- * otherwise. Read in pages along the renewal index (subscriptions: current_period_end, id, running only); a
- * plan past due already is read again only once a renewal for its period is paid. It runs whether checkout
- * is switched on or not: a paid period must start and an unpaid one fall past due either way.
+ * otherwise. Only plan subscriptions roll: they are the only kind written so far (OpenCheckout inserts
+ * kind 'plan' only), and RollPeriod reads plans only. Read in pages along the renewal index (subscriptions:
+ * current_period_end, id, running only); a plan past due already is read again only once a renewal for its
+ * period is paid, or staff set it to stop (it then ends). It runs whether checkout is switched on or not: a
+ * paid period must start and an unpaid one fall past due either way.
  *
  * A plan moved past due is named in the output, with a warning when its renewal is held back for staff
  * (they price it by hand) or a paid renewal no longer fits it. One subscription failing never stops the
@@ -50,9 +52,9 @@ final class RollPeriods extends Command
         do {
             $rows = DB::select(<<<'SQL'
                 select s.id, s.ulid, s.current_period_end from subscriptions s
-                where s.status in ('active', 'past_due') and s.current_period_end <= now()
+                where s.kind = 'plan' and s.status in ('active', 'past_due') and s.current_period_end <= now()
                     and (s.current_period_end, s.id) > (?::timestamptz, ?)
-                    and (s.status = 'active' or exists (
+                    and (s.status = 'active' or s.cancel_at_period_end or exists (
                         select 1 from billing_checkouts c
                         where c.subscription_id = s.id and c.purpose = 'renew' and c.status = 'paid'
                             and (c.composition->'renewal'->>'from')::timestamptz = s.current_period_end))

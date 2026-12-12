@@ -18,8 +18,9 @@ use Throwable;
 
 /**
  * The renewal pass (scheduled): opens the renewal order of every active plan whose period ends within
- * OpenRenewal::DAYS_AHEAD days and has not ended (OpenRenewal decides, under its locks, which are due), read
- * in pages along the renewal index (subscriptions: current_period_end, id, running only). It refuses to run
+ * OpenRenewal::DAYS_AHEAD days and has not ended, and of every past due plan for the period it owes
+ * (OpenRenewal decides, under its locks, which are due), read in pages along the renewal index
+ * (subscriptions: status, current_period_end, id, running only). It refuses to run
  * while checkout is switched off (CheckoutSwitch), saying so: customers could not pay what it opens. Safe to re-run: an order already
  * waiting at the same price is left as it is, one priced on what changed since is cancelled and opened
  * again.
@@ -38,7 +39,7 @@ final class RenewSubscriptions extends Command
     protected $signature = 'billing:renew {--page='.self::PAGE.' : How many subscriptions are read at a time}';
 
     #[\Override]
-    protected $description = 'Open the renewal order of every running plan whose period ends within 7 days (safe to re-run)';
+    protected $description = 'Open the renewal order of every running plan whose period ends within 7 days, and of every past due plan for the period it owes (safe to re-run)';
 
     public function handle(OpenRenewal $renewals): int
     {
@@ -55,44 +56,49 @@ final class RenewSubscriptions extends Command
             return self::SUCCESS;
         }
 
-        $after = ['1970-01-01 00:00:00+00', 0];
         $opened = $held = $failed = 0;
-        do {
-            // a period already over is the roll's (past due), never a renewal order's
-            $rows = DB::select(<<<'SQL'
-                select id, ulid, current_period_end from subscriptions
-                where status = 'active' and current_period_end > now() and current_period_end <= now() + make_interval(days => ?)
-                    and (current_period_end, id) > (?::timestamptz, ?)
-                order by current_period_end, id
-                limit ?
-                SQL, [OpenRenewal::DAYS_AHEAD, ...$after, $page]);
-            foreach ($rows as $row) {
-                if (! $row instanceof stdClass) {
-                    continue;
-                }
-                $after = [Cast::string($row->current_period_end), Cast::int($row->id)];
-                $ulid = Cast::string($row->ulid);
-                try {
-                    $checkout = $renewals->handle(Cast::int($row->id));
-                    if ($checkout !== null) {
-                        $opened++;
-                        $this->line("Opened renewal order {$checkout->code} of subscription {$ulid}: {$checkout->amountVnd} VND.");
+        // one walk per status along the renewal index (status, current_period_end, id): a past due plan for
+        // the period it owes (over already), then an active plan for a period ending within DAYS_AHEAD days
+        // and not over (one over is the roll's first: it moves it past due)
+        foreach (['past_due', 'active'] as $status) {
+            $after = ['1970-01-01 00:00:00+00', 0];
+            do {
+                $rows = DB::select(<<<'SQL'
+                    select id, ulid, current_period_end from subscriptions
+                    where status = ? and kind = 'plan' and current_period_end <= now() + make_interval(days => ?)
+                        and (status = 'past_due' or current_period_end > now())
+                        and (current_period_end, id) > (?::timestamptz, ?)
+                    order by current_period_end, id
+                    limit ?
+                    SQL, [$status, OpenRenewal::DAYS_AHEAD, ...$after, $page]);
+                foreach ($rows as $row) {
+                    if (! $row instanceof stdClass) {
+                        continue;
                     }
-                } catch (RenewalHeldBack $e) {
-                    $held++;
-                    $this->heldBack($ulid, $e->reason, $e->text(), $e->getPrevious());
-                } catch (CheckoutRefused $e) {
-                    if ($e->reason !== CheckoutRefused::ZERO_TOTAL) {
+                    $after = [Cast::string($row->current_period_end), Cast::int($row->id)];
+                    $ulid = Cast::string($row->ulid);
+                    try {
+                        $checkout = $renewals->handle(Cast::int($row->id));
+                        if ($checkout !== null) {
+                            $opened++;
+                            $this->line("Opened renewal order {$checkout->code} of subscription {$ulid}: {$checkout->amountVnd} VND.");
+                        }
+                    } catch (RenewalHeldBack $e) {
                         $held++;
-                        $this->heldBack($ulid, $e->reason, $e->text(), null);
+                        $this->heldBack($ulid, $e->reason, $e->text(), $e->getPrevious());
+                    } catch (CheckoutRefused $e) {
+                        if ($e->reason !== CheckoutRefused::ZERO_TOTAL) {
+                            $held++;
+                            $this->heldBack($ulid, $e->reason, $e->text(), null);
+                        }
+                    } catch (Throwable $e) {
+                        $failed++;
+                        report($e);
+                        $this->error("Subscription {$ulid}: the renewal failed (".$e::class.'); the next pass tries again.');
                     }
-                } catch (Throwable $e) {
-                    $failed++;
-                    report($e);
-                    $this->error("Subscription {$ulid}: the renewal failed (".$e::class.'); the next pass tries again.');
                 }
-            }
-        } while (count($rows) === $page);
+            } while (count($rows) === $page);
+        }
 
         $this->info("Opened {$opened} renewal order(s); {$held} held back for staff; {$failed} failed.");
 

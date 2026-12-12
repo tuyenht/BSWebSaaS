@@ -29,9 +29,10 @@ use Throwable;
  *
  *  - Set to stop at its period end (cancel_at_period_end): it is cancelled. Its checkouts still waiting are
  *    cancelled (the gateway told after the commit), its custom plan's sets retired, and the website goes
- *    back to its customer's plan (the trial for a customer who pays for none), its data kept: what the
- *    plan gave it is taken away (SiteComposition), so what it holds beyond the trial's limits is hidden by
- *    the readers of those limits, never deleted.
+ *    back to its customer's plan (SetSitePlan::backToCustomer: what every website of a customer that pays
+ *    for none of its own carries, the trial for a customer on it), its data kept: what the plan gave it is
+ *    taken away (SiteComposition). Nothing beyond the trial's limits is hidden yet: the `trial.*` limits
+ *    are declared only, with no reader.
  *  - Its next period paid (a renewal order paid for the period from this current_period_end, on the item,
  *    cycle and set the subscription still waits for): the period moves on by its cycle, kept on the day of
  *    the month it started on (nextEnd()); a change waiting for the next period (next_item_id, next_cycle,
@@ -41,10 +42,13 @@ use Throwable;
  *    plan (SetSitePlan) and given what it gives (SiteComposition): a feature the next period drops stops,
  *    and what the website made with it is kept, hidden. A commitment is kept as it is.
  *  - Not paid: an active plan becomes past due and keeps everything it gives (the website stays on its
- *    plan); its renewal order stays payable, and once paid late the next pass rolls it. Nothing moves it
- *    further: how long it may stay past due is not decided, staff end it by hand. A renewal that OpenRenewal
- *    holds back for staff (a committed custom plan whose discount must be priced by hand, …) is named in
- *    the result, as is a paid renewal that no longer fits.
+ *    plan); the renewal order for the period it owes stays payable (billing:renew opens it when none
+ *    waits), and once paid late the next pass rolls it from the old end, the day of the month kept: a
+ *    plan paid more than a period late is over again at once, so the next pass moves it past due for the
+ *    next period it owes, one period at a time. How long it may stay past due is not decided (no grace
+ *    period): staff may set it to stop (CancelSubscription), and the next pass ends it. A renewal that
+ *    OpenRenewal holds back for staff (a committed custom plan whose discount must be priced by hand, …)
+ *    is named in the result, as is a paid renewal that no longer fits.
  *
  * Re-run safe: everything is read again under the locks, and a row that changed meanwhile, or no longer
  * names the items locked, is left for the next pass.

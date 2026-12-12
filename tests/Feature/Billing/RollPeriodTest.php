@@ -6,6 +6,7 @@ use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Billing\Actions\RollPeriod;
 use App\Modules\Billing\Actions\SchedulePlanChange;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
@@ -347,6 +348,138 @@ it('ends a plan set to stop at its period end: its checkouts cancelled, its sets
         ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', '<>', 'retired')->count())->toBe(0)
         ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(DB::table('tenants')->where('id', 1)->value('plan_id'))
         ->and(rollOwn())->toBe([])
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(1);
+});
+
+/** The reason $run refused with, or null when it did not. */
+function rollRefusal(Closure $run): ?string
+{
+    try {
+        $run();
+    } catch (CheckoutRefused $e) {
+        return $e->reason;
+    }
+
+    return null;
+}
+
+/** Subscription $sub's renewal orders, oldest first: status, the price its plan line names, whether it prices the period from the plan's end now. */
+function rollOwed(int $sub): array
+{
+    return array_map(static fn (object $r): array => [(string) $r->status, (int) $r->price_id, (bool) $r->current],
+        DB::select(<<<'SQL'
+            select c.status, l.price_id, (c.composition->'renewal'->>'from')::timestamptz = s.current_period_end as current
+            from billing_checkouts c join subscriptions s on s.id = c.subscription_id join billing_checkout_lines l on l.checkout_id = c.id
+            where c.subscription_id = ? and c.purpose = 'renew'
+            order by c.id
+            SQL, [$sub]));
+}
+
+it('opens a past due plan\'s renewal for each period it owes in turn, priced at what was in force at that period\'s end, kept payable once expired, and rolls it one period at a time when paid more than a period late', function (): void {
+    $staff = rollStaff();
+    $sub = rollRunning();
+    $held = rollPriceNow('plan.biz');
+    // two periods behind: the first ended a month and two days ago, the one after it two days ago
+    rollPlant($sub, "now() - interval '2 months' - interval '2 days'", "now() - interval '1 month' - interval '2 days'");
+    $first = rollSub($sub)->current_period_end;
+    // a price for renewals that came into force between the two ends
+    $rise = (int) DB::connection('pgsql_admin')->table('billing_item_prices')->insertGetId([
+        'item_id' => rollItem('plan.biz'), 'effective_from' => DB::raw("clock_timestamp() + interval '2 days'"), 'price_vnd' => 319_000,
+        'apply_to' => 'renewal', 'yearly_months' => 10,
+    ]);
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($rise): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update billing_item_prices set effective_from = now() - interval '1 month' where id = ?", [$rise]);
+    });
+
+    rollRun();
+    expect(rollSub($sub)->status)->toBe('past_due');
+    expect(Artisan::call('billing:renew'))->toBe(0);
+    expect(Artisan::call('billing:renew'))->toBe(0);
+
+    expect(rollOwed($sub))->toBe([['open', $held, true]])
+        ->and(rollSub($sub)->status)->toBe('past_due');
+
+    // its time to pay ended long ago: the expiry sweep only marks it expired, never cancels it
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($sub): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update billing_checkouts set created_at = created_at - interval '20 days', expires_at = expires_at - interval '20 days' where subscription_id = ? and purpose = 'renew'", [$sub]);
+    });
+    expect(Artisan::call('billing:expire'))->toBe(0);
+    expect(Artisan::call('billing:expire'))->toBe(0);
+    expect(Artisan::call('billing:renew'))->toBe(0);
+    expect(rollOwed($sub))->toBe([['expired', $held, true]]);
+
+    $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
+    expect(app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLOWED1')->result)->toBe(ConfirmedPayment::APPLIED);
+    $output = rollRun();
+    $again = rollRun();
+
+    // renewed from the old end, and that period is over too: past due again for the next one it owes
+    $after = rollSub($sub);
+    expect($output)->toContain('Renewed 1 plan(s)')
+        ->and($again)->toContain('1 past due')
+        ->and($after->status)->toBe('past_due')
+        ->and($after->current_period_start)->toBe($first)
+        ->and((bool) DB::scalar("select current_period_end = current_period_start + interval '1 month' and current_period_end <= now() from subscriptions where id = ?", [$sub]))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.past_due')->count())->toBe(2);
+
+    expect(Artisan::call('billing:renew'))->toBe(0);
+    expect(rollOwed($sub))->toBe([['paid', $held, false], ['open', $rise, true]]);
+
+    $next = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->where('status', 'open')->sole(['ulid', 'amount_vnd']);
+    expect(app(ConfirmPayment::class)->handle($staff, $next->ulid, (int) $next->amount_vnd, 'FTROLLOWED2')->result)->toBe(ConfirmedPayment::APPLIED);
+    rollRun();
+
+    $done = rollSub($sub);
+    expect([$done->status, $done->price_id])->toBe(['active', $rise])
+        ->and((bool) DB::scalar('select current_period_end > now() from subscriptions where id = ?', [$sub]))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.renewed')->count())->toBe(2)
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(rollPlanOf('plan.biz'))
+        ->and(DB::table('billing_attention_items')->count())->toBe(0);
+});
+
+it('opens no renewal for a past due plan while checkout is switched off, and opens it once checkout is on', function (): void {
+    $sub = rollRunning();
+    rollLapse($sub);
+    rollRun();
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->delete();
+
+    expect(Artisan::call('billing:renew'))->toBe(0)
+        ->and(rollOwed($sub))->toBe([]);
+
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    expect(Artisan::call('billing:renew'))->toBe(0)
+        ->and(rollOwed($sub))->toBe([['open', rollPriceNow('plan.biz'), true]]);
+});
+
+it('lets staff stop a past due plan, never the customer nor going on again, dropping its owed renewal; the next roll ends it and the website goes back to its customer\'s plan, the trial', function (): void {
+    $staff = rollStaff();
+    $owner = blockLibraryUser(1, 'owner');
+    $trial = rollPlanOf('plan.free');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $trial]);
+    $sub = rollRunning();
+    rollLapse($sub);
+    rollRun();
+    expect(Artisan::call('billing:renew'))->toBe(0);
+    $owed = (string) DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->value('ulid');
+
+    expect(rollRefusal(fn () => app(CancelSubscription::class)->atPeriodEnd($owner, ROLL_SITE)))->toBe(CheckoutRefused::PLAN_NOT_RUNNING)
+        ->and(rollRefusal(fn () => app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE, false)))->toBe(CheckoutRefused::PLAN_PAST_DUE)
+        ->and((new CheckoutRefused(CheckoutRefused::PLAN_PAST_DUE))->text())->not->toBe('billing.refusal.'.CheckoutRefused::PLAN_PAST_DUE)
+        ->and((bool) rollSub($sub)->cancel_at_period_end)->toBeFalse();
+
+    expect(app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE))->toBeTrue()
+        ->and(DB::table('billing_checkouts')->where('ulid', $owed)->value('status'))->toBe('cancelled')
+        ->and(rollRefusal(fn () => app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE, false)))->toBe(CheckoutRefused::PLAN_PAST_DUE)
+        ->and(app(OpenRenewal::class)->handle($sub))->toBeNull();
+
+    $output = rollRun();
+
+    expect(rollSub($sub)->status)->toBe('cancelled')
+        ->and($output)->toContain('ended')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe($trial)
+        ->and(DB::table('billing_checkouts')->where('subscription_id', $sub)->pluck('status')->all())->toBe(['cancelled'])
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(1);
 });
 
