@@ -4,9 +4,9 @@
 # Runs after 9f7b1402-ca8dfa8a.sh (step 0 stops unless prod is at ca8dfa8a).
 # Range (release 46; the rest is the release 45 file):
 #   feat(billing): staff correct an issued e-invoice and its buyer details (#1509); Opus 5.5 and Fable 5.2
-#   passed (the billing room's note is in the PR body).
+#   passed (verdicts in the PR comments).
 # What changes: four staff actions (CorrectInvoiceBuyer, CorrectIssuedInvoice, FillInvoiceLookup,
-#   RequestOriginalAfterAccountFix) and a static helper on SaveBillingAccount that CorrectInvoiceBuyer uses; the
+#   RequestOriginalAfterAccountFix); SaveBillingAccount::buyer turns public (same body) for CorrectInvoiceBuyer; the
 #   e-invoice runbook. None of the four, nor SaveBillingAccount, has a caller outside tests (no screen, route or
 #   command), so nothing on prod reaches them. No migration, no lang, no config, no env, no schedule, no
 #   PgBouncer step, no one-off.
