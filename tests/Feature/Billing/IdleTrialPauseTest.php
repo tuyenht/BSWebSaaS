@@ -2,6 +2,7 @@
 
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Shared\Contracts\PausedSiteReopener;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -264,6 +265,19 @@ it('opens a paused website again when a paid plan is put on it, audited, and kee
     Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $e): bool => $e->siteId === 1);
 });
 
+it('reopens only a paused website that is off the free plan, whoever asks', function (): void {
+    $free = idlePlan(true);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $free]);
+    idleSite(1, ['status' => 'paused']);
+    idleSite(2, ['status' => 'paused']);
+    DB::connection('pgsql_admin')->statement('update sites set plan_id = ? where id = 2', [idlePlan(false)]);
+
+    expect(app(PausedSiteReopener::class)->reopenSite(1))->toBeFalse()
+        ->and(app(PausedSiteReopener::class)->reopenCustomerSites(1))->toBe(1)
+        ->and(idleStatuses())->toBe([1 => 'paused', 2 => 'active'])
+        ->and(AuditLog::query()->pluck('site_id')->all())->toBe([2]);
+});
+
 it('leaves a website suspended by staff suspended when a paid plan is put on it', function (): void {
     $free = idlePlan(true);
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $free]);
@@ -318,7 +332,8 @@ it('starts the idle days of a website that stops paying when it goes back to the
     app(SetSitePlan::class)->backToCustomer(1, 'Gói website dừng ở cuối kỳ');
 
     $seen = DB::connection('pgsql_admin')->table('sites')->orderBy('id')->pluck('last_admin_seen_at', 'id')->all();
-    expect(now()->diffInMinutes($seen[1], true))->toBeLessThan(5)
+    expect($seen[1])->not->toBeNull()
+        ->and(now()->diffInMinutes((string) $seen[1], true))->toBeLessThan(5)
         ->and(now()->diffInDays($seen[2], true))->toBeGreaterThan(199);
 
     // the next night: the one long on the trial is paused, the one just back is not

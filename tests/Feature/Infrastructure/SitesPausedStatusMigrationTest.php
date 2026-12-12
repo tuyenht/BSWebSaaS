@@ -90,7 +90,8 @@ it('starts every website already there at the release, so none counts its idle d
     }
 
     $seen = $admin->table('sites')->orderBy('id')->pluck('last_admin_seen_at', 'id')->all();
-    expect(now()->diffInMinutes((string) $seen[1], true))->toBeLessThan(5)
+    expect($seen[1])->not->toBeNull()
+        ->and(now()->diffInMinutes((string) $seen[1], true))->toBeLessThan(5)
         ->and(CarbonImmutable::parse((string) $seen[2])->utc()->toIso8601String())->toBe('2026-01-02T03:04:05+00:00')
         ->and(idleMigSchema()['check']['convalidated'])->toBeTrue();
 })->skip(getenv('CI') !== 'true', 'swaps the status CHECK of sites: runs on CI\'s own database only');
