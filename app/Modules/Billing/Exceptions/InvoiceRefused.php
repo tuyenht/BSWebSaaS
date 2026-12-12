@@ -30,11 +30,12 @@ use Throwable;
  * several_rates (the order bills more than one tax code or rate: only information is adjusted) ·
  * amount_invalid · issued_before_invoice (the issue time is before that of the invoice it replaces or
  * adjusts) · signs_differ (an adjustment's amount before tax and its tax move opposite ways) · untaxed_vat
- * (tax adjusted on an order not taxed at a rate) · vat_missing (an amount before tax adjusted without the tax
- * its rate gives) · nothing_to_adjust (zero amounts and no buyer field changed) · duplicate_adjustment (the
- * same adjustment of the order is still requested: a second click) · not_withdrawable (only a replacement or
- * an adjustment still requested is withdrawn) · reason_required (a withdrawal says why) · not_written (the
- * database refused the write: nothing changed, try again).
+ * (tax adjusted on an order not taxed at a rate above 0) · vat_missing (an amount before tax adjusted without
+ * the tax its rate gives) · note_required (an adjustment of information only says what it puts right) ·
+ * note_too_long (a note or reason over 500 characters) · duplicate_adjustment (the same adjustment of the
+ * order is still requested: a second click) · not_withdrawable (only a replacement or an adjustment still
+ * requested is withdrawn) · reason_required (a withdrawal says why) · not_written (the database refused the
+ * write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
 {
@@ -98,7 +99,9 @@ final class InvoiceRefused extends RuntimeException
 
     public const string VAT_MISSING = 'vat_missing';
 
-    public const string NOTHING_TO_ADJUST = 'nothing_to_adjust';
+    public const string NOTE_REQUIRED = 'note_required';
+
+    public const string NOTE_TOO_LONG = 'note_too_long';
 
     public const string DUPLICATE_ADJUSTMENT = 'duplicate_adjustment';
 

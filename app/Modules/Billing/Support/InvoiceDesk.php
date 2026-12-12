@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
@@ -17,6 +18,7 @@ use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use stdClass;
 use Throwable;
 
@@ -129,6 +131,21 @@ final class InvoiceDesk
         $of = DB::selectOne('select issued_at from einvoices where id = ?', [$invoiceId]);
         if (! $of instanceof stdClass || ($of->issued_at !== null && $at->lessThan(CarbonImmutable::parse(Cast::string($of->issued_at))->startOfMinute()))) {
             throw new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_INVOICE);
+        }
+    }
+
+    /**
+     * A note or reason staff type (an adjustment's «nội dung cần sửa», a withdrawal's reason), in
+     * ConfirmPayment::note's one spelling: blanks run together and trimmed, null when nothing is left.
+     *
+     * @throws InvoiceRefused note_too_long (over ConfirmPayment::NOTE_MAX characters)
+     */
+    public static function note(?string $typed): ?string
+    {
+        try {
+            return ConfirmPayment::note($typed);
+        } catch (InvalidArgumentException $e) {
+            throw new InvoiceRefused(InvoiceRefused::NOTE_TOO_LONG, $e);
         }
     }
 

@@ -153,9 +153,15 @@ function riaAsked(FakeEInvoiceIssuer $issuer): array
     return array_map(fn (EInvoiceRequest $r): string => $r->einvoiceUlid, $issuer->requests());
 }
 
-function riaAdjust(User $staff, string $of, int $net, int $vat, ?array $buyer = null): string
+function riaAdjust(User $staff, string $of, int $net, int $vat, ?array $buyer = null, ?string $note = null): string
 {
-    return app(RequestAdjustment::class)->handle($staff, $of, $net, $vat, $buyer);
+    return app(RequestAdjustment::class)->handle($staff, $of, $net, $vat, $buyer, $note);
+}
+
+/** @return array<string, mixed> the meta of the newest Audit line $action */
+function riaAuditMeta(string $action): array
+{
+    return json_decode((string) DB::table('audit_logs')->where('action', $action)->orderByDesc('id')->value('meta'), true);
 }
 
 function riaWithdraw(User $staff, string $ulid, string $reason = 'Yêu cầu nhập nhầm số tiền'): void
@@ -273,28 +279,57 @@ it('adjusts information alone, with zero amounts and the buyer put right, on any
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, -1_000)))->toBe(InvoiceRefused::SEVERAL_RATES)
         ->and(DB::table('einvoices')->count())->toBe(1);
 
-    $info = riaAdjust($staff, $original, 0, 0, $company);
+    $info = riaAdjust($staff, $original, 0, 0, $company, 'Ghi đúng người mua là Công ty TNHH An Vinh');
     $row = DB::table('einvoices')->where('ulid', $info)->first();
 
     expect($row)->toMatchObject(['kind' => 'adjustment', 'status' => 'requested', 'adjust_net_vnd' => 0, 'adjust_vat_vnd' => 0, 'checkout_id' => $checkout])
         ->and(json_decode($row->buyer_snapshot, true))->toMatchArray(['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội'])
         ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.adjustment_requested')->value('meta'), true)['buyer_fields'])
         ->toBe(['buyer_kind', 'buyer_name', 'tax_code', 'address'])
-        ->and(fn () => riaAdjust($staff, $original, 0, 0, ['buyer_kind' => 'company', 'buyer_name' => 'An Vinh', 'invoice_email' => 'an@anvinh.test']))
+        ->and(fn () => riaAdjust($staff, $original, 0, 0, ['buyer_kind' => 'company', 'buyer_name' => 'An Vinh', 'invoice_email' => 'an@anvinh.test'], 'Sửa người mua'))
         ->toThrow(ValidationException::class)
         // an amount no sale has is a slip
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, RequestAdjustment::MAX_VND + 1)))->toBe(InvoiceRefused::AMOUNT_INVALID)
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, -RequestAdjustment::MAX_VND - 1, 0)))->toBe(InvoiceRefused::AMOUNT_INVALID);
 
-    // without a buyer put right, an amount adjustment keeps the buyer of the invoice it adjusts; zero amounts
-    // that put no buyer field right adjust nothing
+    // zero amounts say in a note what they put right; a description alone, with the buyer unchanged, is
+    // an adjustment of information like any other
     [, $single] = riaIssued($staff);
     $same = ['buyer_kind' => 'person', 'buyer_name' => ' Nguyễn Văn An ', 'invoice_email' => 'an@anvinh.test'];
-    expect(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0)))->toBe(InvoiceRefused::NOTHING_TO_ADJUST)
-        ->and(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0, $same)))->toBe(InvoiceRefused::NOTHING_TO_ADJUST)
+    expect(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0)))->toBe(InvoiceRefused::NOTE_REQUIRED)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0, $company)))->toBe(InvoiceRefused::NOTE_REQUIRED)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0, $same, "  \n ")))->toBe(InvoiceRefused::NOTE_REQUIRED)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0, null, str_repeat('a', 501))))->toBe(InvoiceRefused::NOTE_TOO_LONG)
+        ->and(__('billing.invoice.refusal.note_required', [], 'vi'))->toContain('nội dung cần sửa')
         ->and(DB::table('einvoices')->where('kind', 'adjustment')->count())->toBe(1);
+    $description = riaAdjust($staff, $single, 0, 0, $same, "  Sửa tên dịch vụ:\n «Gói Pro 12 tháng» ");
+    expect(DB::table('einvoices')->where('ulid', $description)->first(['status', 'adjust_net_vnd', 'adjust_vat_vnd']))
+        ->toEqual((object) ['status' => 'requested', 'adjust_net_vnd' => 0, 'adjust_vat_vnd' => 0])
+        ->and(riaAuditMeta('billing.invoice.adjustment_requested'))
+        ->toMatchArray(['invoice' => $description, 'buyer_fields' => [], 'note' => 'Sửa tên dịch vụ: «Gói Pro 12 tháng»']);
+    // without a buyer put right, an amount adjustment keeps the buyer of the invoice it adjusts
     $kept = riaAdjust($staff, $single, -10_000, -1_000);
     expect(json_decode((string) DB::table('einvoices')->where('ulid', $kept)->value('buyer_snapshot'), true))->toBe(['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']);
+});
+
+it('adjusts information back to the buyer an invoice was issued to, once an adjustment to another buyer is issued', function (): void {
+    $staff = riaStaff();
+    [, $original] = riaIssued($staff);
+    $a = ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test'];
+    $b = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'an@anvinh.test'];
+
+    $toB = riaAdjust($staff, $original, 0, 0, $b, 'Ghi người mua là Công ty TNHH An Vinh');
+    riaRecord($staff, $toB);
+    $backToA = riaAdjust($staff, $original, 0, 0, $a, 'Người mua đúng là ông Nguyễn Văn An, như hóa đơn gốc');
+
+    expect(DB::table('einvoices')->where('ulid', $backToA)->first(['status', 'adjust_net_vnd', 'adjust_vat_vnd']))
+        ->toEqual((object) ['status' => 'requested', 'adjust_net_vnd' => 0, 'adjust_vat_vnd' => 0])
+        ->and(json_decode((string) DB::table('einvoices')->where('ulid', $backToA)->value('buyer_snapshot'), true))->toMatchArray($a)
+        ->and(riaAuditMeta('billing.invoice.adjustment_requested'))
+        ->toMatchArray(['invoice' => $backToA, 'adjusts' => $original, 'note' => 'Người mua đúng là ông Nguyễn Văn An, như hóa đơn gốc']);
+
+    riaRecord($staff, $backToA);
+    expect(DB::table('einvoices')->where('ulid', $backToA)->value('status'))->toBe('issued');
 });
 
 it('replaces an issued invoice once, never once it is adjusted, and adjusts only the latest invoice', function (): void {
@@ -319,7 +354,7 @@ it('replaces an issued invoice once, never once it is adjusted, and adjusts only
         ->and(riaRefusal(fn () => riaRecord($staff, $replacement, CarbonImmutable::now()->subMinutes(40))))->toBe(InvoiceRefused::ISSUED_BEFORE_INVOICE);
 
     riaRecord($staff, $replacement);
-    $info = riaAdjust($staff, $replacement, 0, 0, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh.tran@anvinh.test']);
+    $info = riaAdjust($staff, $replacement, 0, 0, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh.tran@anvinh.test'], 'Sửa e-mail nhận hóa đơn');
 
     // an adjustment still requested already stands in the way of a replacement
     expect(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::ADJUSTED);
@@ -439,6 +474,8 @@ it('withdraws only a replacement or an adjustment still requested, and only with
         ->and(riaRefusal(fn () => riaWithdraw($staff, $issued)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
         ->and(riaRefusal(fn () => riaWithdraw($staff, $withdrawn)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
         ->and(riaRefusal(fn () => riaWithdraw($staff, $waiting, "  \n ")))->toBe(InvoiceRefused::REASON_REQUIRED)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, $waiting, str_repeat('Nhập nhầm ', 60))))->toBe(InvoiceRefused::NOTE_TOO_LONG)
+        ->and(__('billing.invoice.refusal.note_too_long', [], 'vi'))->toContain('500 ký tự')
         ->and(riaRefusal(fn () => riaWithdraw($staff, (string) Str::ulid())))->toBe(InvoiceRefused::INVOICE_NOT_FOUND)
         ->and(DB::table('einvoices')->whereIn('ulid', [$requestedOriginal, $original, $issued, $waiting])->pluck('status')->sort()->values()->all())
         ->toBe(['issued', 'issued', 'requested', 'requested'])
@@ -451,10 +488,12 @@ it('refuses a second identical adjustment while the first is still requested', f
     $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'an@anvinh.test'];
 
     $first = riaAdjust($staff, $original, -10_000, -1_000);
-    $info = riaAdjust($staff, $original, 0, 0, $company);
+    $info = riaAdjust($staff, $original, 0, 0, $company, 'Ghi đúng người mua là công ty');
 
     expect(riaRefusal(fn () => riaAdjust($staff, $original, -10_000, -1_000)))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
-        ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, 0, $company)))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
+        // the note is kept in the Audit line, not on the row: another note is still the same request
+        ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, 0, $company, 'Ghi đúng người mua là công ty')))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, 0, $company, 'Sửa mã số thuế')))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
         ->and(__('billing.invoice.refusal.duplicate_adjustment', [], 'vi'))->toContain('giống hệt đang chờ');
 
     // the same amounts made out to another buyer, or the same again once the first is issued, are other requests
@@ -479,6 +518,9 @@ it('adjusts tax only on an order taxed at a rate, with the amount before tax and
         ->and(riaRefusal(fn () => riaAdjust($staff, $vat, 50_000, 0)))->toBe(InvoiceRefused::VAT_MISSING)
         ->and(riaRefusal(fn () => riaAdjust($staff, $exempt, 10_000, 1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
         ->and(riaRefusal(fn () => riaAdjust($staff, $none, 0, 1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
+        // VAT at 0 % gives no tax to adjust either
+        ->and(riaRefusal(fn () => riaAdjust($staff, $zero, -10_000, -1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $zero, 0, 1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
         ->and(DB::table('einvoices')->where('kind', 'adjustment')->count())->toBe(0);
 
     // where the rate gives no tax, the tax stays 0; tax alone may be put right on a taxed order

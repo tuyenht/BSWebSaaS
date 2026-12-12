@@ -23,7 +23,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * another or of an adjustment. Never an original (an order keeps its one original) and never an invoice
  * issued or failed already (not_withdrawable). Staff check on Bkav first that it was not issued there.
  *
- * Staff only (platform.billing.manage), never in a support session; a reason is required (reason_required).
+ * Staff only (platform.billing.manage), never in a support session; a reason is required (reason_required), of at most
+ * ConfirmPayment::NOTE_MAX characters (note_too_long).
  * Locks: the order, then the invoice (InvoiceLocks): of two staff withdrawing one request at once, one wins
  * and the other is refused (not_withdrawable). One Audit line names the person and the reason.
  */
@@ -33,13 +34,13 @@ final readonly class WithdrawInvoiceRequest
 
     /**
      * @throws AuthorizationException without platform.billing.manage, or in a support session
-     * @throws InvoiceRefused reason_required · invoice_not_found · not_withdrawable
+     * @throws InvoiceRefused reason_required · note_too_long · invoice_not_found · not_withdrawable
      */
     public function handle(User $actor, string $invoiceUlid, string $reason): void
     {
         $this->support->forbid();
         $this->access->authorize($actor);
-        $reason = ConfirmPayment::note($reason) ?? throw new InvoiceRefused(InvoiceRefused::REASON_REQUIRED);
+        $reason = InvoiceDesk::note($reason) ?? throw new InvoiceRefused(InvoiceRefused::REASON_REQUIRED);
 
         $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $reason): ?string {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
