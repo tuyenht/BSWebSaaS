@@ -16,6 +16,6 @@ use Illuminate\Http\Request;
  */
 interface SignedInSession
 {
-    /** False when the request's signed-in session has ended; true when it holds, or when no one is signed in. Reads only. */
+    /** False when the request's signed-in session has ended; true when it holds, or when no one is signed in. Ends nothing and writes no audit row. */
     public function stillValid(Request $request): bool;
 }

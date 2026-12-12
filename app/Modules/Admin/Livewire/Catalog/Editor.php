@@ -1975,7 +1975,7 @@ final class Editor extends Component
                 // a published version in a language not open to visitors: no one sees it there yet, so only «saved»
                 $this->status === 'published' && ! $this->langDraft && ! $this->statusChangedElsewhere && ! $this->languageIsPublic() => __('catalog.ed.toast_saved', ['time' => $time]),
                 // a language's draft: published, or saved keeping it a draft
-                $this->publishingDraft && $this->status === 'published' => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
+                $this->publishingDraft && $this->status === 'published' && $this->languageIsPublic() => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
                 $this->publishingDraft => __('catalog.ed.toast_lang_published_hidden', ['lang' => LangBar::name($this->locale)]),
                 $this->langDraft => __('catalog.ed.toast_draft', ['time' => $time]),
                 $this->statusChangedElsewhere => __('catalog.ed.toast_status_elsewhere', ['status' => __('catalog.ed.chip_'.$this->status)]),
