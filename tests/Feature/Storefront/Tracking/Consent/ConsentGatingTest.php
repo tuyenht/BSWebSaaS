@@ -18,6 +18,7 @@ use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 
 /*
  * The consent banner on a website's public pages (ConsentBanner, theme::partials.consent and
@@ -156,13 +157,73 @@ it('prints nothing in a preview or for a request with no website host, and no ba
         ->and($banner(fn (Request $r) => null))->toBeNull();
 });
 
+it('names a parent domain for a refusal to clear Google’s older cookies only when it is provably the website’s own', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    config([
+        'tenancy.base_domains' => ['baoson.net', 'web.baoson.vn'], 'tenancy.primary_base' => 'baoson.net',
+        'tenancy.platform_host' => 'www.console.vn', 'media.cloudflare.base' => 'https://files.media.vn',
+    ]);
+    $at = now();
+    DB::connection('pgsql_admin')->table('domains')->insert(array_map(fn (array $row): array => [
+        'kind' => 'custom', 'is_primary' => false, 'created_at' => $at, 'updated_at' => $at, ...$row,
+    ], [
+        ['site_id' => 1, 'hostname' => 'x.vn', 'verified_at' => $at],
+        ['site_id' => 1, 'hostname' => 'wait.vn', 'verified_at' => null],
+        ['site_id' => 2, 'hostname' => 'other.vn', 'verified_at' => $at],
+        ['site_id' => 1, 'hostname' => 'baoson.vn', 'verified_at' => $at],
+        ['site_id' => 1, 'hostname' => 'media.vn', 'verified_at' => $at],
+        ['site_id' => 1, 'hostname' => 'console.vn', 'verified_at' => $at],
+    ]));
+
+    $page = function (string $host, bool $platform = false, string $what = 'cleanup', ?string $primary = null): mixed {
+        $request = Request::create("https://{$host}/");
+        $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, $platform, true, $primary ?? $host));
+        app()->instance('request', $request);
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn () => $what === 'cleanup'
+            ? app(ConsentBanner::class)->forPage('vi')['cleanup']
+            : view('theme::partials.consent', ['lang' => 'vi'])->render());
+    };
+
+    // `www.` + a verified domain of the same website: Google's `auto` wrote there before the tag kept to the host
+    expect($page('www.x.vn'))->toBe(['x.vn'])
+        // the primary domain is known without asking
+        ->and($page('www.p.vn', primary: 'p.vn'))->toBe(['p.vn'])
+        // not `www.` + it: a parent shared with other websites (a province's schools, an agency's customers)
+        ->and($page('thpt-a.hanoi.edu.vn'))->toBe([])
+        ->and($page('shop.x.vn'))->toBe([])
+        ->and($page('x.vn'))->toBe([])
+        // the name without `www.` is not this website's: nobody's, waiting to be verified, or another website's
+        ->and($page('www.y.vn'))->toBe([])
+        ->and($page('www.wait.vn'))->toBe([])
+        ->and($page('www.other.vn'))->toBe([])
+        // a name with no dot after `www.`: never a domain to name, even as the primary
+        ->and($page('www.localhost', primary: 'localhost'))->toBe([])
+        // a platform subdomain, however the names line up: its parent is every website's
+        ->and($page('www.x.vn', true))->toBe([])
+        ->and($page('www.av1.baoson.net'))->toBe([])
+        // a name holding a platform base domain or service host, or one of those hosts itself
+        ->and($page('www.baoson.vn'))->toBe([])
+        ->and($page('www.media.vn'))->toBe([])
+        ->and($page('www.console.vn'))->toBe([]);
+
+    // an IP address after `www.` never reaches the page: such a host is refused with the request
+    expect(fn () => (new Request(server: ['HTTP_HOST' => 'www.203.0.113.5']))->getHost())->toThrow(SuspiciousOperationException::class);
+
+    // the page hands it to the island, and only where there is one
+    expect($page('www.x.vn', what: 'html'))->toContain(e('"c":["x.vn"]'))
+        ->and($page('av1.baoson.net', true, 'html'))->toContain('data-sf-consent="')->not->toContain(e('"c":'));
+});
+
 it('sends every visitor the same page, whatever their choice or privacy signal: the browser decides, and the server never loads Ads', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
     cgOn(1, 'gads', 'AW-123456789');
 
     $none = cgGet($this, 'http://a.test/')->assertOk();
-    $accepted = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.111'), 'http://a.test/')->assertOk();
-    $refused = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.000'), 'http://a.test/')->assertOk();
+    $version = ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4'], 'ads' => ['Google Ads']]);
+    $accepted = cgGet($this->withUnencryptedCookie('__Host-bs_consent', 'v2.111.vi:'.$version), 'http://a.test/')->assertOk();
+    $refused = cgGet($this->withUnencryptedCookie('__Host-bs_consent', 'v2.000.vi:'.$version), 'http://a.test/')->assertOk();
     $gpc = cgGet($this, 'http://a.test/', ['Sec-GPC' => '1'])->assertOk();
 
     foreach ([$accepted, $refused, $gpc] as $other) {
