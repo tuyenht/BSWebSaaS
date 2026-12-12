@@ -55,9 +55,8 @@
 #   whether av1 asks for consent (the consent smoke follows it) and whether av1's plan hides it from search.
 # Smoke also: the four schema facts of #1551; no sign-up route and sign-up off; a guest still gets 404 on an
 #   unpublished av1 address (when av1 has one); POST /_consent answers 422 to an empty body (nothing stored);
-#   when av1 asks for consent: the hidden bar, its three buttons, the footer's «Cài đặt cookie», and a refusal
-#   POST answered 204 (it stores one consent row for a visitor key that starts with deploy-smoke-59-); else the
-#   page prints no banner. robots.txt of av1 as before unless its plan hides it.
+#   when av1 asks for consent: the hidden bar, its three buttons and the footer's «Cài đặt cookie» (no 204 POST:
+#   it would store a made-up consent row in av1's real records); else the page prints no banner. robots.txt of av1 as before unless its plan hides it.
 # Rollback: code only. The old code never names trial_claims, trial_claim_keys or the consent columns and never
 #   writes tenants.owner_user_id; the triggers, the filled owners and the tables stay.
 # shellcheck shell=bash disable=SC2034
@@ -256,12 +255,7 @@ release_smoke() {
         expect "nút «Đồng ý tất cả» (thanh và hộp thoại)" "$(rel_count "$h" 'data-sf-consent-do="accept">')" "2"
         expect "chân trang có «Cài đặt cookie»" "$(rel_count "$h" 'data-sf-consent-open')" "1"
         note "chữ trên các nút: $(grep -oE 'data-sf-consent-do="(reject|options|accept)"[^>]*>[^<]*<' <<<"$h" | sed -E 's/.*>([^<]*)<$/«\1»/' | paste -sd' ' - || true)"
-        v=$(grep -oE '&quot;v&quot;:&quot;[A-Za-z0-9._-]{1,64}&quot;' <<<"$h" | sed -E 's/^&quot;v&quot;:&quot;//; s/&quot;$//' || true)
-        l=$(grep -oE '&quot;l&quot;:&quot;[A-Za-z0-9-]{2,12}&quot;' <<<"$h" | sed -E 's/^&quot;l&quot;:&quot;//; s/&quot;$//' || true)
-        [[ "$v" =~ ^[A-Za-z0-9._-]{1,64}$ && "$l" =~ ^[A-Za-z0-9-]{2,12}$ ]] || die "không đọc được ngôn ngữ và phiên bản thông báo cookie trên trang chủ av1"
-        # a refusal, as a visitor's «Từ chối»: one consent_records row for this key
-        expect "POST /_consent một lựa chọn từ chối cho thông báo đang hiện trả 204" \
-            "$(rel_consent_post "{\"visitor_key\":\"deploy-smoke-59-$(date +%s)\",\"locale\":\"$l\",\"version\":\"$v\",\"source\":\"withdraw\",\"gpc\":false,\"choices\":{\"analytics\":false,\"ads\":false,\"functional\":false}}")" "204"
+        note "POST /_consent 204 không chạy ở đây: một lần gọi thật sẽ ghi một dòng đồng ý giả vào dữ liệu thật của av1"
     else
         expect "trang chủ av1 không in thanh cookie (av1 không bật công cụ nào phải hỏi)" "$(rel_count "$h" 'data-sf-consent')" "0"
         note "av1 không hỏi đồng ý: thanh cookie, «Cài đặt cookie» và POST 204 chưa kiểm ở đây"
