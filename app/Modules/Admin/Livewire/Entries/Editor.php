@@ -2881,6 +2881,7 @@ final class Editor extends Component
             'changes' => $this->changeCount(),
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
+            'publicUrl' => $this->publicUrl(),
             'buttons' => $buttonPanel['buttons'],
             'buttonPanel' => $buttonPanel,
             'availableTypes' => app(ComponentRegistry::class)->listedTypes(),
@@ -4022,6 +4023,18 @@ final class Editor extends Component
     private function liveUrl(): ?string
     {
         return $this->status === 'published' ? $this->liveAddress : null;
+    }
+
+    /**
+     * The live address visitors can open (no scheme): the live one, unless the language is switched on
+     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
+     */
+    private function publicUrl(): ?string
+    {
+        $live = $this->liveUrl();
+
+        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
     }
 
     /**
