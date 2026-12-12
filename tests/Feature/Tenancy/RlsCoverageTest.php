@@ -30,10 +30,15 @@ use Illuminate\Support\Facades\DB;
  *   • billing_checkouts — each collection of money (the same signed exception and compensations as
  *     subscriptions): written by Billing on the platform host, site_id NULL for an account's top-up;
  *     endpoints take its ulid or order code, never its bigint id.
+ *   • trial_claims — one free trial per person, platform-wide (issue #1312): written by the sign-up on
+ *     the platform's sign-up host with no website context; site_id only records which trial website a
+ *     claim started (SET NULL when it is deleted). A row holds an HMAC, never an email or phone. Only
+ *     the Billing module names the table (BillingMoneyTablesChokepointTest), through
+ *     Billing\Support\TrialClaims; no endpoint takes its id.
  */
 const RLS_EXEMPT_SITE_ID_TABLES = [
     'domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes',
-    'subscriptions', 'billing_checkouts',
+    'subscriptions', 'billing_checkouts', 'trial_claims',
 ];
 
 /** The tables with a site_id column, outside the exceptions, that match $condition (SQL on pg_class c). */
