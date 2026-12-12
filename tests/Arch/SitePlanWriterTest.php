@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\File;
  * write either column: ChangeCustomerPlan (the customer's plan and, in the same transaction, every
  * website's but those paying for their own), SetSitePlan (one website's paid plan, or back to its
  * customer's, under the customer's lock), ProvisionSite (a new website gets its
- * customer's plan, read under the customer's lock) and `tenancy:backfill-site-plans` (fills the empty
+ * customer's plan, read under the customer's lock; a new customer starts on the plan on sale it is
+ * made with, before it has a website) and `tenancy:backfill-site-plans` (fills the empty
  * ones from the customer's). `sites` and `tenants` are platform-wide tables with no row security, so
  * nothing in the database stops another writer: this scan does, next to the models refusing plan_id
  * by mass assignment (RefusesMassAssignedPlan). It reads app/, the seeders, routes/ and the
@@ -29,7 +30,7 @@ use Illuminate\Support\Facades\File;
 
 /** @var array<string, int> file => how many plan writes it may make */
 const SITE_PLAN_WRITERS = [
-    'app/Modules/Provisioning/Actions/ProvisionSite.php' => 1,
+    'app/Modules/Provisioning/Actions/ProvisionSite.php' => 2,
     'app/Modules/Tenancy/Actions/ChangeCustomerPlan.php' => 3,
     'app/Modules/Tenancy/Actions/SetSitePlan.php' => 1,
     'app/Modules/Tenancy/Console/BackfillSitePlans.php' => 2,
