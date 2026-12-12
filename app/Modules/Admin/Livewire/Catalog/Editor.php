@@ -2384,6 +2384,11 @@ final class Editor extends Component
             // the plan's cap on products (the free trial's), under its lock: nothing is written past it
             $full = app(ProductCap::class)->refusal();
             if ($full !== null) {
+                // a link made for a save that failed must not stay behind: it would pin the old name
+                if ($filled) {
+                    $this->slug = '';
+                }
+
                 throw ValidationException::withMessages(['name' => $full]);
             }
             $product = Product::query()->create($attributes + ['status' => $this->status]);

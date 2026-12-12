@@ -2,6 +2,7 @@
 
 namespace App\Modules\Cms\Actions;
 
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -56,7 +57,7 @@ final class DuplicateEntry
             // the plan's cap on pages and posts (the free trial's), under its lock: a copy is a new entry
             $full = app(EntryCap::class)->refusal();
             if ($full !== null) {
-                throw new AuthorizationException($full);
+                throw new EntryCapReachedException($full);
             }
             // the same picture, named by its row (a glyph or an outside address stays in the meta)
             [$coverId, $meta] = EntryCover::stored($entry->cover_media_id, Cast::arr($entry->meta), true);

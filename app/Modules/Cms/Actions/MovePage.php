@@ -29,13 +29,15 @@ use Illuminate\Support\Facades\Gate;
  * the top level). Both the old and the new sibling lists are renumbered 0..n, in their (position, id)
  * order, so a tree whose pages all carry position 0 keeps the order it shows.
  *
- * The site's page-tree lock is taken FIRST (PageRules::lock); every writer of the tree (a move, a page
- * going to or coming back from the Trash, a content pack) takes it before anything else. Then the page,
- * the parent and both sibling lists are read, their rows locked in id order (the order every other row
- * lock on entries follows, so a bulk action cannot deadlock with a move), and every check runs on the
- * tree as it is now. Where the page lands is worked out inside the lock too: a place named by a
- * neighbour (beside()), one step among its siblings (step()) or the last place under a new parent
- * (into()), so a list drawn a moment ago can never turn «up» into a move to another parent.
+ * The site's page-tree lock is taken first (PageRules::lock); every writer of the tree (a move, a page
+ * going to or coming back from the Trash, a content pack) takes it before any row lock. The one lock
+ * that may come before it is the plan's cap on pages and posts (TrialRules::hasRoom), which a new
+ * page's first save takes first; a move never takes the cap lock, so the two cannot wait on each other.
+ * Then the page, the parent and both sibling lists are read, their rows locked in id order (the order
+ * every other row lock on entries follows, so a bulk action cannot deadlock with a move), and every
+ * check runs on the tree as it is now. Where the page lands is worked out inside the lock too: a place
+ * named by a neighbour (beside()), one step among its siblings (step()) or the last place under a new
+ * parent (into()), so a list drawn a moment ago can never turn «up» into a move to another parent.
  *
  * A new parent must be a live page of this site, not the Home page (it has no sub-pages), not the page
  * itself or a page under it; the parent's level plus the branch's height (sub-pages in the Trash

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
+use App\Modules\Admin\Livewire\Entries\Index as EntryIndex;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\DuplicateEntry;
@@ -17,11 +18,13 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -58,6 +61,8 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    // a plan change's history row holds its plans (ON DELETE RESTRICT)
+    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     deleteAllPlans();
 });
 
@@ -385,6 +390,38 @@ describe('the caps', function (): void {
         'past the cap' => [TRL_CAP + 1, 0, true],
     ]);
 
+    it('says the cap in the plan\'s own words when a bulk copy runs out of room, not as rows skipped', function (): void {
+        trlOnTrial(1);
+        $writer = trlWriter(1);
+        trlEntries(1, TRL_CAP - 1);
+        $ulids = trlIn(1, fn (): array => Entry::query()->orderBy('id')->pluck('ulid')->all());
+
+        trlIn(1, fn () => Livewire::actingAs($writer)->test(EntryIndex::class)
+            ->set('selected', $ulids)
+            ->call('bulkDuplicate')
+            ->assertDispatched('bs-toast', text: __('entries.bulk_duplicated', ['count' => 1]).' '.__('entries.err_cap_full', ['max' => TRL_CAP])));
+
+        expect(trlEntryCount(1))->toBe(TRL_CAP);
+    });
+
+    it('leaves no address made up for a product the cap refused', function (): void {
+        trlOnTrial(1);
+        enableCatalog(1);
+        $writer = trlWriter(1);
+        trlProducts(1, TRL_CAP);
+
+        trlIn(1, function () use ($writer): void {
+            $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+            $category->translations()->create(['locale' => 'vi', 'name' => 'Nhóm', 'slug' => 'nhom-'.uniqid()]);
+            Livewire::actingAs($writer)->test(ProductEditor::class)
+                ->set('name', 'Đồ gá mới')
+                ->set('categoryId', $category->id)
+                ->call('save')
+                ->assertHasErrors(['name' => __('catalog.err_cap_full', ['max' => TRL_CAP])])
+                ->assertSet('slug', '');
+        });
+    });
+
     it('caps nothing on a paid plan', function (): void {
         trlOnPaid(1);
         enableCatalog(1);
@@ -465,5 +502,22 @@ describe('the storefront', function (): void {
         $trialRobots = trlQueries(fn () => $this->get('http://a.test/robots.txt')->assertOk()->assertSee('Disallow: /', false));
         $paidRobots = trlQueries(fn () => $this->get('http://b.test/robots.txt')->assertOk());
         expect($trialRobots)->toBe($paidRobots);
+    });
+
+    it('lets search engines in at once when a trial website moves to a paid plan', function (): void {
+        trlOnTrial(1);
+        $paid = trlOnPaid(2);
+        seedHomepage(1, 'Trang chủ A');
+        Cache::flush();
+        // the shared copy of the search settings is made while on the trial: closed, no sitemap
+        $this->get('http://a.test/robots.txt')->assertOk()->assertSee('Disallow: /', false);
+        $this->get('http://a.test/sitemap.xml')->assertNotFound();
+
+        app(SetSitePlan::class)->handle(1, $paid, 'Website A trả gói Doanh nghiệp');
+        // the next request reads its settings afresh (the test keeps one app: drop this request's memo)
+        app(StorefrontSettings::class)->forget();
+
+        expect((string) $this->get('http://a.test/robots.txt')->assertOk()->getContent())->not->toContain('Disallow: /');
+        $this->get('http://a.test/sitemap.xml')->assertOk();
     });
 });
