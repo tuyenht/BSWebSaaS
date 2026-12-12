@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Console;
 use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -16,9 +17,10 @@ use stdClass;
 use Throwable;
 
 /**
- * The renewal pass (scheduled): opens the renewal order of every running plan whose period ends within
- * OpenRenewal::DAYS_AHEAD days (OpenRenewal decides, under its locks, which are due), read in pages along the
- * renewal index (subscriptions: current_period_end, id, running only). Safe to re-run: an order already
+ * The renewal pass (scheduled): opens the renewal order of every active plan whose period ends within
+ * OpenRenewal::DAYS_AHEAD days and has not ended (OpenRenewal decides, under its locks, which are due), read
+ * in pages along the renewal index (subscriptions: current_period_end, id, running only). It refuses to run
+ * while checkout is switched off (CheckoutSwitch), saying so: customers could not pay what it opens. Safe to re-run: an order already
  * waiting at the same price is left as it is, one priced on what changed since is cancelled and opened
  * again.
  *
@@ -47,12 +49,19 @@ final class RenewSubscriptions extends Command
             return self::INVALID;
         }
 
+        if (! CheckoutSwitch::enabled()) {
+            $this->warn('Checkout is switched off (checkout_off): no renewal order is opened while customers cannot pay. Switch checkout on to open them; the period roll (billing:roll) runs either way.');
+
+            return self::SUCCESS;
+        }
+
         $after = ['1970-01-01 00:00:00+00', 0];
         $opened = $held = $failed = 0;
         do {
+            // a period already over is the roll's (past due), never a renewal order's
             $rows = DB::select(<<<'SQL'
                 select id, ulid, current_period_end from subscriptions
-                where status in ('active', 'past_due') and current_period_end <= now() + make_interval(days => ?)
+                where status = 'active' and current_period_end > now() and current_period_end <= now() + make_interval(days => ?)
                     and (current_period_end, id) > (?::timestamptz, ?)
                 order by current_period_end, id
                 limit ?

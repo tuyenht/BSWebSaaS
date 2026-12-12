@@ -29,7 +29,7 @@ use Throwable;
  * that transfer waits for staff on order :code, and can pay only another order of the same customer for the
  * same amount) · reference_settled (:code: that transfer was refunded or moved on order :code) ·
  * reference_dismissed (that transfer was once recorded by mistake and dismissed: using it again needs a note)
- * · not_payable_here (a renewal: its payment is applied by the step that opens such orders) ·
+ * · not_payable_here (an order of a kind sold from a later step, an AI top-up: nothing applies it yet) ·
  * bought_foreign (the website holds languages bought on top written by hand: an operator moves them to the
  * gift first) · not_applied (the payment could not be applied and nothing was written: try again) ·
  * paid_through_gateway (a checkout of a gateway that records its payments itself: nothing to confirm).

@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "This transfer is waiting to be handled on order :code. It can only be moved to another order of the same customer for exactly the amount received; otherwise, handle it on order :code.",
     "billing.refusal.reference_settled": "This transfer was already handled on order :code (refunded or moved to another order). Please check the transaction reference.",
     "billing.refusal.reference_dismissed": "This transfer was once recorded by mistake and dismissed. To use this reference again, please add a note saying why.",
-    "billing.refusal.not_payable_here": "Payments for renewals cannot be recorded here yet. Please tell the technical team.",
+    "billing.refusal.not_payable_here": "Payments for this kind of order cannot be recorded here yet. Please tell the technical team.",
     "billing.refusal.bought_foreign": "The plan could not be applied: this website's extra languages bought were once entered by hand. Please ask the technical team to move them to «Gift languages», then try again. The order is still unpaid.",
     "billing.refusal.not_applied": "This payment was not recorded: applying the plan failed, so nothing was changed. Please try again; if it still fails, tell the technical team.",
     "billing.refusal.paid_through_gateway": "This order is paid through the external billing system, which records the payment itself. There is nothing to confirm here.",

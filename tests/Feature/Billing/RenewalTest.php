@@ -34,7 +34,7 @@ use Illuminate\Support\Str;
 /*
  * The renewal pass (billing:renew: a running plan's renewal order opened a week before its period ends,
  * priced as HeldPeriod reads it), what changes the next period does to a renewal waiting, a renewal order
- * not payable yet (until the period roll exists), the expiry pass (billing:expire) and a plan set to stop at
+ * paid for its period only (the period roll applies it: RollPeriodTest), the expiry pass (billing:expire) and a plan set to stop at
  * its period end (CancelSubscription). On the starting catalog with lpk, biz and ind open, a bank account,
  * the customer's invoice details and checkout switched on.
  */
@@ -144,8 +144,8 @@ function rnwRefusal(Closure $run): ?string
 }
 
 /**
- * A renewal order marked paid in the database, as the period roll's payment will mark it (ConfirmPayment
- * refuses it until then): what the writers that change the next period must then refuse.
+ * A renewal order marked paid in the database, as a payment marks it: what the writers that change the next
+ * period must then refuse.
  */
 function rnwPaidByHand(string $ulid, int $amount, string $reference): void
 {
@@ -248,24 +248,22 @@ it('opens again, at the new price, a renewal priced before a newer price for ren
         ->and(DB::table('audit_logs')->where('action', 'billing.checkout.replaced')->count())->toBe(1);
 });
 
-it('refuses to apply a renewal order until the period roll exists: not payable here, nothing written, the next pass opens nothing new', function (): void {
+it('records a renewal order paid for its period only: the running plan unchanged, its invoice requested, the next pass opening nothing new', function (): void {
     $staff = rnwStaff();
     $sub = rnwRunning();
     rnwRenew();
     $before = DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'current_period_start', 'current_period_end', 'status']);
     $order = rnwRenewals($sub)[0];
-    $audits = DB::table('audit_logs')->count();
 
-    $refused = rnwRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1'));
+    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1');
     rnwRenew();
 
-    expect($refused)->toBe(CheckoutRefused::NOT_PAYABLE_HERE)
+    expect($paid->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'current_period_start', 'current_period_end', 'status']))->toEqual($before)
-        ->and(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['open'])
-        ->and(DB::table('billing_checkouts')->where('ulid', $order['ulid'])->first(['gateway_ref', 'received_vnd', 'applied_at']))->toEqual((object) ['gateway_ref' => null, 'received_vnd' => null, 'applied_at' => null])
-        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['paid'])
+        ->and(DB::table('einvoices')->count())->toBe(1)
         ->and(DB::table('billing_attention_items')->count())->toBe(0)
-        ->and(DB::table('audit_logs')->count())->toBe($audits);
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.renewal_paid')->count())->toBe(1);
 });
 
 it('cancels a waiting renewal when the next period changes, telling the gateway after the commit, opens it again at what was asked, and refuses changes once it is paid', function (): void {

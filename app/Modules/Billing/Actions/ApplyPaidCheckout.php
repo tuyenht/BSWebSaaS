@@ -42,8 +42,11 @@ use stdClass;
  *    first that the subscription is still what the checkout was priced from and that it is paid in time
  *    (changeStillFits());
  *  - service: an order of services changes no subscription;
- *  - renew: refused (not_payable_here), nothing written. No renewal order can be opened yet: the step that
- *    opens them decides how their payment is applied (a renewal paid early extends the running period).
+ *  - renew: the payment is recorded for the next period it pays for (an Audit line naming the period), the
+ *    running period unchanged: the period roll (RollPeriod) applies it once the period ends, the paid
+ *    renewal being what it finds then. The caller checks first that it still fits what the subscription
+ *    waits for (RenewalCheckouts::stillFits());
+ *  - anything else (an AI top-up, sold from a later step): refused (not_payable_here), nothing written.
  *
  * Then the original invoice is requested in the same transaction (an `einvoices` row, `requested`), made out
  * to the customer's invoice details as they are at this moment (BillingCustomer::toSnapshot()). When those
@@ -88,6 +91,9 @@ final readonly class ApplyPaidCheckout
                 $kept = $this->change($locks, $actor, $checkout, $subscription ?? throw new LogicException('A plan change is paid with its subscription.'));
                 break;
             case 'service':
+                break;
+            case 'renew':
+                $this->renewalPaid($actor, $checkout, $subscription ?? throw new LogicException('A renewal is paid with its subscription.'));
                 break;
             default:
                 throw new CheckoutRefused(CheckoutRefused::NOT_PAYABLE_HERE);
@@ -156,6 +162,24 @@ final readonly class ApplyPaidCheckout
                 and (c.composition->'from'->>'set')::bigint is not distinct from
                     (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
             SQL, [$subscriptionId, $checkoutId]) instanceof stdClass;
+    }
+
+    /**
+     * A renewal paid: recorded for the period it pays for, nothing else written; the roll applies it.
+     */
+    private function renewalPaid(User $actor, stdClass $checkout, stdClass $subscription): void
+    {
+        if ($subscription->kind !== 'plan' || ! in_array($subscription->status, ['active', 'past_due'], true)
+            || Cast::int($subscription->site_id) !== Cast::int($checkout->site_id)) {
+            throw new LogicException('A renewal is paid for a running plan subscription of the checkout\'s website.');
+        }
+        $period = DB::selectOne(<<<'SQL'
+            select composition->'renewal'->>'from' as period_from, composition->'renewal'->>'cycle' as cycle from billing_checkouts where id = ?
+            SQL, [Cast::int($checkout->id)]);
+        Catalog::audit($actor, 'billing.subscription.renewal_paid', [
+            'subscription' => Cast::string($subscription->ulid), 'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code),
+            'period_from' => $period instanceof stdClass ? $period->period_from : null, 'cycle' => $period instanceof stdClass ? $period->cycle : null,
+        ]);
     }
 
     /**

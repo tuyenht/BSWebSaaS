@@ -75,12 +75,13 @@ it('lets only the paid plan write a bought key, and only the release one-off mov
 /*
  * What a website's paid plan gives it reaches its feature values through one path: SiteComposition is the
  * only code that names SyncSiteFeatures (the platform's write under SiteComposition::REASON), and the only
- * payment that applies a plan inside the website's tenancy is ApplyPaidCheckout (applyInTenancy(): a first
- * plan, and a plan change paid mid-period).
+ * code that applies a plan inside the website's tenancy (applyInTenancy()) is a payment, ApplyPaidCheckout
+ * (a first plan, and a plan change paid mid-period), and the period roll, RollPeriod (a paid renewal's next
+ * period, and a plan ended at its period end).
  */
 const PAID_PLAN_WRITERS = [
     'SyncSiteFeatures' => ['app/Modules/Billing/Support/SiteComposition.php' => 2, 'app/Modules/Tenancy/Actions/SyncSiteFeatures.php' => 1],
-    'applyInTenancy' => ['app/Modules/Billing/Actions/ApplyPaidCheckout.php' => 2],
+    'applyInTenancy' => ['app/Modules/Billing/Actions/ApplyPaidCheckout.php' => 2, 'app/Modules/Billing/Actions/RollPeriod.php' => 2],
 ];
 
 /**
@@ -102,7 +103,7 @@ function paidPlanClassNames(string $code, string $class): array
     return $hits;
 }
 
-it('lets a paid plan reach a website\'s feature values through SiteComposition alone, applied in the website\'s tenancy by a payment', function (): void {
+it('lets a paid plan reach a website\'s feature values through SiteComposition alone, applied in the website\'s tenancy by a payment or the period roll', function (): void {
     $found = [];
     foreach ([app_path(), database_path('seeders'), base_path('routes')] as $root) {
         foreach (File::allFiles($root) as $file) {

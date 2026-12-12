@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "Giao dịch này đang chờ xử lý ở đơn :code. Chỉ chuyển được nó sang một đơn khác của cùng khách và đúng số tiền đã nhận; nếu không, hãy xử lý ở đơn :code.",
     "billing.refusal.reference_settled": "Giao dịch này đã được xử lý ở đơn :code (đã hoàn tiền hoặc đã chuyển sang đơn khác). Vui lòng kiểm tra lại mã giao dịch.",
     "billing.refusal.reference_dismissed": "Giao dịch này từng được ghi nhầm rồi bỏ đi. Muốn dùng lại mã này, vui lòng ghi chú lý do.",
-    "billing.refusal.not_payable_here": "Đơn gia hạn chưa ghi nhận tiền ở đây được. Vui lòng báo bộ phận kỹ thuật.",
+    "billing.refusal.not_payable_here": "Loại đơn này chưa ghi nhận tiền ở đây được. Vui lòng báo bộ phận kỹ thuật.",
     "billing.refusal.bought_foreign": "Chưa áp dụng được gói: số ngôn ngữ mua thêm của website này từng được ghi tay. Vui lòng báo bộ phận kỹ thuật chuyển phần đó sang «Ngôn ngữ tặng thêm» rồi bấm lại. Đơn vẫn chưa ghi là đã thanh toán.",
     "billing.refusal.not_applied": "Chưa ghi nhận được khoản tiền này: có lỗi khi áp dụng gói nên hệ thống không thay đổi gì. Vui lòng bấm lại; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
     "billing.refusal.paid_through_gateway": "Đơn này thu tiền qua hệ thống thanh toán bên ngoài, hệ thống đó tự ghi nhận tiền. Không cần xác nhận ở đây.",

@@ -9,6 +9,7 @@ use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -34,8 +35,9 @@ use Throwable;
  *    retired. The website stays on the plan it had (the trial), its data untouched. A transfer that comes
  *    later still waits for staff (a transfer item).
  *
- * Each change writes one Audit line naming `system`; the gateway is told of each cancelled checkout after
- * the commit.
+ * A row that fails is reported and named to the caller, and the pass goes on with the next one (each
+ * method's $failed). Each change writes one Audit line naming `system`; the gateway is told of each
+ * cancelled checkout after the commit.
  */
 final readonly class ExpireBilling
 {
@@ -53,8 +55,12 @@ final readonly class ExpireBilling
 
     public function __construct(private BillingGateway $gateway) {}
 
-    /** @return int how many checkouts became expired */
-    public function checkouts(int $page = self::PAGE): int
+    /**
+     * @param  (Closure(string, int, Throwable): void)|null  $failed  told of a row that failed (what, id, why) once it is
+     *                                                                reported, the pass going on with the next row; null: thrown
+     * @return int how many checkouts became expired
+     */
+    public function checkouts(int $page = self::PAGE, ?Closure $failed = null): int
     {
         $after = ['1970-01-01 00:00:00+00', 0];
         $expired = 0;
@@ -71,7 +77,7 @@ final readonly class ExpireBilling
                     continue;
                 }
                 $after = [Cast::string($row->expires_at), Cast::int($row->id)];
-                $expired += BillingLocks::run(static function (BillingLocks $locks) use ($row): int {
+                $expired += self::row($failed, 'checkout', Cast::int($row->id), static fn (): int => BillingLocks::run(static function (BillingLocks $locks) use ($row): int {
                     if ($row->subscription_id !== null) {
                         $locks->subscription(Cast::int($row->subscription_id));
                     }
@@ -90,15 +96,18 @@ final readonly class ExpireBilling
                     }
 
                     return $done;
-                });
+                })) ?? 0;
             }
         } while (count($rows) === $page);
 
         return $expired;
     }
 
-    /** @return int how many plan change checkouts were cancelled */
-    public function changeCheckouts(int $page = self::PAGE): int
+    /**
+     * @param  (Closure(string, int, Throwable): void)|null  $failed  as checkouts()
+     * @return int how many plan change checkouts were cancelled
+     */
+    public function changeCheckouts(int $page = self::PAGE, ?Closure $failed = null): int
     {
         $after = ['1970-01-01 00:00:00+00', 0];
         $cancelled = 0;
@@ -115,7 +124,7 @@ final readonly class ExpireBilling
                     continue;
                 }
                 $after = [Cast::string($row->expires_at), Cast::int($row->id)];
-                $ulid = BillingLocks::run(static function (BillingLocks $locks) use ($row): ?string {
+                $ulid = self::row($failed, 'checkout', Cast::int($row->id), static fn (): ?string => BillingLocks::run(static function (BillingLocks $locks) use ($row): ?string {
                     $sub = $row->subscription_id === null ? null : $locks->subscription(Cast::int($row->subscription_id));
                     $checkout = $locks->checkout(Cast::int($row->id));
                     // read again under the locks: paid or cancelled meanwhile → nothing
@@ -130,7 +139,7 @@ final readonly class ExpireBilling
                     DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
                     return Cast::string($checkout->ulid);
-                });
+                }));
                 if ($ulid === null) {
                     continue;
                 }
@@ -142,8 +151,11 @@ final readonly class ExpireBilling
         return $cancelled;
     }
 
-    /** @return int how many pending subscriptions became expired */
-    public function pendingSubscriptions(int $page = self::PAGE): int
+    /**
+     * @param  (Closure(string, int, Throwable): void)|null  $failed  as checkouts()
+     * @return int how many pending subscriptions became expired
+     */
+    public function pendingSubscriptions(int $page = self::PAGE, ?Closure $failed = null): int
     {
         $after = 0;
         $expired = 0;
@@ -152,7 +164,7 @@ final readonly class ExpireBilling
                 ->where('s.id', '>', $after)->tap(self::stale(...))->orderBy('s.id')->limit($page)->pluck('s.id')->all());
             foreach ($ids as $id) {
                 $after = $id;
-                $cancelled = BillingLocks::run(static function (BillingLocks $locks) use ($id): ?array {
+                $cancelled = self::row($failed, 'subscription', $id, static fn (): ?array => BillingLocks::run(static function (BillingLocks $locks) use ($id): ?array {
                     $sub = $locks->subscription($id);
                     if ($sub === null || ! DB::table('subscriptions as s')->where('s.id', $id)->tap(self::stale(...))->exists()) {
                         return null;
@@ -178,7 +190,7 @@ final readonly class ExpireBilling
                     DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
                     return $ulids;
-                });
+                }));
                 if ($cancelled === null) {
                     continue;
                 }
@@ -188,6 +200,31 @@ final readonly class ExpireBilling
         } while (count($ids) === $page);
 
         return $expired;
+    }
+
+    /**
+     * One row's transaction: with $failed, a failure is reported and told to it, and the pass goes on (null);
+     * without, it is thrown.
+     *
+     * @template T
+     *
+     * @param  (Closure(string, int, Throwable): void)|null  $failed
+     * @param  Closure(): T  $work
+     * @return T|null
+     */
+    private static function row(?Closure $failed, string $what, int $id, Closure $work): mixed
+    {
+        if ($failed === null) {
+            return $work();
+        }
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            report($e);
+            $failed($what, $id, $e);
+
+            return null;
+        }
     }
 
     /**

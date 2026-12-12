@@ -14,6 +14,7 @@ use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -299,10 +300,13 @@ final readonly class ConfirmPayment
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
         // a plan change priced from a plan, a period or a set the subscription no longer holds, or paid after
-        // the time its days were counted from; a first plan whose subscription runs already
+        // the time its days were counted from; a first plan whose subscription runs already; a renewal for a
+        // period the subscription no longer waits for (rolled past it, changed since, stopping, or paid by
+        // another order): the money waits for staff, never lost and never applied to another period
         $moved = ! $ended && $payable && $subscription !== null && match ($checkout->purpose) {
             'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             'new' => $subscription->status !== 'pending',
+            'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             default => false,
         };
         if (! $payable || $ended || $moved) {

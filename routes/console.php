@@ -103,7 +103,13 @@ Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverl
 // ended less than 7 days ago, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
-// billing:renew (renewal orders) is scheduled with the period roll that applies what they pay for.
+// Open the renewal order of every active plan whose period ends within 7 days (not while checkout is
+// switched off: the command says so and opens nothing), then roll every plan whose period has ended:
+// renewed when paid, ended when set to stop, past due otherwise (it runs whether checkout is on or not).
+// The roll runs often so a paid period starts close to its end; both overlap locks last 30 minutes, so a
+// pass killed by a scheduler restart does not keep the next ones out.
+Schedule::command('billing:renew')->hourlyAt(20)->withoutOverlapping(30);
+Schedule::command('billing:roll')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and
