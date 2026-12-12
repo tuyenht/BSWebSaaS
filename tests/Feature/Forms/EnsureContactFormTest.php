@@ -7,8 +7,9 @@ use Illuminate\Support\Facades\DB;
 
 /*
  * The default contact form a new site gets: name and phone share the first row, the email takes the
- * next, and the phone, email and message carry an example in every interface language. A form a site
- * already has keeps its order and wording; only missing fields are added.
+ * next, and the name, phone, email and message carry an example in every interface language. A form a
+ * site already has keeps its order and wording; missing fields and missing examples are added, and an
+ * example the site already has is never rewritten.
  */
 
 beforeEach(function (): void {
@@ -42,20 +43,54 @@ it('writes the examples of the name, phone, email and message in every interface
         ->and($fields['consent']['options'])->not->toHaveKey('placeholder');
 });
 
-it('leaves the order and the examples of a form the site already has as they are', function (): void {
+it('keeps the order and the examples of a form the site already has, and fills the examples it lacks', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active'])->fields()->createMany([
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
-            ['key' => 'email', 'type' => 'email', 'label' => ['vi' => 'Email'], 'sort_order' => 2],
-            ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Số điện thoại'], 'sort_order' => 3],
+            ['key' => 'email', 'type' => 'email', 'label' => ['vi' => 'Email'], 'sort_order' => 2, 'options' => ['placeholder' => ['vi' => 'ban@congty.vn']]],
+            ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Số điện thoại'], 'sort_order' => 3, 'options' => ['placeholder' => ['vi' => '0909 000 000', 'en' => '+84 909 000 000']]],
             ['key' => 'message', 'type' => 'textarea', 'label' => ['vi' => 'Nội dung'], 'is_required' => true, 'sort_order' => 4],
         ]);
     });
-    $before = contactFieldsOfSite1();
 
     app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
     $after = contactFieldsOfSite1();
 
     expect(array_keys($after))->toBe(['name', 'email', 'phone', 'message', 'consent'])
-        ->and(array_intersect_key($after, $before))->toBe($before);
+        ->and(array_map(fn (array $field): int => $field['sort'], $after))->toBe(['name' => 1, 'email' => 2, 'phone' => 3, 'message' => 4, 'consent' => 5])
+        // a field with no example (a form made before the name example existed) gets it in every language
+        ->and($after['name']['options']['placeholder'])->toBe(['en' => 'John Smith', 'ja' => '山田 太郎', 'vi' => 'Nguyễn Văn An', 'zh' => '王小明'])
+        ->and($after['message']['options']['placeholder']['vi'])->toBe('Ví dụ: sản phẩm, số lượng, thời gian cần…')
+        // the site's own examples stay word for word; only the languages they lack are added
+        ->and($after['email']['options']['placeholder']['vi'])->toBe('ban@congty.vn')
+        ->and(array_keys($after['email']['options']['placeholder']))->toBe(['en', 'ja', 'vi', 'zh'])
+        ->and($after['phone']['options']['placeholder']['vi'])->toBe('0909 000 000')
+        ->and($after['phone']['options']['placeholder']['en'])->toBe('+84 909 000 000');
+
+    // a second run changes nothing
+    app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
+    expect(contactFieldsOfSite1())->toBe($after);
+});
+
+it('leaves the examples of a form changed on the forms screen as the site left them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active', 'settings' => ['edited' => true]])->fields()->createMany([
+            ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
+            ['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý'], 'is_required' => true, 'sort_order' => 2],
+        ]);
+    });
+
+    app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
+
+    expect(contactFieldsOfSite1()['name']['options'])->toBeEmpty();
+});
+
+it('keeps a field whose example is not a per-language list as it is', function (): void {
+    app(Tenancy::class)->enter(1, fn () => Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active'])->fields()->create(
+        ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1, 'options' => ['placeholder' => 'Họ và tên']],
+    ));
+
+    app(Tenancy::class)->enter(1, fn () => app(EnsureContactForm::class)->handle([]));
+
+    expect(contactFieldsOfSite1()['name']['options']['placeholder'])->toBe('Họ và tên');
 });

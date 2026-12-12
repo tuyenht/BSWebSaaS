@@ -13,10 +13,10 @@ use App\Modules\Shared\Support\Cast;
  * duplicates and never clobbers a tenant's later-customized recipients.
  *
  * A new form gets name and phone first, then email, message and the consent box, with an example in
- * the empty phone, email and message fields; an existing form keeps its order and its examples (a
- * field added later takes its default place).
+ * the empty name, phone, email and message fields; an existing form keeps its order and its examples
+ * (a field added later takes its default place, a default field without an example gets one).
  *
- * The default wording (form name, thank-you sentence, field labels) is written in every interface
+ * The default wording (form name, thank-you sentence, field labels and examples) is written in every interface
  * language, so a visitor reading the site in English sees English labels. A form created before
  * that — Vietnamese only — gets its missing languages filled on the next run; a language the site
  * already has is never rewritten.
@@ -139,9 +139,23 @@ final class EnsureContactForm
 
         $defaults = array_column(self::FIELDS, 'label', 'key');
         foreach ($form->fields()->whereIn('key', array_keys($defaults))->get() as $field) {
+            $changes = [];
             $label = $this->withMissing($field->label, $defaults[$field->key]);
             if ($label !== null) {
-                $field->update(['label' => $label]);
+                $changes['label'] = $label;
+            }
+            // The default example goes the same way: a field without one (a form made before its
+            // example existed) gets it, and a language the site already has stays as written.
+            $options = Cast::arr($field->options);
+            $current = $options['placeholder'] ?? [];
+            if (isset(self::PLACEHOLDERS[$field->key]) && is_array($current)) {
+                $placeholder = $this->withMissing($current, self::PLACEHOLDERS[$field->key]);
+                if ($placeholder !== null) {
+                    $changes['options'] = [...$options, 'placeholder' => $placeholder];
+                }
+            }
+            if ($changes !== []) {
+                $field->update($changes);
             }
         }
     }
