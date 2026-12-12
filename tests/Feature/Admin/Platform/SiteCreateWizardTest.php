@@ -29,11 +29,13 @@ use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -91,11 +93,11 @@ function scwMeanwhile(Closure $before): void
     {
         public function __construct(private SiteProvisioner $real, private Closure $before) {}
 
-        public function provision(NewSite $site): array
+        public function provision(NewSite $site, ?Closure $ownerMade = null): array
         {
             ($this->before)($site);
 
-            return $this->real->provision($site);
+            return $this->real->provision($site, $ownerMade);
         }
 
         public function namesakes(string $name): string
@@ -801,6 +803,60 @@ it('invites the owner whose account a stopped run made, once the run is finished
     $fail = false;
     $wizard->call('retry')->assertSet('done.invite', 'sent');
     Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
+});
+
+it('invites no account made elsewhere after the run stopped before making the owner\'s', function (): void {
+    Notification::fake();
+    $fail = true;
+    scwFailModules($fail); // rolls back with the owner's account: the run stops before it exists
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('done', null)->assertSet('ownerMade', '');
+    expect(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeFalse();
+
+    // meanwhile, an account for that email is made somewhere else (another website, a sign-up)
+    $owner = User::factory()->create(['email' => 'chu@tamduc.vn']);
+    $fail = false;
+    $wizard->call('retry')->assertSet('done.invite', 'none');
+    Notification::assertNotSentTo($owner, SiteOwnerInvitationNotification::class);
+    expect(DB::table('password_reset_tokens')->where('email', 'chu@tamduc.vn')->exists())->toBeFalse();
+});
+
+it('queues the invitation encrypted, so its link is never kept readable in the queue', function (): void {
+    Queue::fake();
+
+    scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')->assertSet('done.invite', 'sent');
+
+    Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SiteOwnerInvitationNotification
+        && $job->shouldBeEncrypted === true);
+});
+
+it('lets a reset request for the owner\'s email replace a pending invitation (one live link per person)', function (): void {
+    fakePwnedVerifier();
+    scwSite($this->customer, 'first.platform.test');
+    $siteId = Site::query()->sole()->id;
+    $owner = User::query()->where('email', 'owner@first.platform.test')->firstOrFail();
+    $invites = app(OwnerInvites::class);
+    $invite = $invites->broker()->createToken($owner);
+
+    $reset = Password::broker()->createToken($owner); // «Quên mật khẩu» for the same email
+    expect(DB::table('password_reset_tokens')->where('email', $owner->email)->count())->toBe(1)
+        ->and($invites->broker()->tokenExists($owner, $invite))->toBeFalse()
+        ->and(Password::broker()->tokenExists($owner, $reset))->toBeTrue();
+    scwSetPassword($siteId, ['email' => $owner->email, 'invite' => '1', 'token' => $invite], 'replaced-invite-2026')->assertHasErrors('email');
+    expect(Hash::check('replaced-invite-2026', (string) $owner->fresh()?->password))->toBeFalse();
+});
+
+it('keeps the address and the customer of a stopped run\'s website when the customer answer is cleared', function (): void {
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('stoppedHost', 'nha-khoa.platform.test');
+    $fail = false;
+
+    $wizard->set('kh', '')->assertSet('stoppedHost', 'nha-khoa.platform.test')->assertSet('kh', $this->customer->ulid)
+        ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa')
+        ->call('retry')->assertSet('done.host', 'nha-khoa.platform.test');
+    expect(Site::query()->sole()->tenant_id)->toBe($this->customer->id);
 });
 
 it('keeps the website when its invitation cannot be sent, and says so', function (): void {

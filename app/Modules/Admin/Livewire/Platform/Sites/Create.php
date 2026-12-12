@@ -71,7 +71,7 @@ final class Create extends Component
     private const array FIELDS = ['step', 'khMode', 'kh', 'khQ', 'newName', 'newPhone', 'newPlan', 'type', 'name', 'sub', 'subEdited', 'lang', 'email', 'ownerName', 'tried'];
 
     /** What a stopped run made, kept in the draft beside the answers (server-side only, never from the browser). */
-    private const array RUN = ['createdCustomer', 'pendingCustomer', 'stoppedHost', 'ownerInvite', 'warnedFor'];
+    private const array RUN = ['createdCustomer', 'pendingCustomer', 'stoppedHost', 'ownerMade', 'warnedFor'];
 
     public int $step = 1;
 
@@ -148,12 +148,12 @@ final class Create extends Component
     public string $stoppedHost = '';
 
     /**
-     * The owner's email when the run makes the owner's account (no account had it when the run first
-     * asked): that owner is invited once the website is made. Kept across a stopped run, which may have
-     * made the account already.
+     * The code (ulid) of the owner's account when this run made it, as ProvisionSite reports it once the
+     * account is committed: that owner is invited once the website is made. Kept across a stopped run
+     * that made the account already; an account made anywhere else, even after a stop, is never set here.
      */
     #[Locked]
-    public string $ownerInvite = '';
+    public string $ownerMade = '';
 
     /** The customer (its ulid) whose website-limit warning the member saw at step 1 and moved on from. */
     #[Locked]
@@ -334,7 +334,7 @@ final class Create extends Component
         $this->reset(...self::FIELDS);
         $this->newPlan = $this->defaultPlan();
         $this->done = $this->stopped = null;
-        $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = $this->ownerInvite = $this->warnedFor = '';
+        $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = $this->ownerMade = $this->warnedFor = '';
         $this->touched = false;
         $this->draftSeen = true;
         $this->dispatch('wz-step');
@@ -428,12 +428,6 @@ final class Create extends Component
             $this->pendingCustomer = (string) Str::ulid();
             $this->save(); // in the draft before the run, so even a run cut off midway can be found again
         }
-        if ($this->ownerInvite !== $email) {
-            // asked once per email: a stopped run may already have made the account it is to invite
-            $this->ownerInvite = $this->hasAccount($email) ? '' : $email;
-            $this->save();
-        }
-
         try {
             $site = app(SiteProvisioner::class)->provision(new NewSite(
                 siteName: trim($this->name),
@@ -448,7 +442,10 @@ final class Create extends Component
                 actorUserId: Cast::int($user->getKey()),
                 newTenantUlid: $new ? $this->pendingCustomer : null,
                 overLimit: $overLimit,
-            ));
+            ), function (string $ulid): void {
+                // the owner's account this run made, committed (kept in the draft should the run stop later)
+                $this->ownerMade = $ulid;
+            });
         } catch (Throwable $e) {
             $this->stopAt($host, $customer, $new, $e);
 
@@ -457,14 +454,14 @@ final class Create extends Component
 
         // every transaction of the run has committed: the website stands whatever the mail does
         $invite = 'none';
-        if ($this->ownerInvite === $email) {
+        if ($this->madeOwner($email)) {
             $invite = app(OwnerInvitation::class)->send($site['ulid'], $email, $this->lang, Cast::int($user->getKey())) ? 'sent' : 'failed';
         }
 
         session()->forget(self::DRAFT);
         $this->done = ['ulid' => $site['ulid'], 'name' => $site['name'], 'host' => $host, 'email' => $email, 'invite' => $invite];
         $this->stopped = null;
-        $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = $this->ownerInvite = $this->warnedFor = '';
+        $this->createdCustomer = $this->pendingCustomer = $this->stoppedHost = $this->ownerMade = $this->warnedFor = '';
         $this->reset(...self::FIELDS);
         $this->newPlan = $this->defaultPlan();
         $this->dispatch('wz-step');
@@ -558,13 +555,28 @@ final class Create extends Component
     }
 
     /**
-     * The customer whose website a stopped run made is gone since (removed meanwhile): nothing is left
-     * to finish for it, so the address is let go and another customer may be picked.
+     * The website a stopped run made, held to its customer: read from the website at that address, never
+     * from the answers (the customer field is sent by the browser). While that customer is there it stays
+     * the run's customer and the address stays locked. Once the website or its customer is gone (removed
+     * meanwhile, a soft-deleted customer too) nothing is left to finish, so the address is let go and
+     * another customer may be picked.
      */
     private function forgetGoneRun(): void
     {
-        if ($this->stoppedHost !== '' && $this->runCustomer() === null) {
+        if ($this->stoppedHost === '') {
+            return;
+        }
+        $siteId = HostnameRegistry::verifiedSiteId($this->stoppedHost);
+        $owner = $siteId === null ? null : Tenant::query()->whereIn('id', Site::query()->whereKey($siteId)->select('tenant_id'))->value('ulid');
+        if (! is_string($owner)) {
             $this->stoppedHost = '';
+
+            return;
+        }
+        if ($this->createdCustomer === '') {
+            // a customer picked from the list: the one the website belongs to
+            $this->khMode = 'old';
+            $this->kh = $owner;
         }
     }
 
@@ -652,7 +664,7 @@ final class Create extends Component
         $labels[] = __('admin.psites.wz_run_modules');
         $email = mb_strtolower(trim($this->email));
         // drawn on the review and after a stop only (where the run's lines show)
-        if (($this->step === self::STEPS || $this->stopped !== null) && $email !== '' && ($this->ownerInvite === $email || ! $this->hasAccount($email))) {
+        if (($this->step === self::STEPS || $this->stopped !== null) && $email !== '' && ($this->madeOwner($email) || ! $this->hasAccount($email))) {
             $labels[] = __('admin.psites.wz_run_invite', ['email' => $email]);
         }
 
@@ -749,6 +761,12 @@ final class Create extends Component
         }
 
         return ['wz' => $wz, 'run' => $run, 'at' => Cast::string($draft['at'] ?? '')];
+    }
+
+    /** Whether the account with this email is the one this run made (ownerMade): only that owner is invited. */
+    private function madeOwner(string $email): bool
+    {
+        return $this->ownerMade !== '' && User::query()->where('ulid', $this->ownerMade)->where('email', $email)->exists();
     }
 
     /** Whether an account has this email already (its owner then signs in as before, with no invitation). */

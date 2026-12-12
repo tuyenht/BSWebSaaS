@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -22,9 +23,10 @@ use Throwable;
  * the same way: queued, inside the website (WithinSite), with the website's sender name, through the
  * platform's outbox only, since the link sets the password of an account that may later open other
  * websites too (TenantMailer::applyPlatform()). The link is composed where the invitation is made: a
- * worker has no request to build it from.
+ * worker has no request to build it from. It sets a password for days, so the queued job is encrypted:
+ * the link is never kept readable in the queue or in failed_jobs.
  */
-final class SiteOwnerInvitationNotification extends Notification implements ShouldQueue
+final class SiteOwnerInvitationNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;
