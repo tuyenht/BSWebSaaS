@@ -66,6 +66,7 @@ use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryTags;
@@ -2881,6 +2882,7 @@ final class Editor extends Component
             'changes' => $this->changeCount(),
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
+            'publicUrl' => $this->publicUrl(),
             'buttons' => $buttonPanel['buttons'],
             'buttonPanel' => $buttonPanel,
             'availableTypes' => app(ComponentRegistry::class)->listedTypes(),
@@ -3649,13 +3651,15 @@ final class Editor extends Component
     }
 
     /**
-     * A new page's first save in the website's page tree, in its own savepoint of the request's transaction
-     * (the page-tree lock is held to the end of the request, through the translation and a publish): the
-     * site's page-tree lock FIRST (PageRules::lock), as every writer of the tree takes it, then the page made
-     * the last of the top-level pages, or, under the picked parent, the parent read again and checked — a
-     * live page of this website, not the Home page, with room for one more level — and the page made the
-     * last of its sub-pages. A refusal writes nothing and keeps the form as typed (null). The address is
-     * checked when the page is published (RouteSync), as for every page.
+     * A new page's first save in the website's page tree, in its own savepoint of the request's
+     * transaction (the page-tree lock is held to the end of the request, through the translation and a
+     * publish). The save has already taken the plan's cap lock (EntryCap, held to the request's end);
+     * here the site's page-tree lock comes next, before any page row is locked (PageRules::lock), as every writer
+     * of the tree takes it, then the page made the last of the top-level pages, or, under the picked
+     * parent, the parent read again and checked — a live page of this website, not the Home page, with
+     * room for one more level — and the page made the last of its sub-pages. A refusal writes nothing
+     * and keeps the form as typed (null). The address is checked when the page is published
+     * (RouteSync), as for every page.
      *
      * @param  array<string, mixed>  $fields
      */
@@ -4025,6 +4029,18 @@ final class Editor extends Component
     }
 
     /**
+     * The live address visitors can open (no scheme): the live one, unless the language is switched on
+     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
+     */
+    private function publicUrl(): ?string
+    {
+        $live = $this->liveUrl();
+
+        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+    }
+
+    /**
      * Where visitors reach this language's page (no scheme): the path of its route, which only a
      * publish writes, with the language prefix PathBuilder puts on it. Null unless the entry is
      * published and this language's version is published and has a route — a language saved on a
@@ -4361,6 +4377,16 @@ final class Editor extends Component
             // Opening the editor needs only `create`; what is saved must lie inside the member's
             // category limits (a page has no category, so a limited member writes no page).
             $this->authorize('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
+            // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
+            $full = app(EntryCap::class)->refusal();
+            if ($full !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $full]);
+            }
             // the picture first: one gone from the library since the pick makes no entry
             $cover = $this->coverToStore(null, [], true);
             $share = $cover !== null ? $this->shareToStore() : null;

@@ -308,6 +308,32 @@ it('publishes a draft of a product still in draft without any address, and says 
     });
 });
 
+it('never calls the product a draft when «Đăng» on a language finds it published elsewhere meanwhile', function (bool $public, Closure $toast): void {
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $public, $toast): void {
+        paitLanguages('en');
+        SiteLocale::query()->where('locale', 'en')->update(['is_public' => $public]);
+        app(SiteLanguages::class)->forget();
+        $product = paitProduct('draft');
+        paitMakeDraft($product, 'en');
+
+        // the page opens on a draft product; another tab then publishes it
+        $c = paitOpen($member, $product, 'en');
+        Product::query()->whereKey($product->id)->update(['status' => 'published', 'published_at' => now()]);
+
+        $c->call('publishDraft')->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $toast((string) ($params['text'] ?? ''), $c))
+            ->assertNotDispatched('bs-toast', fn (string $name, array $params): bool => ($params['text'] ?? '') === __('catalog.ed.toast_lang_published_hidden', ['lang' => 'Tiếng Anh']));
+        expect($c->get('status'))->toBe('published')
+            ->and(paitVersion($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitDraft($product, 'en'))->toBeNull();
+    });
+})->with([
+    'a language not open to visitors: only «saved»' => [false, fn (string $text): bool => str_starts_with($text, 'Đã lưu lúc')],
+    'a language open to visitors: published, with its address' => [true, fn (string $text, $c): bool => $text === __('catalog.ed.toast_lang_published', ['lang' => 'Tiếng Anh', 'url' => $c->get('liveUrl')])],
+]);
+
 it('keeps the draft and says so on the link when «Đăng» finds the link taken in that language', function (): void {
     $member = paitMember();
 

@@ -17,6 +17,7 @@ use App\Modules\Admin\Console\RekeySiteMedia;
 use App\Modules\Admin\Console\SetWritingGuide;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
+use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
@@ -73,6 +74,7 @@ use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
@@ -96,6 +98,7 @@ use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -160,6 +163,8 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryPicker::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
+        // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.
+        $this->app->bind(SignedInSession::class, AdminSignedInSession::class);
         // Shared\Ai\AiGateway holds, settles and releases AI units through Shared; the pooled
         // ledger behind it (ai_usage_monthly / ai_usage_holds) stays here.
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
@@ -195,6 +200,14 @@ final class AdminServiceProvider extends ServiceProvider
             $site = app(CurrentSite::class);
 
             return Limit::perMinute(BuilderPreviewController::PER_MINUTE)
+                ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
+        });
+
+        // The top-bar search's quick results: per member and website.
+        RateLimiter::for(QuickSearchController::LIMITER, static function (Request $request): Limit {
+            $site = app(CurrentSite::class);
+
+            return Limit::perMinute(QuickSearchController::PER_MINUTE)
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
 

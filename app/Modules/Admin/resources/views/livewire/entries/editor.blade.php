@@ -55,9 +55,13 @@
         @if ($liveUrl !== null)
             <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-[color-mix(in_srgb,var(--color-success-text)_9%,var(--color-surface))] px-3.5 py-2.5 text-body font-semibold text-success-text">
                 <x-bs-admin::icon name="ri-checkbox-circle" :class="$glyph" />
-                <span>{{ __('entries.ed.pub_band') }}</span>
-                <a href="{{ '//'.$liveUrl }}" target="_blank" rel="noopener" class="hit-area underline underline-offset-2" aria-label="{{ __('entries.ed.pub_link_aria', ['url' => $liveUrl]) }}">{{ __('entries.ed.pub_link') }}</a>
-                <span class="min-w-0 font-normal [overflow-wrap:anywhere] @max-[35rem]:hidden">{{ $liveUrl }}</span>
+                {{-- the band's dash leads into the link; with no link the dash goes too --}}
+                <span>{{ $publicUrl !== null ? __('entries.ed.pub_band') : preg_replace('/\s*—$/u', '', __('entries.ed.pub_band')) }}</span>
+                {{-- a language switched on for editors only has no page visitors can open: no link, no address --}}
+                @if ($publicUrl !== null)
+                    <a href="{{ '//'.$publicUrl }}" target="_blank" rel="noopener" class="hit-area underline underline-offset-2" aria-label="{{ __('entries.ed.pub_link_aria', ['url' => $publicUrl]) }}">{{ __('entries.ed.pub_link') }}</a>
+                    <span class="min-w-0 font-normal [overflow-wrap:anywhere] @max-[35rem]:hidden">{{ $publicUrl }}</span>
+                @endif
             </div>
         @endif
         @if ($scheduleBand !== null)
