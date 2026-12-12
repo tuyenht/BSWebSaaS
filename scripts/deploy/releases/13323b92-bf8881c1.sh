@@ -85,11 +85,13 @@ oneoff_load_writing_guide() {
         apply) [ -s "$GUIDE_SRC" ] || die "không thấy tệp hướng dẫn viết $GUIDE_SRC: nhắn AI"
             [ "$(sha256sum "$GUIDE_SRC" | cut -c1-16)" = "$GUIDE_SHA256" ] || die "tệp hướng dẫn viết đã đổi so với bản đã soát ($GUIDE_SHA256): nhắn AI"
             install -m 0644 "$GUIDE_SRC" "$PROD/$copy"
-            x=$(art ai:writing-guide "/app/$copy" 2>&1); rm -f "$PROD/$copy"
+            x=$(art ai:writing-guide "/app/$copy" 2>&1) || { rm -f "$PROD/$copy"; printf '%s\n' "$x"; die "ai:writing-guide lỗi (đã xoá bản sao tạm, chưa ghi gì): nhắn AI"; }
+            rm -f "$PROD/$copy"
             printf '%s\n' "$x"
             grep -qF "version $GUIDE_VERSION-" <<< "$x" || die "ai:writing-guide không in đúng phiên bản $GUIDE_VERSION: nhắn AI"
             echo "OK   đã nạp hướng dẫn viết cho AI, phiên bản $GUIDE_VERSION (xem trước: $2)" ;;
-        verify) expect "hướng dẫn viết cho AI đúng phiên bản đã soát" "$(q "$GUIDE_SQL")" "1"
+        verify) rm -f "$PROD/$copy"   # a run that died between the load and the cleanup leaves the copy
+            expect "hướng dẫn viết cho AI đúng phiên bản đã soát" "$(q "$GUIDE_SQL")" "1"
             expect "bản sao tạm của hướng dẫn đã xoá" "$([ -e "$PROD/$copy" ] && echo 1 || echo 0)" "0"
             art ai:writing-guide 2>&1 | tail -n 1 ;;
     esac
