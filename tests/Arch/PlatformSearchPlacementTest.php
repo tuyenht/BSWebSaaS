@@ -12,13 +12,9 @@ arch('the console search classes live in the admin module')
     ->toBeFinal()
     ->toOnlyBeUsedIn('App\Modules\Admin');
 
-arch('the staff reader lives in the admin module')
-    ->expect('App\Modules\Admin\Support\Staff')
-    ->toOnlyBeUsedIn('App\Modules\Admin');
-
 foreach (['App\Modules\Cms', 'App\Modules\Catalog', 'App\Modules\Forms', 'App\Modules\Admin\Support\Members', 'App\Modules\Admin\Support\Search\EntrySource',
     'App\Modules\Admin\Support\Search\ProductSource', 'App\Modules\Admin\Support\Search\MemberSource', 'App\Modules\Admin\Support\Search\SearchContext'] as $tenantContent) {
-    foreach (['App\Modules\Admin\Support\Search\Platform', 'App\Modules\Admin\Support\Staff', 'App\Modules\Admin\Support\Customers\CustomerDirectory', 'App\Modules\Admin\Support\Sites\SiteDirectory'] as $reader) {
+    foreach (['App\Modules\Admin\Support\Search\Platform', 'App\Modules\Admin\Support\Customers\CustomerDirectory', 'App\Modules\Admin\Support\Sites\SiteDirectory'] as $reader) {
         arch("{$reader} reads no website content ({$tenantContent})")
             ->expect($reader)
             ->not->toUse($tenantContent);

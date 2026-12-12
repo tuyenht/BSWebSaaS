@@ -124,7 +124,8 @@ final class SiteDirectory
         }
         $anchor = null;
         if ($after !== '') {
-            $anchor = Site::query()->where('ulid', $after)->value('id');
+            // trashed or not: a row moved to the trash after its page was shown still marks where it ended
+            $anchor = Site::query()->withTrashed()->where('ulid', $after)->value('id');
             if ($anchor === null) {
                 return ['rows' => [], 'older' => null];
             }

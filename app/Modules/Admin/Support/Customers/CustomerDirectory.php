@@ -223,7 +223,8 @@ final class CustomerDirectory
         }
         $anchor = null;
         if ($after !== '') {
-            $anchor = Tenant::query()->where('ulid', $after)->first(['id', 'created_at']);
+            // trashed or not: a row moved to the trash after its page was shown still marks where it ended
+            $anchor = Tenant::query()->withTrashed()->where('ulid', $after)->first(['id', 'created_at']);
             if ($anchor === null) {
                 return ['rows' => [], 'older' => null];
             }

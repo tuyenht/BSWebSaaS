@@ -9,7 +9,7 @@ use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Identity\Models\User;
 
 /**
- * One kind of thing the console's search finds (screens, customers, websites, staff), read from the
+ * One kind of thing the console's search finds (screens, customers, websites), read from the
  * platform-wide tables (D6) only, never a website's content. Internal to the admin, as SearchSource.
  *
  * A source answers only for an operator who may open its screen, judged by that screen's own check: a

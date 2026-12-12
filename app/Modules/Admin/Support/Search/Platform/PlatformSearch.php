@@ -12,10 +12,10 @@ use App\Modules\Tenancy\Context\CurrentSite;
 
 /**
  * The console's top-bar search: what the operator typed, found in the console screens they may open,
- * the customers, the websites and the platform's staff, each group only when the operator may open its
- * screen, judged by that screen's own check (each PlatformSource says which). The console's search
- * never reads a website's content (posts, pages, products, members): the website admin's search
- * (AdminSearch) does that, on the website's own address.
+ * the customers and the websites, each group only when the operator may open its screen, judged by
+ * that screen's own check (each PlatformSource says which). The console's search never reads a
+ * website's content (posts, pages, products, members): the website admin's search (AdminSearch) does
+ * that, on the website's own address.
  *
  * - quick(): the drop-down («Kết quả nhanh»): up to AdminSearch::QUICK_SCREENS screens, then up to
  *   AdminSearch::QUICK_PER_GROUP rows of each other group and AdminSearch::QUICK_ROWS in all; no counts.
@@ -23,7 +23,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
  *   its count (up to AdminSearch::CAP: «100+» past it) and the cursor of «Xem thêm».
  * - more(): one group's next AdminSearch::MORE_ROWS rows after a cursor (a keyset, never an OFFSET).
  *
- * Reads the platform-wide tables only (D6: tenants, sites, domains, users, roles), with no tenant
+ * Reads the platform-wide tables only (D6: tenants, sites, domains, users), with no tenant
  * context. Fail closed: inside a website's context (a tenant request) there is nothing.
  */
 final readonly class PlatformSearch
@@ -33,7 +33,6 @@ final readonly class PlatformSearch
         private PlatformScreenSource $screens,
         private CustomerSource $customers,
         private WebsiteSource $websites,
-        private StaffSource $staff,
     ) {}
 
     /**
@@ -46,7 +45,7 @@ final readonly class PlatformSearch
         }
         $out = $this->screens->groups($q, $user, AdminSearch::QUICK_SCREENS, false);
         $left = AdminSearch::QUICK_ROWS;
-        foreach ([$this->customers, $this->websites, $this->staff] as $source) {
+        foreach ([$this->customers, $this->websites] as $source) {
             if ($left <= 0) {
                 return $out;   // the drop-down is full: the sources after it are not read at all
             }
@@ -102,7 +101,7 @@ final readonly class PlatformSearch
      */
     private function sources(): array
     {
-        return [$this->screens, $this->customers, $this->websites, $this->staff];
+        return [$this->screens, $this->customers, $this->websites];
     }
 
     /** Whether there is something to search for, outside any website's context. */
