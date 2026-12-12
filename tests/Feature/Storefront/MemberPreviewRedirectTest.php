@@ -1,12 +1,17 @@
 <?php
 
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
 /*
@@ -140,6 +145,7 @@ it('gives everyone else the same 404 a visitor gets', function (string $url, Clo
     'an account with no role here' => [fn ($test, string $url) => mprGet($test, $url, User::factory()->create())],
     'a member of another website' => [fn ($test, string $url) => mprGet($test, $url, mprMember(2, ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']))],
     'a member without the right to preview' => [fn ($test, string $url) => mprGet($test, $url, mprMember(1, ['media.view']))],
+    'a member who may only view' => [fn ($test, string $url) => mprGet($test, $url, mprMember(1, ['entries.view', 'catalog.view']))],
 ]);
 
 it('keeps the 404 for a member who may see entries but not products, and the reverse', function (): void {
@@ -194,3 +200,92 @@ it('reads nothing more for a visitor with no session cookie', function (): void 
     expect(count($hidden))->toBe(count($missing))
         ->and(collect($hidden)->filter(fn (string $sql): bool => str_contains($sql, '"users"') || str_contains($sql, 'roles'))->all())->toBe([]);
 });
+
+it('keeps the 404 for an item in the Trash', function (string $url, array $permissions, string $item): void {
+    $seeded = mprSeed();
+    app(Tenancy::class)->enter(1, fn () => $seeded[$item]->delete());
+
+    mpr404(mprGet($this, $url, mprMember(1, $permissions)));
+})->with([
+    'a page' => ['http://a.test/ban-nhap', ['entries.view', 'entries.edit.any'], 'draft'],
+    'a product' => ['http://a.test/may-han-tig', ['catalog.view', 'catalog.manage'], 'product'],
+]);
+
+it('keeps the 404 for a product when the website\'s plan has no catalog', function (): void {
+    mprSeed();
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'catalog')->update(['enabled' => false]);
+
+    mpr404(mprGet($this, 'http://a.test/may-han-tig', mprMember(1, ['catalog.view', 'catalog.manage'])));
+});
+
+it('sends a member limited to some product categories only to the preview of a product inside them', function (): void {
+    ['product' => $outside] = mprSeed();
+    [$inside, $limit] = app(Tenancy::class)->enter(1, function () use ($outside): array {
+        $limit = app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Máy cắt']));
+        $product = Product::query()->create(['status' => 'draft']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Máy cắt plasma', 'slug' => 'may-cat-plasma']);
+        $product->assignCategories([$limit->id]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/may-cat-plasma', 'product_id' => $product->id]);
+        // the draft welder sits in a category outside the member's limit
+        $outside->assignCategories([app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Máy hàn']))->id]);
+
+        return [$product->fresh() ?? $product, $limit->id];
+    });
+    $member = mprMember(1, ['catalog.view', 'catalog.manage']);
+    DB::connection('pgsql_admin')->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $member->id, 'taxonomy_id' => $limit]);
+
+    mprGet($this, 'http://a.test/may-cat-plasma', $member)
+        ->assertStatus(302)->assertRedirect('/admin/catalog/'.$inside->ulid.'/preview?locale=vi');
+    mprFresh();
+    mpr404(mprGet($this, 'http://a.test/may-han-tig', $member));
+});
+
+it('keeps the 404 for a member whose session has ended', function (Closure $ended): void {
+    ['draft' => $draft] = mprSeed();
+    $member = mprMember(1, ['entries.view', 'entries.edit.any']);
+    $sid = Str::random(40);
+
+    // the same session, still valid, is sent to the preview
+    $this->actingAs($member)->withCookie((string) config('session.cookie'), $sid)->get('http://a.test/ban-nhap')
+        ->assertStatus(302)->assertRedirect('/admin/content/'.$draft->ulid.'/preview?locale=vi');
+    mprFresh();
+
+    $ended($this, $member, $sid);
+
+    mpr404($this->actingAs($member->fresh() ?? $member)->withCookie((string) config('session.cookie'), $sid)->get('http://a.test/ban-nhap'));
+})->with([
+    'its password changed after it signed in' => [function ($test, User $member): void {
+        $test->withSession(['password_hash_web' => $member->getAuthPassword()]);
+        $member->forceFill(['password' => Hash::make('mat-khau-moi-123')])->save();
+    }],
+    'signed out from another device' => [fn ($test, User $member, string $sid) => app(SignedInDevices::class)->forget($member->id, SignedInDevices::keyOf($sid))],
+    'a support session whose time is up' => [fn ($test, User $member) => $test->withSession(['support_session' => [
+        'staff_id' => User::factory()->create()->id, 'staff_label' => 'Nhân viên', 'member_id' => $member->id, 'reason' => 'Hỗ trợ',
+        'site_id' => 1, 'expires_at' => now()->subMinute()->getTimestamp(), 'session_ulid' => null,
+    ]])],
+]);
+
+it('answers a cookie holder who is no member exactly as a visitor with no cookie, headers included', function (Closure $as): void {
+    mprSeed();
+    /** Status, headers and page, without what differs from one request to the next (the date, the nonce, the session cookie itself). */
+    $seen = function (TestResponse $response): array {
+        $page = mpr404($response);
+        $headers = collect($response->headers->all())
+            ->except(['date', 'set-cookie'])
+            ->map(fn (array $values): array => array_map(fn (?string $value): string => (string) preg_replace("/'nonce-[^']*'/", "'nonce-'", (string) $value), $values))
+            // the same directives, in whichever order the session middleware wrote them
+            ->map(fn (array $values, string $name): array => $name === 'cache-control' ? array_map(fn (string $value): string => collect(explode(',', $value))->map(fn (string $d): string => trim($d))->sort()->implode(', '), $values) : $values)
+            ->sortKeys()->all();
+
+        return ['status' => $response->getStatusCode(), 'headers' => $headers, 'page' => $page];
+    };
+
+    $visitor = $seen($this->get('http://a.test/en/cnc-machine-operator'));
+    mprFresh();
+    $holder = $as($this, 'http://a.test/en/cnc-machine-operator');
+
+    expect($seen($holder))->toBe($visitor);
+})->with([
+    'a session cookie with no one signed in' => [fn ($test, string $url) => mprGet($test, $url)],
+    'an account with no role here' => [fn ($test, string $url) => mprGet($test, $url, User::factory()->create())],
+]);

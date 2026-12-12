@@ -369,7 +369,7 @@ final class Editor extends Component
     #[Locked]
     public bool $selling = false;
 
-    /** The address visitors open, as saved (host and path), while the product is published in a language open to visitors. */
+    /** The address visitors open, as saved (host and path), while the product is published. */
     #[Locked]
     public ?string $liveUrl = null;
 
@@ -595,7 +595,7 @@ final class Editor extends Component
         $this->status = $back->status;
         $this->publishedAt = self::iso($back->published_at);
         // a language with no version yet has no page on the website
-        $this->liveUrl = $this->status === 'published' && $this->slug !== '' && $this->languageIsPublic() ? $this->address['base'].$this->slug : null;
+        $this->liveUrl = $this->status === 'published' && $this->slug !== '' ? $this->address['base'].$this->slug : null;
         $this->checked = null;
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
@@ -1516,6 +1516,7 @@ final class Editor extends Component
         $categories = $this->categoryRows();
 
         return view('admin::livewire.catalog.editor', [
+            'publicUrl' => $this->publicUrl(),
             'frame' => [
                 'title' => $title,
                 'crumbs' => [
@@ -1805,7 +1806,7 @@ final class Editor extends Component
         $this->videoError = '';
         $this->saved = $this->tracked();
         // a language with no version yet, or only a draft, has no page on the website
-        $this->liveUrl = $this->status === 'published' && $translation instanceof ProductTranslation && $this->languageIsPublic() ? $this->address['base'].$this->slug : null;
+        $this->liveUrl = $this->status === 'published' && $translation instanceof ProductTranslation ? $this->address['base'].$this->slug : null;
     }
 
     /**
@@ -1932,7 +1933,7 @@ final class Editor extends Component
             if ($this->skippedFor instanceof Product) {
                 $this->publishedAt = self::iso($this->skippedFor->published_at);
                 $slug = $this->skippedFor->translationFor($this->locale)?->slug;
-                $this->liveUrl = $this->status === 'published' && $slug !== null && $this->languageIsPublic()
+                $this->liveUrl = $this->status === 'published' && $slug !== null
                     ? $this->previewAddress($this->skippedFor->primaryCategory())['base'].$slug
                     : null;
             }
@@ -1950,7 +1951,7 @@ final class Editor extends Component
             // the draft is the version visitors see now (deleted by persistTranslation)
             $this->langDraft = false;
         }
-        $this->liveUrl = $this->status === 'published' && ! $this->langDraft && $this->languageIsPublic() ? $this->address['base'].$this->slug : null;
+        $this->liveUrl = $this->status === 'published' && ! $this->langDraft ? $this->address['base'].$this->slug : null;
         if (! $this->keepsStoredSummary()) {
             $this->summaryStored = null;
             $this->summaryShown = '';
@@ -2244,6 +2245,15 @@ final class Editor extends Component
     private function languageIsPublic(): bool
     {
         return app(SiteLocale::class)->isPublic($this->locale);
+    }
+
+    /**
+     * The live address visitors can open: liveUrl, unless the language is open to editors only. The
+     * address field keeps liveUrl (the version is published and routed: a slug change still leaves a 301).
+     */
+    private function publicUrl(): ?string
+    {
+        return $this->liveUrl !== null && $this->languageIsPublic() ? $this->liveUrl : null;
     }
 
     /**

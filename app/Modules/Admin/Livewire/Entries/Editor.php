@@ -2881,6 +2881,7 @@ final class Editor extends Component
             'changes' => $this->changeCount(),
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
+            'publicUrl' => $this->publicUrl(),
             'buttons' => $buttonPanel['buttons'],
             'buttonPanel' => $buttonPanel,
             'availableTypes' => app(ComponentRegistry::class)->listedTypes(),
@@ -4025,15 +4026,26 @@ final class Editor extends Component
     }
 
     /**
+     * The live address visitors can open (no scheme): the live one, unless the language is switched on
+     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
+     */
+    private function publicUrl(): ?string
+    {
+        $live = $this->liveUrl();
+
+        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+    }
+
+    /**
      * Where visitors reach this language's page (no scheme): the path of its route, which only a
      * publish writes, with the language prefix PathBuilder puts on it. Null unless the entry is
      * published and this language's version is published and has a route — a language saved on a
-     * live entry but never published has no address yet — and the language is open to visitors: a
-     * language switched on for editors only answers 404 to everyone there («Xem trước» shows it).
+     * live entry but never published has no address yet.
      */
     private function routedAddress(int $entryId): ?string
     {
-        if ($this->status !== 'published' || ! app(SiteLocale::class)->isPublic($this->locale)) {
+        if ($this->status !== 'published') {
             return null;
         }
 

@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -27,7 +28,7 @@ use Illuminate\Support\Facades\Gate;
  * Everyone else gets the 404 exactly as before. Only a request that brought the session cookie has a
  * session here (StorefrontSession), so a visitor without one costs nothing: no query runs. With a
  * session, the member check comes first (the same rule as the admin's door, EnsureTenantMember, and
- * the maintenance gate): a cookie with no one signed in behind it, or a member of another website,
+ * the maintenance gate, on a session the admin would still let on: SignedInSession): a cookie with no one signed in behind it, or a member of another website,
  * reads nothing about the address, so whether the item exists never shows. The item is looked up
  * only inside the current website (BelongsToSite + RLS), one in the Trash counts as missing, and the
  * permission is the one the preview route asks (EntryPolicy::preview, which needs entries.view; the
@@ -40,6 +41,7 @@ final readonly class MemberPreview
         private SiteLocale $locale,
         private PlatformAccess $platform,
         private Entitlement $entitlement,
+        private SignedInSession $session,
     ) {}
 
     /**
@@ -75,7 +77,11 @@ final readonly class MemberPreview
         return $user === null ? null : $this->product($user, $productId, $locale);
     }
 
-    /** The signed-in member of this website (a role on it) or platform operator behind the request's session; null otherwise. */
+    /**
+     * The signed-in member of this website (a role on it) or platform operator behind the request's
+     * session, while that session still holds by the admin's rules (SignedInSession: not signed out
+     * from another device, not under an old password, not an ended support session); null otherwise.
+     */
     private function member(Request $request): ?User
     {
         if (! $request->hasSession()) {
@@ -83,7 +89,7 @@ final readonly class MemberPreview
         }
         $user = $request->user();
 
-        return $user instanceof User && ($this->platform->isSuperAdmin($user) || $user->roles()->exists()) ? $user : null;
+        return $user instanceof User && $this->session->stillValid($request) && ($this->platform->isSuperAdmin($user) || $user->roles()->exists()) ? $user : null;
     }
 
     /**

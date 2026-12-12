@@ -350,7 +350,21 @@ it('shows no live band for a language of a live page that was never published, u
     });
 });
 
-it('shows no live band for a published language that is not open to visitors, whose address answers 404', function (): void {
+/** The «Đã đăng —» band at the top of the editor, as drawn. */
+function shellBand(): string
+{
+    return '<span>'.e(__('entries.ed.pub_band')).'</span>';
+}
+
+/** Whether the address field says «có hiệu lực sau khi đăng» (its line is drawn hidden while the version is live). */
+function shellSaysNotLive(string $html): bool
+{
+    preg_match('#<span x-show="live === null"[^>]*>#', $html, $tag);
+
+    return isset($tag[0]) && ! str_contains($tag[0], 'display: none') && str_contains($html, e(__('entries.ed.slug_not_live')));
+}
+
+it('keeps the live band and the address field of a published language not open to visitors, with no link visitors cannot open', function (): void {
     $tenancy = app(Tenancy::class);
     $editor = User::factory()->create();
 
@@ -367,15 +381,40 @@ it('shows no live band for a published language that is not open to visitors, wh
             ->set('slug', 'about-us')
             ->call('publish')
             ->assertHasNoErrors()
-            ->assertSet('liveAddress', null)
+            ->assertViewHas('publicUrl', null)
+            ->assertSeeHtml(shellBand())
             ->assertDontSee('Xem trên website');
-        expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us');
+        expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us')
+            ->and($c->get('liveAddress'))->toEndWith('/en/about-us');
 
-        // reopened, the English version still offers no address on the website; Vietnamese keeps its own
-        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
-            ->assertSet('liveAddress', null)
+        // reopened: the band says «Đã đăng» with no link; the address field knows the live address
+        // (a slug change promises its 301), never «có hiệu lực sau khi đăng»
+        $reopened = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->assertViewHas('publicUrl', null)
+            ->assertSeeHtml(shellBand())
             ->assertDontSee('Xem trên website');
-        expect(Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->get('liveAddress'))->toEndWith('/ve-chung-toi');
+        $live = (string) $reopened->get('liveAddress');
+        expect($live)->toEndWith('/en/about-us')
+            ->and($reopened->html())->toContain('data-live="https://'.$live.'"')
+            ->and(shellSaysNotLive($reopened->html()))->toBeFalse();
+
+        // Vietnamese, open to visitors, keeps its link
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('publicUrl', fn (?string $url): bool => str_ends_with((string) $url, '/ve-chung-toi'))
+            ->assertSeeHtml(shellBand())
+            ->assertSee('Xem trên website');
+    });
+});
+
+it('says «có hiệu lực sau khi đăng» in the address field while nothing is published', function (): void {
+    $tenancy = app(Tenancy::class);
+    $editor = User::factory()->create();
+
+    $tenancy->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class)->set('title', 'Trang mới')->set('slug', 'trang-moi');
+
+        expect(shellSaysNotLive($c->html()))->toBeTrue();
     });
 });
 

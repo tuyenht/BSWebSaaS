@@ -61,8 +61,7 @@ final readonly class TrackSignedInDevice
 
         $session = $request->session();
         $before = self::marker($session);
-        $user = Auth::user();
-        if ($user instanceof User && $this->signedOut($user, SignedInDevices::keyOf($session->getId()), $before, self::signedInAt($session))) {
+        if ($this->endedFor($request)) {
             Auth::logout();
             $session->invalidate();
             $session->regenerateToken();
@@ -79,6 +78,25 @@ final readonly class TrackSignedInDevice
         }
 
         return $response;
+    }
+
+    /**
+     * Whether the signed-in session the request carries was ended (signedOut below): what handle()
+     * signs out. Reads only, so a page that runs without this middleware (the storefront) can treat
+     * such a session as a visitor's.
+     */
+    public function endedFor(Request $request): bool
+    {
+        if (! $request->hasSession()) {
+            return false;
+        }
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return false;
+        }
+        $session = $request->session();
+
+        return $this->signedOut($user, SignedInDevices::keyOf($session->getId()), self::marker($session), self::signedInAt($session));
     }
 
     /**

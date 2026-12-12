@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Http\Middleware;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Support\SiteState;
 use App\Modules\Storefront\Support\SiteStatePage;
@@ -39,6 +40,7 @@ final readonly class ShowSiteStatePage
         private SiteStatePage $page,
         private SiteMaintenance $maintenance,
         private PlatformAccess $platform,
+        private SignedInSession $session,
     ) {}
 
     /**
@@ -67,7 +69,7 @@ final readonly class ShowSiteStatePage
         return $this->page->render($request, $state);
     }
 
-    /** A signed-in member of this site (a role on it), or a platform operator, on a request with a session. */
+    /** A signed-in member of this site (a role on it), or a platform operator, on a request with a session the admin would still let on. */
     private function isMember(Request $request): bool
     {
         if (! $request->hasSession()) {
@@ -75,6 +77,6 @@ final readonly class ShowSiteStatePage
         }
         $user = $request->user();
 
-        return $user instanceof User && ($this->platform->isSuperAdmin($user) || $user->roles()->exists());
+        return $user instanceof User && $this->session->stillValid($request) && ($this->platform->isSuperAdmin($user) || $user->roles()->exists());
     }
 }
