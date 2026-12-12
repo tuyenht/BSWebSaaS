@@ -1335,7 +1335,9 @@ final class Library extends Component
 
         $drawer = $failed ? null : $this->detailView();
         $canUpload = Gate::allows('media.upload');
-        $storage = $usage === null ? null : self::storageMeter($usage, MediaStorage::enforcing());
+        // refusing on this website (MediaStorage::refuses()) is asked only of a full library: the trial's one read is not paid on every render
+        $storage = $usage === null ? null : self::storageMeter($usage, MediaStorage::enforcing()
+            || (MediaStorage::share($usage['used'], $usage['limit'])['over'] && app(MediaStorage::class)->refuses()));
         // the full state's second button: the plans when the platform invites upgrades, else support
         $upsell = $storage !== null && $storage['level'] === 'full' && $canUpload && app(UpgradeInvitation::class)->isOn();
 
