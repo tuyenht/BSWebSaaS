@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -346,6 +347,76 @@ it('shows no live band for a language of a live page that was never published, u
             ->assertHasNoErrors()
             ->assertSee('Xem trên website');
         expect($c->get('liveAddress'))->toEndWith('/en/about-us');
+    });
+});
+
+/** The «Đã đăng —» band at the top of the editor, as drawn; with no link to lead into, without its dash. */
+function shellBand(bool $linked = true): string
+{
+    $text = __('entries.ed.pub_band');
+
+    return '<span>'.e($linked ? $text : preg_replace('/\s*—$/u', '', $text)).'</span>';
+}
+
+/** Whether the address field says «có hiệu lực sau khi đăng» (its line is drawn hidden while the version is live). */
+function shellSaysNotLive(string $html): bool
+{
+    preg_match('#<span x-show="live === null"[^>]*>#', $html, $tag);
+
+    return isset($tag[0]) && ! str_contains($tag[0], 'display: none') && str_contains($html, e(__('entries.ed.slug_not_live')));
+}
+
+it('keeps the live band and the address field of a published language not open to visitors, with no link visitors cannot open', function (): void {
+    $tenancy = app(Tenancy::class);
+    $editor = User::factory()->create();
+
+    $tenancy->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']);
+        SiteLocale::query()->firstOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        app(SiteLanguages::class)->forget();
+        $page = shellPublishedPage($editor, 'Về chúng tôi', 've-chung-toi');
+
+        $c = Livewire::actingAs($editor->fresh())
+            ->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->set('title', 'About us')
+            ->set('slug', 'about-us')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertViewHas('publicUrl', null)
+            ->assertSeeHtml(shellBand(linked: false))
+            ->assertDontSee('Xem trên website');
+        expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us')
+            ->and($c->get('liveAddress'))->toEndWith('/en/about-us');
+
+        // reopened: the band says «Đã đăng» with no link; the address field knows the live address
+        // (a slug change promises its 301), never «có hiệu lực sau khi đăng»
+        $reopened = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->assertViewHas('publicUrl', null)
+            ->assertSeeHtml(shellBand(linked: false))
+            ->assertDontSee('Xem trên website');
+        $live = (string) $reopened->get('liveAddress');
+        expect($live)->toEndWith('/en/about-us')
+            ->and($reopened->html())->toContain('data-live="https://'.$live.'"')
+            ->and(shellSaysNotLive($reopened->html()))->toBeFalse();
+
+        // Vietnamese, open to visitors, keeps its link
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('publicUrl', fn (?string $url): bool => str_ends_with((string) $url, '/ve-chung-toi'))
+            ->assertSeeHtml(shellBand())
+            ->assertSee('Xem trên website');
+    });
+});
+
+it('says «có hiệu lực sau khi đăng» in the address field while nothing is published', function (): void {
+    $tenancy = app(Tenancy::class);
+    $editor = User::factory()->create();
+
+    $tenancy->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class)->set('title', 'Trang mới')->set('slug', 'trang-moi');
+
+        expect(shellSaysNotLive($c->html()))->toBeTrue();
     });
 });
 

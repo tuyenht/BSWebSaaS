@@ -526,9 +526,9 @@
                                 </div>
                             @endif
                         </div>
-                        @if ($liveUrl !== null)
+                        @if ($publicUrl !== null)
                             <div>
-                                <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="'//'.$liveUrl" :navigate="false" target="_blank" rel="noopener">
+                                <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="'//'.$publicUrl" :navigate="false" target="_blank" rel="noopener">
                                     <x-bs-admin::icon name="ri-external-link" :class="$glyph" /> {{ __('catalog.view_on_site') }}
                                 </x-bs-admin::button>
                             </div>

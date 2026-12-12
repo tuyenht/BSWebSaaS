@@ -293,6 +293,41 @@ it('gives a published product\'s other language its own address, moved with a 30
     });
 });
 
+it('offers no «Xem trên website» for a language not open to visitors, keeps its address field live, and does not say visitors see it', function (): void {
+    $editor = plbMember();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        plbLanguages('en', 'ko');
+        $product = plbProduct('published');
+        app(ChangeProductStatus::class)->publishEffects($product);
+
+        $ko = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
+            ->set('name', '드릴 비트')->set('slug', 'deuril-biteu')->call('save')->assertHasNoErrors()
+            ->assertViewHas('publicUrl', null)
+            ->assertDontSee(__('catalog.view_on_site'))
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_starts_with((string) ($params['text'] ?? ''), 'Đã lưu lúc'));
+        expect(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'ko')->value('path'))->toBe('/deuril-biteu')
+            ->and($ko->get('liveUrl'))->toEndWith('/ko/deuril-biteu');
+
+        // reopened, it still has no link; its address field knows the live address (a slug change
+        // promises its 301), never «có hiệu lực sau khi đăng»
+        $reopened = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
+            ->assertViewHas('publicUrl', null)
+            ->assertDontSee(__('catalog.view_on_site'));
+        $live = (string) $reopened->get('liveUrl');
+        preg_match('#<span x-show="live === null"[^>]*>#', $reopened->html(), $notLive);
+        expect($live)->toEndWith('/ko/deuril-biteu')
+            ->and($reopened->html())->toContain('data-live="https://'.$live.'"')
+            ->and($notLive[0] ?? '')->toContain('display: none');
+
+        // a language open to visitors has its link
+        $en = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'en'])
+            ->set('name', 'Drill bit')->set('slug', 'drill-bit')->call('save')->assertHasNoErrors()
+            ->assertSee(__('catalog.view_on_site'));
+        expect($en->get('liveUrl'))->toEndWith('/en/drill-bit');
+    });
+});
+
 it('writes every language\'s address when the product goes live from the default language', function (): void {
     $editor = plbMember();
 
