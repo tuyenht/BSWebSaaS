@@ -61,9 +61,12 @@ final class EnsureContactForm
         );
 
         // A form changed on the «Biểu mẫu» screen is the site's own: its fields and wording stay as the
-        // site left them (a field it removed is not brought back); only the consent box is kept.
+        // site left them (a field it removed is not brought back); only the consent box is kept, and a
+        // default field still under its default label gets the example it lacks (that screen does not
+        // edit examples, so a missing one was never the site's choice).
         if (self::isEdited($form)) {
             $this->ensureConsent($form);
+            $this->fillMissingExamples($form, onlyUnderDefaultLabel: true);
 
             return $form;
         }
@@ -139,23 +142,45 @@ final class EnsureContactForm
 
         $defaults = array_column(self::FIELDS, 'label', 'key');
         foreach ($form->fields()->whereIn('key', array_keys($defaults))->get() as $field) {
-            $changes = [];
             $label = $this->withMissing($field->label, $defaults[$field->key]);
             if ($label !== null) {
-                $changes['label'] = $label;
+                $field->update(['label' => $label]);
             }
-            // The default example goes the same way: a field without one (a form made before its
-            // example existed) gets it, and a language the site already has stays as written.
-            $options = Cast::arr($field->options);
-            $current = $options['placeholder'] ?? [];
-            if (isset(self::PLACEHOLDERS[$field->key]) && is_array($current)) {
-                $placeholder = $this->withMissing($current, self::PLACEHOLDERS[$field->key]);
-                if ($placeholder !== null) {
-                    $changes['options'] = [...$options, 'placeholder' => $placeholder];
+        }
+
+        $this->fillMissingExamples($form, onlyUnderDefaultLabel: false);
+    }
+
+    /**
+     * Give each default field the example languages it has none of (a form made before its example
+     * existed), keeping every example the site already has word for word. A blank example counts as
+     * none; an example that is not a per-language list is the site's own and stays. With
+     * $onlyUnderDefaultLabel, a field the site relabelled (any language differing from the default
+     * label) is left alone: the default example may not fit what it now asks for.
+     */
+    private function fillMissingExamples(Form $form, bool $onlyUnderDefaultLabel): void
+    {
+        $labels = array_column(self::FIELDS, 'label', 'key');
+        foreach ($form->fields()->whereIn('key', array_keys(self::PLACEHOLDERS))->get() as $field) {
+            if ($onlyUnderDefaultLabel) {
+                $default = $this->inEveryLanguage($labels[$field->key]);
+                $own = array_intersect_key(Cast::arr($field->label), $default);
+                $shared = array_intersect_key($default, $own);
+                ksort($own);
+                ksort($shared);
+                if ($own !== $shared) {
+                    continue;
                 }
             }
-            if ($changes !== []) {
-                $field->update($changes);
+            $options = Cast::arr($field->options);
+            $current = $options['placeholder'] ?? [];
+            if (! is_array($current)) {
+                continue;
+            }
+            $kept = array_filter($current, static fn (mixed $text): bool => is_string($text) && trim($text) !== '');
+            $placeholder = $this->withMissing($kept, self::PLACEHOLDERS[$field->key]);
+            if ($placeholder !== null) {
+                $field->update(['options' => [...$options, 'placeholder' => $placeholder]]);
             }
         }
     }
