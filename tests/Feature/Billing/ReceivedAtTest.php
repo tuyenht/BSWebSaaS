@@ -222,35 +222,42 @@ function rcvRenewals(int $sub): array
     return DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->orderBy('id')->pluck('status')->all();
 }
 
-it('keeps out the renewal while a change paid in time may still be confirmed in its days of grace, and gives way to it after them', function (int $late, bool $kept): void {
+it('opens the renewal beside a change in its days of grace, and the change paid in time first cancels the renewal', function (int $late, bool $applies): void {
     $staff = rcvStaff();
     // the period ends in five days: its renewal is due
     $sub = rcvRunning(5);
     $opened = rcvChange($staff);
-    // its three days to pay ended $late days ago
+    // its three days to pay ended $late days ago, and nothing marked it expired yet
     rcvShift($opened->ulid, (3 + $late).' days');
     $received = rcvCheckout($opened->ulid)['expires']->subHour();
 
     rcvRenew();
     $renewals = rcvRenewals($sub);
+    $left = rcvCheckout($opened->ulid)['status'];
     $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVRENEW', $received);
 
-    if ($kept) {
-        expect($renewals)->toBe([])
+    expect($renewals)->toBe(['open']);
+    if ($applies) {
+        // left waiting for ExpireBilling, expired so that the renewal is the one open checkout
+        expect($left)->toBe('expired')
             ->and($done->result)->toBe(ConfirmedPayment::APPLIED)
             ->and(rcvCheckout($opened->ulid)['status'])->toBe('paid')
             ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.ind'))
+            ->and(rcvRenewals($sub))->toBe(['cancelled'])
+            ->and(array_column(rcvAudits('billing.checkout.replaced'), 'was'))->toBe(['open'])
             ->and(DB::table('billing_attention_items')->count())->toBe(0);
-        // the next pass opens the renewal of the plan the change moved to
+        // the next pass opens the renewal again, at the plan the change moved to
         rcvRenew();
-        expect(rcvRenewals($sub))->toBe(['open'])
+        expect(rcvRenewals($sub))->toBe(['cancelled', 'open'])
             ->and((int) DB::table('billing_checkout_lines as l')->join('billing_checkouts as c', 'c.id', '=', 'l.checkout_id')
-                ->where('c.subscription_id', $sub)->where('c.purpose', 'renew')->value('l.item_id'))->toBe(rcvItem('plan.ind'));
+                ->where('c.subscription_id', $sub)->where('c.purpose', 'renew')->where('c.status', 'open')->value('l.item_id'))->toBe(rcvItem('plan.ind'));
     } else {
-        expect($renewals)->toBe(['open'])
+        // past its days of grace: replaced by the renewal, its money waits for staff
+        expect($left)->toBe('cancelled')
             ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
             ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null])
             ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
+            ->and(rcvRenewals($sub))->toBe(['open'])
             ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVRENEW');
     }
 })->with([
@@ -258,35 +265,50 @@ it('keeps out the renewal while a change paid in time may still be confirmed in 
     'eight days after its time to pay' => [8, false],
 ]);
 
-it('keeps out another change while a change paid in time may still be confirmed in its days of grace, and gives way to it after them', function (int $late, bool $kept): void {
+it('sends the money of a change in its days of grace to staff once the renewal opened beside it was paid first, the plan unchanged', function (): void {
+    $staff = rcvStaff();
+    $sub = rcvRunning(5);
+    $opened = rcvChange($staff);
+    // its time to pay ended two days ago
+    rcvShift($opened->ulid, '5 days');
+    $received = rcvCheckout($opened->ulid)['expires']->subHour();
+    rcvRenew();
+    $renewal = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->first(['ulid', 'amount_vnd']);
+
+    $first = app(ConfirmPayment::class)->handle($staff, $renewal->ulid, (int) $renewal->amount_vnd, 'FTRCVRENEWPAID', CarbonImmutable::now());
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVLATER', $received);
+
+    expect($first->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'expired', 'paid' => null])
+        ->and(rcvRenewals($sub))->toBe(['paid'])
+        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVLATER')
+        ->and(array_column(rcvAudits('billing.checkout.transfer_recorded'), 'why'))->toBe(['changed']);
+});
+
+it('lets the customer\'s new change replace one in its days of grace at once, the money for the old one then waiting for staff', function (int $late): void {
     $staff = rcvStaff();
     $sub = rcvRunning();
     $opened = rcvChange($staff);
     rcvShift($opened->ulid, (3 + $late).' days');
     $received = rcvCheckout($opened->ulid)['expires']->subHour();
 
-    $second = rcvRefusal(fn () => rcvChange($staff));
+    $second = rcvChange($staff);
     $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVSECOND', $received);
 
-    if ($kept) {
-        expect($second?->reason)->toBe(CheckoutRefused::OPEN_EXISTS)
-            ->and(DB::table('billing_checkouts')->count())->toBe(1)
-            ->and($done->result)->toBe(ConfirmedPayment::APPLIED)
-            ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.ind'));
-    } else {
-        expect($second)->toBeNull()
-            ->and(DB::table('billing_checkouts')->where('status', 'open')->count())->toBe(1)
-            ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
-            ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null])
-            ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
-            ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVSECOND');
-    }
+    expect(rcvCheckout($second->ulid)['status'])->toBe('open')
+        ->and(DB::table('billing_checkouts')->where('status', 'open')->count())->toBe(1)
+        ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null])
+        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVSECOND');
 })->with([
-    'two days after its time to pay' => [2, true],
-    'eight days after its time to pay' => [8, false],
+    'two days after its time to pay' => [2],
+    'eight days after its time to pay' => [8],
 ]);
 
-it('lets the renewal of a period that ended replace a change in its days of grace, which could no longer apply', function (): void {
+it('opens the owed renewal beside a change in its days of grace whose period ended, the change\'s money then waiting for staff', function (): void {
     $staff = rcvStaff();
     // the period ends in two days: the change can be paid until a day before
     $sub = rcvRunning(2);
@@ -310,8 +332,9 @@ it('lets the renewal of a period that ended replace a change in its days of grac
 
     expect(rcvRenewals($sub))->toBe(['open'])
         ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
-        ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled'])
-        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'));
+        ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'expired', 'paid' => null])
+        ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVOWED');
 });
 
 it('refuses a received time after now, or before the minute the order was opened, writing nothing, and takes one from that minute', function (): void {

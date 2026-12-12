@@ -17,6 +17,7 @@ use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
@@ -48,7 +49,8 @@ use Throwable;
  * One transaction, opened as the checkout's website's tenancy when it has a website (Tenancy::enter is the
  * outermost transaction, so a statement that fails anywhere rolls back everything, the payment with it),
  * locks in BillingLocks' order: the plan's item (with a plan change's, the item it moves to), the subscription, the checkout (and, in id order with it, the
- * checkout a transfer waiting with this reference sits on: the move may settle that one's attention), the
+ * checkout a transfer waiting with this reference sits on: the move may settle that one's attention; for a
+ * plan change, then its subscription's checkouts still waiting, which a change paid in time may replace), the
  * reference lock, the transfer items with that reference. Then, under those locks:
  *  - the reference already on a checkout: this one (paid) → «đã áp dụng», nothing new; another →
  *    refused (reference_used, naming its order code);
@@ -59,11 +61,13 @@ use Throwable;
  *    transfer: AttentionQueue), refused otherwise (reference_waiting); one only dismissed (recorded by
  *    mistake) → a staff note is needed to use the reference again (reference_dismissed);
  *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
- *    what it was priced from (another plan, price, set in force or period, or the period over), or the
+ *    what it was priced from (another plan, price, set in force or period, or the period over) or has its
+ *    next period paid already (a renewal opened beside a change in its days of grace and paid first), or the
  *    money came in after the change's time to pay (received after its expires_at, whatever its status says:
  *    its days were counted from then), or a first plan's subscription runs already → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
- *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
+ *    when more came in) and ApplyPaidCheckout applies what it pays for (a plan change cancels the renewal
+ *    orders still waiting, the gateway told after the commit) and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
  *    money waits for staff as a transfer item.
  * Each outcome writes one Audit line naming the person; a website value given by hand that hides what the
@@ -92,6 +96,7 @@ final readonly class ConfirmPayment
         private SupportSession $support,
         private Tenancy $tenancy,
         private ApplyPaidCheckout $apply,
+        private BillingGateway $gateway,
     ) {}
 
     /**
@@ -208,7 +213,7 @@ final readonly class ConfirmPayment
         };
 
         try {
-            /** @var array{outcome: ConfirmedPayment, email: string|null} $done */
+            /** @var array{outcome: ConfirmedPayment, email: string|null, replaced: list<string>} $done */
             $done = BillingLocks::run(
                 fn (BillingLocks $locks): array => $this->work($locks, $actor, $checkoutUlid, $row, $receivedVnd, $reference, $receivedAt, $note, $moving),
                 open: $open,
@@ -235,6 +240,13 @@ final readonly class ConfirmPayment
 
         $outcome = $done['outcome'];
         if ($outcome->result === ConfirmedPayment::APPLIED) {
+            foreach ($done['replaced'] as $ulid) {
+                try {
+                    $this->gateway->cancelCheckout($ulid);
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
             $this->tell($outcome, $receivedVnd, $done['email']);
         }
 
@@ -260,7 +272,7 @@ final readonly class ConfirmPayment
     /**
      * Inside the transaction.
      *
-     * @return array{outcome: ConfirmedPayment, email: string|null}
+     * @return array{outcome: ConfirmedPayment, email: string|null, replaced: list<string>}
      */
     private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, ?string $moving): array
     {
@@ -293,6 +305,11 @@ final readonly class ConfirmPayment
         if ($sourceId !== null && $sourceId > $targetId) {
             $locks->checkout($sourceId);
         }
+        // a plan change paid in time cancels the renewal orders of its subscription still waiting
+        // (ApplyPaidCheckout): they are locked in this stage, after the subscription every writer of them takes first
+        if ($subscription !== null && in_array($checkout->purpose, ['upgrade', 'addon'], true)) {
+            $locks->waitingCheckoutsOf(Cast::int($subscription->id));
+        }
         $locks->reference(Cast::string($checkout->gateway), $reference);
 
         $holder = DB::selectOne('select id, code, status from billing_checkouts where gateway = ? and gateway_ref = ?', [Cast::string($checkout->gateway), $reference]);
@@ -301,7 +318,7 @@ final readonly class ConfirmPayment
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_USED, null, ['code' => Cast::string($holder->code)]);
             }
             if ($holder->status === 'paid') {
-                return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_APPLIED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null];
+                return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_APPLIED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null, 'replaced' => []];
             }
         }
 
@@ -311,7 +328,7 @@ final readonly class ConfirmPayment
                 throw new CheckoutRefused(CheckoutRefused::MOVE_SAME_ORDER);
             }
 
-            return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_RECORDED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null];
+            return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_RECORDED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null, 'replaced' => []];
         }
         // staff moving an item pay with that item and no other: transferItem finds it by its reference, so none
         // or a different one here is a programming error, caught before anything is written
@@ -336,9 +353,12 @@ final readonly class ConfirmPayment
         // a plan change priced from a plan, a period or a set the subscription no longer holds, or whose money
         // came in after the time its days were counted from (the bank's time, not this click's); a first plan whose subscription runs already; a renewal for a
         // period the subscription no longer waits for (rolled past it, changed since, stopping, or paid by
-        // another order): the money waits for staff, never lost and never applied to another period
+        // another order); a plan change whose subscription's next period is paid already (a renewal opened
+        // beside it in its days of grace and paid first wins: it was priced on the plan the change moves from):
+        // the money waits for staff, never lost and never applied to another period
         $moved = ! $ended && $payable && $subscription !== null && match ($checkout->purpose) {
-            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id), $receivedAt),
+            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id), $receivedAt)
+                || RenewalCheckouts::nextPaid(Cast::int($subscription->id)),
             'new' => $subscription->status !== 'pending',
             'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             default => false,
@@ -349,7 +369,7 @@ final readonly class ConfirmPayment
             }
             $why = ! $payable ? Cast::string($checkout->status) : ($ended ? 'ended' : 'changed');
 
-            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why), 'email' => null];
+            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why), 'email' => null, 'replaced' => []];
         }
         if ($receivedVnd < Cast::int($checkout->amount_vnd)) {
             throw new CheckoutRefused(CheckoutRefused::UNDERPAID);
@@ -390,6 +410,7 @@ final readonly class ConfirmPayment
         return [
             'outcome' => new ConfirmedPayment(ConfirmedPayment::APPLIED, $checkoutUlid, Cast::string($checkout->code), $applied['invoice'], $applied['kept']),
             'email' => $applied['email'],
+            'replaced' => $applied['replaced'],
         ];
     }
 

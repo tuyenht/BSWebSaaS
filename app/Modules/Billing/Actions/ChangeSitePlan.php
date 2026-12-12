@@ -59,10 +59,9 @@ use stdClass;
  * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
  * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
- * nothing (nothing_added), an open checkout of the subscription (open_exists, which also covers an upgrade or
- * add-on whose time to pay ended less than the late-payment grace ago while its period still runs, since a
- * transfer sent in time may still be confirmed; one expired longer is cancelled as replaced, and so is a
- * renewal order, open or not: the next renewal pass opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
+ * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
+ * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
+ * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
  * changing between the first read and its lock (plan_changed).
  *
  * The items are locked before the subscription, ascending (the plan asked for, its features, the custom
@@ -278,8 +277,9 @@ final readonly class ChangeSitePlan
             }
             [$tax, $rate] = array_values($taxes)[0];
 
-            // one open checkout per subscription; an expired one (by its status, or its time to pay over) could
-            // still be paid late, so it goes first; so does a renewal order, open or not: it priced a next period
+            // one open checkout per subscription; an expired one (by its status, or its time to pay over) is
+            // replaced, in its days of grace too: the customer chose this change, and a transfer for the old one
+            // confirmed later waits for staff; so is a renewal order, open or not: it priced a next period
             // this change moves (the next renewal pass opens it again), unless that period is paid already
             $locks->counted($subscriptionId);
             if (RenewalCheckouts::nextPaid($subscriptionId)) {
@@ -287,8 +287,9 @@ final readonly class ChangeSitePlan
             }
             $replaced = [];
             $waiting = $locks->waitingCheckoutsOf($subscriptionId);
-            // a change still payable (ExpireBilling::payable: in its days of grace too) is kept: open_exists
-            $live = ExpireBilling::payable($waiting);
+            $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
+                ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
+                ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
             foreach ($waiting as $checkout) {
                 if ($checkout->purpose !== 'renew' && in_array(Cast::int($checkout->id), $live, true)) {
                     throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);

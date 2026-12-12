@@ -47,12 +47,14 @@ use Throwable;
  * and no lock is taken. Then, in one transaction along OpenCheckout's path (refused while checkout is
  * switched off, as the customers are), the items it names locked, priced again, the subscription locked and
  * read again, priced once more, then its checkouts still waiting: the same renewal already waiting (open, or
- * expired) → nothing; a plan change a transfer may still pay (open for payment, or in its days of grace
- * while its period runs: ExpireBilling::payable) → nothing (it is looked at again on the next pass), so a
- * renewal and a change are never both payable for one period; any other one (a renewal priced on what no
- * longer holds: the waiting change or a renewal price moved since; a plan change past its grace or its
- * period) is cancelled, and the renewal opened. Whatever changed between the reads →
- * nothing, next pass.
+ * expired) → nothing; a plan change open for payment → nothing (it is looked at again on the next pass);
+ * a plan change whose time to pay ended within ExpireBilling's days of grace (ExpireBilling::inGrace) is
+ * left waiting, moved to expired when still open, and the renewal opened beside it: whichever is paid first
+ * wins (a change paid in time cancels this renewal, ApplyPaidCheckout; a renewal paid first sends the
+ * change's money to staff, ConfirmPayment), and ExpireBilling cancels the change at the end of its grace;
+ * any other one (a renewal priced on what no longer holds: the waiting change or a renewal price moved
+ * since; a plan change past its grace) is cancelled, and the renewal opened. Whatever changed between the
+ * reads → nothing, next pass.
  *
  * Held back for staff (RenewalHeldBack), no order opened: a yearly ready plan whose price row in force when
  * the period ends has no yearly figure; a custom plan whose commitment ends by the period end while its
@@ -200,15 +202,25 @@ final readonly class OpenRenewal
 
         $locks->counted($subscriptionId);
         $waiting = $locks->waitingCheckoutsOf($subscriptionId);
-        $live = ExpireBilling::payable($waiting);
+        $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
+            ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
+            ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
         foreach ($waiting as $checkout) {
             $renewal = $checkout->purpose === 'renew';
             if (($renewal && self::waitsAlready(Cast::int($checkout->id), $quote)) || (! $renewal && in_array(Cast::int($checkout->id), $live, true))) {
                 throw new RenewalSkipped;
             }
         }
+        // a change in its days of grace stays payable beside the renewal (expired, so the renewal can be the
+        // one open checkout); ExpireBilling cancels it when its grace ends
+        $graced = ExpireBilling::inGrace($waiting);
         $replaced = [];
         foreach ($waiting as $checkout) {
+            if (in_array(Cast::int($checkout->id), $graced, true)) {
+                ExpireBilling::expire($checkout);
+
+                continue;
+            }
             CheckoutCancellation::cancel($locks, null, $checkout, null, 'billing.checkout.replaced');
             $replaced[] = Cast::string($checkout->ulid);
         }
