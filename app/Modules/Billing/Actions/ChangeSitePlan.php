@@ -277,8 +277,9 @@ final readonly class ChangeSitePlan
             }
             [$tax, $rate] = array_values($taxes)[0];
 
-            // one open checkout per subscription; an expired one (by its status, or its time to pay over) could
-            // still be paid late, so it goes first; so does a renewal order, open or not: it priced a next period
+            // one open checkout per subscription; an expired one (by its status, or its time to pay over) is
+            // replaced, in its days of grace too: the customer chose this change, and a transfer for the old one
+            // confirmed later waits for staff; so is a renewal order, open or not: it priced a next period
             // this change moves (the next renewal pass opens it again), unless that period is paid already
             $locks->counted($subscriptionId);
             if (RenewalCheckouts::nextPaid($subscriptionId)) {

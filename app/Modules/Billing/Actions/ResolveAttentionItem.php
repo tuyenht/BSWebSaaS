@@ -14,6 +14,7 @@ use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -67,16 +68,17 @@ final readonly class ResolveAttentionItem
     }
 
     /**
-     * Moves the transfer $itemUlid to checkout $checkoutUlid of the same customer (ConfirmPayment::move).
+     * Moves the transfer $itemUlid to checkout $checkoutUlid of the same customer (ConfirmPayment::move), with
+     * $receivedAt, when the bank credited it, as staff read it on the statement.
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused item_not_found · not_a_transfer · already_resolved · move_same_order · and ConfirmPayment's
      */
-    public function move(User $actor, string $itemUlid, string $checkoutUlid, ?string $note = null): ConfirmedPayment
+    public function move(User $actor, string $itemUlid, string $checkoutUlid, DateTimeInterface $receivedAt, ?string $note = null): ConfirmedPayment
     {
         $this->support->forbid();
 
-        return $this->confirm->move($actor, $itemUlid, $checkoutUlid, $note);
+        return $this->confirm->move($actor, $itemUlid, $checkoutUlid, $receivedAt, $note);
     }
 
     /**

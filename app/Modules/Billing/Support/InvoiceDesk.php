@@ -104,18 +104,20 @@ final class InvoiceDesk
     }
 
     /**
-     * Refuses issue time $at earlier than the minute checkout $checkoutId (locked by the caller) was opened:
-     * the issue time is frozen for good (2123), so a time read in the wrong zone or on the wrong day must not
-     * get in. The opening, not the payment: paid_at is when staff confirmed the money in the app, and staff
-     * may have issued on Bkav before confirming, so a real issue time can come before it. The minute, not
-     * the second: Bkav may show the issue time to the minute.
+     * Refuses issue time $at earlier than the minute checkout $checkoutId (locked by the caller) was paid, or
+     * opened when that is later: the issue time is frozen for good (2123), so a time read in the wrong zone or
+     * on the wrong day must not get in. The payment is paid_at, the bank's received time staff typed when
+     * confirming (ConfirmPayment), not the confirm clock: staff may issue on Bkav once the money is in and
+     * confirm later, so a real issue time can come before the confirm, never before the money. The opening
+     * when later: a transfer moved from another order may have come in before this one was opened. The
+     * minute, not the second: Bkav and the bank statement may show the time to the minute.
      *
      * @throws InvoiceRefused issued_before_order
      */
     public static function notBeforeOrder(int $checkoutId, CarbonImmutable $at): void
     {
-        $order = DB::selectOne('select created_at from billing_checkouts where id = ?', [$checkoutId]);
-        if (! $order instanceof stdClass || $at->lessThan(CarbonImmutable::parse(Cast::string($order->created_at))->startOfMinute())) {
+        $order = DB::selectOne('select greatest(created_at, paid_at) as since from billing_checkouts where id = ?', [$checkoutId]);
+        if (! $order instanceof stdClass || $at->lessThan(CarbonImmutable::parse(Cast::string($order->since))->startOfMinute())) {
             throw new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_ORDER);
         }
     }

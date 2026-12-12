@@ -255,7 +255,7 @@ it('records a renewal order paid for its period only: the running plan unchanged
     $before = DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'current_period_start', 'current_period_end', 'status']);
     $order = rnwRenewals($sub)[0];
 
-    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1');
+    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1', now());
     rnwRenew();
 
     expect($paid->result)->toBe(ConfirmedPayment::APPLIED)
@@ -298,7 +298,7 @@ it('lets a plan change paid now replace an open renewal, which the next pass ope
 
     expect(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['cancelled']);
 
-    expect(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTRNW3')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTRNW3', now())->result)->toBe(ConfirmedPayment::APPLIED);
     rnwRenew();
 
     expect(array_map(fn (array $o): array => [$o['status'], $o['item']], rnwRenewals($sub)))->toBe([['cancelled', rnwItem('plan.biz')], ['open', rnwItem('plan.ind')]]);
@@ -311,7 +311,7 @@ it('turns into a transfer for staff a late payment of a renewal order cancelled 
     $order = rnwRenewals($sub)[0];
     app(CancelSubscription::class)->atPeriodEnd($staff, RNW_SITE);
 
-    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW4');
+    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW4', now());
 
     expect($paid->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(DB::table('billing_checkouts')->where('ulid', $order['ulid'])->value('status'))->toBe('cancelled')
@@ -480,7 +480,7 @@ it('keeps a first plan pending for a week after its last order\'s time to pay en
     expect(Artisan::call('billing:expire'))->toBe(0);
     expect([DB::table('subscriptions')->where('id', $sub)->value('status'), DB::table('billing_checkouts')->where('ulid', $ulid)->value('status')])->toBe(['pending', 'expired']);
 
-    expect(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW5')->result)->toBe(ConfirmedPayment::APPLIED)
+    expect(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW5', now())->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active');
 });
 
@@ -495,7 +495,7 @@ it('expires a first plan once its last order\'s time to pay ended a week ago, ca
     expect(Artisan::call('billing:expire'))->toBe(0);
 
     expect([DB::table('subscriptions')->where('id', $sub)->value('status'), DB::table('billing_checkouts')->where('ulid', $ulid)->value('status')])->toBe(['expired', 'cancelled'])
-        ->and(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW6')->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW6', now())->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });
 

@@ -89,7 +89,7 @@ function snrUpgradeWaiting(): array
 {
     $staff = snrStaff();
     $bought = app(OpenCheckout::class)->plan($staff, SNR_SITE, 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
-    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FTSNR1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FTSNR1', now())->result)->toBe(ConfirmedPayment::APPLIED);
 
     return [$staff, app(ChangeSitePlan::class)->plan($staff, SNR_SITE, 'plan.ind', 'https://a.test/admin/thanh-toan')];
 }
@@ -149,7 +149,7 @@ const SNR_RIVAL = <<<'PHP'
     try {
         echo json_encode(match ($mode) {
             'confirm' => ['result' => app(App\Modules\Billing\Actions\ConfirmPayment::class)
-                ->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), $target, (int) $vnd, $ref)->result, 'held' => $held],
+                ->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), $target, (int) $vnd, $ref, now())->result, 'held' => $held],
             'now' => ['item' => app(App\Modules\Billing\Actions\ChangeSitePlanNow::class)
                 ->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), $target, ['plan' => 'plan.lpk'], 'Hạ gói ngay theo ý khách')['item'], 'held' => $held],
             default => ['rolled' => app(App\Modules\Billing\Actions\RollPeriod::class)->handle((int) $target)['outcome'] ?? null, 'held' => $held],
@@ -224,10 +224,10 @@ it('applies nothing of a move up paid at the same moment a staff change now canc
     [$staff, $upgrade] = snrUpgradeWaiting();
 
     $race = snrRace(['now', (string) $staff->getKey(), SNR_SITE, '0', '-'],
-        fn () => app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSNR3'));
+        fn () => app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSNR3', now()));
 
     $raced = DB::table('billing_checkouts')->where('ulid', $upgrade->ulid)->first(['status', 'attention', 'received_vnd']);
-    $again = app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSNR3');
+    $again = app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSNR3', now());
     $checkout = DB::table('billing_checkouts')->where('ulid', $upgrade->ulid)->first(['status', 'attention']);
     expect($race['rival'])->toBe(['item' => snrItem('plan.lpk'), 'held' => true])
         ->and($race['refused']?->reason)->toBe(CheckoutRefused::NOT_APPLIED)

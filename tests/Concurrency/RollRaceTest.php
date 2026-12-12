@@ -205,7 +205,7 @@ it('applies to its period a renewal transfer confirmed while the roll moves that
     });
 
     $race = rlrRace(['roll', '0', (string) $sub],
-        fn () => app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTRLR1'));
+        fn () => app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTRLR1', now()));
     $next = app(RollPeriod::class)->handle($sub);
 
     expect($race['rival'])->toBe(['rolled' => RollPeriod::PAST_DUE, 'held' => true])
