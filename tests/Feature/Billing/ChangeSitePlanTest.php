@@ -697,3 +697,106 @@ it('prices an add-on with the custom plan\'s commitment step only while the comm
         ->and($addon['snapshot']['added']['quoted_vnd'])->toBeGreaterThan(app(QuoteSiteComposition::class)->composition($more, 12)->totals['net'])
         ->and((int) DB::table('subscriptions')->where('id', $sub)->value('commitment_months'))->toBe(12);
 });
+
+/** $code's marginal cost raised to $vnd from now on, as staff write it on the pricing page. */
+function chgCostNow(string $code, int $vnd): void
+{
+    DB::connection('pgsql_admin')->table('billing_item_costs')->insert([
+        'item_id' => chgItem($code), 'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"), 'cost_vnd' => $vnd,
+    ]);
+    CatalogSettings::bumpVersion();
+}
+
+/** @return array{0: string, 1: array<string, mixed>}|null the quote's refusal: its reason and details */
+function chgQuoteRefusal(Closure $run): ?array
+{
+    try {
+        $run();
+    } catch (QuoteRefused $e) {
+        return [$e->reason, $e->details];
+    }
+
+    return null;
+}
+
+it('prices an add-on to a custom plan whose held part a cost rise put under the floor or the margin, which guard a new sale only', function (int $langCost, ?int $commitment, string $rule, array $added): void {
+    $staff = chgStaff();
+    $held = ['feature.intro' => 1, 'feature.lang' => 1];
+    if ($commitment !== null) {
+        DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+            'group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+            'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+        ]);
+        CatalogSettings::bumpVersion();
+    }
+    $opened = app(OpenCheckout::class)->composition($staff, CHG_SITE, $held, $commitment, 'monthly', CHG_RETURN);
+    expect(chgPay($staff, $opened, 'FTHELD'.Str::upper(Str::random(6)))->result)->toBe(ConfirmedPayment::APPLIED);
+    $sub = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
+    // since the sale a language costs the platform more: intro + a language is no longer sold new
+    chgCostNow('feature.lang', $langCost);
+    $more = ['feature.intro' => 1, 'feature.lang' => 1, 'feature.roles' => 1, 'feature.flow' => 1];
+
+    $refusedNew = chgQuoteRefusal(fn () => app(QuoteSiteComposition::class)->composition($held, $commitment));
+    $addon = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $more, CHG_RETURN);
+
+    // intro + a language: 428 000, one task, 419 000 (409 000 at the 3 % commitment step). With roles and
+    // flow, three tasks at 8 % (11 % committed): 1 219 000 (1 179 000), cost + AI well under 40 % of it. The
+    // add-on adds the difference, under the 898 000 roles and flow are worth at retail
+    $checkout = chgCheckout($addon);
+    $days = $checkout['snapshot']['days'];
+    expect($refusedNew)->toBe([QuoteRefused::BELOW_FLOOR, ['rule' => $rule]])
+        ->and($checkout['purpose'])->toBe('addon')
+        ->and($checkout['snapshot']['added'])->toBe($added)
+        ->and($checkout['snapshot']['from']['net_vnd'])->toBe($added['held_quoted_vnd'])
+        ->and($checkout['snapshot']['to']['net_vnd'])->toBe($added['held_quoted_vnd'] + $added['vnd'])
+        ->and($checkout['line']['net'])->toBe(intdiv(2 * $added['vnd'] * $days['left'] + $days['total'], 2 * $days['total']))
+        ->and(chgSets($sub))->toBe(['current', 'staged']);
+
+    expect(chgPay($staff, $addon, 'FTHELDADD'.Str::upper(Str::random(4)))->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(chgSets($sub))->toBe(['retired', 'current']);
+})->with([
+    'held under the floor' => [370_000, null, 'floor', ['vnd' => 800_000, 'quoted_vnd' => 1_219_000, 'held_quoted_vnd' => 419_000]],
+    'held under the margin' => [150_000, null, 'margin', ['vnd' => 800_000, 'quoted_vnd' => 1_219_000, 'held_quoted_vnd' => 419_000]],
+    'held under the margin, its commitment running' => [150_000, 12, 'margin', ['vnd' => 770_000, 'quoted_vnd' => 1_179_000, 'held_quoted_vnd' => 409_000]],
+]);
+
+it('still refuses an add-on whose new composition is under the floor, opening nothing', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
+    chgCostNow('feature.lang', 500_000);
+
+    // intro + a language + news: 527 000, raised to the most it may cost (519 000), still under the floor
+    // of cost 523 000 + 1.5 × the AI
+    $refused = chgQuoteRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.lang' => 1, 'feature.news' => 1], CHG_RETURN));
+
+    expect($refused)->toBe([QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']])
+        ->and(DB::table('billing_checkouts')->where('purpose', 'addon')->exists())->toBeFalse()
+        ->and(chgSets($sub))->toBe(['current']);
+});
+
+it('never makes an add-on cheaper when what is held costs the platform more: the held part is quoted unraised', function (): void {
+    $staff = chgStaff();
+    // the business plan and jobs: 299 000 + 39 000, so 329 000 (465 000 at retail)
+    $held = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.jobs' => 1];
+    $more = $held + ['feature.prod' => 1, 'feature.flow' => 1, 'feature.roles' => 1];
+    $sub = chgBuyCustom($staff, $held);
+    // seven tasks at 15 %: 1 462 000 → 1 239 000, so products, workflow and roles add 910 000
+    $before = app(QuoteSiteComposition::class)->composition($more)->totals['net'] - app(QuoteSiteComposition::class)->composition($held)->totals['net'];
+
+    // news now costs the platform 400 000: sold new, the held set would be raised to its cap 459 000 (still
+    // under the 489 000 floor, so refused); quoted as sold it stays 329 000, and what is added is not cheaper
+    chgCostNow('feature.news', 400_000);
+    $refusedHeld = chgQuoteRefusal(fn () => app(QuoteSiteComposition::class)->composition($held));
+    $sold = app(QuoteSiteComposition::class)->sold($held);
+    $addon = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $more, CHG_RETURN);
+    $checkout = chgCheckout($addon);
+
+    expect($before)->toBe(910_000)
+        ->and($checkout['purpose'])->toBe('addon')
+        ->and($checkout['snapshot']['added'])->toBe(['vnd' => $before, 'quoted_vnd' => 1_239_000, 'held_quoted_vnd' => 329_000])
+        ->and($refusedHeld)->toBe([QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']])
+        ->and($sold->totals['net'])->toBe(329_000)
+        ->and($sold->composition['floor_raised'] ?? null)->toBeFalse()
+        ->and($checkout['snapshot']['from']['net_vnd'])->toBe(329_000)
+        ->and(chgSets($sub))->toBe(['current', 'staged']);
+});
