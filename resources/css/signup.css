@@ -462,8 +462,8 @@ button.su-lk {
     }
 }
 
-/* below the board's phone frame six 44 px boxes no longer fit: they share the width instead of scrolling */
-@media (max-width: 359px) {
+/* below 372 px six 44 px boxes with 10 px gaps no longer fit: the gap narrows to 6 px so the boxes stay 44 px wide down to 352 px, and below that they share the width instead of scrolling */
+@media (max-width: 371px) {
     .su-otp {
         gap: 6px;
     }
