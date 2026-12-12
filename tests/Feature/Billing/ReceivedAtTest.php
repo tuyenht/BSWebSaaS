@@ -12,6 +12,7 @@ use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -21,6 +22,7 @@ use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Fixtures\FakeBillingGateway;
 
 /*
  * The bank's received time staff type when confirming a transfer (ConfirmPayment, «Thời điểm nhận tiền»):
@@ -223,6 +225,7 @@ function rcvRenewals(int $sub): array
 }
 
 it('opens the renewal beside a change in its days of grace, and the change paid in time first cancels the renewal', function (int $late, bool $applies): void {
+    $gateway = FakeBillingGateway::install();
     $staff = rcvStaff();
     // the period ends in five days: its renewal is due
     $sub = rcvRunning(5);
@@ -233,14 +236,18 @@ it('opens the renewal beside a change in its days of grace, and the change paid 
 
     rcvRenew();
     $renewals = rcvRenewals($sub);
+    $renewal = (string) DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->value('ulid');
     $left = rcvCheckout($opened->ulid)['status'];
+    $toldBefore = $gateway->cancelled();
     $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVRENEW', $received);
 
     expect($renewals)->toBe(['open']);
     if ($applies) {
-        // left waiting for ExpireBilling, expired so that the renewal is the one open checkout
+        // left waiting for ExpireBilling, expired so that the renewal is the one open checkout; the gateway
+        // told, after the commit, of the renewal the change cancelled and of nothing else
         expect($left)->toBe('expired')
             ->and($done->result)->toBe(ConfirmedPayment::APPLIED)
+            ->and($gateway->cancelled())->toBe([$renewal])
             ->and(rcvCheckout($opened->ulid)['status'])->toBe('paid')
             ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.ind'))
             ->and(rcvRenewals($sub))->toBe(['cancelled'])
@@ -252,9 +259,12 @@ it('opens the renewal beside a change in its days of grace, and the change paid 
             ->and((int) DB::table('billing_checkout_lines as l')->join('billing_checkouts as c', 'c.id', '=', 'l.checkout_id')
                 ->where('c.subscription_id', $sub)->where('c.purpose', 'renew')->where('c.status', 'open')->value('l.item_id'))->toBe(rcvItem('plan.ind'));
     } else {
-        // past its days of grace: replaced by the renewal, its money waits for staff
+        // past its days of grace: replaced by the renewal, its money waits for staff, the gateway told of
+        // nothing more by the confirm
         expect($left)->toBe('cancelled')
             ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
+            ->and($gateway->cancelled())->toBe($toldBefore)
+            ->and($gateway->cancelled())->not->toContain($renewal)
             ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null])
             ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
             ->and(rcvRenewals($sub))->toBe(['open'])
@@ -266,6 +276,7 @@ it('opens the renewal beside a change in its days of grace, and the change paid 
 ]);
 
 it('sends the money of a change in its days of grace to staff once the renewal opened beside it was paid first, the plan unchanged', function (): void {
+    $gateway = FakeBillingGateway::install();
     $staff = rcvStaff();
     $sub = rcvRunning(5);
     $opened = rcvChange($staff);
@@ -282,6 +293,7 @@ it('sends the money of a change in its days of grace to staff once the renewal o
         ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'expired', 'paid' => null])
         ->and(rcvRenewals($sub))->toBe(['paid'])
+        ->and($gateway->cancelled())->toBe([])
         ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVLATER')
         ->and(array_column(rcvAudits('billing.checkout.transfer_recorded'), 'why'))->toBe(['changed']);
@@ -295,9 +307,11 @@ it('lets the customer\'s new change replace one in its days of grace at once, th
     $received = rcvCheckout($opened->ulid)['expires']->subHour();
 
     $second = rcvChange($staff);
+    $gateway = FakeBillingGateway::install();
     $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVSECOND', $received);
 
     expect(rcvCheckout($second->ulid)['status'])->toBe('open')
+        ->and($gateway->cancelled())->toBe([])
         ->and(DB::table('billing_checkouts')->where('status', 'open')->count())->toBe(1)
         ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null])
@@ -328,13 +342,102 @@ it('opens the owed renewal beside a change in its days of grace whose period end
     $received = rcvCheckout($opened->ulid)['expires']->subHour();
 
     rcvRenew();
+    $gateway = FakeBillingGateway::install();
     $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVOWED', $received);
 
     expect(rcvRenewals($sub))->toBe(['open'])
+        ->and($gateway->cancelled())->toBe([])
         ->and($done->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'expired', 'paid' => null])
         ->and((int) DB::table('subscriptions')->where('id', $sub)->value('item_id'))->toBe(rcvItem('plan.biz'))
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVOWED');
+});
+
+it('records the transfer of the renewal a change paid in time cancelled as money paid for a cancelled order, the plan and period unchanged', function (): void {
+    $gateway = FakeBillingGateway::install();
+    $staff = rcvStaff();
+    $sub = rcvRunning(5);
+    $opened = rcvChange($staff);
+    // its time to pay ended two days ago
+    rcvShift($opened->ulid, '5 days');
+    $received = rcvCheckout($opened->ulid)['expires']->subHour();
+    rcvRenew();
+    $renewal = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVCHANGE', $received)->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(rcvRenewals($sub))->toBe(['cancelled']);
+    $period = DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'status', 'current_period_start', 'current_period_end']);
+    $told = $gateway->cancelled();
+
+    $done = app(ConfirmPayment::class)->handle($staff, $renewal->ulid, (int) $renewal->amount_vnd, 'FTRCVRENEWLATE', CarbonImmutable::now());
+
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(rcvCheckout($renewal->ulid))->toMatchArray(['status' => 'cancelled', 'attention' => 'paid_cancelled', 'paid' => null, 'applied' => null])
+        ->and($item = DB::table('billing_attention_items')->where('kind', 'transfer')->sole(['checkout_id', 'bank_ref', 'received_vnd', 'resolved_at']))->not->toBeNull()
+        ->and([(int) $item->checkout_id, $item->bank_ref, (int) $item->received_vnd, $item->resolved_at])
+        ->toBe([rcvCheckout($renewal->ulid)['id'], 'FTRCVRENEWLATE', (int) $renewal->amount_vnd, null])
+        ->and(array_column(rcvAudits('billing.checkout.transfer_recorded'), 'why'))->toBe(['cancelled'])
+        ->and(DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'status', 'current_period_start', 'current_period_end']))->toEqual($period)
+        ->and((int) $period->item_id)->toBe(rcvItem('plan.ind'))
+        ->and(rcvAudits('billing.subscription.renewal_paid'))->toBe([])
+        ->and($gateway->cancelled())->toBe($told);
+});
+
+it('rolls a paid renewal while a change to the custom plan waits expired in its days of grace, its staged set left waiting, its money then waiting for staff', function (): void {
+    $staff = rcvStaff();
+    $sub = rcvRunning(5);
+    $opened = app(ChangeSitePlan::class)->composition($staff, RCV_SITE, ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.lang' => 1], RCV_RETURN);
+    $staged = DB::table('subscription_item_sets')->where('subscription_id', $sub)->sole(['id', 'state', 'checkout_id']);
+    // its time to pay ended two days ago
+    rcvShift($opened->ulid, '5 days');
+    $received = rcvCheckout($opened->ulid)['expires']->subHour();
+    rcvRenew();
+    $renewal = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
+    expect(app(ConfirmPayment::class)->handle($staff, $renewal->ulid, (int) $renewal->amount_vnd, 'FTRCVROLLED', CarbonImmutable::now())->result)
+        ->toBe(ConfirmedPayment::APPLIED);
+    // time passes to a minute after the period's end: the renewal and the change priced for it follow it
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($opened, $sub): void {
+        $admin->statement('set local session_replication_role = replica');
+        $shift = (string) $admin->scalar("select (current_period_end - (now() - interval '1 minute'))::text from subscriptions where id = ?", [$sub]);
+        $admin->update('update subscriptions set current_period_start = current_period_start - ?::interval, current_period_end = current_period_end - ?::interval where id = ?', [$shift, $shift, $sub]);
+        $admin->update(<<<'SQL'
+            update billing_checkouts set composition = jsonb_set(composition, '{renewal,from}',
+                to_jsonb(to_char(((composition->'renewal'->>'from')::timestamptz - ?::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+            where subscription_id = ? and purpose = 'renew'
+            SQL, [$shift, $sub]);
+        $admin->update(<<<'SQL'
+            update billing_checkouts set composition = jsonb_set(composition, '{period,end}',
+                to_jsonb(to_char(((composition->'period'->>'end')::timestamptz - ?::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+            where ulid = ?
+            SQL, [$shift, $opened->ulid]);
+    });
+    $end = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $sub)->value('current_period_end'));
+    expect(RenewalCheckouts::nextPaid($sub))->toBeTrue();
+
+    expect(Artisan::call('billing:roll'))->toBe(0);
+    $rolled = DB::table('subscriptions')->where('id', $sub)->first(['status', 'item_id', 'current_period_start', 'current_period_end']);
+    $changeId = rcvCheckout($opened->ulid)['id'];
+
+    expect(rcvAudits('billing.subscription.renewed'))->toHaveCount(1)
+        ->and($rolled->status)->toBe('active')
+        ->and((int) $rolled->item_id)->toBe(rcvItem('plan.biz'))
+        ->and(CarbonImmutable::parse($rolled->current_period_start)->equalTo($end))->toBeTrue()
+        ->and(CarbonImmutable::parse($rolled->current_period_end)->greaterThan($end))->toBeTrue()
+        // the staged set waits on, the change it waits on still payable (open or expired, the database's rule)
+        ->and(rcvCheckout($opened->ulid)['status'])->toBe('expired')
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->sole(['id', 'state', 'checkout_id']))->toEqual($staged)
+        ->and([$staged->state, (int) $staged->checkout_id])->toBe(['staged', $changeId])
+        // the next period paid no longer stands between the change and its payment: the period it was priced for has
+        ->and(RenewalCheckouts::nextPaid($sub))->toBeFalse()
+        ->and(ApplyPaidCheckout::changeStillFits($changeId, $sub, $received))->toBeFalse();
+
+    $done = app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTRCVAFTERROLL', $received);
+
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(rcvCheckout($opened->ulid))->toMatchArray(['status' => 'expired', 'paid' => null])
+        ->and(DB::table('subscriptions')->where('id', $sub)->first(['status', 'item_id', 'current_period_start', 'current_period_end']))->toEqual($rolled)
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->sole(['id', 'state', 'checkout_id']))->toEqual($staged)
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FTRCVAFTERROLL')
+        ->and(array_column(rcvAudits('billing.checkout.transfer_recorded'), 'why'))->toBe(['changed']);
 });
 
 it('refuses a received time after now, or before the minute the order was opened, writing nothing, and takes one from that minute', function (): void {
