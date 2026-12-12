@@ -8,7 +8,8 @@ use App\Modules\Shared\Ai\TranslationRole;
 
 /*
  * The deterministic translation check: Block rules (empty answer, source-language leftovers, numbers,
- * placeholders, untranslated), Warn rules (Google title / description length), and the guards against
+ * placeholders, untranslated, a Google title / description over its limit, a Vietnamese brand with no name
+ * of its own in the Google title), Warn rules (a short Google title / description), and the guards against
  * blocking a good translation.
  */
 
@@ -145,13 +146,13 @@ it('blocks an answer identical to a source of three words or more that has Vietn
         ->and(lintBlocks('Cơ Khí Chính Xác An Vinh', 'Cơ Khí Chính Xác An Vinh', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh')))->toBe([]);
 });
 
-it('warns, never blocks, on the length of a Google title and description, by role and language', function (): void {
+it('warns on a short Google title or description and blocks a long one, by role and language', function (): void {
     $context = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
     $issues = TranslationLint::check(['Tiêu đề', 'Mô tả'], ['Short', str_repeat('word ', 40)], 'vi', 'en', $context);
 
     expect(array_map(fn ($i) => [$i->index, $i->code, $i->severity], $issues))->toBe([
         [0, 'seo_title_length', LintSeverity::Warn],
-        [1, 'seo_description_length', LintSeverity::Warn],
+        [1, 'seo_description_too_long', LintSeverity::Block],
     ]);
     // the same 20 characters are a good title in Japanese (half the limits) and a short one in English
     $title = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle]]);
@@ -176,4 +177,73 @@ it('keeps no website, brand or customer name in the rule files, and a version', 
         $code = str_replace('Bảo Sơn Content Engine', '', $code);
         expect($code)->not->toMatch('/An Vinh|Bảo Sơn|baoson|anvinh/iu');
     }
+});
+
+it('blocks a Google title over 60 characters and a description over 160, counting every character, and lets the limit itself pass', function (): void {
+    $context = new TranslationContext('page', false, null, null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
+    $title = str_repeat('Ab, cd ', 8).'Abcde';               // 61 characters, spaces and commas included
+    $description = str_repeat('Abc, def. ', 16).'A';        // 161
+
+    $issues = TranslationLint::check(['Tiêu đề', 'Mô tả'], [$title, $description], 'vi', 'en', $context);
+    expect(array_map(fn ($i) => [$i->index, $i->code, $i->severity], $issues))->toBe([
+        [0, 'seo_title_too_long', LintSeverity::Block],
+        [1, 'seo_description_too_long', LintSeverity::Block],
+    ])
+        ->and($issues[0]->detail)->toContain('has 61 characters')->toContain('at most 60')
+        ->and($issues[1]->detail)->toContain('has 161 characters')->toContain('at most 160');
+    // exactly at the limit: no issue; the limits are halved in Japanese, Chinese and Korean
+    expect(TranslationLint::check(['Tiêu đề', 'Mô tả'], [mb_substr($title, 0, 60), mb_substr($description, 0, 160)], 'vi', 'en', $context))->toBe([])
+        ->and(lintBlocks('Tiêu đề', str_repeat('安', 31), 'ja', new TranslationContext('page', roles: [0 => [TranslationRole::SeoTitle]])))->toBe(['seo_title_too_long'])
+        ->and(lintBlocks('Tiêu đề', str_repeat('安', 30), 'ja', new TranslationContext('page', roles: [0 => [TranslationRole::SeoTitle]])))->toBe([])
+        // only the Google title and description have a limit
+        ->and(lintBlocks('Tiêu đề', $description, 'en', new TranslationContext('page', roles: [0 => [TranslationRole::Title]])))->toBe([]);
+});
+
+it('blocks a Google title holding a Vietnamese brand the website has no name for in that language, accents or not, and nothing else of the brand', function (): void {
+    $seo = [0 => [TranslationRole::SeoTitle]];
+    $none = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, $seo);
+    expect(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | Cơ Khí Chính Xác An Vinh', 'en', $none))->toBe(['brand_in_seo_title'])
+        // the same brand without its accents, or in another case
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | Co Khi Chinh Xac An Vinh', 'en', $none))->toBe(['brand_in_seo_title'])
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | CO KHI CHINH XAC AN VINH', 'en', $none))->toBe(['brand_in_seo_title'])
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training', 'en', $none))->toBe([])
+        // the website has its own English name: that one is used
+        ->and(lintBlocks('Đào tạo | Cơ Khí Chính Xác An Vinh', 'Training | An Vinh Precision', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', 'An Vinh Precision', $seo)))->toBe([])
+        // a brand with no Vietnamese letter reads the same in English: it may stay
+        ->and(lintBlocks('Đào tạo | BS Tech', 'Training | BS Tech', 'en', new TranslationContext('page', false, 'BS Tech', null, $seo)))->toBe([])
+        // the title, the short description and the body keep the brand as it is
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh tuyển dụng', 'Cơ Khí Chính Xác An Vinh is hiring', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::Title]])))->toBe([])
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh tuyển dụng', 'We at Cơ Khí Chính Xác An Vinh are hiring', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh')))->toBe([])
+        // in Vietnamese nothing of this applies
+        ->and(lintBlocks('Training | An Vinh', 'Đào tạo | Cơ Khí Chính Xác An Vinh', 'vi', $none, 'en'))->toBe([]);
+});
+
+it('matches the brand only as whole words, and keeps a brand the target language writes itself', function (): void {
+    $seo = [0 => [TranslationRole::SeoTitle]];
+    $brand = fn (string $name): TranslationContext => new TranslationContext('page', false, $name, null, $seo);
+    // a short brand inside a longer word is not the brand
+    expect(lintBlocks('Đào tạo sản phẩm', 'Product Training', 'en', $brand('Đức')))->toBe([])
+        ->and(lintBlocks('Cà phê Việt', 'Vietnamese Coffee', 'en', $brand('Việt')))->toBe([])
+        ->and(lintBlocks('Bài học mùa', 'Lessons of the Season', 'en', $brand('Sơn')))->toBe([])
+        ->and(lintBlocks('Khách Hungary', 'Hungarian Guests', 'en', $brand('Hưng')))->toBe([])
+        // the brand as a word of its own still is
+        ->and(lintBlocks('Đào tạo | Đức', 'Training | Duc', 'en', $brand('Đức')))->toBe(['brand_in_seo_title'])
+        // a brand whose only marks French writes too stays in a French title
+        ->and(lintBlocks('Đào tạo | Café Paris', 'Formation | Café Paris', 'fr', $brand('Café Paris')))->toBe([]);
+});
+
+it('blocks an English Google title and description that are too long, and a title holding the brand with no English name', function (): void {
+    $context = new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh', null, [0 => [TranslationRole::SeoTitle], 1 => [TranslationRole::SeoDescription]]);
+    $title = 'Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh';
+    $description = 'Periodic occupational safety training for workers at precision mechanical workshops: safe operation of CNC machines, fire prevention and first aid, certified every year.';
+    $description .= str_repeat('.', 179 - mb_strlen($description));
+    expect(mb_strlen($title))->toBe(64)->and(mb_strlen($description))->toBe(179);
+
+    $issues = TranslationLint::check(['Huấn luyện an toàn định kỳ | Cơ Khí Chính Xác An Vinh', 'Huấn luyện an toàn lao động định kỳ'], [$title, $description], 'vi', 'en', $context);
+
+    expect(array_map(fn ($i) => [$i->index, $i->code], array_values(array_filter($issues, fn ($i) => $i->isBlock()))))->toBe([
+        [0, 'seo_title_too_long'],
+        [0, 'brand_in_seo_title'],
+        [1, 'seo_description_too_long'],
+    ]);
 });
