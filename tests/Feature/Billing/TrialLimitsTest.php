@@ -281,6 +281,9 @@ describe('the reader', function (): void {
                 'indexable' => true, 'trial' => false,
             ]);
 
+        // and the storefront settings read, with no website open, asks nothing of the plans
+        expect(app(TrialRules::class)->indexableExpression())->toBe(['null::jsonb', []]);
+
         // the website's own value wins over its plan
         trlIn(1, fn () => SiteFeature::query()->create(['feature_key' => TrialRules::ENTRIES, 'value' => 7]));
         expect(trlIn(1, fn (): int => app(TrialRules::class)->entriesMax()))->toBe(7);

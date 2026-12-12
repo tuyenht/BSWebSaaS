@@ -88,13 +88,20 @@ final readonly class TrialRules
 
     /**
      * indexable() as one SQL expression, for a read that already goes to the database (the storefront's
-     * settings read): pass what it yields to indexableFrom(). Inside a site context only.
+     * settings read): pass what it yields to indexableFrom(). With no website open it is null, the
+     * registry's default (found by search engines), as indexable() answers.
      *
-     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     * @return array{0: literal-string, 1: list<int|string>} the SQL and its bindings
      */
     public function indexableExpression(): array
     {
-        return $this->entitlement->featureValueExpression(self::INDEXABLE);
+        if (! $this->current->hasId()) {
+            return ['null::jsonb', []];
+        }
+        /** @var array{0: literal-string, 1: list<int|string>} $expression built from constants only; the key and the website go in the bindings */
+        $expression = $this->entitlement->featureValueExpression(self::INDEXABLE);
+
+        return $expression;
     }
 
     /** indexable() from what indexableExpression() yielded (the stored jsonb, or null for the default). */
