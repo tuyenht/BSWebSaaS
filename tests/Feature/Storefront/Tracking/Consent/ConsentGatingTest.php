@@ -72,7 +72,7 @@ it('prints the bar, the dialog and the footer link where the website asks for co
 
     expect(substr_count($html, 'data-sf-consent='))->toBe(1)
         ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
-        ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads']], JSON_UNESCAPED_SLASHES)).'">')
+        ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads'], 's' => 1], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
         ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý tất cả</button>')
         ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
@@ -214,6 +214,11 @@ it('names a parent domain for a refusal to clear Google’s older cookies only w
     // the page hands it to the island, and only where there is one
     expect($page('www.x.vn', what: 'html'))->toContain(e('"c":["x.vn"]'))
         ->and($page('av1.baoson.net', true, 'html'))->toContain('data-sf-consent="')->not->toContain(e('"c":'));
+
+    // a platform subdomain is marked, so the island never keeps or reads the plain name there; a
+    // customer's own domain is not
+    expect($page('av1.baoson.net', true, 'html'))->toContain(e(',"s":1}'))
+        ->and($page('www.x.vn', what: 'html'))->not->toContain(e('"s":'));
 });
 
 it('sends every visitor the same page, whatever their choice or privacy signal: the browser decides, and the server never loads Ads', function (): void {
