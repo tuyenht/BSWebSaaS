@@ -93,7 +93,8 @@ if (wait && resend) {
 
 // «Tiếp tục» and «Xác minh» send their form once: a second press (or Enter) while the first is on its
 // way is ignored, so the answer to the first press is the page that shows. Coming back to the page
-// (Back, or the browser's kept copy of it) frees the button again. Nothing changes how it looks.
+// (Back, or the browser's kept copy of it), or 8 seconds without an answer, allows a new press.
+// Nothing changes how it looks.
 const once = [...document.querySelectorAll('form[data-su-once]')];
 once.forEach((form) => {
     form.addEventListener('submit', (e) => {
@@ -105,18 +106,11 @@ once.forEach((form) => {
             return;
         }
         form.dataset.suSent = '1';
-        form.querySelectorAll('button[type="submit"]:not(:disabled)').forEach((button) => {
-            button.disabled = true;
-            button.dataset.suHeld = '1';
-        });
+        // The button itself stays enabled: a stopped or failed send must never leave it dead, and a
+        // greyed button is not on the board. Stop or Esc can be followed by a fresh press after a moment.
+        window.setTimeout(() => delete form.dataset.suSent, 8000);
     });
 });
 window.addEventListener('pageshow', () => {
-    once.forEach((form) => {
-        delete form.dataset.suSent;
-        form.querySelectorAll('[data-su-held]').forEach((button) => {
-            button.disabled = false;
-            delete button.dataset.suHeld;
-        });
-    });
+    once.forEach((form) => delete form.dataset.suSent);
 });

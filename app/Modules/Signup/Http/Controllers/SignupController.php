@@ -433,7 +433,11 @@ final readonly class SignupController
     {
         return static function (string $attribute, mixed $value, Closure $fail): void {
             $word = '[\p{L}\p{M}](?:[\p{L}\p{M}\'\x{2019}\x{2018}\x{2013}\x{00B7}\x{30FB}-]*[\p{L}\p{M}])?\.?';
-            if (preg_match('/\A'.$word.'(?:\h+'.$word.')*\z/u', Cast::string($value)) !== 1) {
+            // Hangul fillers, variation selectors, the Mongolian vowel separator and the Braille blank
+            // count as letters or spaces to the pattern but print as nothing.
+            $blank = '/[\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{180E}\x{2800}]/u';
+            $name = Cast::string($value);
+            if (preg_match($blank, $name) === 1 || preg_match('/\A'.$word.'(?:\h+'.$word.')*\z/u', $name) !== 1) {
                 $fail(__('signup.page.error.name_chars'));
             }
         };

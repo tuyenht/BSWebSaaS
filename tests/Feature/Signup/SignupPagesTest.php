@@ -750,4 +750,7 @@ it('takes a person\'s name in any script, and refuses markup, addresses, digits 
     'a zero-width space' => ["Nguyễn\u{200B}An", false],
     'a control character' => ["Nguyễn\u{0007} An", false],
     'a right-to-left override' => ["An \u{202E}nv.x", false],
+    'a Hangul filler' => ["Nguyễn\u{3164}An", false],
+    'a variation selector' => ["An\u{FE0F}", false],
+    'a Braille blank between letters' => ["Hà\u{2800}An", false],
 ]);
