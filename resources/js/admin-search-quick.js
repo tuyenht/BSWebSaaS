@@ -89,6 +89,7 @@ export function attach(view, env = {}) {
     let request = null;
     let turn = 0;
     let asked = '';
+    let wanted = '';
 
     const drop = () => {
         turn++;
@@ -134,10 +135,11 @@ export function attach(view, env = {}) {
         // The field's words changed (or the field took the focus again): ask after the pause.
         input(again = false) {
             const words = String(view.q || '').trim().replace(/\s+/g, ' ');
-            cancel(timer);
-            timer = null;
             if (words.length < MIN_LENGTH) {
+                cancel(timer);
+                timer = null;
                 drop();
+                wanted = '';
                 asked = '';
                 view.rows = [];
                 view.active = -1;
@@ -147,15 +149,24 @@ export function attach(view, env = {}) {
                 return;
             }
             if (words === asked && view.status === 'done') {
+                cancel(timer);
+                timer = null;
+                drop();
+                wanted = '';
                 view.drop = true;
 
                 return;
             }
-            if (again && view.status === 'loading') {
+            if (again && view.status === 'loading' && words === wanted && (timer !== null || request !== null)) {
                 view.drop = true;
 
                 return;
             }
+            // New words (or nothing live for these): drop the old answer and ask again after the pause.
+            cancel(timer);
+            drop();
+            wanted = words;
+            view.active = -1;
             view.status = 'loading';
             view.drop = true;
             timer = later(() => {
@@ -221,6 +232,7 @@ export function attach(view, env = {}) {
             cancel(timer);
             timer = null;
             drop();
+            wanted = '';
         },
     };
 

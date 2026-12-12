@@ -354,3 +354,69 @@ test('Tab out of the field closes the list', async () => {
     assert.equal(part.drop, false);
     part.destroy();
 });
+
+test('blurring and refocusing within the pause still sends the request and never leaves the list on loading', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(100);
+    h.ctl.input(true); // the field took the focus again before the 250 ms were up
+    assert.equal(h.view.status, 'loading');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1, 'one request is sent');
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+
+    // the same on an empty answer and on a refused one
+    const e = harness();
+    e.type('zzz');
+    e.advance(50);
+    e.ctl.input(true);
+    e.advance(WAIT);
+    assert.equal(e.calls.length, 1);
+    e.calls[0].resolve(e.json({ groups: [] }));
+    await e.flush();
+    assert.equal(e.view.status, 'done');
+    assert.deepEqual(e.view.rows, []);
+
+    const f = harness();
+    f.type('zzz');
+    f.advance(50);
+    f.ctl.input(true);
+    f.advance(WAIT);
+    f.calls[0].resolve(f.json({}, 500));
+    await f.flush();
+    assert.equal(f.view.status, 'error');
+});
+
+test('an answer for the old words that arrives after new words were typed is ignored', async () => {
+    const h = harness();
+    h.type('ab');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+    h.type('abc');
+    assert.equal(h.view.status, 'loading', 'the list waits for the new answer');
+    assert.equal(h.calls[0].aborted, true, 'the request still in flight is dropped');
+    h.calls[0].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Ab', url: '/ab' }] }] }));
+    await h.flush();
+    assert.deepEqual(h.view.rows, []);
+    assert.equal(h.view.status, 'loading');
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Abc', url: '/abc' }] }] }));
+    await h.flush();
+    assert.deepEqual(h.view.rows.map((r) => r.url), ['/abc']);
+});
+
+test('Enter while the new answer is awaited does not open the row that was highlighted before', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    h.ctl.key(key('ArrowDown'));
+    assert.equal(h.view.active, 0);
+    h.type('an vinh pro');
+    assert.equal(h.view.active, -1);
+    h.ctl.key(key('Enter'));
+    assert.deepEqual(h.went, ['/admin/search?q=an%20vinh%20pro'], 'the results page, not the old row');
+});

@@ -449,7 +449,8 @@ it('draws the top bar\'s icon buttons with one shared button on both planes', fu
     $console = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
 
     // a website: search (phone), language, fullscreen, light/dark, the bell (the phone search's ← is in its own
-    // full-screen dialog, outside the bar); the console: the last four
+    // full-screen dialog; it is skipped because that dialog sits in a <template x-teleport> fragment, which the
+    // DOM scan does not enter); the console: the last four
     expect(topbarIconButtons($site))->toHaveCount(5)
         ->and(topbarIconButtons($console))->toHaveCount(4);
     foreach ([$site, $console] as $dom) {
