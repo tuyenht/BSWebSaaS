@@ -84,7 +84,7 @@ function eloStaff(): User
 function eloPaid(User $staff): array
 {
     $opened = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
-    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTELO1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTELO1', now())->result)->toBe(ConfirmedPayment::APPLIED);
     $row = DB::table('einvoices')->sole(['id', 'ulid', 'checkout_id']);
 
     return [(int) $row->id, $row->ulid, (int) $row->checkout_id];

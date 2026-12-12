@@ -123,7 +123,7 @@ function chgBuyCustom(User $staff, array $features): int
 
 function chgPay(User $staff, OpenedCheckout $opened, string $ref): ConfirmedPayment
 {
-    return app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, $ref);
+    return app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, $ref, now());
 }
 
 function chgRefusal(Closure $run): ?CheckoutRefused
@@ -428,7 +428,7 @@ it('records the money for staff instead of applying a change whose plan moved si
         ->and(chgSub($sub)['item'])->toBe(chgItem('plan.biz'))
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FT5I0006')
         ->and(json_decode(DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('changed')
-        ->and(ApplyPaidCheckout::changeStillFits((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id'), $sub))->toBeFalse();
+        ->and(ApplyPaidCheckout::changeStillFits((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id'), $sub, now()))->toBeFalse();
 });
 
 it('retires the set a move to the custom plan waits as when its checkout is cancelled, the running plan kept', function (): void {
@@ -480,7 +480,7 @@ it('applies a change paid in its time to pay at the amount quoted, and records o
     $late = chgClone($staff, $opened, "now() + interval '1 millisecond'");
     usleep(20_000);
 
-    $done = app(ConfirmPayment::class)->handle($staff, $late['ulid'], $opened->amountVnd, 'FT5ILATE');
+    $done = app(ConfirmPayment::class)->handle($staff, $late['ulid'], $opened->amountVnd, 'FT5ILATE', now());
 
     expect($done->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(DB::table('billing_checkouts')->where('id', $late['id'])->value('status'))->toBe('open')
@@ -504,7 +504,7 @@ it('tells a change that still fits its subscription from one that does not, by e
     $sub = chgRunning('plan.biz', 'monthly', "now() - interval '5 days' + interval '1 hour'", "now() + interval '25 days' + interval '1 hour'");
     $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
     $id = (int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id');
-    $fitsBefore = ApplyPaidCheckout::changeStillFits($id, $sub);
+    $fitsBefore = ApplyPaidCheckout::changeStillFits($id, $sub, now());
 
     switch ($case) {
         case 'item':
@@ -544,7 +544,7 @@ it('tells a change that still fits its subscription from one that does not, by e
     }
 
     expect($fitsBefore)->toBeTrue()
-        ->and(ApplyPaidCheckout::changeStillFits($id, $sub))->toBeFalse();
+        ->and(ApplyPaidCheckout::changeStillFits($id, $sub, now()))->toBeFalse();
 })->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'past due', 'time to pay']);
 
 it('refuses a change whose running plan moved between the first read and its lock', function (): void {

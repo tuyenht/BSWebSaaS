@@ -25,12 +25,20 @@ use Throwable;
  *    releases its prices. The subscription is locked before it, as every writer takes them.
  *  - changeCheckouts(): a plan change's checkout (upgrade, add-on) whose time to pay ended LATE_DAYS days
  *    ago or more is cancelled, which releases the prices it held and retires the custom plan's set it
- *    staged. It could not be paid anyway once its time was over (its days were counted from then: a
- *    transfer for it waits for staff); the days of grace only keep it in sight while that transfer comes.
+ *    staged. Money received after its time to pay could not pay it anyway (its days were counted from then:
+ *    that transfer waits for staff); the days of grace are how long staff have to confirm a transfer the
+ *    bank received in time (ConfirmPayment reads the bank's received time, not the confirm clock): it still
+ *    applies while the plan is what the change was priced from. A renewal is opened beside it meanwhile
+ *    (OpenRenewal leaves a change in its days of grace to this pass, inGrace()), so whichever is paid first
+ *    wins: the change paid in time cancels the renewal still waiting (ApplyPaidCheckout; the next pass opens
+ *    it again at the new plan's price), and once the renewal is paid the change's money waits for staff
+ *    (ConfirmPayment). The customer's own new change replaces it at once (ChangeSitePlan). Confirmed after
+ *    the cancellation, it waits for staff (a transfer item).
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
- *    still starts the plan. In the same transaction its checkouts still waiting (open past their time, or
+ *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
+ *    still paid while its subscription is pending). In the same transaction its checkouts still waiting (open past their time, or
  *    expired) are cancelled, which releases the prices they held, and the custom plan's set it held is
  *    retired. The website stays on the plan it had (the trial), its data untouched. A transfer that comes
  *    later still waits for staff (a transfer item).
@@ -82,20 +90,8 @@ final readonly class ExpireBilling
                         $locks->subscription(Cast::int($row->subscription_id));
                     }
                     $checkout = $locks->checkout(Cast::int($row->id));
-                    // the database moves open → expired only once expires_at is past by the clock: now() is
-                    // this transaction's start, never after the clock
-                    $done = DB::update(
-                        "update billing_checkouts set status = 'expired', updated_at = now() where id = ? and status = 'open' and expires_at <= now()",
-                        [Cast::int($row->id)],
-                    );
-                    if ($done === 1 && $checkout !== null) {
-                        Catalog::audit(null, 'billing.checkout.expired', [
-                            'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code),
-                            'purpose' => Cast::string($checkout->purpose), 'amount_vnd' => Cast::int($checkout->amount_vnd),
-                        ]);
-                    }
 
-                    return $done;
+                    return $checkout !== null && self::expire($checkout) ? 1 : 0;
                 })) ?? 0;
             }
         } while (count($rows) === $page);
@@ -241,6 +237,48 @@ final readonly class ExpireBilling
                 report($e);
             }
         }
+    }
+
+    /**
+     * Which of $waiting (BillingLocks::waitingCheckoutsOf, read under the locks) are plan changes whose time to
+     * pay is over by LATE_DAYS days or less: changeCheckouts() has not cancelled them, and a transfer the bank
+     * received in time may still apply them. A renewal opened beside one leaves it as it is (OpenRenewal).
+     *
+     * @param  list<stdClass>  $waiting
+     * @return list<int>
+     */
+    public static function inGrace(array $waiting): array
+    {
+        if ($waiting === []) {
+            return [];
+        }
+
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
+            ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
+            ->whereIn('purpose', ['upgrade', 'addon'])->whereIn('status', ['open', 'expired'])
+            ->whereRaw('expires_at <= now() and expires_at >= now() - make_interval(days => ?)', [self::LATE_DAYS])
+            ->pluck('id')->all()));
+    }
+
+    /**
+     * Inside a BillingLocks transaction holding checkout $checkout (id, ulid, code, purpose, amount_vnd) FOR
+     * UPDATE, and its subscription before it: open → expired once its time to pay is over by the clock (now()
+     * is the transaction's start, never after the clock), with one Audit line naming `system`. Whether it moved.
+     */
+    public static function expire(stdClass $checkout): bool
+    {
+        $done = DB::update(
+            "update billing_checkouts set status = 'expired', updated_at = now() where id = ? and status = 'open' and expires_at <= now()",
+            [Cast::int($checkout->id)],
+        );
+        if ($done === 1) {
+            Catalog::audit(null, 'billing.checkout.expired', [
+                'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code),
+                'purpose' => Cast::string($checkout->purpose), 'amount_vnd' => Cast::int($checkout->amount_vnd),
+            ]);
+        }
+
+        return $done === 1;
     }
 
     /**

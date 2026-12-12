@@ -96,7 +96,7 @@ function rarCancelledThenNew(User $staff, array $transfers): array
     $old = rarPlan($staff);
     app(CancelCheckout::class)->handle($staff, $old->ulid);
     foreach ($transfers as $ref => $vnd) {
-        app(ConfirmPayment::class)->handle($staff, $old->ulid, $vnd ?? $old->amountVnd, $ref);
+        app(ConfirmPayment::class)->handle($staff, $old->ulid, $vnd ?? $old->amountVnd, $ref, now());
     }
 
     return [$old, rarPlan($staff)];
@@ -154,7 +154,7 @@ const RAR_RIVAL = <<<'PHP'
         $done = match ($kind) {
             'refund' => $resolve->refund($staff, $item),
             'dismiss' => $resolve->dismiss($staff, $item, $extra),
-            'move' => $resolve->move($staff, $item, $extra)->result,
+            'move' => $resolve->move($staff, $item, $extra, now())->result,
         };
         echo json_encode(['done' => $done, 'held' => $held]);
     } catch (App\Modules\Billing\Exceptions\CheckoutRefused $e) {
@@ -322,7 +322,7 @@ it('settles a cancelled order once its two transfers are resolved at the same mo
     [$old, $new] = rarCancelledThenNew($staff, ['FTA' => null, 'FTB' => 20_000]);
 
     // the rival refunds FTB and holds its commit; ours moves FTA and waits on the cancelled order
-    $race = rarRace($staff, 'refund', rarItem('FTB'), '', fn () => app(ResolveAttentionItem::class)->move($staff, rarItem('FTA'), $new->ulid));
+    $race = rarRace($staff, 'refund', rarItem('FTB'), '', fn () => app(ResolveAttentionItem::class)->move($staff, rarItem('FTA'), $new->ulid, now()));
 
     expect($race['rival'])->toBe(['done' => false, 'held' => true])
         ->and($race['ours']?->result)->toBe(ConfirmedPayment::APPLIED)
@@ -349,7 +349,7 @@ it('refuses to move a transfer that staff refund or dismiss at the same moment, 
     $staff = rarStaff();
     [, $new] = rarCancelledThenNew($staff, ['FTA' => null]);
 
-    $race = rarRace($staff, $kind, rarItem('FTA'), 'Ghi nhầm', fn () => app(ResolveAttentionItem::class)->move($staff, rarItem('FTA'), $new->ulid, 'Chuyển sang đơn mới'));
+    $race = rarRace($staff, $kind, rarItem('FTA'), 'Ghi nhầm', fn () => app(ResolveAttentionItem::class)->move($staff, rarItem('FTA'), $new->ulid, now(), 'Chuyển sang đơn mới'));
 
     expect($race['rival'])->toBe(['done' => true, 'held' => true])
         ->and($race['refused']?->reason)->toBe(CheckoutRefused::ALREADY_RESOLVED)

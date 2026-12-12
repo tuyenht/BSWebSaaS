@@ -110,7 +110,7 @@ function rollRunning(string $code = 'plan.biz', int $site = 1, array $with = [])
 function rollCustom(User $staff, array $features): int
 {
     $opened = app(OpenCheckout::class)->composition($staff, ROLL_SITE, $features, null, 'monthly', ROLL_RETURN);
-    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTROLL'.Str::upper(Str::random(6)))->result)
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTROLL'.Str::upper(Str::random(6)), now())->result)
         ->toBe(ConfirmedPayment::APPLIED);
 
     return (int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('subscription_id');
@@ -148,7 +148,7 @@ function rollPaid(User $staff, int $sub): string
 {
     app(OpenRenewal::class)->handle($sub);
     $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->where('status', 'open')->sole(['ulid', 'amount_vnd']);
-    expect(app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLL'.Str::upper(Str::random(6)))->result)
+    expect(app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLL'.Str::upper(Str::random(6)), now())->result)
         ->toBe(ConfirmedPayment::APPLIED);
 
     return (string) $order->ulid;
@@ -280,7 +280,7 @@ it('moves an unpaid period past due, the website keeping its plan, opens no orde
         ->and(DB::table('billing_checkouts')->where('subscription_id', $sub)->pluck('status')->all())->toBe(['open'])
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.past_due')->count())->toBe(1);
 
-    $late = app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLLATE');
+    $late = app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLLATE', now());
     rollRun();
 
     expect($late->result)->toBe(ConfirmedPayment::APPLIED)
@@ -326,7 +326,7 @@ it('records for staff, never applies, a renewal paid for a period its plan no lo
     });
     $before = rollSub($sub);
 
-    $paid = app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLGONE');
+    $paid = app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLGONE', now());
 
     expect($paid->result)->toBe(ConfirmedPayment::RECORDED)
         ->and(DB::table('billing_checkouts')->where('ulid', $order->ulid)->value('status'))->not->toBe('paid')
@@ -411,7 +411,7 @@ it('opens a past due plan\'s renewal for each period it owes in turn, priced at 
     expect(rollOwed($sub))->toBe([['expired', $held, true]]);
 
     $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
-    expect(app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLOWED1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTROLLOWED1', now())->result)->toBe(ConfirmedPayment::APPLIED);
     $output = rollRun();
     $again = rollRun();
 
@@ -428,7 +428,7 @@ it('opens a past due plan\'s renewal for each period it owes in turn, priced at 
     expect(rollOwed($sub))->toBe([['paid', $held, false], ['open', $rise, true]]);
 
     $next = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->where('status', 'open')->sole(['ulid', 'amount_vnd']);
-    expect(app(ConfirmPayment::class)->handle($staff, $next->ulid, (int) $next->amount_vnd, 'FTROLLOWED2')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $next->ulid, (int) $next->amount_vnd, 'FTROLLOWED2', now())->result)->toBe(ConfirmedPayment::APPLIED);
     rollRun();
 
     $done = rollSub($sub);

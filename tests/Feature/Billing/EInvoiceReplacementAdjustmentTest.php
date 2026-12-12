@@ -104,10 +104,11 @@ function riaIssued(User $staff, array $lines = [[100_000, 'vat', 1000]], bool $i
     });
     DB::update("update billing_checkouts set status = 'paid', gateway_ref = ?, received_vnd = amount_vnd, paid_at = now(), applied_at = now() where id = ?",
         ['FT'.Str::upper(Str::random(10)), $checkout]);
-    // the opening time is frozen: planted an hour back with the checks switched off, privileged role only
+    // the opening and the money received are frozen: both planted an hour back with the checks switched off,
+    // privileged role only (an invoice is issued from the minute the money came in)
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($checkout): void {
         $admin->statement('set local session_replication_role = replica');
-        $admin->update("update billing_checkouts set created_at = created_at - interval '1 hour' where id = ?", [$checkout]);
+        $admin->update("update billing_checkouts set created_at = created_at - interval '1 hour', paid_at = paid_at - interval '1 hour' where id = ?", [$checkout]);
     });
     $original = (string) Str::ulid();
     DB::table('einvoices')->insert([

@@ -86,7 +86,7 @@ function ratCancelledWith(User $staff, array $transfers): OpenedCheckout
     $opened = ratPlan($staff);
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
     foreach ($transfers as $ref => $vnd) {
-        expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $vnd ?? $opened->amountVnd, $ref)->result)->toBe(ConfirmedPayment::RECORDED);
+        expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $vnd ?? $opened->amountVnd, $ref, now())->result)->toBe(ConfirmedPayment::RECORDED);
     }
 
     return $opened;
@@ -155,12 +155,12 @@ it('refuses anyone without the right to manage billing, and anyone in a support 
 
     expect(fn () => $resolve->refund($member, ratItem('FTA')))->toThrow(AuthorizationException::class)
         ->and(fn () => $resolve->dismiss($member, ratItem('FTA'), 'Ghi nhầm'))->toThrow(AuthorizationException::class)
-        ->and(fn () => $resolve->move($member, ratItem('FTA'), $new->ulid))->toThrow(AuthorizationException::class)
+        ->and(fn () => $resolve->move($member, ratItem('FTA'), $new->ulid, now()))->toThrow(AuthorizationException::class)
         ->and(fn () => app(ResolveAttention::class)->handle($member, $old->ulid))->toThrow(AuthorizationException::class);
 
     ratSupportSession($staff);
     expect(fn () => $resolve->refund($staff, ratItem('FTA')))->toThrow(AuthorizationException::class, __('admin.support.locked'))
-        ->and(fn () => $resolve->move($staff, ratItem('FTA'), $new->ulid))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => $resolve->move($staff, ratItem('FTA'), $new->ulid, now()))->toThrow(AuthorizationException::class, __('admin.support.locked'))
         ->and(fn () => app(ResolveAttention::class)->handle($staff, $old->ulid))->toThrow(AuthorizationException::class, __('admin.support.locked'));
 
     expect(ratResolved('FTA'))->toBe(['resolution' => null, 'by' => null, 'at' => false, 'note' => null])
@@ -216,7 +216,7 @@ it('resolves a transfer once: a second click of any kind is refused in plain wor
     $refusals = [
         ratRefusal(fn () => $resolve->refund($other, ratItem('FTA'))),
         ratRefusal(fn () => $resolve->dismiss($other, ratItem('FTA'), 'Ghi nhầm')),
-        ratRefusal(fn () => $resolve->move($other, ratItem('FTA'), $new->ulid)),
+        ratRefusal(fn () => $resolve->move($other, ratItem('FTA'), $new->ulid, now())),
     ];
 
     expect(array_map(fn (?CheckoutRefused $e): ?string => $e?->reason, $refusals))->toBe(array_fill(0, 3, CheckoutRefused::ALREADY_RESOLVED))
@@ -233,7 +233,7 @@ it('moves the only transfer of a cancelled order to a new order of the same cust
     $old = ratCancelledWith($staff, ['FTMOVE' => null]);
     $new = ratPlan($staff);
 
-    $done = app(ResolveAttentionItem::class)->move($staff, ratItem('FTMOVE'), $new->ulid, 'Khách nhờ chuyển sang đơn mới');
+    $done = app(ResolveAttentionItem::class)->move($staff, ratItem('FTMOVE'), $new->ulid, now(), 'Khách nhờ chuyển sang đơn mới');
 
     expect($done->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(DB::table('billing_checkouts')->where('ulid', $new->ulid)->first(['status', 'gateway_ref', 'received_vnd']))
@@ -263,7 +263,7 @@ it('moves a transfer to an order older than the one it waits on, locking the two
         }
     });
 
-    $done = app(ResolveAttentionItem::class)->move($staff, ratItem('FTNEWER'), $target->ulid, 'Khách trả cho website B');
+    $done = app(ResolveAttentionItem::class)->move($staff, ratItem('FTNEWER'), $target->ulid, now(), 'Khách trả cho website B');
 
     expect($locked)->toBe([$target->ulid, $ids[$old->ulid]])
         ->and($done->result)->toBe(ConfirmedPayment::APPLIED)
@@ -278,9 +278,9 @@ it('refuses a payment typed in a support session and a move made in one, on the 
     $new = ratPlan($staff);
 
     ratSupportSession($staff);
-    expect(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTSUP'))->toThrow(AuthorizationException::class, __('admin.support.locked'))
-        ->and(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTOTHER'))->toThrow(AuthorizationException::class, __('admin.support.locked'))
-        ->and(fn () => app(ConfirmPayment::class)->move($staff, ratItem('FTSUP'), $new->ulid))->toThrow(AuthorizationException::class, __('admin.support.locked'));
+    expect(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTSUP', now()))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTOTHER', now()))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => app(ConfirmPayment::class)->move($staff, ratItem('FTSUP'), $new->ulid, now()))->toThrow(AuthorizationException::class, __('admin.support.locked'));
 
     expect(DB::table('billing_checkouts')->where('ulid', $new->ulid)->first(['status', 'gateway_ref']))->toEqual((object) ['status' => 'open', 'gateway_ref' => null])
         ->and(ratResolved('FTSUP'))->toBe(['resolution' => null, 'by' => null, 'at' => false, 'note' => null])
@@ -295,7 +295,7 @@ it('settles the cancelled order too when staff move its last transfer by typing 
     app(ResolveAttentionItem::class)->refund($staff, ratItem('FTMORE'));
     $new = ratPlan($staff);
 
-    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'ft move')->result)->toBe(ConfirmedPayment::APPLIED)
+    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'ft move', now())->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(ratResolved('FTMOVE')['resolution'])->toBe('moved')
         ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => $staff->id, 'at' => true]);
 });
@@ -306,12 +306,12 @@ it('refuses a move that cannot pay the order chosen, in plain words, and leaves 
     $resolve = app(ResolveAttentionItem::class);
     $new = ratPlan($staff);
     $paid = ratPlan($staff, 'SITEB000000000000000000001');
-    app(ConfirmPayment::class)->handle($staff, $paid->ulid, $paid->amountVnd, 'FTPAID');
+    app(ConfirmPayment::class)->handle($staff, $paid->ulid, $paid->amountVnd, 'FTPAID', now());
 
-    expect(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), $old->ulid))?->reason)->toBe(CheckoutRefused::MOVE_SAME_ORDER)
-        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTSMALL'), $new->ulid))?->reason)->toBe(CheckoutRefused::UNDERPAID)
-        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), $paid->ulid))?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
-        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), (string) Str::ulid()))?->reason)->toBe(CheckoutRefused::CHECKOUT_NOT_FOUND);
+    expect(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), $old->ulid, now()))?->reason)->toBe(CheckoutRefused::MOVE_SAME_ORDER)
+        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTSMALL'), $new->ulid, now()))?->reason)->toBe(CheckoutRefused::UNDERPAID)
+        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), $paid->ulid, now()))?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), (string) Str::ulid(), now()))?->reason)->toBe(CheckoutRefused::CHECKOUT_NOT_FOUND);
 
     expect(DB::table('billing_checkouts')->where('ulid', $new->ulid)->value('status'))->toBe('open')
         ->and(DB::table('billing_checkouts')->where('ulid', $paid->ulid)->value('gateway_ref'))->toBe('FTPAID')
@@ -338,14 +338,14 @@ it('refuses, writing nothing, a move whose transfer was recorded on an order aft
         }
     });
 
-    $refused = ratRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTLATE'));
+    $refused = ratRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTLATE', now()));
 
     expect($recorded)->toBeTrue()
         ->and($refused?->reason)->toBe(CheckoutRefused::NOT_APPLIED)
         ->and(DB::table('billing_checkouts')->where('ulid', $new->ulid)->value('status'))->toBe('open')
         ->and(ratResolved('FTLATE')['resolution'])->toBeNull();
 
-    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTLATE')->result)->toBe(ConfirmedPayment::APPLIED)
+    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTLATE', now())->result)->toBe(ConfirmedPayment::APPLIED)
         ->and(ratResolved('FTLATE')['resolution'])->toBe('moved')
         ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => $staff->id, 'at' => true]);
 });
@@ -356,24 +356,24 @@ it('needs a staff note to pay with a transfer staff dismissed as recorded by mis
     app(ResolveAttentionItem::class)->dismiss($staff, ratItem('FTDROP'), 'Ghi nhầm đơn');
     $new = ratPlan($staff);
 
-    expect(ratRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTDROP'))?->reason)->toBe(CheckoutRefused::REFERENCE_DISMISSED)
-        ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, ratItem('FTDROP'), $new->ulid, 'Chuyển'))?->reason)->toBe(CheckoutRefused::ALREADY_RESOLVED)
+    expect(ratRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTDROP', now()))?->reason)->toBe(CheckoutRefused::REFERENCE_DISMISSED)
+        ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, ratItem('FTDROP'), $new->ulid, now(), 'Chuyển'))?->reason)->toBe(CheckoutRefused::ALREADY_RESOLVED)
         ->and(DB::table('billing_checkouts')->where('ulid', $new->ulid)->value('status'))->toBe('open');
 
-    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTDROP', 'Khách chuyển lại đúng đơn')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $new->ulid, $new->amountVnd, 'FTDROP', now(), 'Khách chuyển lại đúng đơn')->result)->toBe(ConfirmedPayment::APPLIED);
 });
 
 it('leaves missing invoice details to the invoice step, and answers an unknown item plainly', function (): void {
     $staff = ratStaff();
     $opened = ratPlan($staff);
     DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => "\u{0001}"]);
-    app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTBUYER');
+    app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTBUYER', now());
     $item = (string) DB::table('billing_attention_items')->where('kind', 'buyer_details')->value('ulid');
     $other = ratPlan($staff, 'SITEB000000000000000000001');
 
     expect(ratRefusal(fn () => app(ResolveAttentionItem::class)->refund($staff, $item))?->reason)->toBe(CheckoutRefused::NOT_A_TRANSFER)
         ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->dismiss($staff, $item, 'Đã sửa'))?->reason)->toBe(CheckoutRefused::NOT_A_TRANSFER)
-        ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, $item, $other->ulid))?->reason)->toBe(CheckoutRefused::NOT_A_TRANSFER)
+        ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, $item, $other->ulid, now()))?->reason)->toBe(CheckoutRefused::NOT_A_TRANSFER)
         ->and(ratRefusal(fn () => app(ResolveAttentionItem::class)->refund($staff, (string) Str::ulid()))?->reason)->toBe(CheckoutRefused::ITEM_NOT_FOUND)
         ->and(DB::table('billing_attention_items')->where('ulid', $item)->value('resolved_at'))->toBeNull();
 });
@@ -401,7 +401,7 @@ it('refuses to move money received through a gateway that records its payments i
         'received_vnd' => $target->amountVnd, 'bank_ref' => 'WHMCSPAY1', 'created_by' => $staff->id,
     ]);
 
-    expect(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, ratItem('WHMCSPAY1'), $target->ulid))?->reason)->toBe(CheckoutRefused::PAID_THROUGH_GATEWAY)
+    expect(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, ratItem('WHMCSPAY1'), $target->ulid, now()))?->reason)->toBe(CheckoutRefused::PAID_THROUGH_GATEWAY)
         ->and(DB::table('billing_checkouts')->where('ulid', $target->ulid)->first(['status', 'gateway_ref']))->toEqual((object) ['status' => 'open', 'gateway_ref' => null])
         ->and(ratResolved('WHMCSPAY1')['resolution'])->toBeNull();
 });
@@ -409,7 +409,7 @@ it('refuses to move money received through a gateway that records its payments i
 it('resolves an over-payment as refunded, once, with who and when and the excess in the Audit line', function (): void {
     $staff = ratStaff();
     $opened = ratPlan($staff);
-    app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd + 50_000, 'FTOVER');
+    app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd + 50_000, 'FTOVER', now());
 
     expect(app(ResolveAttention::class)->handle($staff, $opened->ulid, 'Đã hoàn 50.000 đ'))->toBe('overpaid')
         ->and(ratAttention($opened))->toBe(['attention' => 'overpaid', 'by' => $staff->id, 'at' => true])

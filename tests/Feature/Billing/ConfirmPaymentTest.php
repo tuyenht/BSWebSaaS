@@ -99,7 +99,7 @@ function cpRefusal(Closure $run): ?CheckoutRefused
 
 function cpConfirm(User $staff, OpenedCheckout|string $checkout, int $vnd, string $ref, ?string $note = null): ConfirmedPayment
 {
-    return app(ConfirmPayment::class)->handle($staff, is_string($checkout) ? $checkout : $checkout->ulid, $vnd, $ref, $note);
+    return app(ConfirmPayment::class)->handle($staff, is_string($checkout) ? $checkout : $checkout->ulid, $vnd, $ref, now(), $note);
 }
 
 /** @return object{status: string, gateway_ref: string|null, received_vnd: int|null, attention: string|null, applied: bool} */

@@ -25,7 +25,8 @@ use Throwable;
  * was received than is due) · custom_plan_missing (a custom plan is asked for while the catalog holds no
  * custom plan: `billing:fill-catalog-defaults`) · amount_invalid (the amount received is not a whole number
  * of đồng above zero) · reference_invalid (the bank reference is empty, too long, or not plain letters,
- * digits and signs) · reference_used (:code: that transfer pays order :code) · reference_waiting (:code:
+ * digits and signs) · received_in_future (the received time staff typed is after now: the wrong day or
+ * zone) · received_before_order (the received time is before the order was opened: the wrong day or zone) · reference_used (:code: that transfer pays order :code) · reference_waiting (:code:
  * that transfer waits for staff on order :code, and can pay only another order of the same customer for the
  * same amount) · reference_settled (:code: that transfer was refunded or moved on order :code) ·
  * reference_dismissed (that transfer was once recorded by mistake and dismissed: using it again needs a note)
@@ -96,6 +97,12 @@ final class CheckoutRefused extends RuntimeException
     public const string AMOUNT_INVALID = 'amount_invalid';
 
     public const string REFERENCE_INVALID = 'reference_invalid';
+
+    /** The bank's received time staff typed is after now. */
+    public const string RECEIVED_IN_FUTURE = 'received_in_future';
+
+    /** The bank's received time staff typed is before the minute the order (or the one the transfer moves from) was opened. */
+    public const string RECEIVED_BEFORE_ORDER = 'received_before_order';
 
     public const string REFERENCE_USED = 'reference_used';
 

@@ -15,7 +15,8 @@ use Throwable;
  * correct it once, or request a replacement or an adjustment) · not_issued (filling in or correcting needs
  * an issued invoice) · series_invalid · number_invalid · lookup_code_invalid · lookup_url_invalid ·
  * issued_in_future (the issue time is more than 5 minutes ahead: read in the wrong time zone?) ·
- * issued_before_order (the issue time is before the minute the order was opened: the wrong zone or day?) ·
+ * issued_before_order (the issue time is before the minute the money came in, or the order was opened when
+ * later: the wrong zone or day?) ·
  * number_taken (that series and number are on another invoice already) · already_corrected (the one
  * correction was used) · nothing_to_correct · lookup_given (the lookup code or link is there already: a
  * change is the correction) · nothing_to_fill · not_failed (only a failed invoice is asked again) ·
