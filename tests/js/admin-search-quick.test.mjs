@@ -1,0 +1,356 @@
+// The top bar's «Kết quả nhanh» (resources/js/admin-search-quick.js) and the bar part around it
+// (resources/js/admin-top-search.js): one request per settled input, a stale answer never replacing a newer
+// one, the rows the board draws, ↑ ↓ Enter, the error line, Esc and Ctrl/⌘K.
+// `node --test tests/js/admin-search-quick.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { attach, quickRows, step, WAIT } from '../../resources/js/admin-search-quick.js';
+
+const TEXT = { status: { published: 'Đã đăng', draft: 'Bản nháp' } };
+
+const ANSWER = {
+    q: 'an vinh',
+    groups: [
+        { key: 'screens', label: 'Màn hình', hits: [{ title: 'Sản phẩm', url: '/admin/catalog', meta: 'Màn hình', status: null, locales: [] }] },
+        { key: 'type:pages', label: 'Trang', hits: [{ title: 'Trang chủ', url: '/admin/content/01JA/edit', meta: 'Trang · trang-chu · VI', status: 'published', locales: ['vi'] }] },
+        { key: 'products', label: 'Sản phẩm', hits: [{ title: 'Máy lọc nước An Vinh Pro', url: '/admin/catalog/01JB/edit', meta: 'Sản phẩm · Mã AV-1 · VI', status: 'published', locales: ['vi'] }] },
+        { key: 'members', label: 'Thành viên', hits: [{ title: 'Thu Hà', url: '/admin/users?q=Thu%20H%C3%A0', meta: 'Thành viên · ha@anvinh.vn', status: null, locales: [] }] },
+        { key: 'settings', label: 'Cài đặt', hits: [{ title: 'Tên miền', url: '/admin/settings/domains', meta: 'Cài đặt · Địa chỉ website', status: null, locales: [] }] },
+    ],
+};
+
+/** A clock the test moves by hand, and a server whose answers the test sends when it wants. */
+function harness({ allUrl = '/admin/search', abort = true } = {}) {
+    let now = 0;
+    const timers = [];
+    const calls = [];
+    const went = [];
+    const view = { q: '', rows: [], status: 'idle', active: -1, drop: false, open: false, quickUrl: '/admin/search/quick', allUrl, text: TEXT, lang: 'vi' };
+    const env = {
+        setTimeout: (fn, ms) => {
+            const t = { at: now + ms, fn, live: true };
+            timers.push(t);
+
+            return t;
+        },
+        clearTimeout: (t) => {
+            if (t) {
+                t.live = false;
+            }
+        },
+        fetch: (url, init) => new Promise((resolve, reject) => {
+            const call = { url, init, aborted: false, resolve, reject };
+            init.signal?.addEventListener('abort', () => {
+                call.aborted = true;
+                const e = new Error('aborted');
+                e.name = 'AbortError';
+                reject(e);
+            });
+            calls.push(call);
+        }),
+        navigate: (url) => went.push(url),
+        ...(abort ? {} : { AbortController: null }),
+    };
+    const ctl = attach(view, env);
+    const advance = (ms) => {
+        now += ms;
+        timers.filter((t) => t.live && t.at <= now).forEach((t) => {
+            t.live = false;
+            t.fn();
+        });
+    };
+    const json = (body, status = 200, type = 'application/json') => ({ ok: status < 400, status, headers: { get: () => type }, json: async () => body });
+    const type = (q) => {
+        view.q = q;
+        ctl.input();
+    };
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    return { view, ctl, calls, went, advance, json, type, flush };
+}
+
+const key = (k, extra = {}) => ({ key: k, prevented: false, preventDefault() { this.prevented = true; }, ...extra });
+
+test('rows follow the board: screens first, content as «Trang · đã đăng», a product as «Sản phẩm», the rest the server\'s line', () => {
+    const rows = quickRows(ANSWER, TEXT, 'vi');
+    assert.deepEqual(rows.map((r) => [r.icon, r.tone, r.title, r.kind]), [
+        ['screen', 'primary', 'Sản phẩm', 'Màn hình'],
+        ['page', 'primary', 'Trang chủ', 'Trang · đã đăng'],
+        ['product', 'success', 'Máy lọc nước An Vinh Pro', 'Sản phẩm'],
+        ['member', 'info', 'Thu Hà', 'Thành viên · ha@anvinh.vn'],
+        ['settings', 'primary', 'Tên miền', 'Cài đặt · Địa chỉ website'],
+    ]);
+    assert.equal(rows[1].url, '/admin/content/01JA/edit');
+    // a status the page has no word for shows the section alone; a row without an address is dropped
+    const odd = quickRows({ groups: [{ key: 'type:news', label: 'Tin tức', hits: [{ title: 'A', url: '/a', status: 'weird' }, { title: 'B', url: '' }] }] }, TEXT, 'vi');
+    assert.deepEqual(odd.map((r) => r.kind), ['Tin tức']);
+    assert.deepEqual(quickRows(null), []);
+});
+
+test('↑ ↓ go round the rows; with no row nothing is chosen', () => {
+    assert.equal(step(-1, 3, 1), 0);
+    assert.equal(step(-1, 3, -1), 2);
+    assert.equal(step(2, 3, 1), 0);
+    assert.equal(step(0, 3, -1), 2);
+    assert.equal(step(-1, 0, 1), -1);
+});
+
+test('typing sends one request once the words settle for 250 ms', async () => {
+    const h = harness();
+    h.type('an');
+    h.advance(100);
+    h.type('an v');
+    h.advance(100);
+    h.type('an vinh');
+    assert.equal(h.view.status, 'loading');
+    assert.equal(h.view.drop, true, 'the list opens at once (its heading and foot) while the words settle');
+    h.advance(WAIT - 1);
+    assert.equal(h.calls.length, 0);
+    h.advance(1);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0].url, '/admin/search/quick?q=an%20vinh');
+    assert.equal(h.calls[0].init.headers.Accept, 'application/json');
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.equal(h.view.rows.length, 5);
+    // the same words again (a focus, a space typed and rubbed out) ask nothing new
+    h.type('an vinh ');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+});
+
+test('a newer request drops the older one, and an older answer never replaces a newer one', async () => {
+    const h = harness();
+    h.type('khuon');
+    h.advance(WAIT);
+    h.type('khuon mau');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[0].aborted, true, 'the stale request is aborted');
+    h.calls[1].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Khuôn mẫu', url: '/new', status: 'draft' }] }] }));
+    await h.flush();
+    // even a server that answers the aborted request late cannot put it back
+    h.calls[0].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Khuôn', url: '/old' }] }] }));
+    await h.flush();
+    assert.deepEqual(h.view.rows.map((r) => [r.url, r.kind]), [['/new', 'Trang · bản nháp']]);
+    assert.equal(h.view.status, 'done');
+});
+
+test('where a request cannot be aborted, the counter still keeps the older answer out', async () => {
+    const h = harness({ abort: false });
+    h.type('khuon');
+    h.advance(WAIT);
+    h.type('khuon mau');
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Khuôn mẫu', url: '/new' }] }] }));
+    await h.flush();
+    h.calls[0].resolve(h.json({ groups: [{ key: 'type:pages', label: 'Trang', hits: [{ title: 'Khuôn', url: '/old' }] }] }));
+    await h.flush();
+    assert.deepEqual(h.view.rows.map((r) => r.url), ['/new']);
+});
+
+test('fewer than two characters ask nothing and close the list', async () => {
+    const h = harness();
+    h.type('ab');
+    h.advance(WAIT);
+    h.type('a');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0].aborted, true);
+    assert.equal(h.view.status, 'idle');
+    assert.equal(h.view.drop, false);
+    assert.deepEqual(h.view.rows, []);
+    h.type('   ');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+});
+
+test('no match shows the empty state (status done, no row)', async () => {
+    const h = harness();
+    h.type('zzz');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({ q: 'zzz', groups: [] }));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.deepEqual(h.view.rows, []);
+    assert.equal(h.view.drop, true);
+});
+
+test('a lost or refused answer is not silent: the error state, the words kept; the next focus asks again', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].reject(new TypeError('Failed to fetch'));
+    await h.flush();
+    assert.equal(h.view.status, 'error');
+    assert.equal(h.view.q, 'gia cong');
+    h.ctl.input(true);
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    // a 429, and a sign-in page answered in place of JSON (an ended session), count as lost too
+    h.calls[1].resolve(h.json({}, 429));
+    await h.flush();
+    assert.equal(h.view.status, 'error');
+    h.ctl.input(true);
+    h.advance(WAIT);
+    h.calls[2].resolve(h.json('<html>', 200, 'text/html; charset=UTF-8'));
+    await h.flush();
+    assert.equal(h.view.status, 'error');
+});
+
+test('↓ ↑ choose a row in the field, Enter opens it; with none chosen Enter opens the results page with the words', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    const down = key('ArrowDown');
+    assert.equal(h.ctl.key(down), true);
+    assert.equal(down.prevented, true, 'the caret does not jump to the end');
+    assert.equal(h.view.active, 0);
+    h.ctl.key(key('ArrowDown'));
+    h.ctl.key(key('ArrowUp'));
+    h.ctl.key(key('ArrowUp'));
+    assert.equal(h.view.active, 4, '↑ from the first row goes round to the last');
+    const enter = key('Enter');
+    assert.equal(h.ctl.key(enter), true);
+    assert.equal(enter.prevented, true);
+    assert.deepEqual(h.went, ['/admin/settings/domains']);
+    assert.equal(h.view.drop, false);
+
+    h.view.active = -1;
+    h.ctl.key(key('Enter'));
+    assert.deepEqual(h.went.at(-1), '/admin/search?q=an%20vinh');
+    // a composing keyboard's Enter ends the word, it opens nothing
+    assert.equal(h.ctl.key(key('Enter', { isComposing: true })), false);
+    assert.equal(h.went.length, 2);
+});
+
+test('without a results page Enter with no row chosen goes nowhere', async () => {
+    const h = harness({ allUrl: '' });
+    h.type('an vinh');
+    h.advance(WAIT);
+    const enter = key('Enter');
+    assert.equal(h.ctl.key(enter), false);
+    assert.equal(enter.prevented, false);
+    assert.deepEqual(h.went, []);
+    assert.equal(h.ctl.allUrl(), null);
+});
+
+test('↑ ↓ do nothing while the field holds fewer than two characters', () => {
+    const h = harness();
+    h.type('a');
+    const down = key('ArrowDown');
+    assert.equal(h.ctl.key(down), false);
+    assert.equal(down.prevented, false);
+    assert.equal(h.view.drop, false);
+});
+
+test('leaving the page stops the timer and the request on its way', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.ctl.destroy();
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 0);
+    h.type('an vinh pro');
+    h.advance(WAIT);
+    h.ctl.destroy();
+    assert.equal(h.calls[0].aborted, true);
+});
+
+// ---- the bar part (admin-top-search.js) ------------------------------------------------------------
+async function bar() {
+    const dom = new JSDOM(`<!doctype html><html lang="vi"><body>
+        <button id="admin-search-trigger">Tìm</button>
+        <div id="root" data-quick="/admin/search/quick" data-all="" data-quick-text='{"status":{}}'>
+            <input id="input" type="search" placeholder="Tìm…"><input id="full" type="search">
+        </div></body></html>`, { url: 'https://a.test/admin', pretendToBeVisual: true });
+    const w = dom.window;
+    let factory = null;
+    w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    w.ResizeObserver = class { observe() {} disconnect() {} };
+    for (const name of ['window', 'document', 'navigator', 'ResizeObserver', 'getComputedStyle']) {
+        Object.defineProperty(globalThis, name, { value: name === 'window' ? w : w[name], configurable: true, writable: true });
+    }
+    w.Alpine = { data: (name, fn) => { factory = fn; } };
+    await import(`../../resources/js/admin-top-search.js?run=${Math.random()}`);
+    w.document.dispatchEvent(new w.Event('alpine:init'));
+    const d = w.document;
+    const part = factory();
+    Object.assign(part, { $refs: { input: d.getElementById('input'), full: d.getElementById('full') }, $root: d.getElementById('root'), $nextTick: (fn) => fn() });
+    part.init();
+
+    return { w, d, part };
+}
+
+test('Esc: the phone search closes and the magnifier gets the focus back; from 640px the list closes and the words stay', async () => {
+    const { d, part, w } = await bar();
+    part.show();
+    assert.equal(part.open, true);
+    assert.equal(d.activeElement.id, 'full');
+    const esc = new w.KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    part.esc(esc);
+    assert.equal(part.open, false);
+    assert.equal(esc.defaultPrevented, true);
+    assert.equal(d.activeElement.id, 'admin-search-trigger');
+
+    part.q = 'an vinh';
+    part.drop = true;
+    part.active = 2;
+    const esc2 = new w.KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    part.esc(esc2);
+    assert.equal(part.drop, false);
+    assert.equal(part.active, -1);
+    assert.equal(part.q, 'an vinh');
+    assert.equal(esc2.defaultPrevented, true, 'the browser does not empty the field on the same press');
+    part.destroy();
+});
+
+test('Ctrl/⌘K puts the cursor in the field, or opens the phone search when the field is not shown', async () => {
+    const { d, part, w } = await bar();
+    const input = d.getElementById('input');
+    Object.defineProperty(input, 'offsetParent', { configurable: true, get: () => d.body });
+    const ctrlK = new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+    w.dispatchEvent(ctrlK);
+    assert.equal(ctrlK.defaultPrevented, true);
+    assert.equal(d.activeElement.id, 'input');
+
+    Object.defineProperty(input, 'offsetParent', { configurable: true, get: () => null });
+    d.body.focus();
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'K', metaKey: true, cancelable: true }));
+    assert.equal(part.open, true);
+    assert.equal(d.activeElement.id, 'full');
+
+    // a plain k, or Ctrl+Alt+K, is typing
+    part.open = false;
+    const plain = new w.KeyboardEvent('keydown', { key: 'k', cancelable: true });
+    w.dispatchEvent(plain);
+    assert.equal(plain.defaultPrevented, false);
+    // after the page leaves, the key is the browser's again
+    part.destroy();
+    const after = new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+    w.dispatchEvent(after);
+    assert.equal(after.defaultPrevented, false);
+});
+
+test('Ctrl/⌘K leaves the page builder alone while it covers the frame', async () => {
+    const { d, part, w } = await bar();
+    const builder = d.createElement('div');
+    builder.setAttribute('data-bs-builder', '');
+    d.body.append(builder);
+    const ctrlK = new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+    w.dispatchEvent(ctrlK);
+    assert.equal(ctrlK.defaultPrevented, false);
+    assert.equal(part.open, false);
+    part.destroy();
+});
+
+test('Tab out of the field closes the list', async () => {
+    const { part } = await bar();
+    part.drop = true;
+    part.key({ key: 'Tab' });
+    assert.equal(part.drop, false);
+    part.destroy();
+});

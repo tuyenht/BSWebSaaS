@@ -339,7 +339,7 @@ it('asks before signing out, in plain words, and signs out only on «Đăng xu�
     expect((string) file_get_contents(app_path('Modules/Admin/resources/views/partials/session-guard.blade.php')))->not->toContain('$bsConfirm');
 });
 
-it('gives the search box the long hint and its shorter forms, and no shortcut while it has nothing to search', function (): void {
+it('gives the search box the long hint and its shorter forms, and the Ctrl/⌘K shortcut now that it searches', function (): void {
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
 
@@ -347,12 +347,13 @@ it('gives the search box the long hint and its shorter forms, and no shortcut wh
 
     $input = platformShellOne($dom, 'header.admin-topbar input[type="search"]');
     expect($input->getAttribute('placeholder'))->toBe('Tìm trang, bài viết, sản phẩm, cài đặt…')
-        ->and($input->hasAttribute('aria-keyshortcuts'))->toBeFalse()
+        ->and($input->getAttribute('aria-keyshortcuts'))->toBe('Control+K Meta+K')
         ->and(explode('|', (string) $input->getAttribute('data-placeholders')))->toBe([
             'Tìm trang, bài viết, sản phẩm, cài đặt…', 'Tìm trang, bài viết, sản phẩm…', 'Tìm trang, bài viết…', 'Tìm kiếm…', 'Tìm…',
         ])
-        ->and($dom->querySelector('header.admin-topbar .admin-search-kbd'))->toBeNull()
-        // below 640px the magnifier opens the same box; a click outside closes it
+        // the board's key mark, shown by CSS only from 1024px with a mouse (never on touch)
+        ->and(platformShellClasses(platformShellOne($dom, 'header.admin-topbar .admin-search-kbd')))->toContain('hidden', 'any-pointer-coarse:!hidden', 'lg:[@media(hover:hover)_and_(pointer:fine)]:block')
+        // below 640px the magnifier opens the full-screen search; from 640px a click outside closes the list
         ->and(platformShellClasses(platformShellOne($dom, '#admin-search-trigger')))->toContain('sm:hidden', 'size-control', 'any-pointer-coarse:size-hit')
         ->and(platformShellOne($dom, 'header.admin-topbar [x-data="bsTopSearch"]')->hasAttribute('@click.outside'))->toBeTrue()
         ->and($dom->querySelector('header.admin-topbar [x-data="bsTopSearch"]')?->hasAttribute('@keydown.window'))->toBeFalse();
@@ -447,8 +448,9 @@ it('draws the top bar\'s icon buttons with one shared button on both planes', fu
     app(PlatformAccess::class)->forgetMemo();
     $console = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
 
-    // a website: search (phone) and its ✕, language, fullscreen, light/dark, the bell; the console: the last four
-    expect(topbarIconButtons($site))->toHaveCount(6)
+    // a website: search (phone), language, fullscreen, light/dark, the bell (the phone search's ← is in its own
+    // full-screen dialog, outside the bar); the console: the last four
+    expect(topbarIconButtons($site))->toHaveCount(5)
         ->and(topbarIconButtons($console))->toHaveCount(4);
     foreach ([$site, $console] as $dom) {
         foreach (topbarIconButtons($dom) as $button) {

@@ -1,0 +1,117 @@
+<?php
+
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use Dom\Element;
+use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Route;
+
+/*
+ * The top bar's «Kết quả nhanh» (design board 01) as the layout draws it: the field is a combobox over the
+ * drop-down's listbox, the part's root carries the quick-results address and the words it needs, the
+ * drop-down has the board's heading, empty line and foot, and below 640px the magnifier opens the board's
+ * full-screen search. The behaviour (debounce, stale answers, keys) is tests/js/admin-search-quick.test.mjs.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+});
+
+function quickSearchPage(object $test, string $locale = 'vi'): string
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+
+    return (string) $test->actingAs($user->fresh())->withSession(['locale' => $locale])->get('http://a.test/admin/content')->assertOk()->getContent();
+}
+
+function quickSearchOne(HTMLDocument $dom, string $selector): Element
+{
+    $element = $dom->querySelector($selector);
+    expect($element)->toBeInstanceOf(Element::class, "missing: {$selector}");
+    assert($element instanceof Element);
+
+    return $element;
+}
+
+it('wires the top-bar field to the quick results as a combobox over the drop-down\'s list', function (): void {
+    $html = quickSearchPage($this);
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+    $root = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"]');
+    expect($root->getAttribute('data-quick'))->toBe(route('admin.search.quick'))
+        // the results page is not built yet: Enter with no row chosen goes nowhere and the foot stays hidden
+        ->and(Route::has('admin.search'))->toBeFalse()
+        ->and($root->getAttribute('data-all'))->toBe('');
+
+    $words = json_decode((string) $root->getAttribute('data-quick-text'), true);
+    expect($words['status'])->toBe([
+        'published' => 'Đã đăng', 'draft' => 'Bản nháp', 'scheduled' => 'Đã hẹn giờ',
+        'private' => 'Không công khai', 'pending' => 'Chờ duyệt', 'archived' => 'Đã gỡ khỏi website',
+    ]);
+
+    $input = quickSearchOne($dom, 'header.admin-topbar input[x-ref="input"]');
+    expect($input->getAttribute('role'))->toBe('combobox')
+        ->and($input->getAttribute('aria-autocomplete'))->toBe('list')
+        ->and($input->getAttribute('aria-controls'))->toBe('admin-search-list')
+        ->and($input->getAttribute('aria-expanded'))->toBe('false')
+        ->and($input->getAttribute('autocomplete'))->toBe('off')
+        ->and($input->getAttribute('aria-keyshortcuts'))->toBe('Control+K Meta+K');
+
+    $list = quickSearchOne($dom, 'header.admin-topbar #admin-search-list');
+    expect($list->getAttribute('role'))->toBe('listbox')
+        ->and(trim((string) quickSearchOne($dom, '#'.$list->getAttribute('aria-labelledby'))->textContent))->toBe('Kết quả nhanh')
+        // rows are drawn from the answer as text only, never as HTML
+        ->and($html)->toContain('x-text="r.title"')->toContain('x-text="r.kind"')->not->toContain('x-html');
+});
+
+it('draws the board\'s heading, empty line and «Enter» foot, and a line when the search cannot be reached', function (): void {
+    $html = quickSearchPage($this);
+
+    expect($html)->toContain('Kết quả nhanh')
+        ->toContain('Không thấy mục nào khớp. Bấm Enter để tìm trong mọi nội dung.')
+        ->toContain('Nhấn Enter để xem tất cả kết quả')
+        ->toContain('Chưa tìm được: không kết nối được máy chủ, không phải lỗi của bạn. Từ khóa vẫn giữ nguyên.')
+        ->toContain('x-show="status === \'error\'"')
+        ->toContain('x-show="status === \'done\' && rows.length === 0"');
+});
+
+it('opens the board\'s full-screen search from the phone magnifier, with ← to close it', function (): void {
+    $html = quickSearchPage($this);
+
+    // the dialog is put at the end of the page (x-teleport), so nothing of the page covers it
+    $at = strpos($html, '<template x-teleport="body">');
+    expect($at)->toBeInt();
+    $dialog = substr($html, (int) $at);
+    expect($dialog)->toContain('role="dialog"')
+        ->toContain('aria-modal="true"')
+        ->toContain('aria-label="Đóng tìm kiếm"')
+        ->toContain('id="admin-search-full"')
+        ->toContain('aria-controls="admin-search-full"')
+        ->toContain('x-trap.noscroll.noautofocus="open"')
+        // shown in the same tick as open (x-show would paint a frame later, after show() puts the cursor in the field)
+        ->toContain(':class="open ? \'flex\' : \'hidden\'"')
+        // the board's phone list has no «Enter» foot: the page carries the drop-down's only
+        ->and(substr_count($html, 'Nhấn Enter để xem tất cả kết quả'))->toBe(1)
+        ->and(strpos($html, 'Nhấn Enter để xem tất cả kết quả'))->toBeLessThan((int) $at);
+});
+
+it('speaks the reader\'s language', function (): void {
+    $html = quickSearchPage($this, 'en');
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+    expect($html)->toContain('Quick results')->toContain('Nothing matches. Press Enter to search all content.')->toContain('Close search');
+    $words = json_decode((string) quickSearchOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
+    expect($words['status']['published'])->toBe('Published');
+});
+
+it('draws the foot\'s ↵ glyph from the shared icon set', function (): void {
+    $svg = Blade::render('<x-bs-admin::icon name="ri-corner-down-left" />');
+
+    expect($svg)->toContain('fill="currentColor"')->toContain('M19.0001 13.9999L19.0002 5');
+});
