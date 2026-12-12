@@ -337,5 +337,6 @@ it('sends the Page ID guide to Facebook’s current help article, not the retire
         ->and($links['messenger'][2])->toBe('https://www.facebook.com/help/1503421039731588')
         ->and($links['reddit'][1])->toBe('https://business.reddithelp.com/s/article/Install-the-Reddit-Pixel-on-your-website')
         ->and(collect($links)->flatten()->filter(fn (mixed $url): bool => str_contains((string) $url, 'business.facebook.com/settings/pages')))->toBeEmpty()
+        ->and($links['gads'][1])->toBe('https://support.google.com/google-ads/answer/15107467')
         ->and(__('admin.int.t.messenger.step2', [], 'vi'))->toContain('Chính sách quyền riêng tư và tính minh bạch');
 });

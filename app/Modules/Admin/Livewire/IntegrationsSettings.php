@@ -102,7 +102,7 @@ final class IntegrationsSettings extends Component
         'ga4' => ['G-XXXXXXXXXX', 'https://support.google.com/analytics/answer/9539598', 'https://analytics.google.com/', 'https://analytics.google.com/analytics/web/#/provision'],
         'clarity' => ['abcdefghij', 'https://learn.microsoft.com/clarity/setup-and-installation/clarity-setup', 'https://clarity.microsoft.com/', 'https://clarity.microsoft.com/'],
         'meta' => ['0000000000000000', 'https://www.facebook.com/business/help/952192354843755', 'https://business.facebook.com/events_manager2/', 'https://www.facebook.com/business/tools/meta-pixel'],
-        'gads' => ['AW-XXXXXXXXX', 'https://support.google.com/google-ads/answer/6095821', 'https://ads.google.com/', 'https://ads.google.com/'],
+        'gads' => ['AW-XXXXXXXXX', 'https://support.google.com/google-ads/answer/15107467', 'https://ads.google.com/', 'https://ads.google.com/'],
         'tiktok' => ['CXXXXXXXXXXXXXXXXX', 'https://ads.tiktok.com/help/article/get-started-pixel', 'https://ads.tiktok.com/', 'https://ads.tiktok.com/'],
         'zalo' => ['1234567890123', 'https://business.zalo.me', 'https://business.zalo.me/', 'https://business.zalo.me/'],
         'zalo_oa' => ['1234567890', 'https://oa.zalo.me', 'https://oa.zalo.me/', 'https://oa.zalo.me/'],
