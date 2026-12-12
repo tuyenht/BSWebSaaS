@@ -456,8 +456,16 @@ button.su-lk {
     }
 
     .su-otp input {
-        flex: 0 0 44px;
+        flex: 0 1 44px;
+        min-width: 0;
         height: 54px;
+    }
+}
+
+/* below the board's phone frame six 44 px boxes no longer fit: they share the width instead of scrolling */
+@media (max-width: 359px) {
+    .su-otp {
+        gap: 6px;
     }
 }
 
