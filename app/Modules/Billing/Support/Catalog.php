@@ -223,15 +223,16 @@ final class Catalog
 
     /**
      * One line of the trail, in the caller's transaction: a catalog write without its line is rolled back.
+     * $actor null: the platform did it on its own (a scheduled run), named `system`.
      *
      * @param  array<string, mixed>  $meta
      */
-    public static function audit(User $actor, string $action, array $meta): void
+    public static function audit(?User $actor, string $action, array $meta): void
     {
         Audit::recordOrFail($action, [
             'site_id' => null,
-            'actor_id' => Cast::int($actor->getKey()),
-            'actor_label' => $actor->email,
+            'actor_id' => $actor === null ? null : Cast::int($actor->getKey()),
+            'actor_label' => $actor === null ? 'system' : $actor->email,
             'meta' => $meta,
         ]);
     }

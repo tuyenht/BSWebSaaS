@@ -14,6 +14,7 @@ use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -53,7 +54,9 @@ use Throwable;
  *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
  *    what it was priced from (another plan, price, set in force or period, or the period over), or the
  *    change's time to pay is over (its expires_at passed, whatever its status says: its days were counted
- *    from then) → the money waits for staff (a transfer item);
+ *    from then), or a first plan's subscription runs already, or a renewal's next period is no longer the
+ *    one to come, is paid already or will not come (RenewalCheckouts::stillFits()) → the money waits for
+ *    staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
@@ -299,9 +302,14 @@ final readonly class ConfirmPayment
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
         // a plan change priced from a plan, a period or a set the subscription no longer holds, or paid after
-        // the time its days were counted from
-        $moved = ! $ended && $payable && $subscription !== null && in_array($checkout->purpose, ['upgrade', 'addon'], true)
-            && ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id));
+        // the time its days were counted from; a first plan whose subscription runs already; a renewal of a
+        // next period that is no longer the one to come, or is paid already
+        $moved = ! $ended && $payable && $subscription !== null && match ($checkout->purpose) {
+            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
+            'new' => $subscription->status !== 'pending',
+            'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
+            default => false,
+        };
         if (! $payable || $ended || $moved) {
             if ($move !== null) {
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $move['code']]);

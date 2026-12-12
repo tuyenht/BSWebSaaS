@@ -515,10 +515,21 @@ it('answers staff that the payment is applied, and still tells the customer and 
     expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345N')->result)->toBe(ConfirmedPayment::ALREADY_APPLIED);
 });
 
-it('refuses an order it cannot apply here (a renewal), in plain words, writing nothing', function (): void {
+it('refuses an order it cannot apply here (a top-up), in plain words, writing nothing', function (): void {
     $staff = cfpStaff();
     $subscription = cpSubscription('active');
-    $ulid = cpCheckoutOf($subscription, 'renew');
+    $ulid = (string) Str::ulid();
+    DB::transaction(function () use ($ulid): void {
+        $id = DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => null, 'subscription_id' => null,
+            'purpose' => 'topup', 'cycle' => 'monthly', 'net_vnd' => 299_000, 'vat_vnd' => 29_900, 'amount_vnd' => 328_900, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw("now() + interval '7 days'"),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => cpItem('plan.biz'), 'price_id' => cpPriceNow('plan.biz'), 'label' => 'Website doanh nghiệp, tổ chức',
+            'quantity' => 1, 'unit_price_vnd' => 299_000, 'net_vnd' => 299_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+    });
     $period = DB::table('subscriptions')->where('id', $subscription)->value('current_period_end');
     $audits = DB::table('audit_logs')->count();
 

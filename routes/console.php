@@ -97,6 +97,14 @@ Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC
 // «requested» and nothing changes until staff type the number from Bkav).
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping();
 
+// Expire checkouts whose time to pay is over (a late transfer can still pay them), then websites' first
+// plans never paid within 7 days, their checkouts cancelled: what they held is released.
+Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
+
+// Open the renewal order of every running plan whose period ends within 7 days, and open again one priced
+// on what changed since (a change for the next period, a newer price for renewals).
+Schedule::command('billing:renew')->hourlyAt(20)->withoutOverlapping(30);
+
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and
 // write again the ones that differ (one warning per site that had any: a write path missed them).

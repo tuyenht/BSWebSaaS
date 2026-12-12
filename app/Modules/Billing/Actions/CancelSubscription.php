@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Actions;
+
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Support\BillingAccess;
+use App\Modules\Billing\Support\BillingLocks;
+use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\RenewalCheckouts;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Contracts\BillingGateway;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use stdClass;
+use Throwable;
+
+/**
+ * A website's running plan set to stop when its paid period ends («Huỷ gia hạn»), or set to go on again:
+ * the customer (who may pay for the website: CustomerBilling `pay`) or staff (platform.billing.manage),
+ * never in a support session. Only an active plan: a period already over (past due) is staff's to end.
+ *
+ * Stopping cancels, in the same transaction, the plan's renewal orders still waiting (open, or expired and
+ * payable late): they price a period that will not come, and only cancelling releases the prices they
+ * hold. Refused once the next period is paid (renewal_paid). Nothing else moves now: the website keeps its
+ * plan and what it gives until the period ends, and a plan change paid now still applies. Going on again
+ * opens nothing: the next renewal pass does. One Audit line per change; asking for what is set already
+ * writes nothing.
+ *
+ * Locks: the website's plan subscription, then its checkouts (BillingLocks' order).
+ */
+final readonly class CancelSubscription
+{
+    public function __construct(
+        private BillingAccess $access,
+        private SupportSession $support,
+        private Tenancy $tenancy,
+        private BillingGateway $gateway,
+    ) {}
+
+    /**
+     * @param  bool  $stop  true: stop at the period end; false: go on renewing
+     * @return bool whether this call changed it
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused site_not_found · plan_not_running · renewal_paid
+     */
+    public function atPeriodEnd(User $actor, string $siteUlid, bool $stop = true): bool
+    {
+        $siteId = $this->authorizedSite($actor, $siteUlid);
+
+        /** @var list<string>|null $dropped */
+        $dropped = BillingLocks::run(static function (BillingLocks $locks) use ($actor, $siteId, $stop): ?array {
+            $sub = $locks->sitePlanSubscription($siteId);
+            if ($sub === null || $sub->status !== 'active') {
+                throw new CheckoutRefused(CheckoutRefused::PLAN_NOT_RUNNING);
+            }
+            $id = Cast::int($sub->id);
+            if (Cast::bool(DB::table('subscriptions')->where('id', $id)->value('cancel_at_period_end')) === $stop) {
+                return null;
+            }
+            $locks->counted($id);
+            $dropped = $stop ? RenewalCheckouts::drop($locks, $actor, $id, 'billing.checkout.cancelled') : [];
+            DB::update('update subscriptions set cancel_at_period_end = ?, updated_at = now() where id = ?', [$stop, $id]);
+            Catalog::audit($actor, 'billing.subscription.cancel_at_period_end', [
+                'subscription' => Cast::string($sub->ulid), 'site' => $siteId, 'stop' => $stop, 'checkouts_cancelled' => $dropped,
+            ]);
+            // the sets checked now, not at the commit
+            DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
+
+            return $dropped;
+        });
+        foreach ($dropped ?? [] as $ulid) {
+            try {
+                $this->gateway->cancelCheckout($ulid);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $dropped !== null;
+    }
+
+    /**
+     * The website's id, once $actor may change its plan: staff, or someone who may pay for it.
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused site_not_found (staff only: a customer is told nothing of another website)
+     */
+    private function authorizedSite(User $actor, string $siteUlid): int
+    {
+        $this->support->forbid();
+        $staff = $this->access->allows($actor);
+        $row = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->where('s.ulid', $siteUlid)->whereNull('s.deleted_at')->whereNull('t.deleted_at')->first(['s.id']);
+        if (! $row instanceof stdClass) {
+            throw $staff ? new CheckoutRefused(CheckoutRefused::SITE_NOT_FOUND) : new AuthorizationException;
+        }
+        $siteId = Cast::int($row->id);
+        if (! $staff && ! $this->tenancy->enter($siteId, static fn (): bool => Gate::forUser($actor)->allows('pay', CustomerBilling::class))) {
+            throw new AuthorizationException;
+        }
+
+        return $siteId;
+    }
+}

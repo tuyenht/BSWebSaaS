@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Console;
+
+use App\Modules\Billing\Actions\OpenRenewal;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\RenewalHeldBack;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use stdClass;
+use Throwable;
+
+/**
+ * The renewal pass (scheduled): opens the renewal order of every running plan whose period ends within
+ * OpenRenewal::DAYS_AHEAD days (OpenRenewal decides, under its locks, which are due), read in pages along the
+ * renewal index (subscriptions: current_period_end, id, running only). Safe to re-run: an order already
+ * waiting at the same price is left as it is, one priced on what changed since is cancelled and opened
+ * again.
+ *
+ * A renewal held back for staff (RenewalHeldBack) or refused by the checkout's own checks (no invoice
+ * details, no bank account, …) is logged as a warning and named in the output, every pass until it is
+ * settled; a free plan (nothing to pay) opens nothing. One subscription failing never stops the others: the
+ * failure is reported and the pass ends with a failure status.
+ */
+final class RenewSubscriptions extends Command
+{
+    /** How many subscriptions are read at a time, unless --page says otherwise. */
+    public const int PAGE = 200;
+
+    #[\Override]
+    protected $signature = 'billing:renew {--page='.self::PAGE.' : How many subscriptions are read at a time}';
+
+    #[\Override]
+    protected $description = 'Open the renewal order of every running plan whose period ends within 7 days (safe to re-run)';
+
+    public function handle(OpenRenewal $renewals): int
+    {
+        $page = filter_var($this->option('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($page === false) {
+            $this->error('--page must be a whole number of 1 or more.');
+
+            return self::INVALID;
+        }
+
+        $after = ['1970-01-01 00:00:00+00', 0];
+        $opened = $held = $failed = 0;
+        do {
+            $rows = DB::select(<<<'SQL'
+                select id, ulid, current_period_end from subscriptions
+                where status in ('active', 'past_due') and current_period_end <= now() + make_interval(days => ?)
+                    and (current_period_end, id) > (?::timestamptz, ?)
+                order by current_period_end, id
+                limit ?
+                SQL, [OpenRenewal::DAYS_AHEAD, ...$after, $page]);
+            foreach ($rows as $row) {
+                if (! $row instanceof stdClass) {
+                    continue;
+                }
+                $after = [Cast::string($row->current_period_end), Cast::int($row->id)];
+                $ulid = Cast::string($row->ulid);
+                try {
+                    $checkout = $renewals->handle(Cast::int($row->id));
+                    if ($checkout !== null) {
+                        $opened++;
+                        $this->line("Opened renewal order {$checkout->code} of subscription {$ulid}: {$checkout->amountVnd} VND.");
+                    }
+                } catch (RenewalHeldBack $e) {
+                    $held++;
+                    $this->heldBack($ulid, $e->reason, $e->text(), $e->getPrevious());
+                } catch (CheckoutRefused $e) {
+                    if ($e->reason !== CheckoutRefused::ZERO_TOTAL) {
+                        $held++;
+                        $this->heldBack($ulid, $e->reason, $e->text(), null);
+                    }
+                } catch (Throwable $e) {
+                    $failed++;
+                    report($e);
+                    $this->error("Subscription {$ulid}: the renewal failed (".$e::class.'); the next pass tries again.');
+                }
+            }
+        } while (count($rows) === $page);
+
+        $this->info("Opened {$opened} renewal order(s); {$held} held back for staff; {$failed} failed.");
+
+        return $failed === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function heldBack(string $ulid, string $reason, string $text, ?Throwable $cause): void
+    {
+        Log::warning('billing: a renewal order was held back for staff', [
+            'subscription' => $ulid, 'reason' => $reason,
+            'cause' => $cause === null ? null : $cause::class.': '.Str::before($cause->getMessage(), "\n"),
+        ]);
+        $this->warn("Subscription {$ulid}: renewal held back ({$reason}): {$text}");
+    }
+}

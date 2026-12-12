@@ -10921,6 +10921,7 @@
     "billing.refusal.period_ending": "The current period is about to end, so the difference for the days left cannot be worked out. Please change the plan once the next period has started.",
     "billing.refusal.not_a_downgrade": "The plan chosen for the next period costs no less than the current one. To use a bigger plan, upgrade now and pay the difference.",
     "billing.refusal.committed": "This website is committed to its current plan for a while yet. You can move to a smaller plan or remove features once the commitment ends.",
+    "billing.refusal.renewal_paid": "The website's next period has already been paid, so it can no longer be changed. Please contact support if it needs to change.",
     "billing.refusal.reason_required": "Please give the reason for changing the plan (at most 500 characters).",
     "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)"
 }

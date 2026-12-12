@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Actions;
+
+use App\Modules\Billing\Support\BillingLocks;
+use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CheckoutCancellation;
+use App\Modules\Shared\Contracts\BillingGateway;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use stdClass;
+use Throwable;
+
+/**
+ * What the platform ends on its own when its time is over (billing:expire). Re-run safe: each row is
+ * read again under its locks and written only while it is still due; one transaction per row, so a row
+ * that fails leaves the others done.
+ *
+ *  - checkouts(): an open checkout whose time to pay is over (expires_at) becomes `expired`. It keeps the
+ *    prices its lines hold and can still be paid by a late transfer (ConfirmPayment): only cancelling
+ *    releases its prices. The subscription is locked before it, as every writer takes them.
+ *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
+ *    days ago or more with no checkout open to pay it becomes `expired`; in the same transaction its
+ *    checkouts still waiting (open past their time, or expired) are cancelled, which releases the prices
+ *    they held, and the custom plan's set it held is retired. The website stays on the plan it had (the
+ *    trial), its data untouched. A transfer that comes later waits for staff (a transfer item).
+ *
+ * Each change writes one Audit line naming `system`; the gateway is told of each cancelled checkout after
+ * the commit.
+ */
+final readonly class ExpireBilling
+{
+    /** How many days a website's first plan waits to be paid before it expires. */
+    public const int PENDING_DAYS = 7;
+
+    /** How many rows are read at a time. */
+    public const int PAGE = 200;
+
+    public function __construct(private BillingGateway $gateway) {}
+
+    /** @return int how many checkouts became expired */
+    public function checkouts(int $page = self::PAGE): int
+    {
+        $after = ['1970-01-01 00:00:00+00', 0];
+        $expired = 0;
+        do {
+            // along the open checkouts' expiry index (expires_at, id)
+            $rows = DB::select(<<<'SQL'
+                select id, subscription_id, expires_at from billing_checkouts
+                where status = 'open' and expires_at <= now() and (expires_at, id) > (?::timestamptz, ?)
+                order by expires_at, id
+                limit ?
+                SQL, [...$after, $page]);
+            foreach ($rows as $row) {
+                if (! $row instanceof stdClass) {
+                    continue;
+                }
+                $after = [Cast::string($row->expires_at), Cast::int($row->id)];
+                $expired += BillingLocks::run(static function (BillingLocks $locks) use ($row): int {
+                    if ($row->subscription_id !== null) {
+                        $locks->subscription(Cast::int($row->subscription_id));
+                    }
+                    $checkout = $locks->checkout(Cast::int($row->id));
+                    // the database moves open → expired only once expires_at is past by the clock: now() is
+                    // this transaction's start, never after the clock
+                    $done = DB::update(
+                        "update billing_checkouts set status = 'expired', updated_at = now() where id = ? and status = 'open' and expires_at <= now()",
+                        [Cast::int($row->id)],
+                    );
+                    if ($done === 1 && $checkout !== null) {
+                        Catalog::audit(null, 'billing.checkout.expired', [
+                            'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code),
+                            'purpose' => Cast::string($checkout->purpose), 'amount_vnd' => Cast::int($checkout->amount_vnd),
+                        ]);
+                    }
+
+                    return $done;
+                });
+            }
+        } while (count($rows) === $page);
+
+        return $expired;
+    }
+
+    /** @return int how many pending subscriptions became expired */
+    public function pendingSubscriptions(int $page = self::PAGE): int
+    {
+        $after = 0;
+        $expired = 0;
+        do {
+            $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('subscriptions as s')
+                ->where('s.id', '>', $after)->tap(self::stale(...))->orderBy('s.id')->limit($page)->pluck('s.id')->all());
+            foreach ($ids as $id) {
+                $after = $id;
+                $cancelled = BillingLocks::run(static function (BillingLocks $locks) use ($id): ?array {
+                    $sub = $locks->subscription($id);
+                    if ($sub === null || ! DB::table('subscriptions as s')->where('s.id', $id)->tap(self::stale(...))->exists()) {
+                        return null;
+                    }
+                    $locks->counted($id);
+                    $waiting = $locks->waitingCheckoutsOf($id);
+                    $ulids = [];
+                    foreach ($waiting as $checkout) {
+                        CheckoutCancellation::cancel($locks, null, $checkout, null, 'billing.checkout.cancelled');
+                        $ulids[] = Cast::string($checkout->ulid);
+                    }
+                    DB::update("update subscriptions set status = 'expired', updated_at = now() where id = ? and status = 'pending'", [$id]);
+                    $locks->sets();
+                    $retired = DB::update(
+                        "update subscription_item_sets set state = 'retired', updated_at = now() where subscription_id = ? and state <> 'retired'",
+                        [$id],
+                    );
+                    Catalog::audit(null, 'billing.subscription.expired', [
+                        'subscription' => Cast::string($sub->ulid), 'site' => $sub->site_id === null ? null : Cast::int($sub->site_id),
+                        'checkouts_cancelled' => $ulids, 'sets_retired' => $retired,
+                    ]);
+                    // the sets checked now, not at the commit
+                    DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
+
+                    return $ulids;
+                });
+                if ($cancelled === null) {
+                    continue;
+                }
+                $expired++;
+                foreach ($cancelled as $ulid) {
+                    try {
+                        $this->gateway->cancelCheckout($ulid);
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
+                }
+            }
+        } while (count($ids) === $page);
+
+        return $expired;
+    }
+
+    /**
+     * Pending for PENDING_DAYS days or more, with no checkout open to pay it ($q reads `subscriptions as s`).
+     */
+    private static function stale(Builder $q): void
+    {
+        $q->where('s.status', 'pending')
+            ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_DAYS])
+            ->whereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
+                ->where('c.status', 'open')->whereRaw('c.expires_at > now()'));
+    }
+}

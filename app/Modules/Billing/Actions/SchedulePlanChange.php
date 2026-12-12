@@ -15,6 +15,7 @@ use App\Modules\Billing\Support\HeldPeriod;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
@@ -60,6 +61,10 @@ use stdClass;
  * the cycle changes; a paid move up keeps it), reason_required (byHand); QuoteRefused for what the catalog
  * does not sell (a yearly custom plan, a ready plan whose price row in force when the period ends has no
  * yearly figure, one not on sale).
+ *
+ * The next period's renewal order, when one waits (open, or expired and payable late: OpenRenewal), prices
+ * what this changes: it is cancelled in the same transaction, after the subscription, and the next renewal
+ * pass opens it again at what is now asked. Once that period is paid, nothing changes: renewal_paid.
  */
 final readonly class SchedulePlanChange
 {
@@ -195,6 +200,9 @@ final readonly class SchedulePlanChange
             }
 
             $locks->counted($subscriptionId);
+            // the renewal orders waiting price the next period this changes: cancelled, the next renewal pass
+            // opens it again at what is now asked (renewals are the platform's own orders: no gateway to tell)
+            $renewals = RenewalCheckouts::drop($locks, $actor, $subscriptionId, 'billing.checkout.replaced');
             $locks->sets();
             $retired = DB::selectOne(<<<'SQL'
                 update subscription_item_sets set state = 'retired', updated_at = now()
@@ -226,7 +234,7 @@ final readonly class SchedulePlanChange
                 'next' => ['item' => $target['item'], 'cycle' => $target['cycle'], 'set' => $set],
                 'replaced' => $running['next_item'] === null && $running['next_cycle'] === null ? null
                     : ['item' => $running['next_item'], 'cycle' => $running['next_cycle'], 'set' => is_object($retired) ? Cast::int($retired->id ?? null) : null],
-                'reason' => $reason,
+                'reason' => $reason, 'renewals_cancelled' => $renewals,
             ]);
 
             return $next;
