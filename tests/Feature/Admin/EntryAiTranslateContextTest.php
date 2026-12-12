@@ -26,7 +26,7 @@ use Laravel\Ai\Prompts\AgentPrompt;
  * brand in both languages, the kind of entry, and whether a page is a navigation page (a menu target
  * or a top-level page), whose title is then asked for as the usual website label of the target
  * language, with the platform's preferred labels («Giới thiệu» → "About Us"). Also the hard limits of
- * the Google title and description, the rule against Vietnamese diacritics, the website's tagline and
+ * the Google title and description, the website's tagline and
  * short description, and its fixed terms (the entry's categories named in both languages), read in a
  * fixed number of queries. The texts themselves still go as one plain list in one call; the link of
  * the new version follows its translated title.
@@ -270,7 +270,7 @@ it('stores the repaired text when the first answer leaves a Vietnamese sentence 
     expect($stored)->toContain('We reply within the day')->not->toContain('được trong ngày');
 });
 
-it('states the Google limits as hard limits and the rule against Vietnamese diacritics, and keeps a brand with no Vietnamese letter', function (): void {
+it('states the Google limits as hard limits, and keeps a brand with no Vietnamese letter', function (): void {
     aicFake();
     $member = aicMember();
 
@@ -284,7 +284,7 @@ it('states the Google limits as hard limits and the rule against Vietnamese diac
         ->toContain('- 3: the Google title (the title in search results: at most 60 characters, counting everything: letters, spaces and punctuation);')
         ->toContain('- 4: the Google description (the text in search results: at most 160 characters, counting everything: letters, spaces and punctuation);')
         ->not->toContain('about 60')->not->toContain('about 160')
-        ->toContain('Leave no Vietnamese word and no Vietnamese diacritics')
+        ->not->toContain('Vietnamese diacritics')
         ->toContain('whose brand is "BS Tech": keep the brand as it is.');
 });
 

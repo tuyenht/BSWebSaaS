@@ -19,9 +19,9 @@ use Locale;
  * gives one, what the texts are (TranslationContext: what each text is, the brand, the kind of page,
  * a navigation page, the website's tagline and short description, its fixed terms) and the usual labels
  * for a navigation page's title (WebLabels, as preferred wording); holds nothing else. The Google
- * title's and description's longest lengths are stated as hard limits, a target language other than
- * Vietnamese gets the rule against Vietnamese diacritics, and a brand the website has no name for in
- * that language is kept out of the Google title and description (TranslationLint checks all three).
+ * title's and description's longest lengths are stated as hard limits, and a Vietnamese brand the website
+ * has no name for in the target language is kept out of the Google title and description (TranslationLint
+ * checks both).
  */
 final class TextTranslationAgent implements Agent, HasStructuredOutput
 {
@@ -45,9 +45,6 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         $to = self::languageName($this->to);
         $keep = TranslationRules::keepLines();
         $style = str_replace('{to}', $to, implode("\n", TranslationRules::STYLE));
-        if (! TranslationRules::isVietnamese($this->to)) {
-            $style .= "\n".str_replace('{to}', $to, TranslationRules::NO_VIETNAMESE);
-        }
 
         return <<<PROMPT
             You translate the text of a business website from {$from} ({$this->from}) into {$to} ({$this->to}).
@@ -97,7 +94,7 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             $brand = self::quote($context->brand);
             $site .= match (true) {
                 $context->targetBrand !== null && trim($context->targetBrand) !== '' && $context->targetBrand !== $context->brand => " whose brand is {$brand}: write the brand as ".self::quote($context->targetBrand)." in {$to}.",
-                ! TranslationRules::isVietnamese($this->to) && TranslationLint::hasLettersFor($context->brand, $this->to) => " whose brand is {$brand}. The website has no {$to} name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is (a proper name, the one exception to the rule on Vietnamese diacritics).",
+                ! TranslationRules::isVietnamese($this->to) && TranslationLint::hasLettersFor($context->brand) => " whose brand is {$brand}. The website has no {$to} name for its brand: leave the brand out of the Google title and the Google description; everywhere else keep it exactly as it is.",
                 default => " whose brand is {$brand}: keep the brand as it is.",
             };
         } else {

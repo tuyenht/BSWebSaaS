@@ -10,8 +10,7 @@ namespace App\Modules\Shared\Ai\Content;
  * Source: the Bảo Sơn Content Engine v1.8.2 (§8 numbers, names and claims kept exactly; §9 length of
  * the Google title and description) and the platform's own translation rules. The longest Google title
  * and description are hard limits (an answer over them fails the check and is repaired once); the
- * shortest are hints. A version in another language than Vietnamese holds no Vietnamese letter
- * (vietnameseLetters()), but for the website's brand outside the Google title and description.
+ * shortest are hints.
  * Rules hold no website, brand or customer name: a website's own names arrive through TranslationContext.
  * Change a rule or a limit -> raise VERSION (it is logged with every check and printed by `ai:eval`).
  */
@@ -34,11 +33,6 @@ final class TranslationRules
         'Add no claim the source lacks: no "best", "leading", "number one" or "100%" of your own.',
         'Never add explanations, notes or quotation marks around a translation.',
     ];
-
-    /** The style rule for a target language other than Vietnamese; {to} is its name. */
-    public const NO_VIETNAMESE = 'Leave no Vietnamese word and no Vietnamese diacritics (ă đ ơ ư, ạ ả ấ ồ ự…) in the {to} text: translate every'
-        ."\nVietnamese word, and write a Vietnamese name of a person, place or company in its usual {to} form or without its"
-        ."\ndiacritics (\"Hà Nội\" → \"Hanoi\").";
 
     /** Letters only Vietnamese uses among Latin scripts (ă đ ơ ư, ĩ ũ and the tone-marked vowels of U+1EA0–U+1EF9). */
     public const STRONG_LETTERS = '[ăđơưĩũĂĐƠƯĨŨ\x{1EA0}-\x{1EF9}]';
@@ -80,9 +74,6 @@ final class TranslationRules
     /** Languages measured by half those limits (a character carries more). */
     public const HALF_LIMIT_LANGUAGES = ['ja', 'zh', 'ko'];
 
-    /** Vietnamese-only letters a target language writes itself: Romanian ă, the đ of Croatian, Serbian and Bosnian. */
-    public const OWN_LETTERS = ['ro' => 'ăĂ', 'hr' => 'đĐ', 'sr' => 'đĐ', 'bs' => 'đĐ'];
-
     /** The most fixed terms (a category's name in both languages) one call is given. */
     public const FIXED_TERMS = 20;
 
@@ -104,26 +95,6 @@ final class TranslationRules
     public static function range(array $range, string $language): array
     {
         return in_array(self::base($language), self::HALF_LIMIT_LANGUAGES, true) ? [intdiv($range[0], 2), intdiv($range[1], 2)] : $range;
-    }
-
-    /**
-     * The Vietnamese letters a text in the language must not hold, as a regex character class, in two
-     * tiers. `only`: ă đ ơ ư ĩ ũ and every letter of U+1EA0–U+1EF9 (the vowels with a hook or a dot below,
-     * and â ê ô ă ơ ư with any tone mark: ạ ả ấ ầ ẩ ẫ ậ ắ ằ ẳ ẵ ặ ẹ ẻ ẽ ế ề ể ễ ệ ỉ ị ọ ỏ ố ồ ổ ỗ ộ ớ ờ ở ỡ ợ ụ ủ
-     * ứ ừ ử ữ ự ỳ ỵ ỷ ỹ), capitals included, minus the language's OWN_LETTERS: they count wherever they
-     * stand. `shared`: â ê ô á à ã é è í ì ó ò ú ù ý and their capitals, which French, Spanish, Czech and
-     * others write too: null in a language of SHARED_LETTER_LANGUAGES, and elsewhere they count only in a
-     * word that is also in the source text (an English «café» is not a leftover). Japanese, Chinese and
-     * Korean letters are never in either tier.
-     *
-     * @return array{only: string, shared: string|null}
-     */
-    public static function vietnameseLetters(string $language): array
-    {
-        $own = self::OWN_LETTERS[self::base($language)] ?? '';
-        $only = $own === '' ? self::STRONG_LETTERS : '(?!['.$own.'])'.self::STRONG_LETTERS;
-
-        return ['only' => $only, 'shared' => self::sharesLetters($language) ? null : self::SHARED_LETTERS];
     }
 
     /** Whether the language is Vietnamese (any region). */
