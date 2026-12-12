@@ -6,17 +6,21 @@
 #   feat(billing): a website's plan moves up mid-period, paid for the days left (#1506);
 #   feat(billing): queue original e-invoices for the issuer and record ones issued by hand (#1507).
 #   Opus 5.5 and Fable 5.2 passed both (the billing room's notes are in the PR bodies).
-# What changes: proration for a mid-period plan change (behind checkout, which stays closed: no
-#   billing.checkout_enabled setting on prod); an e-invoice queue: a listener on CheckoutPaid queues
+# What changes: proration for a mid-period plan change (ChangeSitePlan); an e-invoice queue: a listener on CheckoutPaid queues
 #   IssueEInvoiceJob (Horizon restarts at step 7 as usual), staff actions that record an invoice issued by hand,
 #   and a new schedule entry billing:issue-invoices (every 15 minutes, withoutOverlapping, routes/console.php).
 #   The issuer bound on prod is ManualBkavIssuer (BillingServiceProvider.php:50), a ManualEInvoiceIssuer: the sweep
 #   returns before reading anything and nothing calls an outside service. No migration (the einvoices tables
 #   already exist), no env key, no config, no PgBouncer step, no one-off.
+# Reach on prod: ChangeSitePlan, OpenCheckout, ConfirmPayment, ApplyPaidCheckout, RecordInvoiceIssued and
+#   RetryInvoice have no caller outside app/Modules/Billing (no screen, route or command), so no checkout is paid
+#   and no invoice is queued. The billing.checkout_enabled setting (absent, checked at step 0 and in the smoke)
+#   gates customers only. The one new path that runs is the scheduler's billing:issue-invoices every 15 minutes,
+#   which returns at once for the by-hand issuer.
 # Smoke: the engine's step 8 compares schedule:list with SCHEDULE_ADDED; this file also runs the sweep once (it
 #   must say the issuer is by hand) and checks the einvoices count did not change from step 0.
 # Rollback: the old code (9f7b1402) has no sweep or listener; the schedule entry goes with the code. Nothing on
-#   prod reaches the new paths while checkouts are closed, so no data needs undoing.
+#   prod calls the new paths, so no data needs undoing.
 # shellcheck shell=bash disable=SC2034
 OLD=9f7b14022d85f2b68964f3419f1125afe2268e5b
 TARGET=ca8dfa8a4ca0a37f9475e52c95b54f75b562b447
@@ -53,6 +57,7 @@ release_before() { # read-only, step 0, old code serving (a release without migr
 
 release_smoke() {
     local n out
+    need_state einvoices-before 0
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
     expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
