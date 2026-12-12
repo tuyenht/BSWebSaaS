@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -204,6 +205,64 @@ final class CustomerDirectory
     public function counts(string $search, array $plans): array
     {
         return $this->tally($this->groups($search), $this->planIds($plans));
+    }
+
+    /**
+     * The customers matching $search for the console's search, in the list's order (newest first, the id
+     * breaking a tie), after the customer $after (a ulid; one that is no customer continues nothing), each
+     * with its owner's name and email: one statement, the matches found as the list finds them. Nothing
+     * when $search does not narrow the list.
+     *
+     * @param  positive-int  $per
+     * @return array{rows: list<Tenant>, older: string|null}
+     */
+    public function matches(string $search, int $per, string $after = ''): array
+    {
+        if (! self::searches($search)) {
+            return ['rows' => [], 'older' => null];
+        }
+        $anchor = null;
+        if ($after !== '') {
+            // trashed or not: a row moved to the trash after its page was shown still marks where it ended
+            $anchor = Tenant::query()->withTrashed()->where('ulid', $after)->first(['id', 'created_at']);
+            if ($anchor === null) {
+                return ['rows' => [], 'older' => null];
+            }
+        }
+        $picked = $this->filtered($search)
+            ->when($anchor !== null, fn (Builder $w) => $w->whereRaw(
+                "(coalesce(tenants.created_at, '-infinity'), tenants.id) < (coalesce(?::timestamptz, '-infinity'), ?)",
+                [$anchor?->getRawOriginal('created_at'), $anchor?->getKey()],
+            ))
+            ->select(self::PICKED)
+            ->orderByRaw("coalesce(tenants.created_at, '-infinity') desc")->orderBy('tenants.id', 'desc')
+            ->limit($per + 1);
+        $rows = Tenant::query()->fromSub($picked, 'tenants')
+            ->leftJoin('users', 'users.id', '=', 'tenants.owner_user_id')
+            ->select(['tenants.id', 'tenants.ulid', 'tenants.name', 'tenants.status', 'tenants.created_at',
+                'users.name as owner_name', 'users.email as owner_email'])
+            ->orderByRaw("coalesce(tenants.created_at, '-infinity') desc")->orderBy('tenants.id', 'desc')
+            ->get();
+        $shown = array_values($rows->take($per)->all());
+        $last = $shown === [] ? null : $shown[array_key_last($shown)];
+
+        return ['rows' => $shown, 'older' => $rows->count() > $per && $last !== null ? $last->ulid : null];
+    }
+
+    /**
+     * How many customers match $search, counted up to $cap + 1 at most (the console search's «100+»); 0
+     * when $search does not narrow the list.
+     *
+     * @param  positive-int  $cap
+     */
+    public function matchCountUpTo(string $search, int $cap): int
+    {
+        if (! self::searches($search)) {
+            return 0;
+        }
+        $matches = $this->filtered($search)->toBase()->select('tenants.id')->limit($cap + 1);
+
+        return Cast::int(DB::query()->fromSub($matches, 'm')->count());
     }
 
     /**
