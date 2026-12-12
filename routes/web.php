@@ -80,6 +80,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -264,12 +265,17 @@ Route::domain((string) config('tenancy.platform_host'))
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
 //    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
 //    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
-//    the host __Host- session and XSRF cookies. No page yet: the placeholder answers 204 when open. ──
+//    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
+//    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
 if (($signupHost = SignupHost::host()) !== null) {
     Route::domain($signupHost)
-        ->middleware('web')
+        ->middleware(['web', SetLocale::class])
         ->group(function (): void {
-            Route::get('/dang-ky', fn () => response()->noContent())->name('signup.start');
+            Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
+            Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+            Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
+            Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
+            Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
         });
 }
 

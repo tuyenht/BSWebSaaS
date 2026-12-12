@@ -131,7 +131,7 @@ it('starts a sign-up behind an opaque token, with the email and phone normalised
 
 it('keeps the password, the token and the code out of every cache key and value, and the email out of every cache key', function (): void {
     $token = signupStart('an.nguyen@cokhitanphat.vn');
-    app(PendingSignups::class)->sendCode($token);
+    app(PendingSignups::class)->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     $store = Cache::store()->getStore();
@@ -173,7 +173,7 @@ it('lets one network address start only the configured number of sign-ups an hou
 it('mails a six-digit code to the address and keeps only its HMAC', function (): void {
     $token = signupStart();
 
-    expect(app(PendingSignups::class)->sendCode($token))->toBeNull();
+    expect(app(PendingSignups::class)->sendCode($token, '203.0.113.7'))->toBeNull();
 
     $code = signupLastCode();
     Notification::assertSentOnDemand(SignupCodeNotification::class, fn ($mail, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === 'an.nguyen+shop@gmail.com');
@@ -190,7 +190,7 @@ it('mails a six-digit code to the address and keeps only its HMAC', function ():
 it('verifies the right code once, spaces allowed, and returns the sign-up', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     $done = $signups->verify($token, substr($code, 0, 3).' '.substr($code, 3));
@@ -204,10 +204,10 @@ it('binds a code to its own sign-up: another sign-up\'s code does not pass', fun
     $signups = app(PendingSignups::class);
     $mine = signupStart('an@example.vn');
     $theirs = signupStart('binh@example.vn');
-    $signups->sendCode($theirs);
+    $signups->sendCode($theirs, '203.0.113.7');
     $theirCode = signupLastCode();
     Notification::fake();
-    $signups->sendCode($mine);
+    $signups->sendCode($mine, '203.0.113.7');
     $myCode = signupLastCode();
 
     if ($theirCode === $myCode) {
@@ -223,7 +223,7 @@ it('ties the stored HMAC to its sign-up: one code gives a different HMAC under a
     $hmac = fn (string $token, string $code): string => (fn (): string => $this->codeHmac($token, $code))->call($signups);
     $mine = signupStart('an@example.vn');
     $theirs = signupStart('binh@example.vn');
-    $signups->sendCode($mine);
+    $signups->sendCode($mine, '203.0.113.7');
     $code = signupLastCode();
     $stored = collect((fn (): array => $this->storage)->call(Cache::store()->getStore()))
         ->map(fn (array $entry): mixed => $entry['value'])
@@ -236,7 +236,7 @@ it('ties the stored HMAC to its sign-up: one code gives a different HMAC under a
 it('lets a code expire after 10 minutes', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     $this->travel(10)->minutes();
@@ -248,7 +248,7 @@ it('lets a code expire after 10 minutes', function (): void {
 it('accepts a code just inside its 10 minutes', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     $this->travel(9)->minutes();
@@ -260,16 +260,16 @@ it('accepts a code just inside its 10 minutes', function (): void {
 it('sends a new code only after 60 seconds, and the old code then stops working', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $first = signupLastCode();
 
-    expect($signups->sendCode($token))->toBe(SignupRefusal::ResendTooSoon)
+    expect($signups->sendCode($token, '203.0.113.7'))->toBe(SignupRefusal::ResendTooSoon)
         ->and($signups->resendIn($token))->toBeGreaterThan(55)->toBeLessThanOrEqual(60);
 
     $this->travel(61)->seconds();
     Notification::fake();
 
-    expect($signups->sendCode($token))->toBeNull();
+    expect($signups->sendCode($token, '203.0.113.7'))->toBeNull();
     $second = signupLastCode();
     if ($second !== $first) {
         expect($signups->verify($token, $first))->toBe(SignupRefusal::WrongCode);
@@ -280,22 +280,22 @@ it('sends a new code only after 60 seconds, and the old code then stops working'
 it('mails at most 5 codes per email a day, across sign-ups and +tags', function (): void {
     $signups = app(PendingSignups::class);
     foreach (range(1, 5) as $n) {
-        expect($signups->sendCode(signupStart("an.nguyen+{$n}@gmail.com")))->toBeNull();
+        expect($signups->sendCode(signupStart("an.nguyen+{$n}@gmail.com"), '203.0.113.7'))->toBeNull();
         $this->travel(61)->seconds();
     }
 
-    expect($signups->sendCode(signupStart('AnNguyen@googlemail.com')))->toBe(SignupRefusal::DailyMailCap)
-        ->and($signups->sendCode(signupStart('binh@gmail.com')))->toBeNull();
+    expect($signups->sendCode(signupStart('AnNguyen@googlemail.com'), '203.0.113.7'))->toBe(SignupRefusal::DailyMailCap)
+        ->and($signups->sendCode(signupStart('binh@gmail.com'), '203.0.113.7'))->toBeNull();
 
     $this->travel(1)->days();
 
-    expect($signups->sendCode(signupStart('annguyen@gmail.com')))->toBeNull();
+    expect($signups->sendCode(signupStart('annguyen@gmail.com'), '203.0.113.7'))->toBeNull();
 });
 
 it('locks the email for 15 minutes after 5 wrong codes, drops the code and sends none meanwhile', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
     $wrong = signupOtherCode($code);
 
@@ -309,22 +309,22 @@ it('locks the email for 15 minutes after 5 wrong codes, drops the code and sends
     // a new sign-up for the same person is locked too
     $again = signupStart('an.nguyen+again@gmail.com');
     $this->travel(61)->seconds();
-    expect($signups->sendCode($again))->toBe(SignupRefusal::Locked)
-        ->and($signups->sendCode($token))->toBe(SignupRefusal::Locked);
+    expect($signups->sendCode($again, '203.0.113.7'))->toBe(SignupRefusal::Locked)
+        ->and($signups->sendCode($token, '203.0.113.7'))->toBe(SignupRefusal::Locked);
 
     $this->travel(15)->minutes();
     expect($signups->lockedFor($token))->toBe(0)
         ->and($signups->verify($token, $code))->toBe(SignupRefusal::Expired);
 
     Notification::fake();
-    expect($signups->sendCode($token))->toBeNull()
+    expect($signups->sendCode($token, '203.0.113.7'))->toBeNull()
         ->and($signups->verify($token, signupLastCode()))->toBeInstanceOf(PendingSignup::class);
 });
 
 it('counts a guess before comparing it, so a sixth guess in the window never reaches the code', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     // five guesses already counted for this person (as parallel requests would leave them)
@@ -342,7 +342,7 @@ it('forgets a sign-up, and an unknown or malformed token is simply unknown', fun
     $signups->forget($token);
 
     expect($signups->find($token))->toBeNull()
-        ->and($signups->sendCode($token))->toBe(SignupRefusal::Unknown)
+        ->and($signups->sendCode($token, '203.0.113.7'))->toBe(SignupRefusal::Unknown)
         ->and($signups->verify($token, '123456'))->toBe(SignupRefusal::Unknown)
         ->and($signups->find('an@example.vn'))->toBeNull();
 });
@@ -357,7 +357,7 @@ it('lets a waiting sign-up lapse after an hour', function (): void {
 it('leaves the wrong-code count standing when it locks, to lapse on its own', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $wrong = signupOtherCode(signupLastCode());
 
     foreach (range(1, 5) as $ignored) {
@@ -372,7 +372,7 @@ it('refuses a check already past the lock check once a parallel burst has used u
     $store = signupRaceStore();
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
     $wrong = signupOtherCode($code);
 
@@ -390,7 +390,7 @@ it('looks at the lock again after comparing: a right code loses to a lock set me
     $store = signupRaceStore();
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     // counted as the first guess; another worker locks the person before the compare is acted on
@@ -405,7 +405,7 @@ it('lets only one of two checks with the right code at once pass', function (): 
     $store = signupRaceStore();
     $signups = app(PendingSignups::class);
     $token = signupStart();
-    $signups->sendCode($token);
+    $signups->sendCode($token, '203.0.113.7');
     $code = signupLastCode();
 
     // this check has read the code; a second one with the same code runs to the end meanwhile
@@ -426,7 +426,7 @@ it('never brings back a sign-up forgotten while a code was being sent or a lock 
     // forgotten while a code was on its way: the code is mailed, but the sign-up stays gone
     $sending = signupStart();
     $store->on('before', 'signup:resend:', fn () => $signups->forget($sending));
-    expect($signups->sendCode($sending))->toBeNull()
+    expect($signups->sendCode($sending, '203.0.113.7'))->toBeNull()
         ->and($signups->find($sending))->toBeNull()
         ->and($signups->verify($sending, signupLastCode()))->toBe(SignupRefusal::Unknown);
 
@@ -434,7 +434,7 @@ it('never brings back a sign-up forgotten while a code was being sent or a lock 
     $this->travel(61)->seconds();
     Notification::fake();
     $locking = signupStart('binh@example.vn');
-    $signups->sendCode($locking);
+    $signups->sendCode($locking, '203.0.113.7');
     $wrong = signupOtherCode(signupLastCode());
     foreach (range(1, 4) as $ignored) {
         $signups->verify($locking, $wrong);
@@ -459,4 +459,64 @@ it('counts sign-ups from IPv6 by the /64 and from IPv4 by the whole address', fu
         ->and($start('203.0.113.7'))->toBe(SignupRefusal::IpLimit)
         ->and($start('::ffff:203.0.113.7'))->toBe(SignupRefusal::IpLimit)
         ->and($start('203.0.113.8'))->toBeString();
+});
+
+it('caps the codes mailed per network address an hour, whoever\'s email the sign-up names', function (): void {
+    config(['signup.mails_per_ip_per_hour' => 2]);
+    $signups = app(PendingSignups::class);
+
+    expect($signups->sendCode(signupStart('binh@example.vn'), '203.0.113.7'))->toBeNull()
+        ->and($signups->sendCode(signupStart('chi@example.vn'), '203.0.113.7'))->toBeNull()
+        ->and($signups->sendCode(signupStart('dung@example.vn'), '203.0.113.7'))->toBe(SignupRefusal::IpLimit)
+        ->and($signups->sendCode(signupStart('dung@example.vn', '203.0.113.8'), '2001:db8:1:2::1'))->toBeNull()
+        ->and($signups->sendCode(signupStart('em@example.vn', '203.0.113.8'), '2001:db8:1:2::9'))->toBeNull()
+        ->and($signups->sendCode(signupStart('gia@example.vn', '203.0.113.8'), '2001:db8:1:2::abcd'))->toBe(SignupRefusal::IpLimit);
+
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 4);
+});
+
+it('gives each code at most five checks of its own, even when the person\'s count has lapsed', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token, '203.0.113.7');
+    $code = signupLastCode();
+    $wrong = signupOtherCode($code);
+
+    foreach (range(1, 2) as $ignored) {
+        expect($signups->verify($token, $wrong))->toBe(SignupRefusal::WrongCode);
+    }
+    expect($signups->triesLeft($token))->toBe(3);
+
+    foreach (range(1, 2) as $ignored) {
+        expect($signups->verify($token, $wrong))->toBe(SignupRefusal::WrongCode);
+    }
+    // the person's window lapses while this code is still out
+    app(RateLimiter::class)->clear('signup:attempts:'.signupPerson());
+    expect($signups->triesLeft($token))->toBe(1)
+        // the fifth wrong check of this code drops it, and says so
+        ->and($signups->verify($token, $wrong))->toBe(SignupRefusal::Expired)
+        ->and($signups->lockedFor($token))->toBe(0)
+        ->and($signups->triesLeft($token))->toBe(4)
+        // the right one no longer works either
+        ->and($signups->verify($token, $code))->toBe(SignupRefusal::Expired);
+});
+
+it('refuses a sixth check of one code uncompared, and a new code starts with five checks again', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token, '203.0.113.7');
+    $code = signupLastCode();
+
+    $tries = 'signup:code-tries:'.hash('sha256', $token);
+    foreach (range(1, 5) as $ignored) {
+        app(RateLimiter::class)->hit($tries, 600);
+    }
+    expect($signups->verify($token, $code))->toBe(SignupRefusal::Expired);
+
+    $this->travel(61)->seconds();
+    app(RateLimiter::class)->clear('signup:attempts:'.signupPerson());
+    Notification::fake();
+    expect($signups->sendCode($token, '203.0.113.7'))->toBeNull()
+        ->and($signups->triesLeft($token))->toBe(5)
+        ->and($signups->verify($token, signupLastCode()))->toBeInstanceOf(PendingSignup::class);
 });
