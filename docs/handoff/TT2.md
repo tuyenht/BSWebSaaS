@@ -32,3 +32,24 @@ Chờ owner quyết: phần nâng cao (gửi từ máy chủ, tên miền theo d
 ```
 Làm issue #1484 theo đúng thứ tự trong issue. Nguồn: product-direction §4 (owner duyệt 11/12/2026 mục 3, 5, 6) và dòng «Chuyển nhà bằng AI» ở đầu tệp đó. Bước 1 (lõi nhập) và 2 (MCP) là COUNCIL §2: comment đề xuất + 1 khuyến nghị vào #1484 rồi làm luôn; PR tầng owner, review Opus + Fable 5.2. Lõi chỉ tạo bản nháp, qua Policy + RLS + quy trình duyệt, chống trùng, nhật ký; token MCP gắn một website, quyền tối thiểu, thu hồi được. Thí điểm SGC rồi CPE chỉ trên website chạy thử, không đụng website thật của khách và không đụng prod (bước cần server: issue server-task, CLAUDE.md §8 bước 8). Không thiết kế màn hình; giao diện website khách mức 2–3 không phải việc của phòng.
 ```
+
+## Việc 3. Thanh đồng ý cookie trên website khách + bỏ Messenger Chat (owner 12/12/2026 23:08)
+
+- **Issue:** #1387 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay, **làm trước Việc 2** (đây là chỗ chặn quảng cáo bám đuổi lớn nhất). Việc 2 đang có PR mở thì xong PR đó rồi chuyển sang việc này.
+- **Xong khi:** các PR dưới đây merge; trên website đo, khách chưa chọn thì Google Ads/Meta/TikTok không chạy, bấm «Đồng ý tất cả» thì chạy ngay không cần tải lại trang; job cwv xanh.
+
+```
+Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797092302-f2d4): project/c-dong-y-cookie.dc.html. Port 1:1, không thêm bớt giao diện.
+Backend đã có trên main, dùng lại, không viết lại: app/Modules/Storefront/Tracking/Consent/ (ConsentCookie «bs_consent» v1.xyz, ConsentNotices theo site × ngôn ngữ × phiên bản, ConsentRecord, RecordConsent POST /_consent), IntegrationsSettings.consent_mode, GoogleTag (INIT mặc định denied, gads giữ chờ consent update).
+PR A — storefront (tầng owner vì §2 + quyền riêng tư; review Opus + Fable 5.2):
+ - Partial Blade thanh (mục 1–2 bảng) + hộp Cài đặt cookie (mục 3) + liên kết «Cài đặt cookie» ở chân trang mọi mẫu (mục 4); đảo Alpine ≤ 6 KB gzip, nạp sau nội dung; thanh position:fixed (CLS 0); hộp là dialog modal có giữ focus, Esc/X đóng không đổi gì; ba nút cùng cỡ; không ô đánh dấu sẵn; không nút X trên thanh.
+ - Chỉ hiện khi website bật ít nhất một công cụ cần xin phép và consent_mode ≠ off; nhóm không có công cụ thì ẩn; dòng «Đang dùng» lấy từ công cụ đã bật.
+ - Bấm chọn: ghi cookie bs_consent, POST /_consent (source banner|settings|withdraw, gpc), gọi gtag('consent','update',…) đủ 4 tín hiệu Consent Mode v2, nhả gads đang giữ; Meta Pixel / TikTok Pixel chỉ in sau khi Quảng cáo = bật, dùng chung event_id với gửi máy chủ.
+ - GPC/DNT: mục Quảng cáo khóa tắt, hiện dòng giải thích (mục 3b). Hỏi lại khi phiên bản thông báo đổi hoặc sau 12 tháng.
+ - Câu chữ mặc định vi + en trong lang/*.json; website đã xuất bản bản riêng thì lấy từ ConsentNotices::current().
+ - Test: ConsentGatingTest (chưa chọn → không in thẻ quảng cáo; đồng ý → in; GPC → không), Query Budget trang chủ không tăng, axe 0 lỗi, tap-check, asset-budget.
+PR B — quản trị (mục 5 bảng): khối «Thông báo cookie» trong Tích hợp & theo dõi: sửa theo ngôn ngữ, xem trước, dịch AI qua TextTranslator, «Xuất bản bản mới» gọi ConsentNotices::publish (settings.manage), danh sách phiên bản; tỉ lệ lượt chọn 30 ngày đọc từ bảng tổng hợp theo ngày (bảng mới = COUNCIL, comment đề xuất vào #1387 rồi làm). Màn chưa có trên shell thì nhúng như các khối khác của c-integrations-panel.
+PR C — dòng 176 (khuyến nghị của điều phối, owner đổi được trong #1387): bỏ «Facebook Messenger Chat» khỏi danh mục công cụ (Meta đã ngừng plugin chat). Website đã lưu Page ID: không in script nữa, chuyển Page ID thành kênh Messenger (m.me/<Page ID>) của Nút liên hệ nổi nếu kênh đó đang trống, ghi Audit, hiện thông báo một lần trong Tích hợp & theo dõi «Facebook đã ngừng khung chat Messenger; đã chuyển sang nút Messenger trong Nút liên hệ nổi». Không sửa canvas c-integrations-panel (dòng messenger còn trên bảng: báo owner trong danh sách việc).
+Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
+```
