@@ -17,7 +17,8 @@ use stdClass;
  * issued and this one (below_zero). 2123's guard weighs the adjustments still requested when one is asked
  * for; this is the bound at issue, read just before the issuer is asked (under the order's lock) or staff
  * record it, so a −120 000 ₫ asked after a +50 000 ₫ on an order of 100 000 ₫ waits for the +50 000 ₫. A failed
- * adjustment counts for nothing and blocks nothing (2123: it may be left failed and another asked).
+ * adjustment counts for nothing and blocks nothing (2123: it may be left failed and another asked); staff
+ * withdraw one that can never be issued (WithdrawInvoiceRequest), which moves it to failed.
  *
  * The staff queue shows a waiting adjustment as «đang chờ» with this reason (InvoiceQueue), from the same
  * expression.

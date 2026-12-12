@@ -29,7 +29,12 @@ use Throwable;
  * earlier adjustment of the order is not issued yet: they are issued one at a time, in the order asked) ·
  * several_rates (the order bills more than one tax code or rate: only information is adjusted) ·
  * amount_invalid · issued_before_invoice (the issue time is before that of the invoice it replaces or
- * adjusts) · not_written (the database refused the write: nothing changed, try again).
+ * adjusts) · signs_differ (an adjustment's amount before tax and its tax move opposite ways) · untaxed_vat
+ * (tax adjusted on an order not taxed at a rate) · vat_missing (an amount before tax adjusted without the tax
+ * its rate gives) · nothing_to_adjust (zero amounts and no buyer field changed) · duplicate_adjustment (the
+ * same adjustment of the order is still requested: a second click) · not_withdrawable (only a replacement or
+ * an adjustment still requested is withdrawn) · reason_required (a withdrawal says why) · not_written (the
+ * database refused the write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
 {
@@ -86,6 +91,20 @@ final class InvoiceRefused extends RuntimeException
     public const string AMOUNT_INVALID = 'amount_invalid';
 
     public const string ISSUED_BEFORE_INVOICE = 'issued_before_invoice';
+
+    public const string SIGNS_DIFFER = 'signs_differ';
+
+    public const string UNTAXED_VAT = 'untaxed_vat';
+
+    public const string VAT_MISSING = 'vat_missing';
+
+    public const string NOTHING_TO_ADJUST = 'nothing_to_adjust';
+
+    public const string DUPLICATE_ADJUSTMENT = 'duplicate_adjustment';
+
+    public const string NOT_WITHDRAWABLE = 'not_withdrawable';
+
+    public const string REASON_REQUIRED = 'reason_required';
 
     public const string NOT_WRITTEN = 'not_written';
 

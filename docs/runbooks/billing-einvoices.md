@@ -19,12 +19,24 @@ Every typing, filling, correction, retry and request (replacements and adjustmen
 A legal invoice that is wrong (buyer, amount, description) is never edited: the law corrects it by a new invoice. Staff check with the accountant which one applies, request it in the app, issue it on Bkav, then record it like any invoice (step 3, `RecordInvoiceIssued`). Both are made out to the buyer staff type when requesting (checked like the account form), or, when nothing is typed, to the buyer of the invoice they are for.
 
 - **Replacement** (`RequestReplacement`): bills the order's totals again and stands in for an issued original or replacement of the same order. One per invoice: a second is refused («already has a replacement») unless the first one failed. Refused once the invoice has an adjustment requested or issued: an adjusted invoice is put right by another adjustment.
-- **Adjustment** (`RequestAdjustment`): signed amounts before tax and of tax (a reduction is negative), of an issued original or replacement that has not been replaced. Both amounts 0 means an adjustment of information only (the buyer's name, tax code or address, a description). An order whose lines carry more than one tax rate cannot have its amounts adjusted here, only its information: the table keeps one amount before tax and one of tax, not the rate they belong to. Ask the accountant and handle it outside the app.
+- **Adjustment** (`RequestAdjustment`): signed amounts before tax and of tax (a reduction is negative), of an issued original or replacement that has not been replaced. Both amounts 0 means an adjustment of information only (the buyer's name, tax code or address, a description). The amounts are refused when they cannot be right: the amount before tax and the tax moving opposite ways (a reduction with an increase of tax); tax on an order that is exempt or outside VAT; no tax on an amount that the order's rate taxes (0 tax is allowed only where the rate gives 0); both amounts 0 without a buyer field put right; and an adjustment identical (same amounts and buyer) to one of the order still waiting, which is a second click. An order whose lines carry more than one tax rate cannot have its amounts adjusted here, only its information: the table keeps one amount before tax and one of tax, not the rate they belong to. Ask the accountant and handle it outside the app.
 - **Never below zero.** The adjustments of an order never take its invoiced amount, before tax or of tax, below zero. When one is requested, every adjustment requested or issued counts; a request past that is refused.
 - **One at a time, in the order requested.** An adjustment is issued only once every earlier adjustment of the same order is issued (a failed one no longer counts), and only while the order's amount plus the adjustments issued plus this one stays at zero or above. Otherwise the queue shows it as «đang chờ» with the reason («an earlier adjustment is not issued yet» or «would go below zero»), the issuer is not asked, and recording it is refused with the same reason. Example: an order of 100 000 ₫ with +50 000 ₫ and then −120 000 ₫ requested. Issue the +50 000 ₫ first; the −120 000 ₫ waits until then. Once an adjustment is recorded (or an API issuer answers it), the order's next one is asked for.
 - The issue time of a replacement or an adjustment is never before that of the invoice it is for.
 
 A failed replacement or adjustment is not asked again (`RetryInvoice` is for originals): request a new one.
+
+### When to withdraw a request
+
+Staff withdraw a replacement or an adjustment still waiting (`WithdrawInvoiceRequest`, with a reason) when it will never be issued:
+
+- it was a mistake: the wrong invoice, the wrong amounts, a replacement where an adjustment was meant;
+- a reduction waits «would go below zero» and nothing before it can be issued any more: the increase it counted on failed or was withdrawn. It stays stuck until withdrawn. Withdraw it, then request it again once an increase that covers it has been issued, or with amounts the order can bear;
+- an adjustment waits «an earlier adjustment is not issued yet» behind one that was a mistake: withdraw the earlier one.
+
+Before withdrawing, check on Bkav that the invoice was not issued there. If it was, record it instead (step 3): a withdrawn request that Bkav did issue leaves a legal invoice the app does not show.
+
+A withdrawn request shows as failed in the queue, and the Audit line `billing.invoice.withdrawn` names the person and the reason. It counts for nothing and blocks nothing: the order's next waiting adjustment is asked for at once, and a withdrawn replacement no longer stands in the way of another replacement or of an adjustment. An original is never withdrawn (an order keeps its one original), nor an invoice already issued or failed. If two staff withdraw the same request at once, one succeeds and the other is told it can no longer be withdrawn.
 
 ## Order of the steps: confirm the payment, then issue on Bkav
 

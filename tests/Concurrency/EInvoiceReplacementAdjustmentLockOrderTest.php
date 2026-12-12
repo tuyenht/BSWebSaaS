@@ -3,6 +3,7 @@
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\RequestAdjustment;
 use App\Modules\Billing\Actions\RequestReplacement;
+use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -25,6 +26,8 @@ use Tests\Fixtures\FakeEInvoiceIssuer;
  *    request (40P01), BillingLocks runs it again, and it is then refused the same way;
  *  - a rival that adds a replacement first: the second replacement of the invoice is refused
  *    (already_replaced, the partial UNIQUE), after one wait.
+ *  - two staff withdrawing one request at once: the rival takes the order first and withdraws it; ours
+ *    waits once, then finds it withdrawn (not_withdrawable) and writes nothing.
  *
  * The rival commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only once the
  * rival holds a mark it takes when ready, so no sleep decides the order. Each side gives up after 20 s.
@@ -229,4 +232,21 @@ it('refuses a second replacement of one invoice after waiting once on the writer
         ->and($race['refused'])->toBe(InvoiceRefused::ALREADY_REPLACED)
         ->and(DB::table('einvoices')->where('kind', 'replacement')->count())->toBe(1)
         ->and(DB::table('audit_logs')->where('action', 'billing.invoice.replacement_requested')->count())->toBe(0);
+});
+
+it('lets one of two staff withdrawing one request at once win: the other waits once, then is refused', function (): void {
+    $staff = rialoStaff();
+    [, $ulid, $checkout] = rialoIssued($staff);
+    $adjustment = app(RequestAdjustment::class)->handle($staff, $ulid, -30_000, -3_000);
+
+    $race = rialoRace(fn () => app(WithdrawInvoiceRequest::class)->handle($staff, $adjustment, 'Nhập nhầm số tiền'), [
+        "SELECT id FROM billing_checkouts WHERE id = {$checkout} FOR UPDATE",
+        "UPDATE einvoices SET status = 'failed' WHERE ulid = '{$adjustment}'",
+    ]);
+
+    expect($race['runs'])->toBe(1)
+        ->and($race['rival'])->toBe(array_fill(0, 7, null))
+        ->and($race['refused'])->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
+        ->and(DB::table('einvoices')->where('ulid', $adjustment)->value('status'))->toBe('failed')
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(0);
 });

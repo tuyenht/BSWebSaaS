@@ -3,6 +3,7 @@
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
 use App\Modules\Billing\Actions\RequestAdjustment;
 use App\Modules\Billing\Actions\RequestReplacement;
+use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
 use App\Modules\Billing\Support\InvoiceQueue;
@@ -73,12 +74,13 @@ function riaNumber(): int
 
 /**
  * A paid order of website A opened an hour ago, with one line per [net, tax code, rate in basis points], and
- * its original invoice issued half an hour ago by $staff: [the order's id, the original's ulid].
+ * its original invoice issued half an hour ago by $staff (still requested when $issue is false): [the order's
+ * id, the original's ulid].
  *
  * @param  list<array{int, string, int}>  $lines
  * @return array{int, string}
  */
-function riaIssued(User $staff, array $lines = [[100_000, 'vat', 1000]]): array
+function riaIssued(User $staff, array $lines = [[100_000, 'vat', 1000]], bool $issue = true): array
 {
     $vat = array_sum(array_map(fn (array $l): int => intdiv($l[0] * $l[2], 10_000), $lines));
     $net = array_sum(array_column($lines, 0));
@@ -112,7 +114,9 @@ function riaIssued(User $staff, array $lines = [[100_000, 'vat', 1000]]): array
         'ulid' => $original, 'checkout_id' => $checkout, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
         'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']),
     ]);
-    riaRecord($staff, $original, CarbonImmutable::now()->subMinutes(30));
+    if ($issue) {
+        riaRecord($staff, $original, CarbonImmutable::now()->subMinutes(30));
+    }
 
     return [$checkout, $original];
 }
@@ -154,6 +158,11 @@ function riaAdjust(User $staff, string $of, int $net, int $vat, ?array $buyer = 
     return app(RequestAdjustment::class)->handle($staff, $of, $net, $vat, $buyer);
 }
 
+function riaWithdraw(User $staff, string $ulid, string $reason = 'Yêu cầu nhập nhầm số tiền'): void
+{
+    app(WithdrawInvoiceRequest::class)->handle($staff, $ulid, $reason);
+}
+
 it('issues the adjustments of an order one at a time in the order asked: a −120 000 ₫ asked after a +50 000 ₫ on 100 000 ₫ waits for it', function (): void {
     $staff = riaStaff();
     [$checkout, $original] = riaIssued($staff);
@@ -183,7 +192,7 @@ it('issues the adjustments of an order one at a time in the order asked: a −12
 
     riaRecord($staff, $down);
     // 100 000 + 50 000 − 120 000 = 30 000 left: −30 001 would go below zero, and the database refuses it
-    expect(riaRefusal(fn () => riaAdjust($staff, $original, -30_001, 0)))->toBe(InvoiceRefused::BELOW_ZERO)
+    expect(riaRefusal(fn () => riaAdjust($staff, $original, -30_001, -3_000)))->toBe(InvoiceRefused::BELOW_ZERO)
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, -3_001)))->toBe(InvoiceRefused::BELOW_ZERO)
         ->and(DB::table('einvoices')->where('checkout_id', $checkout)->orderBy('id')->pluck('status', 'ulid')->all())
         ->toBe([$original => 'issued', $up => 'issued', $down => 'issued'])
@@ -212,7 +221,7 @@ it('holds back, under the order\'s lock, an adjustment that would take the invoi
         ->and(riaRefusal(fn () => riaRecord($staff, $down)))->toBe(InvoiceRefused::BELOW_ZERO)
         ->and(DB::table('einvoices')->where('ulid', $down)->value('status'))->toBe('requested');
 })->with([
-    'before tax' => [[50_000, 0], [-120_000, -5_000]],
+    'before tax' => [[50_000, 5_000], [-120_000, -5_000]],
     'tax' => [[0, 5_000], [-5_000, -12_000]],
 ]);
 
@@ -277,9 +286,14 @@ it('adjusts information alone, with zero amounts and the buyer put right, on any
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, RequestAdjustment::MAX_VND + 1)))->toBe(InvoiceRefused::AMOUNT_INVALID)
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, -RequestAdjustment::MAX_VND - 1, 0)))->toBe(InvoiceRefused::AMOUNT_INVALID);
 
-    // without a buyer put right, it keeps the buyer of the invoice it adjusts
+    // without a buyer put right, an amount adjustment keeps the buyer of the invoice it adjusts; zero amounts
+    // that put no buyer field right adjust nothing
     [, $single] = riaIssued($staff);
-    $kept = riaAdjust($staff, $single, 0, 0);
+    $same = ['buyer_kind' => 'person', 'buyer_name' => ' Nguyễn Văn An ', 'invoice_email' => 'an@anvinh.test'];
+    expect(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0)))->toBe(InvoiceRefused::NOTHING_TO_ADJUST)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $single, 0, 0, $same)))->toBe(InvoiceRefused::NOTHING_TO_ADJUST)
+        ->and(DB::table('einvoices')->where('kind', 'adjustment')->count())->toBe(1);
+    $kept = riaAdjust($staff, $single, -10_000, -1_000);
     expect(json_decode((string) DB::table('einvoices')->where('ulid', $kept)->value('buyer_snapshot'), true))->toBe(['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']);
 });
 
@@ -298,14 +312,14 @@ it('replaces an issued invoice once, never once it is adjusted, and adjusts only
         // one live replacement per invoice; nothing is asked of a replacement not issued yet
         ->and(riaRefusal(fn () => $replace->handle($staff, $original)))->toBe(InvoiceRefused::ALREADY_REPLACED)
         ->and(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::NOT_ISSUED)
-        ->and(riaRefusal(fn () => riaAdjust($staff, $replacement, 0, 0)))->toBe(InvoiceRefused::NOT_ISSUED)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $replacement, -10_000, -1_000)))->toBe(InvoiceRefused::NOT_ISSUED)
         // a replaced invoice is adjusted through its replacement
         ->and(riaRefusal(fn () => riaAdjust($staff, $original, -10_000, -1_000)))->toBe(InvoiceRefused::REPLACED)
         // never issued before the invoice it replaces
         ->and(riaRefusal(fn () => riaRecord($staff, $replacement, CarbonImmutable::now()->subMinutes(40))))->toBe(InvoiceRefused::ISSUED_BEFORE_INVOICE);
 
     riaRecord($staff, $replacement);
-    $info = riaAdjust($staff, $replacement, 0, 0);
+    $info = riaAdjust($staff, $replacement, 0, 0, ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh.tran@anvinh.test']);
 
     // an adjustment still requested already stands in the way of a replacement
     expect(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::ADJUSTED);
@@ -313,7 +327,7 @@ it('replaces an issued invoice once, never once it is adjusted, and adjusts only
     riaRecord($staff, $info);
     expect(riaRefusal(fn () => $replace->handle($staff, $replacement)))->toBe(InvoiceRefused::ADJUSTED)
         ->and(riaRefusal(fn () => $replace->handle($staff, $info)))->toBe(InvoiceRefused::ADJUSTS_ADJUSTMENT)
-        ->and(riaRefusal(fn () => riaAdjust($staff, $info, 0, 0)))->toBe(InvoiceRefused::ADJUSTS_ADJUSTMENT)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $info, -10_000, -1_000)))->toBe(InvoiceRefused::ADJUSTS_ADJUSTMENT)
         ->and(riaRefusal(fn () => $replace->handle($staff, (string) Str::ulid())))->toBe(InvoiceRefused::INVOICE_NOT_FOUND)
         ->and(DB::table('einvoices')->count())->toBe(3);
 });
@@ -329,9 +343,11 @@ it('keeps the sweep\'s overlap lock to 30 minutes, so a sweep killed by a restar
 it('refuses a stranger, a website editor and anyone in a support session, writing nothing', function (): void {
     $staff = riaStaff();
     [, $original] = riaIssued($staff);
+    $adjustment = riaAdjust($staff, $original, -10_000, -1_000);
     $writes = [
         fn (User $u) => app(RequestReplacement::class)->handle($u, $original),
         fn (User $u) => app(RequestAdjustment::class)->handle($u, $original, 0, 0),
+        fn (User $u) => app(WithdrawInvoiceRequest::class)->handle($u, $adjustment, 'Nhầm'),
     ];
 
     foreach ([User::factory()->create(), blockLibraryUser(1, 'editor')] as $outsider) {
@@ -353,6 +369,125 @@ it('refuses a stranger, a website editor and anyone in a support session, writin
         expect(fn () => $write($staff))->toThrow(AuthorizationException::class, __('admin.support.locked'));
     }
 
-    expect(DB::table('einvoices')->count())->toBe(1)
-        ->and(DB::table('audit_logs')->where('action', 'like', 'billing.invoice.%_requested')->count())->toBe(0);
+    expect(DB::table('einvoices')->count())->toBe(2)
+        ->and(DB::table('einvoices')->where('ulid', $adjustment)->value('status'))->toBe('requested')
+        ->and(DB::table('audit_logs')->where('action', 'like', 'billing.invoice.%_requested')->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(0);
+});
+
+it('lets staff withdraw a reduction stuck below zero once the increase before it failed or was withdrawn, so a new increase is issued', function (bool $withdrawn): void {
+    $staff = riaStaff();
+    [$checkout, $original] = riaIssued($staff);
+    $up = riaAdjust($staff, $original, 50_000, 5_000);
+    $down = riaAdjust($staff, $original, -120_000, -12_000);
+    if ($withdrawn) {
+        riaWithdraw($staff, $up, 'Khách hủy phần tăng thêm');
+    } else {
+        DB::table('einvoices')->where('ulid', $up)->update(['status' => 'failed']);
+    }
+
+    // nothing before the −120 000 ₫ can be issued now: it waits below zero, and a new increase waits behind it
+    $again = riaAdjust($staff, $original, 50_000, 5_000);
+    expect(riaWaiting($staff))->toBe([$down => InvoiceRefused::BELOW_ZERO, $again => InvoiceRefused::EARLIER_ADJUSTMENT])
+        ->and(riaRefusal(fn () => riaRecord($staff, $again)))->toBe(InvoiceRefused::EARLIER_ADJUSTMENT)
+        ->and(__('billing.invoice.refusal.below_zero', [], 'en'))->toContain('withdraw the waiting request');
+    $asked = count(riaAsked($this->issuer));
+
+    riaWithdraw($staff, $down, '  Giảm nhầm,   chờ phần tăng mới ');
+
+    expect(DB::table('einvoices')->where('ulid', $down)->value('status'))->toBe('failed')
+        ->and(riaWaiting($staff))->toBe([$again => null])
+        ->and(array_slice(riaAsked($this->issuer), $asked))->toBe([$again])
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->orderByDesc('id')->first(['actor_id', 'meta']))
+        ->toMatchObject(['actor_id' => $staff->id])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->orderByDesc('id')->value('meta'), true))
+        ->toMatchArray(['invoice' => $down, 'kind' => 'adjustment', 'reason' => 'Giảm nhầm, chờ phần tăng mới']);
+
+    riaRecord($staff, $again);
+    expect(DB::table('einvoices')->where('checkout_id', $checkout)->orderBy('id')->pluck('status', 'ulid')->all())
+        ->toBe([$original => 'issued', $up => 'failed', $down => 'failed', $again => 'issued'])
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe($withdrawn ? 2 : 1);
+})->with(['the increase failed' => [false], 'the increase was withdrawn' => [true]]);
+
+it('lets staff withdraw a mistaken replacement, which then stands in the way of no adjustment', function (): void {
+    $staff = riaStaff();
+    [, $original] = riaIssued($staff);
+    $replacement = app(RequestReplacement::class)->handle($staff, $original);
+    expect(riaRefusal(fn () => riaAdjust($staff, $original, -10_000, -1_000)))->toBe(InvoiceRefused::REPLACED);
+
+    riaWithdraw($staff, $replacement, 'Chỉ cần điều chỉnh giảm, không thay thế');
+    $adjustment = riaAdjust($staff, $original, -10_000, -1_000);
+
+    expect(DB::table('einvoices')->where('ulid', $replacement)->value('status'))->toBe('failed')
+        ->and(DB::table('einvoices')->where('ulid', $adjustment)->value('status'))->toBe('requested')
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->value('meta'), true))
+        ->toMatchArray(['invoice' => $replacement, 'kind' => 'replacement']);
+});
+
+it('withdraws only a replacement or an adjustment still requested, and only with a reason', function (): void {
+    $staff = riaStaff();
+    [, $requestedOriginal] = riaIssued($staff, issue: false);
+    [, $original] = riaIssued($staff);
+    $issued = riaAdjust($staff, $original, -10_000, -1_000);
+    riaRecord($staff, $issued);
+    $withdrawn = riaAdjust($staff, $original, -20_000, -2_000);
+    riaWithdraw($staff, $withdrawn);
+    $waiting = riaAdjust($staff, $original, -20_000, -2_000);
+
+    expect(riaRefusal(fn () => riaWithdraw($staff, $requestedOriginal)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, $original)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, $issued)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, $withdrawn)))->toBe(InvoiceRefused::NOT_WITHDRAWABLE)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, $waiting, "  \n ")))->toBe(InvoiceRefused::REASON_REQUIRED)
+        ->and(riaRefusal(fn () => riaWithdraw($staff, (string) Str::ulid())))->toBe(InvoiceRefused::INVOICE_NOT_FOUND)
+        ->and(DB::table('einvoices')->whereIn('ulid', [$requestedOriginal, $original, $issued, $waiting])->pluck('status')->sort()->values()->all())
+        ->toBe(['issued', 'issued', 'requested', 'requested'])
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->count())->toBe(1);
+});
+
+it('refuses a second identical adjustment while the first is still requested', function (): void {
+    $staff = riaStaff();
+    [, $original] = riaIssued($staff);
+    $company = ['buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'an@anvinh.test'];
+
+    $first = riaAdjust($staff, $original, -10_000, -1_000);
+    $info = riaAdjust($staff, $original, 0, 0, $company);
+
+    expect(riaRefusal(fn () => riaAdjust($staff, $original, -10_000, -1_000)))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $original, 0, 0, $company)))->toBe(InvoiceRefused::DUPLICATE_ADJUSTMENT)
+        ->and(__('billing.invoice.refusal.duplicate_adjustment', [], 'vi'))->toContain('giống hệt đang chờ');
+
+    // the same amounts made out to another buyer, or the same again once the first is issued, are other requests
+    $other = riaAdjust($staff, $original, -10_000, -1_000, $company);
+    riaRecord($staff, $first);
+    $again = riaAdjust($staff, $original, -10_000, -1_000);
+
+    expect(DB::table('einvoices')->where('kind', 'adjustment')->orderBy('id')->pluck('ulid')->all())->toBe([$first, $info, $other, $again]);
+});
+
+it('adjusts tax only on an order taxed at a rate, with the amount before tax and its tax moving the same way', function (): void {
+    $staff = riaStaff();
+    [, $vat] = riaIssued($staff);
+    [, $exempt] = riaIssued($staff, [[100_000, 'exempt', 0]]);
+    [, $none] = riaIssued($staff, [[100_000, 'none', 0]]);
+    [, $zero] = riaIssued($staff, [[100_000, 'vat', 0]]);
+
+    expect(riaRefusal(fn () => riaAdjust($staff, $vat, -50_000, 5_000)))->toBe(InvoiceRefused::SIGNS_DIFFER)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $vat, 50_000, -5_000)))->toBe(InvoiceRefused::SIGNS_DIFFER)
+        // 10 % of 50 000 ₫ is 5 000 ₫: no tax is a slip
+        ->and(riaRefusal(fn () => riaAdjust($staff, $vat, -50_000, 0)))->toBe(InvoiceRefused::VAT_MISSING)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $vat, 50_000, 0)))->toBe(InvoiceRefused::VAT_MISSING)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $exempt, 10_000, 1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
+        ->and(riaRefusal(fn () => riaAdjust($staff, $none, 0, 1_000)))->toBe(InvoiceRefused::UNTAXED_VAT)
+        ->and(DB::table('einvoices')->where('kind', 'adjustment')->count())->toBe(0);
+
+    // where the rate gives no tax, the tax stays 0; tax alone may be put right on a taxed order
+    riaAdjust($staff, $exempt, -10_000, 0);
+    riaAdjust($staff, $none, 10_000, 0);
+    riaAdjust($staff, $zero, -10_000, 0);
+    riaAdjust($staff, $vat, -4, 0);
+    riaAdjust($staff, $vat, 0, -1_000);
+
+    expect(DB::table('einvoices')->where('kind', 'adjustment')->orderBy('id')->get(['adjust_net_vnd', 'adjust_vat_vnd'])->map(fn ($r): array => [(int) $r->adjust_net_vnd, (int) $r->adjust_vat_vnd])->all())
+        ->toBe([[-10_000, 0], [10_000, 0], [-10_000, 0], [-4, 0], [0, -1_000]]);
 });
