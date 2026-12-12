@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Support\SignupHost;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -18,6 +19,8 @@ use Symfony\Component\HttpFoundation\Response;
  * KHÔNG qua SetCurrentSite: Caddy gọi trước khi có cert và host có thể chưa biết.
  * platform_host (website.baoson.net) được phục vụ bằng block Caddy managed riêng
  * (Phương án A) nên KHÔNG đi qua đây — không cần whitelist ở controller.
+ * Host đăng ký của khách (tenancy.signup_host) thì được cấp chứng chỉ qua đây: nó không phải
+ * website nào, nên trả 200 thẳng, không qua SiteResolver.
  */
 final readonly class CaddyAskController
 {
@@ -33,7 +36,7 @@ final readonly class CaddyAskController
             return response('', 400);
         }
 
-        $allowed = $this->sites->resolve($host)?->mayHaveCertificate() === true;
+        $allowed = SignupHost::is($host) || $this->sites->resolve($host)?->mayHaveCertificate() === true;
 
         return response('', $allowed ? 200 : 404);
     }

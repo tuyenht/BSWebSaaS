@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
+use App\Modules\Signup\Http\Middleware\GuardSignupHost;
 use App\Modules\Tenancy\Http\Middleware\EnsureModuleEnabled;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Illuminate\Foundation\Application;
@@ -53,6 +54,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // web group means headers are applied after routing but before the response
         // leaves the pipeline, and they survive any earlier post-processing middleware.
         $middleware->web(append: [AddSecurityHeaders::class]);
+
+        // The customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
+        // session and XSRF cookies. First in the group, so it decides before any session starts.
+        $middleware->web(prepend: [GuardSignupHost::class]);
 
         // Storefront lead capture (POST /forms/{key}) is a public, session-less endpoint defended
         // by Turnstile + honeypot + rate-limit (§23/R20), not the session CSRF token — which can't
