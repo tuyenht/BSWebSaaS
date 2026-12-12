@@ -59,9 +59,10 @@ use stdClass;
  * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
  * (period_ending: the time to pay would be over before the order opens), a change that costs no more, or
  * an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
- * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
- * its expiry time, is cancelled as replaced, and so is a renewal order, open or not: the next renewal pass
- * opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
+ * nothing (nothing_added), an open checkout of the subscription (open_exists, which also covers an upgrade or
+ * add-on whose time to pay ended less than the late-payment grace ago while its period still runs, since a
+ * transfer sent in time may still be confirmed; one expired longer is cancelled as replaced, and so is a
+ * renewal order, open or not: the next renewal pass opens it again), the next period paid already (renewal_paid), and the running plan or its set in force
  * changing between the first read and its lock (plan_changed).
  *
  * The items are locked before the subscription, ascending (the plan asked for, its features, the custom
