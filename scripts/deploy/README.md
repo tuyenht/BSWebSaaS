@@ -45,6 +45,12 @@ PgBouncer restart), and `concurrent` (read on the whole file: any mention of `wi
 that is not a plain `extends Migration`, a trait used in it, or a hand-written `COMMIT`/`BEGIN`/`END`/`ROLLBACK`). `deploy.sh flags <git dir> <commit>`
 prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`; every `concurrent`
 file needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
+A file whose `up()` drops, renames or changes a column, an index or a constraint (`->change()`, `->drop…(`,
+`Schema::drop`, `rename`, `SET NOT NULL`, `ALTER COLUMN`, `DROP TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|TYPE`) stops the plan and
+step 1 while `SCHEMA_REMOVED_OK` is empty: list each snapshot line step 4 will see removed or changed, or, when none
+changes (a constraint dropped and added back under its name, a `DROP INDEX IF EXISTS` before its `CREATE`, a column
+added and set NOT NULL in the same file), give the reason in `SCHEMA_REMOVED_NONE="…"`. Step 4 runs the migrations
+before it compares, and a fixed release file cannot resume that run, so this is read from git first.
 
 An edited migration (prod already ran it) stops unless the release pins it in `MIG_EDIT_OK`, keyed like `MIG_OK`
 (the file name without `.php`): `declare -gA MIG_EDIT_OK=([<name>]="<sha256> · <reason>")`, where `<sha256>` is

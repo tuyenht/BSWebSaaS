@@ -211,6 +211,10 @@ mig_scan() { # mig_scan <git dir> <commit> <name>: the file without its down() b
 # instance writes (the …Quietly / …OrFail forms too, restore, touch), PDO, and commands or seeders run from a
 # migration (Artisan::call, $this->call)
 MIG_NONADD='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|SET NOT NULL|DROP (TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|TYPE)|ALTER COLUMN|TRUNCATE|DELETE FROM|INSERT INTO|UPDATE[[:space:]]+[^[:space:](]+([[:space:]]+(AS[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*)?[[:space:]]+SET[[:space:]]|DB::(table|select|insert|update|delete|statement|unprepared|connection)\b|->(insert|insertGetId|insertOrIgnore|insertUsing|upsert|updateOrInsert|increment|decrement|incrementEach|decrementEach|exec|create|createMany|saveMany|attach|detach|sync|syncWithoutDetaching|push)\(|->(update|delete|forceDelete|save|restore|touch)(Quietly|OrFail)?\(|getPdo|Artisan::(call|callSilent|queue)\(|\$this->call(Silent|With|Once)?\('
+# the part of MIG_NONADD that drops or changes what the step 4 snapshot holds (a column, its type or NOT NULL, an
+# index, a constraint): a file with any of these in up() needs SCHEMA_REMOVED_OK lines, or its reason in
+# SCHEMA_REMOVED_NONE when it changes no snapshot line (a drop of what the same file adds, a rename back)
+MIG_SHRINK='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|SET NOT NULL|DROP (TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|TYPE)|ALTER COLUMN'
 MIG_ELOQUENT='::(create|insert|upsert|firstOrCreate|updateOrCreate|forceCreate|query|where|destroy|forceDestroy|truncate|all|find|findOrFail|first)\('   # Model::create(…) & co.; Schema::create is removed first
 mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonadd table concurrent
     local t f= e w
@@ -294,8 +298,10 @@ analyse() {
     echo "OK   nhóm cần khai báo khớp tệp khai báo: ${want:-không có}"
     ADDED_MIGS=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="migration" {print $3}' | sed -E 's#^database/migrations/##; s#\.php$##' | sort)
     expect "migration mới (theo thứ tự tên)" "$(printf '%s\n' "$ADDED_MIGS" | joinw)" "$(printf '%s\n' "${MIGRATIONS[@]}" | joinw)"
+    local shrink=
     for m in "${MIGRATIONS[@]}"; do
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
+        grep -qiE -e "$MIG_SHRINK" <<< "$(mig_scan "$g" "$TARGET" "$m")" && shrink="$shrink $m"
         # outside a transaction each statement commits alone: a column change followed by a long step (an index,
         # CONCURRENTLY or not, a key, a foreign key, VALIDATE) leaves PgBouncer's plans for that table stale for as long
         # as the step runs, and every select * on it fails with «cached plan». No pattern reads that (nor even whether a
@@ -343,6 +349,17 @@ analyse() {
             || die "SCHEMA_REMOVED_OK: dòng '$x' không theo dạng col|bảng|cột|kiểu|null, idx|bảng|tên|valid hoặc con|bảng|tên|loại|validated của bản chụp cấu trúc bảng"
     done
     note "cấu trúc bảng được phép bớt/đổi (SCHEMA_REMOVED_OK, so đúng từng dòng ở bước 4): ${SCHEMA_REMOVED_OK[*]:-không dòng nào}"
+    # step 4 runs the migrations before it compares the snapshot: an undeclared drop stops it with prod migrated and the
+    # old code serving, and the fixed release file cannot resume that run (its hash is pinned), so read it here first
+    if [ -n "$shrink" ]; then
+        note "migration bớt/đổi cấu trúc bảng (xoá, đổi tên, đổi kiểu hay NOT NULL):$shrink"
+        if [ "${#SCHEMA_REMOVED_OK[@]}" = 0 ]; then
+            [ -n "$SCHEMA_REMOVED_NONE" ] || die "migration$shrink xoá hay đổi cấu trúc bảng nhưng SCHEMA_REMOVED_OK trống: ghi đúng từng dòng col|…, idx|…, con|… sẽ mất hay đổi ở bước 4 (đọc từ migration, mỗi DROP NOT NULL, DROP CONSTRAINT, DROP INDEX, dropColumn, ->change() một dòng), hoặc ghi lý do trong SCHEMA_REMOVED_NONE nếu không dòng nào của bản chụp đổi"
+            note "không dòng nào của bản chụp đổi (SCHEMA_REMOVED_NONE): $SCHEMA_REMOVED_NONE"
+        fi
+    fi
+    [ -z "$SCHEMA_REMOVED_NONE" ] || [ -n "$shrink" ] || die "SCHEMA_REMOVED_NONE có lý do nhưng không migration nào của bản này xoá hay đổi cấu trúc bảng"
+    [ -z "$SCHEMA_REMOVED_NONE" ] || [ "${#SCHEMA_REMOVED_OK[@]}" = 0 ] || die "SCHEMA_REMOVED_NONE và SCHEMA_REMOVED_OK không đi cùng nhau: có dòng bớt/đổi thì bỏ SCHEMA_REMOVED_NONE"
     VITE=$(vite_inputs "$g" "$TARGET" | joinw)
     for x in "${BUILD_DYNAMIC[@]}"; do
         git -C "$g" cat-file -e "$TARGET:$x" 2>/dev/null || die "BUILD_DYNAMIC: không có tệp $x ở ${TARGET:0:8}"
@@ -871,7 +888,7 @@ load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
     declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=()
-    RESANITIZE=dry-run HOST= OLD= TARGET=
+    RESANITIZE=dry-run HOST= OLD= TARGET= SCHEMA_REMOVED_NONE=
     # shellcheck disable=SC1090
     . "$1"
     [[ "$OLD" =~ ^[0-9a-f]{40}$ ]] && [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || die "tệp khai báo cần OLD và TARGET đủ 40 ký tự"

@@ -184,6 +184,11 @@ return new class extends Migration {
         Schema::table('sites', function (\$t) { \$t->text('extra')->nullable(); \$t->index('extra'); });
     }
 };"; git -C "$SRC" add -A && gitc -m txidx; TXIDX=$(git -C "$SRC" rev-parse HEAD)
+# a migration that relaxes NOT NULL in up(): step 4 sees a changed snapshot line, so the plan asks for it first
+branch t-shrink; w database/migrations/2400_01_01_000000_relax.php "<?php
+return new class extends Migration {
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->string('name')->nullable()->change()); }
+};"; git -C "$SRC" add -A && gitc -m shrink; SHRINK=$(git -C "$SRC" rev-parse HEAD)
 branch t-notxdata; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -549,6 +554,23 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 3)"' "step 3 stops while an old migra
 echo 2150_01_01_000000_shipped_earlier >> "$FAKE/migrations.txt"; launch 3; OLD=$KEEP
 ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã chạy = 2150_01_01_000000_shipped_earlier"' "the resume reads the newest migration again, and step 7 expects the one run meanwhile"
 [ "$RC" = 0 ] || tail -8 "$OUT"
+echo "== a migration that drops or changes a snapshot line needs SCHEMA_REMOVED_OK (or its reason) before anything runs"
+SH_REL=('DECLARED=(migration)' 'MIGRATIONS=(2400_01_01_000000_relax)' 'declare -gA MIG_OK=([2400_01_01_000000_relax]="test")')
+shplan() { ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?; }
+fresh "$SHRINK"; release "${SH_REL[@]}"; shplan
+ok '[ "$RC" = 1 ] && grep -q "SCHEMA_REMOVED_OK trống" "$PLAN" && grep -q "2400_01_01_000000_relax" "$PLAN"' "a ->change() in up() with SCHEMA_REMOVED_OK empty stops the plan"
+release "${SH_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "SCHEMA_REMOVED_OK trống" && head_is "$OLD" && [ "$(calls "MIGRATED")" = 0 ]' "the same release stops step 1 before any migration runs"
+release "${SH_REL[@]}" 'SCHEMA_REMOVED_OK=("col|sites|name|character varying(255)|notnull")'; shplan
+ok '[ "$RC" = 0 ] && grep -q "migration bớt/đổi cấu trúc bảng.*2400_01_01_000000_relax" "$PLAN"' "with its snapshot line the plan passes and names the file"
+release "${SH_REL[@]}" 'SCHEMA_REMOVED_NONE="drops only what it adds"'; shplan
+ok '[ "$RC" = 0 ] && grep -q "SCHEMA_REMOVED_NONE): drops only what it adds" "$PLAN"' "with a reason that no snapshot line changes the plan passes and prints it"
+release "${SH_REL[@]}" 'SCHEMA_REMOVED_NONE="x"' 'SCHEMA_REMOVED_OK=("col|sites|name|character varying(255)|notnull")'; shplan
+ok '[ "$RC" = 1 ] && grep -q "không đi cùng nhau" "$PLAN"' "SCHEMA_REMOVED_NONE beside SCHEMA_REMOVED_OK stops"
+fresh "$FULL"; release; shplan
+ok '[ "$RC" = 0 ] && ! grep -q "migration bớt/đổi cấu trúc bảng" "$PLAN"' "a drop only in down() (and a comment that says DROP COLUMN) asks for nothing"
+release 'SCHEMA_REMOVED_NONE="stale"'; shplan
+ok '[ "$RC" = 1 ] && grep -q "không migration nào của bản này xoá hay đổi" "$PLAN"' "a SCHEMA_REMOVED_NONE reason with no such migration stops"
 echo "== a new migration outside a transaction needs its reason in MIG_NOTX_OK"
 CC_REL=('DECLARED=(migration)' 'MIGRATIONS=(2300_01_01_000000_add_col_and_idx)' 'declare -gA MIG_OK=([2300_01_01_000000_add_col_and_idx]="test")')
 NOTX_REL=("${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_add_col_and_idx]="only a short column add")')
