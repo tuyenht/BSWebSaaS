@@ -18,6 +18,7 @@ use App\Modules\Shared\Sites\SiteRefused;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Tenant;
+use Closure;
 
 /**
  * SiteProvisioner for the console's «Tạo website»: one language, the default modules, the staff member
@@ -29,7 +30,7 @@ final readonly class StaffSiteProvisioner implements SiteProvisioner
 {
     public function __construct(private ProvisionSite $provision, private FindTenant $tenants) {}
 
-    public function provision(NewSite $site): array
+    public function provision(NewSite $site, ?Closure $ownerMade = null): array
     {
         if ($site->tenantId === null && $site->newTenantName === null) {
             // a staff run always names its customer: never one found or made by an empty name
@@ -53,7 +54,7 @@ final readonly class StaffSiteProvisioner implements SiteProvisioner
                 actorUserId: $site->actorUserId,
                 newTenantUlid: $site->newTenantUlid,
                 allowOverLimit: $site->overLimit,
-            ));
+            ), $ownerMade);
         } catch (SiteLimitReachedException $e) {
             throw new SiteRefused(SiteRefused::LIMIT, $e->count, $e->limit, $e);
         } catch (HostnameNotPlatformSubdomainException|HostnamePendingVerificationException|HostnameOwnedByAnotherTenantException $e) {
