@@ -166,6 +166,21 @@ it('binds a code to its own sign-up: another sign-up\'s code does not pass', fun
         ->and($signups->verify($mine, $myCode))->toBeInstanceOf(PendingSignup::class);
 });
 
+it('ties the stored HMAC to its sign-up: one code gives a different HMAC under another sign-up', function (): void {
+    $signups = app(PendingSignups::class);
+    $hmac = fn (string $token, string $code): string => (fn (): string => $this->codeHmac($token, $code))->call($signups);
+    $mine = signupStart('an@example.vn');
+    $theirs = signupStart('binh@example.vn');
+    $signups->sendCode($mine);
+    $code = signupLastCode();
+    $stored = collect((fn (): array => $this->storage)->call(Cache::store()->getStore()))
+        ->map(fn (array $entry): mixed => $entry['value'])
+        ->first(fn (mixed $value): bool => is_array($value) && is_string($value['code_hmac'] ?? null));
+
+    expect($stored['code_hmac'])->toBe($hmac($mine, $code))
+        ->and($hmac($theirs, $code))->not->toBe($hmac($mine, $code));
+});
+
 it('lets a code expire after 10 minutes', function (): void {
     $signups = app(PendingSignups::class);
     $token = signupStart();
