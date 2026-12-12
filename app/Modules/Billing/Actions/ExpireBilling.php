@@ -25,12 +25,16 @@ use Throwable;
  *    releases its prices. The subscription is locked before it, as every writer takes them.
  *  - changeCheckouts(): a plan change's checkout (upgrade, add-on) whose time to pay ended LATE_DAYS days
  *    ago or more is cancelled, which releases the prices it held and retires the custom plan's set it
- *    staged. It could not be paid anyway once its time was over (its days were counted from then: a
- *    transfer for it waits for staff); the days of grace only keep it in sight while that transfer comes.
+ *    staged. Money received after its time to pay could not pay it anyway (its days were counted from then:
+ *    that transfer waits for staff); the days of grace are how long staff have to confirm a transfer the
+ *    bank received in time (ConfirmPayment reads the bank's received time, not the confirm clock): it still
+ *    applies while the plan is what the change was priced from. Confirmed after the cancellation, it waits
+ *    for staff (a transfer item).
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
- *    still starts the plan. In the same transaction its checkouts still waiting (open past their time, or
+ *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
+ *    still paid while its subscription is pending). In the same transaction its checkouts still waiting (open past their time, or
  *    expired) are cancelled, which releases the prices they held, and the custom plan's set it held is
  *    retired. The website stays on the plan it had (the trial), its data untouched. A transfer that comes
  *    later still waits for staff (a transfer item).

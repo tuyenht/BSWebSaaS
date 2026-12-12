@@ -20,7 +20,9 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
+use Carbon\CarbonImmutable;
 use Closure;
+use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -32,11 +34,16 @@ use stdClass;
 use Throwable;
 
 /**
- * Staff confirm that a bank transfer came in for a checkout («Đã nhận tiền»): the amount received and the
- * transfer's bank reference. Staff only (platform.billing.manage), never in a support session: staff signed
- * in as a customer do not move the customer's money. The reference is stored in one spelling
- * (every space and invisible mark dropped, upper case) and must then be printable ASCII of at most 80
- * characters.
+ * Staff confirm that a bank transfer came in for a checkout («Đã nhận tiền»): the amount received, the
+ * transfer's bank reference and when the bank credited it («Thời điểm nhận tiền», as the statement shows it).
+ * Staff only (platform.billing.manage), never in a support session: staff signed in as a customer do not move
+ * the customer's money. The reference is stored in one spelling (every space and invisible mark dropped,
+ * upper case) and must then be printable ASCII of at most 80 characters. The received time is the checkout's
+ * paid_at (2122's payment time; applied_at is when the payment was applied, the confirm clock): it may not be
+ * after now (received_in_future) nor before the minute the order was opened (received_before_order; for a
+ * payment that moves a transfer waiting on another order, the earlier of the two orders: the money was sent
+ * for that one). Every "paid in time" rule reads it, never the confirm clock, so a transfer that came in time
+ * and was confirmed after a weekend still applies.
  *
  * One transaction, opened as the checkout's website's tenancy when it has a website (Tenancy::enter is the
  * outermost transaction, so a statement that fails anywhere rolls back everything, the payment with it),
@@ -53,8 +60,8 @@ use Throwable;
  *    mistake) → a staff note is needed to use the reference again (reference_dismissed);
  *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
  *    what it was priced from (another plan, price, set in force or period, or the period over), or the
- *    change's time to pay is over (its expires_at passed, whatever its status says: its days were counted
- *    from then), or a first plan's subscription runs already → the money waits for staff (a transfer item);
+ *    money came in after the change's time to pay (received after its expires_at, whatever its status says:
+ *    its days were counted from then), or a first plan's subscription runs already → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
@@ -88,14 +95,16 @@ final readonly class ConfirmPayment
     ) {}
 
     /**
+     * @param  DateTimeInterface  $receivedAt  when the bank credited the transfer, as staff read it on the statement
      * @param  string|null  $note  why, when the reference was once dismissed (kept with the transfer, or in the Audit line)
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused checkout_not_found · paid_through_gateway · amount_invalid · reference_invalid ·
-     *                         reference_used · reference_waiting · reference_settled · reference_dismissed ·
-     *                         underpaid · not_payable_here · bought_foreign · not_applied
+     *                         received_in_future · received_before_order · reference_used · reference_waiting ·
+     *                         reference_settled · reference_dismissed · underpaid · not_payable_here ·
+     *                         bought_foreign · not_applied
      */
-    public function handle(User $actor, string $checkoutUlid, int $receivedVnd, string $bankRef, ?string $note = null): ConfirmedPayment
+    public function handle(User $actor, string $checkoutUlid, int $receivedVnd, string $bankRef, DateTimeInterface $receivedAt, ?string $note = null): ConfirmedPayment
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -105,23 +114,25 @@ final readonly class ConfirmPayment
         }
         $reference = self::reference($bankRef) ?? throw new CheckoutRefused(CheckoutRefused::REFERENCE_INVALID);
 
-        return $this->confirm($actor, $checkoutUlid, $receivedVnd, $reference, self::note($note), null);
+        return $this->confirm($actor, $checkoutUlid, $receivedVnd, $reference, self::received($receivedAt), self::note($note), null);
     }
 
     /**
      * Staff move the transfer item $itemUlid, waiting for them, to checkout $checkoutUlid of the same customer:
      * the payment of that checkout with the transfer's amount and reference (handle()'s move), which resolves
      * the item `moved` in the same transaction. Refused when, under the locks, that item no longer waits
-     * (already_resolved), or waits on that checkout itself (move_same_order).
+     * (already_resolved), or waits on that checkout itself (move_same_order). $receivedAt: when the bank
+     * credited the transfer, as for handle() (a transfer item does not keep it).
      *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused item_not_found · not_a_transfer · paid_through_gateway · already_resolved · move_same_order · and those of handle()
      */
-    public function move(User $actor, string $itemUlid, string $checkoutUlid, ?string $note = null): ConfirmedPayment
+    public function move(User $actor, string $itemUlid, string $checkoutUlid, DateTimeInterface $receivedAt, ?string $note = null): ConfirmedPayment
     {
         $this->support->forbid();
         $this->access->authorize($actor);
         $note = self::note($note);
+        $received = self::received($receivedAt);
 
         // whether it still waits is read under the locks (transferItem)
         $item = DB::selectOne('select kind, gateway, received_vnd, bank_ref from billing_attention_items where ulid = ?', [$itemUlid]);
@@ -137,7 +148,23 @@ final readonly class ConfirmPayment
             throw new CheckoutRefused(CheckoutRefused::PAID_THROUGH_GATEWAY);
         }
 
-        return $this->confirm($actor, $checkoutUlid, Cast::int($item->received_vnd), Cast::string($item->bank_ref), $note, $itemUlid);
+        return $this->confirm($actor, $checkoutUlid, Cast::int($item->received_vnd), Cast::string($item->bank_ref), $received, $note, $itemUlid);
+    }
+
+    /**
+     * When the bank credited the transfer, in UTC; refused when it is after now (a time read in the wrong zone
+     * or on the wrong day). Its lower bound, the order's opening minute, is checked under the locks (work()).
+     *
+     * @throws CheckoutRefused received_in_future
+     */
+    public static function received(DateTimeInterface $typed): CarbonImmutable
+    {
+        $at = CarbonImmutable::instance($typed)->utc();
+        if ($at->greaterThan(CarbonImmutable::now())) {
+            throw new CheckoutRefused(CheckoutRefused::RECEIVED_IN_FUTURE);
+        }
+
+        return $at;
     }
 
     /** A staff note as kept: spaces folded, trimmed, null when empty; refused above 500 characters. */
@@ -156,7 +183,7 @@ final readonly class ConfirmPayment
      *
      * @throws CheckoutRefused
      */
-    private function confirm(User $actor, string $checkoutUlid, int $receivedVnd, string $reference, ?string $note, ?string $moving): ConfirmedPayment
+    private function confirm(User $actor, string $checkoutUlid, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, ?string $moving): ConfirmedPayment
     {
         // the checkout a transfer with this reference waits on, read before the transaction so that it is
         // locked in the checkout stage; work() refuses to move a transfer from any other
@@ -183,7 +210,7 @@ final readonly class ConfirmPayment
         try {
             /** @var array{outcome: ConfirmedPayment, email: string|null} $done */
             $done = BillingLocks::run(
-                fn (BillingLocks $locks): array => $this->work($locks, $actor, $checkoutUlid, $row, $receivedVnd, $reference, $note, $moving),
+                fn (BillingLocks $locks): array => $this->work($locks, $actor, $checkoutUlid, $row, $receivedVnd, $reference, $receivedAt, $note, $moving),
                 open: $open,
             );
         } catch (BillingRolledBack $e) {
@@ -235,7 +262,7 @@ final readonly class ConfirmPayment
      *
      * @return array{outcome: ConfirmedPayment, email: string|null}
      */
-    private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, ?string $note, ?string $moving): array
+    private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, ?string $moving): array
     {
         $locked = [];
         if ($row->item_id !== null) {
@@ -296,15 +323,22 @@ final readonly class ConfirmPayment
         if ($move !== null && $move['checkout'] !== $sourceId) {
             throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
         }
+        // the money came in once the order it was sent for was opened (to the minute, as a statement shows
+        // it): this one, or the one the transfer moved from waits on (opened earlier, perhaps); created_at
+        // never changes, so reading it here is reading it under the locks
+        $opened = DB::selectOne('select min(created_at) as at from billing_checkouts where id in (?, ?)', [Cast::int($checkout->id), $move['checkout'] ?? Cast::int($checkout->id)]);
+        if (! $opened instanceof stdClass || $receivedAt->lessThan(CarbonImmutable::parse(Cast::string($opened->at))->startOfMinute())) {
+            throw new CheckoutRefused(CheckoutRefused::RECEIVED_BEFORE_ORDER);
+        }
 
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
-        // a plan change priced from a plan, a period or a set the subscription no longer holds, or paid after
-        // the time its days were counted from; a first plan whose subscription runs already; a renewal for a
+        // a plan change priced from a plan, a period or a set the subscription no longer holds, or whose money
+        // came in after the time its days were counted from (the bank's time, not this click's); a first plan whose subscription runs already; a renewal for a
         // period the subscription no longer waits for (rolled past it, changed since, stopping, or paid by
         // another order): the money waits for staff, never lost and never applied to another period
         $moved = ! $ended && $payable && $subscription !== null && match ($checkout->purpose) {
-            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
+            'upgrade', 'addon' => ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id), $receivedAt),
             'new' => $subscription->status !== 'pending',
             'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             default => false,
@@ -315,7 +349,7 @@ final readonly class ConfirmPayment
             }
             $why = ! $payable ? Cast::string($checkout->status) : ($ended ? 'ended' : 'changed');
 
-            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $note, $why), 'email' => null];
+            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why), 'email' => null];
         }
         if ($receivedVnd < Cast::int($checkout->amount_vnd)) {
             throw new CheckoutRefused(CheckoutRefused::UNDERPAID);
@@ -323,10 +357,10 @@ final readonly class ConfirmPayment
 
         $paid = DB::update(<<<'SQL'
             update billing_checkouts
-            set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = now(), applied_at = now(), updated_at = now(),
+            set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = ?::timestamptz, applied_at = now(), updated_at = now(),
                 attention = case when ?::bigint > amount_vnd then 'overpaid' end
             where id = ? and status in ('open', 'expired') and applied_at is null
-            SQL, [$reference, $receivedVnd, $receivedVnd, Cast::int($checkout->id)]);
+            SQL, [$reference, $receivedVnd, self::sql($receivedAt), $receivedVnd, Cast::int($checkout->id)]);
         if ($paid !== 1) {
             throw new LogicException('A checkout held for update and still payable is paid by this update.');
         }
@@ -343,7 +377,7 @@ final readonly class ConfirmPayment
         Catalog::audit($actor, 'billing.checkout.paid', [
             'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'purpose' => Cast::string($checkout->purpose),
             'amount_vnd' => Cast::int($checkout->amount_vnd), 'received_vnd' => $receivedVnd, 'reference' => $reference,
-            'moved_from' => $move['code'] ?? null, 'invoice_requested' => $applied['invoice'], 'note' => $note,
+            'received_at' => self::sql($receivedAt), 'moved_from' => $move['code'] ?? null, 'invoice_requested' => $applied['invoice'], 'note' => $note,
         ]);
         if ($applied['kept'] !== []) {
             Catalog::audit($actor, 'billing.site.values_kept', [
@@ -415,9 +449,11 @@ final readonly class ConfirmPayment
     /**
      * Money that cannot pay this checkout, recorded for staff: a transfer item with its amount and reference,
      * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled, ended, or
-     * changed (a plan change whose subscription moved since it was priced, or paid after its expiry).
+     * changed (a plan change whose subscription moved since it was priced, or whose money came in after its
+     * expiry). The item has no column for the received time: the Audit line keeps it, and staff moving the
+     * transfer later type it again.
      */
-    private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, ?string $note, string $why): ConfirmedPayment
+    private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, string $why): ConfirmedPayment
     {
         if ($checkout->status === 'cancelled') {
             DB::update("update billing_checkouts set attention = 'paid_cancelled', updated_at = now() where id = ? and attention is null", [Cast::int($checkout->id)]);
@@ -428,10 +464,16 @@ final readonly class ConfirmPayment
         ]);
         Catalog::audit($actor, 'billing.checkout.transfer_recorded', [
             'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'why' => $why,
-            'received_vnd' => $receivedVnd, 'reference' => $reference, 'note' => $note,
+            'received_vnd' => $receivedVnd, 'reference' => $reference, 'received_at' => self::sql($receivedAt), 'note' => $note,
         ]);
 
         return new ConfirmedPayment(ConfirmedPayment::RECORDED, Cast::string($checkout->ulid), Cast::string($checkout->code));
+    }
+
+    /** $at as a timestamptz literal, to the microsecond, in UTC. */
+    public static function sql(DateTimeInterface $at): string
+    {
+        return CarbonImmutable::instance($at)->utc()->format('Y-m-d H:i:s.uP');
     }
 
     /** After the commit: the payment stands whatever happens here. */

@@ -14,6 +14,7 @@ use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Contracts\EInvoiceIssuer;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetSitePlan;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -39,8 +40,8 @@ use stdClass;
  *    plan never does; a composition's quote records it only when it lowers the price): a ready plan's
  *    price, and what is quoted from one, ignore it. The website
  *    is put on the new plan (SetSitePlan) and given what it gives (SiteComposition). The caller checks
- *    first that the subscription is still what the checkout was priced from and that it is paid in time
- *    (changeStillFits());
+ *    first that the subscription is still what the checkout was priced from and that its money came
+ *    in time (changeStillFits(): the bank's received time, not the confirm clock);
  *  - service: an order of services changes no subscription;
  *  - renew: the payment is recorded for the next period it pays for (an Audit line naming the period), the
  *    running period unchanged: the period roll (RollPeriod) applies it once the period ends, the paid
@@ -143,11 +144,13 @@ final readonly class ApplyPaidCheckout
     /**
      * Whether the running subscription $subscriptionId is still what plan change checkout $checkoutId was
      * priced from: active, on the item, price, cycle and set in force the checkout names, in the period it
-     * was priced for, which has not ended; and whether the checkout's time to pay is not over (its days were
-     * counted from its expiry: paid later, it would pay for days the old plan ran). Under the
-     * subscription's and the checkout's locks; otherwise the money is recorded for staff, never applied.
+     * was priced for, which has not ended; and whether the money came in by the checkout's expiry, at
+     * $receivedAt, the bank's time staff typed (its days were counted from its expiry: received later, it
+     * would pay for days the old plan ran). A transfer received in time and confirmed later still fits, as long
+     * as the subscription is still what it was priced from and its period runs. Under the subscription's and
+     * the checkout's locks; otherwise the money is recorded for staff, never applied.
      */
-    public static function changeStillFits(int $checkoutId, int $subscriptionId): bool
+    public static function changeStillFits(int $checkoutId, int $subscriptionId, DateTimeInterface $receivedAt): bool
     {
         return DB::selectOne(<<<'SQL'
             select 1 as fits
@@ -158,10 +161,10 @@ final readonly class ApplyPaidCheckout
                 and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
                 and s.current_period_end = (c.composition->'period'->>'end')::timestamptz
                 and s.current_period_end > now()
-                and now() <= c.expires_at
+                and ?::timestamptz <= c.expires_at
                 and (c.composition->'from'->>'set')::bigint is not distinct from
                     (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
-            SQL, [$subscriptionId, $checkoutId]) instanceof stdClass;
+            SQL, [$subscriptionId, $checkoutId, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
     }
 
     /**
