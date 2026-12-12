@@ -82,6 +82,10 @@
         <server name="BASE_DOMAINS" value="platform.test" force="true"/>
         <env name="PRIMARY_BASE" value="platform.test" force="true"/>
         <server name="PRIMARY_BASE" value="platform.test" force="true"/>
+        <!-- The customer sign-up host exists in tests (its routes are registered at boot); sign-up
+             itself stays switched off unless a test turns it on. -->
+        <env name="SIGNUP_HOST" value="signup.test" force="true"/>
+        <server name="SIGNUP_HOST" value="signup.test" force="true"/>
         <env name="NIGHTWATCH_ENABLED" value="false" force="true"/>
         <server name="NIGHTWATCH_ENABLED" value="false" force="true"/>
     </php>

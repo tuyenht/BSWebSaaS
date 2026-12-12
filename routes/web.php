@@ -101,6 +101,7 @@ use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -259,6 +260,18 @@ Route::domain((string) config('tenancy.platform_host'))
             return redirect()->route('platform.login');
         })->name('platform.logout');
     });
+
+// ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
+//    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
+//    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
+//    the host __Host- session and XSRF cookies. No page yet: the placeholder answers 204 when open. ──
+if (($signupHost = SignupHost::host()) !== null) {
+    Route::domain($signupHost)
+        ->middleware('web')
+        ->group(function (): void {
+            Route::get('/dang-ky', fn () => response()->noContent())->name('signup.start');
+        });
+}
 
 // ── Tenant admin — login (guest, tenant context) ──────────────────────────────
 Route::prefix(config('admin.prefix', 'admin'))
