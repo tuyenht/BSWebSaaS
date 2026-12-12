@@ -115,7 +115,7 @@ const CPR_RIVAL = <<<'PHP'
     });
     try {
         $done = app(App\Modules\Billing\Actions\ConfirmPayment::class)
-            ->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), $ulid, (int) $vnd, $ref);
+            ->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), $ulid, (int) $vnd, $ref, now());
         echo json_encode(['result' => $done->result, 'held' => $held]);
     } catch (App\Modules\Billing\Exceptions\CheckoutRefused $e) {
         echo json_encode(['refused' => $e->reason, 'held' => $held]);
@@ -153,7 +153,7 @@ function cprRace(User $staff, OpenedCheckout $theirs, string $theirRef, OpenedCh
         }
         $done = $refused = null;
         try {
-            $done = app(ConfirmPayment::class)->handle($staff, $ours->ulid, $ours->amountVnd, $ref);
+            $done = app(ConfirmPayment::class)->handle($staff, $ours->ulid, $ours->amountVnd, $ref, now());
         } catch (CheckoutRefused $e) {
             $refused = $e;
         }
@@ -227,7 +227,7 @@ it('applies a plan change confirmed twice at once exactly once, the second readi
     CatalogSettings::bumpVersion();
     $staff = cprStaff();
     $bought = cprOpen($staff, 'SITEA000000000000000000001');
-    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FT100')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FT100', now())->result)->toBe(ConfirmedPayment::APPLIED);
     $change = app(ChangeSitePlan::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'https://a.test/admin/thanh-toan');
 
     $race = cprRace($staff, $change, 'FT778', $change, 'ft 778');

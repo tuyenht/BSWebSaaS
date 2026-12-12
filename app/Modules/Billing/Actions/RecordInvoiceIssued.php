@@ -26,9 +26,10 @@ use Illuminate\Auth\Access\AuthorizationException;
  * What staff type is put in one spelling (InvoiceDesk) and refused with a plain reason otherwise; an issue
  * time more than 5 minutes ahead is refused (a time read in the wrong zone). Under the checkout's and the
  * invoice's locks (InvoiceLocks) the invoice must be requested or failed: an issued one is refused
- * (already_issued), its number is never typed again; and an issue time before the minute the order was
- * opened is refused (issued_before_order: the wrong zone or day, which the frozen issue time would keep;
- * not the payment time, which staff may confirm after issuing on Bkav). A series and number already on
+ * (already_issued), its number is never typed again; and an issue time before the minute the money came in
+ * (the bank's received time on the order, or its opening when later) is refused (issued_before_order: the
+ * wrong zone or day, which the frozen issue time would keep; not the confirm clock, since staff may confirm
+ * after issuing on Bkav). A series and number already on
  * another invoice is number_taken. A replacement or an adjustment is not issued before the invoice it is for
  * (issued_before_invoice); an adjustment only in its turn and within the bound (AdjustmentTurn: an earlier
  * adjustment of the order still requested, earlier_adjustment; the order's invoiced amount below zero,

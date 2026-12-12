@@ -71,7 +71,7 @@ function nxrUpgradeWaiting(): array
     app(PlatformAccess::class)->forgetMemo();
     $staff = $staff->fresh() ?? $staff;
     $bought = app(OpenCheckout::class)->plan($staff, NXR_SITE, 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
-    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FTNXR1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $bought->ulid, $bought->amountVnd, 'FTNXR1', now())->result)->toBe(ConfirmedPayment::APPLIED);
 
     return [$staff, app(ChangeSitePlan::class)->plan($staff, NXR_SITE, 'plan.ind', 'https://a.test/admin/thanh-toan')];
 }
@@ -114,7 +114,7 @@ const NXR_RIVAL = <<<'PHP'
     $actor = App\Modules\Identity\Models\User::query()->findOrFail((int) $user);
     try {
         if ($mode === 'confirm') {
-            echo json_encode(['result' => app(App\Modules\Billing\Actions\ConfirmPayment::class)->handle($actor, $target, (int) $vnd, $ref)->result, 'held' => $held]);
+            echo json_encode(['result' => app(App\Modules\Billing\Actions\ConfirmPayment::class)->handle($actor, $target, (int) $vnd, $ref, now())->result, 'held' => $held]);
         } else {
             echo json_encode(['next' => app(App\Modules\Billing\Actions\SchedulePlanChange::class)->plan($actor, $target, 'plan.lpk')->itemId, 'held' => $held]);
         }
@@ -193,7 +193,7 @@ it('applies a move up paid at the same moment a move down from the next period i
     [$staff, $upgrade] = nxrUpgradeWaiting();
 
     $race = nxrRace(['schedule', (string) $staff->getKey(), NXR_SITE, '0', '-'],
-        fn () => app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXR3'));
+        fn () => app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXR3', now()));
 
     $sub = DB::table('subscriptions')->where('site_id', 1)->first(['item_id', 'next_item_id', 'next_cycle']);
     $changed = json_decode(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->value('meta'), true);

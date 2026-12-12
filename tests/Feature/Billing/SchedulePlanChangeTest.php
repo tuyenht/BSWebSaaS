@@ -97,7 +97,7 @@ function nxpRunning(string $code, string $cycle = 'monthly'): int
 function nxpBuyCustom(User $staff, array $features): int
 {
     $opened = app(OpenCheckout::class)->composition($staff, NXP_SITE, $features, null, 'monthly', NXP_RETURN);
-    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTNXP'.Str::upper(Str::random(6)))->result)
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTNXP'.Str::upper(Str::random(6)), now())->result)
         ->toBe(ConfirmedPayment::APPLIED);
 
     return (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
@@ -291,7 +291,7 @@ it('keeps a downgrade waiting while an upgrade waits for payment, and drops it o
 
     app(SchedulePlanChange::class)->plan($staff, NXP_SITE, 'plan.lpk');
     $waiting = nxpSub($sub);
-    $paid = app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXPUP1');
+    $paid = app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXPUP1', now());
 
     $meta = json_decode(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->value('meta'), true);
     expect([$waiting['next_item'], $waiting['next_cycle']])->toBe([nxpItem('plan.lpk'), null])
@@ -499,7 +499,7 @@ it('keeps a commitment through a paid move up, so the cheapest plan still waits 
     ]);
     $endsAt = DB::table('subscriptions')->where('id', $sub)->value('commitment_ends_at');
     $upgrade = app(ChangeSitePlan::class)->plan($staff, NXP_SITE, 'plan.ind', NXP_RETURN);
-    expect(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXPESC1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTNXPESC1', now())->result)->toBe(ConfirmedPayment::APPLIED);
 
     $refused = nxpRefusal(fn () => app(SchedulePlanChange::class)->plan($staff, NXP_SITE, 'plan.lpk'));
     $byHand = app(SchedulePlanChange::class)->byHand($staff, NXP_SITE, ['plan' => 'plan.lpk'], 'Khách xin hạ gói, đã thỏa thuận bỏ cam kết');
@@ -559,7 +559,7 @@ it('keeps the commitment\'s step on the features left only while the commitment 
     CatalogSettings::bumpVersion();
     // intro + news + 3 languages, four tasks, 8 % + 3 % for 12 months: 825 000 → 729 000
     $opened = app(OpenCheckout::class)->composition($staff, NXP_SITE, ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 3], 12, 'monthly', NXP_RETURN);
-    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTNXPCOM1')->result)->toBe(ConfirmedPayment::APPLIED);
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTNXPCOM1', now())->result)->toBe(ConfirmedPayment::APPLIED);
     $sub = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
     $schedule = app(SchedulePlanChange::class);
     $fewer = ['feature.intro' => 1, 'feature.lang' => 3];

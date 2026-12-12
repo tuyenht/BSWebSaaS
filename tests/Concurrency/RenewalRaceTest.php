@@ -203,7 +203,7 @@ it('has staff settle a transfer for a renewal at the moment a change of the next
     [$ulid, $amount] = rnrRenewal($sub);
 
     $race = rnrRace(['schedule', (string) $staff->getKey(), '-', '0', '-'],
-        fn () => app(ConfirmPayment::class)->handle($staff, $ulid, $amount, 'FTRNR2'));
+        fn () => app(ConfirmPayment::class)->handle($staff, $ulid, $amount, 'FTRNR2', now()));
 
     expect($race['rival'])->toBe(['next' => rnrItem('plan.lpk'), 'held' => true])
         ->and($race['ours']?->result)->toBe(ConfirmedPayment::RECORDED)

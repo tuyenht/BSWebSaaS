@@ -118,7 +118,7 @@ function spnRunning(string $code, string $cycle = 'monthly', string $endsIn = '2
 function spnBuyCustom(User $staff, array $features): int
 {
     $opened = app(OpenCheckout::class)->composition($staff, SPN_SITE, $features, null, 'monthly', SPN_RETURN);
-    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSPN'.Str::upper(Str::random(6)))->result)
+    expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $opened->amountVnd, 'FTSPN'.Str::upper(Str::random(6)), now())->result)
         ->toBe(ConfirmedPayment::APPLIED);
 
     return (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
@@ -298,7 +298,7 @@ it('cancels a plan change waiting for payment, priced from the plan it replaced,
         ->and(DB::table('audit_logs')->where('action', 'billing.checkout.replaced')->count())->toBe(1)
         ->and(spnAudits()[0]['checkouts_cancelled'])->toBe([$upgrade->ulid])
         // paid later, the money waits for staff and moves nothing
-        ->and(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSPNLATE')->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(app(ConfirmPayment::class)->handle($staff, $upgrade->ulid, $upgrade->amountVnd, 'FTSPNLATE', now())->result)->toBe(ConfirmedPayment::RECORDED)
         ->and((int) DB::table('subscriptions')->where('site_id', 1)->value('item_id'))->toBe(spnItem('plan.lpk'));
 });
 
