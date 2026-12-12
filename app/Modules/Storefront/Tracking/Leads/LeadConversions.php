@@ -8,6 +8,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Tracking\Consent\ConsentCookie;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use DateTimeInterface;
@@ -26,19 +27,25 @@ use Throwable;
  *  - Only a stored, non-spam lead, posted on a website's own host (never a preview), counts.
  *  - A browser that asks not to be tracked (`Sec-GPC: 1` or `DNT: 1`) sends nothing, whatever its
  *    consent cookie says: the rule the tags follow in the browser (GoogleTag).
- *  - Consent comes from the `bs_consent` cookie (ConsentCookie). Ads need its ads digit: only then are
- *    the email and phone hashed (LeadHashes) and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google
- *    Analytics needs analytics consent and the `_ga` cookie; a website in consent mode «off» grants
- *    analytics alone, which the job reads with the website's tools, so the `_ga` ids ride along here.
+ *  - Consent comes from the `__Host-bs_consent` cookie (ConsentCookie), when the browser sent exactly
+ *    one (over plain HTTP on a customer's own domain, from one `bs_consent` and nothing else; only()),
+ *    and counts only when it answers the notice the website shows now in the language of the
+ *    form's page (ConsentNotices::shown()): a choice made for older words, or in another language
+ *    only, grants nothing here, as the page's own script treats it. Ads need its ads digit: only then are the email and phone hashed (LeadHashes)
+ *    and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google Analytics needs analytics consent and the
+ *    `_ga` cookie; a website in consent mode «off» grants analytics alone, which the job reads with
+ *    the website's tools, so the `_ga` ids ride along here.
  *  - Nothing that could be sent → no conversion is queued (the webhook job is, and decides for itself).
  *  - Where the lead came from (the click ids and campaign tags of the page it was sent from) is kept
  *    by LeadAttributions, with the ads consent read the same way; a browser's do-not-track signal
  *    means no ads consent there too.
  *
- * No query to read anything: everything comes from the request and the lead already in memory; the
- * one write is LeadAttributions' row, only when the page had a source. Each job is pushed once the
- * request's transaction has committed (a rolled-back lead sends nothing), and a queue that cannot
- * take it is reported, never shown to the visitor or allowed to lose their lead.
+ * Reads only to check a cookie that grants Analytics or Ads against the notice shown now (the tools in
+ * use and the website's newest notice, two queries); everything else comes from the request and the
+ * lead already in memory. The one write is LeadAttributions' row, only when the page had a source.
+ * Each job is pushed once the request's transaction has committed (a rolled-back lead sends
+ * nothing), and a queue that cannot take it is reported, never shown to the visitor or allowed to
+ * lose their lead.
  */
 final readonly class LeadConversions
 {
@@ -75,12 +82,13 @@ final readonly class LeadConversions
         }
         $this->afterCommit(new SendLeadWebhook($siteId, $lead->ulid, strtolower($request->getHost()), app()->getLocale()));
 
-        $conversion = $this->from($request, $lead);
+        $consent = self::consent($request);
+        $conversion = $this->conversion($request, $lead, $siteId, $consent);
         if ($conversion !== null) {
             $this->afterCommit(new SendLeadConversion($conversion));
         }
 
-        $this->attributions->record($siteId, $lead, self::ownPage($request), self::adsConsent($request));
+        $this->attributions->record($siteId, $lead, self::ownPage($request), $consent->ads);
     }
 
     /** The event id of a lead: the same lead gives the same id, on every retry and to every receiver. */
@@ -119,15 +127,18 @@ final readonly class LeadConversions
     public function from(Request $request, FormSubmission $lead): ?LeadConversion
     {
         $siteId = $this->leadSite($request, $lead);
-        if ($siteId === null) {
-            return null;
-        }
+
+        return $siteId === null ? null : $this->conversion($request, $lead, $siteId, self::consent($request));
+    }
+
+    /** The conversion of $lead on $siteId, with the visitor's $consent (consent()), or null when nothing may be sent. */
+    private function conversion(Request $request, FormSubmission $lead, int $siteId, ConsentCookie $consent): ?LeadConversion
+    {
         if (self::doNotTrack($request)) {
             return null;
         }
 
         $cookies = self::cookies($request);
-        $consent = ConsentCookie::parse($cookies[ConsentCookie::NAME] ?? null);
         $gaClientId = self::gaClientId($cookies['_ga'] ?? null);
         if (! $consent->ads && $gaClientId === null) {
             return null;
@@ -162,10 +173,27 @@ final readonly class LeadConversions
         return $request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1';
     }
 
-    /** Whether the visitor granted ads consent, as the lead's conversion reads it. */
-    private static function adsConsent(Request $request): bool
+    /**
+     * The visitor's choice, when it counts for this form: nothing under a do-not-track signal, and
+     * nothing unless the cookie answers the notice a page in the form's language (the locale
+     * StoreLeadRequest set) shows now. A cookie that grants neither Analytics nor Ads is read with no
+     * query.
+     */
+    private static function consent(Request $request): ConsentCookie
     {
-        return ! self::doNotTrack($request) && ConsentCookie::parse(self::cookies($request)[ConsentCookie::NAME] ?? null)->ads;
+        if (self::doNotTrack($request)) {
+            return ConsentCookie::none();
+        }
+        $consent = ConsentCookie::parse(self::only($request));
+        $locale = app()->getLocale();
+        $answered = $consent->answering($locale);
+        if (! $consent->grantsTracking() || $answered === null) {
+            return ConsentCookie::none();
+        }
+        // resolved per call: the website and its notices are the request's
+        $notices = app(ConsentNotices::class);
+
+        return $notices->shown($locale, $notices->tools())['version'] === $answered ? $consent : ConsentCookie::none();
     }
 
     /**
@@ -191,6 +219,53 @@ final readonly class LeadConversions
         }
 
         return $cookies;
+    }
+
+    /**
+     * The consent cookie's value, or null (nothing granted). One cookie of a name per host is all a
+     * browser keeps, so a second copy can only be planted (a nameless cookie whose value spells the
+     * name, which an older browser still takes from a sibling host; over HTTP, one written on the parent
+     * domain), and any second copy means no choice:
+     *  - over HTTPS, and on a platform subdomain whatever the scheme (where a sibling website could
+     *    write the plain name for every other), only the `__Host-` cookie, when exactly one came;
+     *  - over plain HTTP on a customer's own domain (ConsentCookie::PLAIN), the copies of both names
+     *    together, when exactly one came and it is the plain name: a browser sends no `__Host-` cookie
+     *    over HTTP, so one there can only be planted.
+     * A Cookie header longer than COOKIE_HEADER_MAX is not read at all: padding could push the
+     * visitor's own cookie past any cut and leave a planted one before it.
+     */
+    private static function only(Request $request): ?string
+    {
+        $header = (string) $request->headers->get('cookie', '');
+        if (strlen($header) > self::COOKIE_HEADER_MAX) {
+            return null;
+        }
+        $found = self::copies($header, ConsentCookie::NAME);
+        $host = $request->attributes->get(ResolvedHost::class);
+        if ($request->isSecure() || ($host instanceof ResolvedHost && $host->isPlatformSubdomain)) {
+            return count($found) === 1 ? $found[0] : null;
+        }
+        $plain = self::copies($header, ConsentCookie::PLAIN);
+
+        return $found === [] && count($plain) === 1 ? $plain[0] : null;
+    }
+
+    /**
+     * The values of the cookies named $name in the Cookie $header.
+     *
+     * @return list<string>
+     */
+    private static function copies(string $header, string $name): array
+    {
+        $found = [];
+        foreach (explode(';', $header) as $pair) {
+            $eq = strpos($pair, '=');
+            if ($eq !== false && trim(substr($pair, 0, $eq)) === $name) {
+                $found[] = trim(substr($pair, $eq + 1));
+            }
+        }
+
+        return $found;
     }
 
     /** The client id in a `_ga` cookie (GA1.1.1234567890.1700000000 → 1234567890.1700000000). */
