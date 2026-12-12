@@ -45,6 +45,7 @@ use App\Modules\Tenancy\Models\SiteType;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
+use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -95,7 +96,12 @@ final readonly class ProvisionSite
         private FindTenant $find,
     ) {}
 
-    public function handle(ProvisionSiteData $data): Site
+    /**
+     * @param  (Closure(string): void)|null  $ownerMade  told the owner account's ulid when this run creates
+     *                                                   that account, once it is committed (never for an account
+     *                                                   found already there, whoever made it)
+     */
+    public function handle(ProvisionSiteData $data, ?Closure $ownerMade = null): Site
     {
         // The stored form, so `AV1.example.net.` re-runs the site of `av1.example.net`.
         try {
@@ -220,19 +226,27 @@ final readonly class ProvisionSite
         }
 
         // 2) Per-site setup INSIDE the tenant context (RLS + spatie team = this site).
-        $this->tenancy->enter($site->id, function () use ($data, $site, $hostname, $tenant, $siteTypeKey): void {
+        $this->tenancy->enter($site->id, function () use ($data, $site, $hostname, $tenant, $siteTypeKey, $ownerMade): void {
             // Two runs for one website at once (different owner emails, neither owner yet) both pass
             // the check above: they queue here, and the second finds the first one's owner and is
             // refused before its account or role exists.
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['site-owner:'.$site->id]);
             $this->assertOwnerUnchanged($site->id, $hostname, $data->ownerEmail);
 
-            $owner = User::query()->firstWhere('email', $data->ownerEmail) ?? User::query()->create([
-                'name' => $data->ownerName,
-                'email' => $data->ownerEmail,
-                'password' => Hash::make($data->ownerPassword ?? Str::password(20)),
-                'email_verified_at' => now(),
-            ]);
+            $owner = User::query()->firstWhere('email', $data->ownerEmail);
+            if ($owner === null) {
+                $owner = User::query()->create([
+                    'name' => $data->ownerName,
+                    'email' => $data->ownerEmail,
+                    'password' => Hash::make($data->ownerPassword ?? Str::password(20)),
+                    'email_verified_at' => now(),
+                ]);
+                if ($ownerMade !== null) {
+                    // only once the account is kept: a rollback below leaves nothing to report
+                    $made = $owner->ulid;
+                    DB::afterCommit(fn () => $ownerMade($made));
+                }
+            }
             // Attach membership from the User side (Tenancy must not depend on Identity).
             $owner->tenants()->syncWithoutDetaching([$tenant->id]);
 

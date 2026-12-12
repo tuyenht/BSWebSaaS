@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -18,6 +19,7 @@ use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -28,6 +30,11 @@ use Livewire\Component;
  * On a website's host only someone who may enter that website's admin (EnsureTenantMember) can
  * use a link here; anyone else gets the same «link no longer valid» line as a bad token, and the
  * token is left untouched. The platform console (no website) serves every account.
+ *
+ * A link marked as an invitation (`invite=1`, the set-password link «Tạo website» mails a new owner)
+ * is checked by the owner invitation broker (OwnerInvites), whose links live longer; any other by the
+ * ordinary reset broker. Each broker accepts only its own tokens, so the mark changes nothing for a
+ * link of the other kind but which broker turns it down.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -43,10 +50,15 @@ final class ResetPassword extends Component
 
     public string $password_confirmation = '';
 
+    /** The link is an owner invitation (read from the link once, never from the browser after). */
+    #[Locked]
+    public bool $invite = false;
+
     public function mount(): void
     {
         $this->token = Cast::string(request('token'));
         $this->email = Cast::string(request('email'));
+        $this->invite = Cast::string(request('invite')) === '1';
     }
 
     public function resetPassword(): mixed
@@ -79,7 +91,8 @@ final class ResetPassword extends Component
             return null;
         }
 
-        $status = Password::reset(
+        $broker = $this->invite ? app(OwnerInvites::class)->broker() : Password::broker();
+        $status = $broker->reset(
             [
                 'email' => $this->email,
                 'password' => $this->password,
