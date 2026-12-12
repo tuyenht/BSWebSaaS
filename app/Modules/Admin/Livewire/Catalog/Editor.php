@@ -22,6 +22,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductCap;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductPrice;
 use App\Modules\Catalog\Support\ProductSearchWords;
@@ -1516,6 +1517,7 @@ final class Editor extends Component
         $categories = $this->categoryRows();
 
         return view('admin::livewire.catalog.editor', [
+            'publicUrl' => $this->publicUrl(),
             'frame' => [
                 'title' => $title,
                 'crumbs' => [
@@ -1971,8 +1973,11 @@ final class Editor extends Component
         if (! $quiet) {
             $time = app(SiteTime::class)->forDisplay($now)?->format('H:i') ?? '';
             $this->dispatch('bs-toast', text: match (true) {
+                // a published version in a language not open to visitors: no one sees it there yet, so only «saved»
+                // (a language's draft published as the product went live elsewhere too: the product is no draft)
+                $this->status === 'published' && ! $this->langDraft && ($this->publishingDraft || ! $this->statusChangedElsewhere) && ! $this->languageIsPublic() => __('catalog.ed.toast_saved', ['time' => $time]),
                 // a language's draft: published, or saved keeping it a draft
-                $this->publishingDraft && $this->status === 'published' => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
+                $this->publishingDraft && $this->status === 'published' && $this->languageIsPublic() => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
                 $this->publishingDraft => __('catalog.ed.toast_lang_published_hidden', ['lang' => LangBar::name($this->locale)]),
                 $this->langDraft => __('catalog.ed.toast_draft', ['time' => $time]),
                 $this->statusChangedElsewhere => __('catalog.ed.toast_status_elsewhere', ['status' => __('catalog.ed.chip_'.$this->status)]),
@@ -2236,6 +2241,24 @@ final class Editor extends Component
     }
 
     /**
+     * Whether visitors may open the language being edited: one switched on for editors only answers
+     * 404 to everyone at its public address, so it has no «Xem trên website» (its preview shows it).
+     */
+    private function languageIsPublic(): bool
+    {
+        return app(SiteLocale::class)->isPublic($this->locale);
+    }
+
+    /**
+     * The live address visitors can open: liveUrl, unless the language is open to editors only. The
+     * address field keeps liveUrl (the version is published and routed: a slug change still leaves a 301).
+     */
+    private function publicUrl(): ?string
+    {
+        return $this->liveUrl !== null && $this->languageIsPublic() ? $this->liveUrl : null;
+    }
+
+    /**
      * The Google preview's address around the slug: the site's primary domain, the language prefix
      * and the path before the slug.
      *
@@ -2380,6 +2403,16 @@ final class Editor extends Component
         $this->authorize('fileUnder', [Product::class, $this->categoryId]);
         if ($this->ulid === null) {
             $this->authorize('create', Product::class);
+            // the plan's cap on products (the free trial's), under its lock: nothing is written past it
+            $full = app(ProductCap::class)->refusal();
+            if ($full !== null) {
+                // a link made for a save that failed must not stay behind: it would pin the old name
+                if ($filled) {
+                    $this->slug = '';
+                }
+
+                throw ValidationException::withMessages(['name' => $full]);
+            }
             $product = Product::query()->create($attributes + ['status' => $this->status]);
             $this->ulid = $product->ulid;
             $this->productId = $product->id;

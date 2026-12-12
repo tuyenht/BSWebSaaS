@@ -1,6 +1,6 @@
 <?php
 
-use App\Modules\Signup\Support\EmailAddress;
+use App\Modules\Tenancy\Support\EmailAddress;
 
 /*
  * The two forms of a sign-up email: the address mail goes to (trimmed, lower case, ASCII domain) and
@@ -35,6 +35,8 @@ it('folds an address to the person behind it', function (string $typed, ?string 
 })->with([
     'drops a +tag anywhere' => ['An+shop@Example.vn', 'an@example.vn'],
     'drops only from the first +' => ['an+a+b@example.vn', 'an@example.vn'],
+    'drops the dots a tag leaves at the end' => ['john.+promo@example.com', 'john@example.com'],
+    'drops the dots a tag leaves at the end, Gmail' => ['jo.hn.+promo@gmail.com', 'john@gmail.com'],
     'keeps dots outside Gmail' => ['an.nguyen@example.vn', 'an.nguyen@example.vn'],
     'drops Gmail dots' => ['A.n.Nguyen@gmail.com', 'annguyen@gmail.com'],
     'googlemail is Gmail' => ['an.nguyen+x@googlemail.com', 'annguyen@gmail.com'],
@@ -45,6 +47,24 @@ it('folds an address to the person behind it', function (string $typed, ?string 
     'a quoted name part' => ['"victim"@gmail.com', null],
     'a quoted name part with a backslash' => ['"vic\\tim"@gmail.com', null],
     'a quoted name part with a tag' => ['"victim+a"@gmail.com', null],
+]);
+
+// what the sign-up and the trial claims store is read again later: it must come back the same
+it('gives an identity that is unchanged when it is folded again, and a valid address', function (string $typed): void {
+    $identity = EmailAddress::identity($typed);
+
+    expect($identity)->not->toBeNull()
+        ->and(EmailAddress::normalize((string) $identity))->toBe($identity)
+        ->and(EmailAddress::identity((string) $identity))->toBe($identity);
+})->with([
+    'a tag after a dot' => ['john.+promo@example.com'],
+    'a tag after two dotted parts' => ['a.b.+x@example.vn'],
+    'Gmail, a tag after a dot' => ['Jo.hn.+promo@GoogleMail.com'],
+    'a name that is only a tag' => ['+shop@example.vn'],
+    'a name that is only a tag, with a dot' => ['+sh.op@gmail.com'],
+    'several tags' => ['an+a+b@example.vn'],
+    'an internationalised domain' => ['An+1@BảoSơn.vn'],
+    'trimmed, upper case' => ["  An.Nguyen@CoKhiTanPhat.VN \u{00A0}"],
 ]);
 
 it('gives the ASCII domain of an address', function (): void {
