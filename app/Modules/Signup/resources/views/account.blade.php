@@ -23,7 +23,7 @@
     $form = $errors->first('form') ?: ($gone ? __('signup.page.error.gone') : '');
     $described = static fn (string $field, string ...$more): string => trim(implode(' ', [...$more, ($bad[$field] ?? false) ? 'su-'.$field.'-err' : '']));
 @endphp
-<form method="post" action="{{ route('signup.store') }}" novalidate>
+<form method="post" action="{{ route('signup.store') }}" novalidate data-su-once>
     @csrf
     @include('signup::partials.steps', ['current' => 1])
     <h1 class="su-h">{{ __('signup.page.account.title') }}</h1>

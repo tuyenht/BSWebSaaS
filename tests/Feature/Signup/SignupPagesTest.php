@@ -62,6 +62,9 @@ function suSend(string $method, string $path, array $data = []): TestResponse
     $test->withServerVariables(['REMOTE_ADDR' => $GLOBALS['suIp']]);
     if (is_string($GLOBALS['suSession'])) {
         $test->withCookie(SignupHost::SESSION_COOKIE, $GLOBALS['suSession']);
+    } else {
+        // a browser with no session yet: nothing from an earlier request is sent
+        (fn () => $this->defaultCookies = [])->call($test->target);
     }
     $response = $method === 'GET'
         ? $test->get('https://signup.test'.$path)
@@ -430,16 +433,25 @@ it('serves the sign-up routes on the sign-up host only', function (): void {
 });
 
 it('sends the strict storefront content policy and only __Host- cookies on every sign-up response', function (): void {
-    $responses = [suPage(), suStart(suEmail()), suPage(), suVerify('000000')];
+    // a form post sets the session cookies only when it gives the session a new id (the proved code):
+    // otherwise the browser already holds that id
+    $sets = fn (bool $cookies, TestResponse $response): array => [$cookies, $response];
+    $responses = [
+        'step 1' => $sets(true, suPage()),
+        'step 1 sent' => $sets(false, suStart(suEmail())),
+        'step 2' => $sets(true, suPage()),
+        'a wrong code' => $sets(false, suVerify(suOther(suCode()))),
+        'the proved code' => $sets(true, suVerify(suCode())),
+        'the proved page' => $sets(true, suPage()),
+    ];
 
-    foreach ($responses as $response) {
+    foreach ($responses as $label => [$cookies, $response]) {
         $names = array_map(fn ($cookie) => $cookie->getName(), $response->headers->getCookies());
-        expect($response->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header())
+        expect($response->headers->get('Content-Security-Policy'))->toBe(StorefrontCsp::header(), $label)
             ->and($response->headers->get('Content-Security-Policy'))->not->toContain('unsafe-eval')
-            ->and($names)->toContain(SignupHost::SESSION_COOKIE)
-            ->and($names)->toContain(SignupHost::XSRF_COOKIE)
-            ->and($names)->not->toContain('XSRF-TOKEN')
-            ->and($names)->not->toContain((string) config('session.cookie'));
+            ->and(array_filter($names, fn (string $name): bool => ! str_starts_with($name, '__Host-')))->toBe([], $label)
+            ->and(in_array(SignupHost::SESSION_COOKIE, $names, true))->toBe($cookies, $label)
+            ->and(in_array(SignupHost::XSRF_COOKIE, $names, true))->toBe($cookies, $label);
     }
 });
 
@@ -576,6 +588,67 @@ it('keeps a proved sign-up when step 2 is sent again: Back and resubmit, or a se
         ->and($handler->read($old))->toBe('');
 });
 
+it('keeps the browser on its proved session when a second press of «Xác minh» arrives after the first one renewed it', function (): void {
+    suStart(suEmail());
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+
+    // the first press proves the code and moves the browser to a new session id; the old one is gone
+    suVerify($code, $key)->assertSessionHasNoErrors();
+    $new = (string) $GLOBALS['suSession'];
+    expect($new)->not->toBe($old)
+        ->and(app('session')->driver()->getHandler()->read($old))->toBe('');
+
+    // the second press was sent with the old id: a redirect to the page that sets no cookie, so the
+    // browser keeps the one the first answer gave it (a cookie set here would replace it)
+    $GLOBALS['suSession'] = $old;
+    $late = suVerify($code, $key);
+    $names = array_map(fn ($cookie) => $cookie->getName(), $late->headers->getCookies());
+    $late->assertStatus(303)->assertRedirect('https://signup.test/dang-ky');
+    expect($names)->toBe([]);
+    $GLOBALS['suSession'] = $late->getCookie(SignupHost::SESSION_COOKIE)?->getValue() ?? $new;
+
+    // the page, read with the cookie the browser kept: the proved sign-up, no message
+    $page = suPage();
+    expect($page->getContent())->toContain(__('signup.page.verify.title'))->not->toContain('name="code[]"')
+        ->and(suText($page))->not->toContain(__('signup.page.error.gone'))
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+
+    // the same for «Gửi lại mã» and «Đổi email» sent late with the old id
+    foreach (['/dang-ky/gui-lai-ma', '/dang-ky/doi-email'] as $path) {
+        $GLOBALS['suSession'] = $old;
+        $late = suSend('POST', $path, suKey($key));
+        expect($late->getStatusCode())->toBe(303, $path)
+            ->and($late->headers->getCookies())->toBe([], $path);
+        $GLOBALS['suSession'] = $late->getCookie(SignupHost::SESSION_COOKIE)?->getValue() ?? $new;
+    }
+    suPage();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+});
+
+it('sends a step-2 post whose session holds no sign-up to step 1, saying so, with a new session only for a browser that had none', function (): void {
+    // a browser whose session the server no longer has: its cookie is left as it is, and the page says
+    // the sign-up ended
+    $GLOBALS['suSession'] = Str::random(40);
+    $gone = suVerify('123456', str_repeat('0', 20));
+    $gone->assertStatus(303)->assertRedirect('https://signup.test/dang-ky');
+    expect($gone->headers->getCookies())->toBe([]);
+    $page = suPage();
+    expect($page->getContent())->toContain(__('signup.page.account.title'))
+        ->and(suText($page))->toContain(__('signup.page.error.gone'))
+        ->and($page->getCookie(SignupHost::SESSION_COOKIE))->not->toBeNull();
+
+    // a browser with no session cookie at all gets one, and the same page
+    $GLOBALS['suSession'] = null;
+    $fresh = suVerify('123456', str_repeat('0', 20));
+    $fresh->assertStatus(303)->assertSessionHasErrors(['form' => __('signup.page.error.gone')]);
+    expect($fresh->getCookie(SignupHost::SESSION_COOKIE))->not->toBeNull();
+    expect(suText(suPage()))->toContain(__('signup.page.error.gone'));
+    Notification::assertNothingSent();
+});
+
 it('throttles the form posts of one network before the code is checked or Cloudflare is asked', function (): void {
     config(['signup.posts_per_ip_per_minute' => 3]);
     suStart(suEmail());
@@ -594,11 +667,44 @@ it('throttles the form posts of one network before the code is checked or Cloudf
     suVerify($wrong)->assertSessionHasErrors(['code' => __('signup.page.error.code_wrong', ['count' => 1])]);
 });
 
+it('counts the form posts of a network in the sign-up store, like the other sign-up limits', function (): void {
+    config(['cache.stores.signup_only' => ['driver' => 'array'], 'signup.store' => 'signup_only', 'signup.posts_per_ip_per_minute' => 2]);
+    $key = 'signup:posts:'.app(PendingSignups::class)->network('203.0.113.7');
+
+    suStart(suEmail());
+    suVerify('000000');
+    suVerify('000000')->assertSessionHasErrors(['form' => __('signup.page.error.too_fast')]);
+
+    expect(Cache::store('signup_only')->get($key))->toBe(2)
+        ->and(Cache::store()->get($key))->toBeNull();
+});
+
 it('tells a network over its hourly cap so without asking Cloudflare', function (): void {
     config(['signup.per_ip_per_hour' => 1, 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
     Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);
 
     suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasNoErrors();
+    $GLOBALS['suSession'] = null;
+    suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
+
+    Http::assertSentCount(1);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+});
+
+it('checks the hourly mail cap of a network before asking Cloudflare, at step 1 and on «Gửi lại mã»', function (): void {
+    config(['signup.mails_per_ip_per_hour' => 1, 'services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret']);
+    Http::fake(['*' => Http::response(['success' => true, 'hostname' => 'signup.test'])]);
+
+    suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasNoErrors();
+    Http::assertSentCount(1);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+
+    // «Gửi lại mã» once the minute is over: the network has had its one mail this hour
+    $this->travel(61)->seconds();
+    suSend('POST', '/dang-ky/gui-lai-ma', ['cf-turnstile-response' => 'token'] + suKey())
+        ->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
+
+    // another browser on the same network, another email
     $GLOBALS['suSession'] = null;
     suStart(suEmail(), ['cf-turnstile-response' => 'token'])->assertSessionHasErrors(['form' => __('signup.page.error.ip_limit')]);
 
@@ -617,6 +723,14 @@ it('takes a person\'s name in any script, and refuses markup, addresses, digits 
     }
 })->with([
     'Vietnamese' => ['Nguyễn Văn An', true],
+    'Vietnamese with a hyphen' => ['Lê Thị Thu-Hà', true],
+    'Vietnamese in capitals' => ['ĐẶNG NGỌC ÁNH', true],
+    'Vietnamese, four words' => ['Tôn Nữ Thị Phượng', true],
+    'Vietnamese with an en dash' => ['Hoàng–Anh Trần', true],
+    'a right single quote' => ['Nguyễn O’Neil', true],
+    'a left single quote' => ['D‘Angelo Phạm', true],
+    'Japanese with a middle dot' => ['ジョン・スミス', true],
+    'Chinese with a middle dot' => ['阿卜杜勒·拉希德', true],
     'Vietnamese typed as base letters and marks' => ["Nguye\u{0302}\u{0303}n Va\u{0306}n An", true],
     'an initial with a dot' => ['Trần T. Hà', true],
     'an apostrophe and a hyphen' => ["Jean-Luc O'Brien", true],
@@ -626,6 +740,13 @@ it('takes a person\'s name in any script, and refuses markup, addresses, digits 
     'a domain' => ['cokhitanphat.vn', false],
     'a web address' => ['https://x.vn', false],
     'a digit' => ['An 2', false],
+    'a digit in a Vietnamese name' => ['Nguyễn Văn 3', false],
+    'Vietnamese in markup' => ['<i>Trần Thị Hà</i>', false],
+    'a Vietnamese email address' => ['hà.trần@cokhitanphat.vn', false],
+    'a middle dot at the start' => ['·An', false],
+    'an en dash at the end' => ['Hà–', false],
+    'a middle dot between words' => ['Hà · An', false],
+    'a dot joining words like a domain' => ['Hà.Trần', false],
     'a zero-width space' => ["Nguyễn\u{200B}An", false],
     'a control character' => ["Nguyễn\u{0007} An", false],
     'a right-to-left override' => ["An \u{202E}nv.x", false],

@@ -52,7 +52,7 @@
         <p class="su-okm" role="status">@include('signup::partials.icon', ['name' => 'check'])<span>{{ __('signup.page.verify.kept', ['change' => __('signup.page.verify.change_email')]) }}</span></p>
     @endif
 
-    <form method="post" action="{{ route('signup.verify') }}" novalidate>
+    <form method="post" action="{{ route('signup.verify') }}" novalidate data-su-once>
         @csrf
         <input type="hidden" name="{{ \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY }}" value="{{ $formKey }}">
         <p class="su-fl" id="su-code-label">{{ __('signup.page.verify.code') }}</p>

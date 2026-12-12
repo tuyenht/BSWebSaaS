@@ -1,5 +1,5 @@
-// The sign-up pages (steps 1–2): show or hide the password, the six code boxes, the resend countdown.
-// Every form works without this file; it only makes them easier to fill in.
+// The sign-up pages (steps 1–2): show or hide the password, the six code boxes, the resend countdown,
+// one send per press. Every form works without this file; it only makes them easier to fill in.
 
 // «Hiện» / «Ẩn» beside the password: shown only once this script runs.
 document.querySelectorAll('[data-su-reveal]').forEach((button) => {
@@ -90,3 +90,33 @@ if (wait && resend) {
     };
     tick();
 }
+
+// «Tiếp tục» and «Xác minh» send their form once: a second press (or Enter) while the first is on its
+// way is ignored, so the answer to the first press is the page that shows. Coming back to the page
+// (Back, or the browser's kept copy of it) frees the button again. Nothing changes how it looks.
+const once = [...document.querySelectorAll('form[data-su-once]')];
+once.forEach((form) => {
+    form.addEventListener('submit', (e) => {
+        if (e.defaultPrevented) {
+            return;
+        }
+        if (form.dataset.suSent) {
+            e.preventDefault();
+            return;
+        }
+        form.dataset.suSent = '1';
+        form.querySelectorAll('button[type="submit"]:not(:disabled)').forEach((button) => {
+            button.disabled = true;
+            button.dataset.suHeld = '1';
+        });
+    });
+});
+window.addEventListener('pageshow', () => {
+    once.forEach((form) => {
+        delete form.dataset.suSent;
+        form.querySelectorAll('[data-su-held]').forEach((button) => {
+            button.disabled = false;
+            delete button.dataset.suHeld;
+        });
+    });
+});

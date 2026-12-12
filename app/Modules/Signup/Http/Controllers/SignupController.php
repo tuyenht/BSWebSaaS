@@ -40,7 +40,7 @@ use Illuminate\Support\Facades\Validator;
  *
  * Every step that mails a code (step 1 and «Gửi lại mã») passes the bot check first, failing closed
  * (SignupTurnstile), and is counted per network address (PendingSignups); every form post is also
- * throttled per network address (the `signup` rate limiter) before any of that runs.
+ * throttled per network address (ThrottleSignupPosts) before any of that runs.
  *
  * Pressing «Tiếp tục» twice, or going Back and sending the form again, within the resend wait goes on
  * with the sign-up whose code was mailed (the first form's details are kept, and step 2 says so),
@@ -301,7 +301,7 @@ final readonly class SignupController
         }
         $session->forget([self::TOKEN, self::UNSENT]);
 
-        $back = redirect()->route('signup.start');
+        $back = redirect()->route('signup.start', status: 303);
 
         return $pending === null ? $back : $back->withInput(self::formValues($pending));
     }
@@ -329,10 +329,15 @@ final readonly class SignupController
      * The sign-up waiting for its code is gone (finished, or its hour ran out): start again. A sign-up
      * already proved in this session stays as it is: a step-2 form sent again after the proof (Back,
      * a second press) lands on it, not on step 1.
+     *
+     * A session with no sign-up at all is most often the late second press of «Xác minh», sent with
+     * the session id the first press replaced. This answer leaves the browser's session cookie alone
+     * (GuardSignupHost sends none back on a post that kept its id), so the page it leads to is read
+     * with the newer cookie: the proved sign-up, or this message when there really is none.
      */
     private function gone(Session $session): RedirectResponse
     {
-        $back = redirect()->route('signup.start');
+        $back = redirect()->route('signup.start', status: 303);
         $verified = $session->get(self::VERIFIED);
         if (is_string($verified) && $this->signups->find($verified) !== null) {
             $session->forget([self::TOKEN, self::UNSENT]);
@@ -419,13 +424,15 @@ final readonly class SignupController
 
     /**
      * A person's name: words of letters (any script, with their accents), each may end in a dot, with
-     * spaces between them, and ' or - inside. No digits, markup, control or invisible characters, and
-     * nothing shaped like a web or email address ("an.vn", "a@b"), which mail apps turn into links.
+     * spaces between them, and inside a word an apostrophe (' ’ ‘), a hyphen or en dash (- –) or a
+     * middle dot (· ・, as in Chinese and Japanese renderings of foreign names). No digits, markup,
+     * control or invisible characters, and nothing shaped like a web or email address ("an.vn",
+     * "a@b"), which mail apps turn into links.
      */
     private function name(): Closure
     {
         return static function (string $attribute, mixed $value, Closure $fail): void {
-            $word = '[\p{L}\p{M}](?:[\p{L}\p{M}\'’-]*[\p{L}\p{M}])?\.?';
+            $word = '[\p{L}\p{M}](?:[\p{L}\p{M}\'\x{2019}\x{2018}\x{2013}\x{00B7}\x{30FB}-]*[\p{L}\p{M}])?\.?';
             if (preg_match('/\A'.$word.'(?:\h+'.$word.')*\z/u', Cast::string($value)) !== 1) {
                 $fail(__('signup.page.error.name_chars'));
             }

@@ -33,10 +33,12 @@ use SensitiveParameter;
  *  - a new code at most every 60 seconds, and at most 5 codes per email in 24 hours;
  *  - 5 wrong codes lock the email for 15 minutes: no code is checked or sent meanwhile, and the
  *    code that was out is dropped;
- *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour, and have
- *    config(signup.mails_per_ip_per_hour) codes mailed an hour: an IPv4 address counts alone, an
- *    IPv6 address by its /64 (what one line or one machine is given). The mail cap is what stops one
- *    address from spending someone else's five codes a day by starting sign-ups for their email;
+ *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour, have
+ *    config(signup.mails_per_ip_per_hour) codes mailed an hour, and send
+ *    config(signup.posts_per_ip_per_minute) form posts a minute (mayPost()): an IPv4 address counts
+ *    alone, an IPv6 address by its /64 (what one line or one machine is given). The mail cap is what
+ *    stops one address from spending someone else's five codes a day by starting sign-ups for their
+ *    email;
  *  - each code takes at most 5 checks of its own (a count kept beside it and dropped with it), so
  *    however the person's count lapses and restarts while a code is out, no code is guessed at more
  *    than five times.
@@ -294,6 +296,22 @@ final class PendingSignups
     public function ipMayMail(string $ip): bool
     {
         return ! $this->limiter()->tooManyAttempts('signup:ip-mail:'.$this->network($ip), $this->mailsPerIpPerHour());
+    }
+
+    /**
+     * Counts one sign-up form post from the network of $ip and says whether it is within
+     * config(signup.posts_per_ip_per_minute) this minute. A post over the limit is not counted.
+     */
+    public function mayPost(string $ip): bool
+    {
+        $key = 'signup:posts:'.$this->network($ip);
+        $limiter = $this->limiter();
+        if ($limiter->tooManyAttempts($key, max(1, Cast::int(config('signup.posts_per_ip_per_minute'), 20)))) {
+            return false;
+        }
+        $limiter->hit($key, 60);
+
+        return true;
     }
 
     public function forget(string $token): void
