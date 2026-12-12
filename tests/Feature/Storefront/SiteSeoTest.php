@@ -166,7 +166,7 @@ it('drops the custom Sitemap line while the sitemap is off, so robots.txt never 
 it('renders a page from its own settings read, not the shared copy robots.txt uses', function (): void {
     ssSet(['indexable' => true]);
     // A stale shared copy (a reader that raced a write) must not reach the page's head.
-    Cache::put('site-seo:v1:1', ['indexable' => false], 300);
+    Cache::put('site-seo:v2:1', ['indexable' => false], 300);
 
     expect($this->get('http://a.test/')->getContent())->not->toContain('name="robots"');
     $this->get('http://a.test/robots.txt')->assertContent("User-agent: *\nDisallow: /");

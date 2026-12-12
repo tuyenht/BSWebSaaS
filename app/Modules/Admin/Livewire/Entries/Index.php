@@ -27,6 +27,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
@@ -45,6 +46,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
@@ -63,6 +65,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -1805,6 +1808,11 @@ final class Index extends Component
 
                 return true;
             },
+            // The cap's lock before any row lock, as the editor's first save takes it: else a first
+            // save under a selected row and this run could each wait on the other's lock.
+            first: static function (): void {
+                app(EntryCap::class)->refusal();
+            },
         ), 'entries.bulk_duplicated', 'entries.bulk_skipped');
     }
 
@@ -2080,7 +2088,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2136,6 +2144,10 @@ final class Index extends Component
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
+        }
+        // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
+        if ($tally['entries.err_cap_full'] > 0) {
+            $parts[] = Cast::string(__('entries.err_cap_full', ['max' => app(TrialRules::class)->entriesMax()]));
         }
         if ($homeAmong && $tally[$skippedKey] > 0) {
             $parts[] = Cast::string(__('entries.skip_home_note'));
@@ -2320,6 +2332,8 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
+        } catch (EntryCapReachedException) {
+            return 'entries.err_cap_full';    // the plan holds no more pages and posts: said once, in the plan's words
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {

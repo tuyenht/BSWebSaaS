@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Support;
 
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Tenancy\Support\EmailAddress;
 
 /**
  * Whether an email belongs to a throw-away (disposable) mail service, which sign-up refuses.

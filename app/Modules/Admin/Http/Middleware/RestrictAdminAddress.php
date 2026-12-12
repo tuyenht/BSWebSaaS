@@ -41,11 +41,21 @@ final class RestrictAdminAddress
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $this->current->hasId() || $this->limit->allows($request->ip()) || $this->inSupport()) {
+        if ($this->admits($request)) {
             return $next($request);
         }
 
         throw new AdminAddressNotAllowed;
+    }
+
+    /**
+     * Whether this website's admin lets the request's address in: no website, no limit, a listed
+     * address, or a live support session for this website. Reads only, so a page that runs without
+     * this middleware (the storefront) can ask the same rule.
+     */
+    public function admits(Request $request): bool
+    {
+        return ! $this->current->hasId() || $this->limit->allows($request->ip()) || $this->inSupport();
     }
 
     private function inSupport(): bool

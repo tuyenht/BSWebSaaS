@@ -27,7 +27,10 @@ use Illuminate\Support\Facades\DB;
  *  4. the plan item's included AI (`ai_words_monthly`, `ai_images_monthly`) becomes `ai.words_monthly`
  *     and `ai.images_monthly`;
  *  5. a grant written on the plan item itself is the plan's fixed value and wins over all of the above
- *     (the trial's 300 MB and 2 accounts);
+ *     (the trial's 300 MB and 2 accounts). A switch whose «on» takes from the customer
+ *     (FeatureRegistry::restricts(): the trial's read-only mode and footer line) comes from here alone:
+ *     what a component or a feature in every plan grants for it is left out, so a restriction is never
+ *     ORed into a plan from one of its parts;
  *  6. its AI quotas add per website (FeatureRegistry::AI_PER_WEBSITE on), except the free trial's, which
  *     count once per customer however many trial websites it has (off). Set last: no grant changes it.
  *
@@ -69,6 +72,9 @@ final class PlanComposition
         $grants = [];
         foreach ($rows as $row) {
             $key = Cast::string($row->feature_key);
+            if (FeatureRegistry::restricts($key)) {
+                continue; // the plan's own grant alone (5.)
+            }
             $value = json_decode(Cast::string($row->value), false, 4, JSON_THROW_ON_ERROR);
             $qty = Cast::int($row->qty, 1);
             $have = $grants[$key] ?? null;
