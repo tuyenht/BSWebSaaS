@@ -11,9 +11,10 @@
 #     a custom plan still under it), ApplyPaidCheckout (a paid change keeps the commitment columns),
 #     HeldPeriod (price lookup split out as readyPrice), QuoteSiteComposition, CheckoutRefused (3 reasons),
 #     OpenCheckout::authorizedSite turns public; 3 refusal texts in each of 4 lang files.
-#   None of SchedulePlanChange, ChangeSitePlan, ApplyPaidCheckout or ConfirmPayment (ApplyPaidCheckout's only
-#   caller) is reached from a screen, route, command, job or listener on prod: grep of app/, routes/,
-#   resources/, config/ and bootstrap/ finds them only inside app/Modules/Billing (doc comments elsewhere).
+#   None of the changed or new classes (SchedulePlanChange, ChangeSitePlan, ApplyPaidCheckout, HeldPeriod,
+#   QuoteSiteComposition, OpenCheckout, NoYearlyFigure), nor ConfirmPayment (ApplyPaidCheckout's only caller), is
+#   reached from a screen, route, command, job or listener on prod: grep of app/, routes/, resources/, config/
+#   and bootstrap/ finds them only inside app/Modules/Billing (outside it, only doc comments in migrations).
 #   No migration, no config, no env, no schedule, no PgBouncer step, no one-off.
 # Smoke: the counts of scheduled next-period changes and of item sets must not change from step 0.
 # Rollback: the old code (fdf1c4cd) lacks these actions; nothing on prod can call them, so no data needs undoing.
