@@ -3077,6 +3077,7 @@
     "forms.err_file_required": "Please choose a file to send with your message.",
     "forms.err_files_total": "The attached files are too large (:mb MB at most in one send), so nothing was sent. Please fill in the form again and send fewer files, or paste a download link into the message.",
     "forms.files_missed": "{1} :count file was not received (wrong type, too large or over the number allowed). Your message was still sent.|[2,*] :count files were not received (wrong type, too large or over the number allowed). Your message was still sent.",
+    "forms.placeholder_name": "John Smith",
     "forms.placeholder_phone": "0912 345 678",
     "forms.placeholder_email": "name@company.com",
     "forms.placeholder_message": "For example: the product, the quantity, when you need it…",
