@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
 use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Billing\BillingCustomer;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 use stdClass;
 use Throwable;
 
@@ -113,6 +116,57 @@ final class InvoiceDesk
         if (! $order instanceof stdClass || $at->lessThan(CarbonImmutable::parse(Cast::string($order->created_at))->startOfMinute())) {
             throw new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_ORDER);
         }
+    }
+
+    /**
+     * Refuses issue time $at earlier than the minute the invoice $invoiceId (that a replacement or an
+     * adjustment is for) was issued: the same slip of zone or day as notBeforeOrder.
+     *
+     * @throws InvoiceRefused issued_before_invoice
+     */
+    public static function notBeforeInvoice(int $invoiceId, CarbonImmutable $at): void
+    {
+        $of = DB::selectOne('select issued_at from einvoices where id = ?', [$invoiceId]);
+        if (! $of instanceof stdClass || ($of->issued_at !== null && $at->lessThan(CarbonImmutable::parse(Cast::string($of->issued_at))->startOfMinute()))) {
+            throw new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_INVOICE);
+        }
+    }
+
+    /**
+     * The buyer staff typed for a replacement or an adjustment of invoice $invoiceUlid, checked field by field
+     * and built as the account form builds it (SaveBillingAccount::buyer), for that invoice's customer.
+     *
+     * @param  array<string, mixed>  $input  buyer_kind (person|company), buyer_name, tax_code, address, invoice_email
+     *
+     * @throws InvoiceRefused invoice_not_found
+     * @throws ValidationException a field refused, with its reason
+     */
+    public static function typedBuyer(string $invoiceUlid, array $input): BillingCustomer
+    {
+        $tenantUlid = DB::table('einvoices as e')->join('billing_checkouts as c', 'c.id', '=', 'e.checkout_id')
+            ->join('tenants as t', 't.id', '=', 'c.tenant_id')->where('e.ulid', $invoiceUlid)->value('t.ulid');
+
+        return is_string($tenantUlid) ? SaveBillingAccount::buyer($tenantUlid, $input) : throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
+    }
+
+    /**
+     * The buyer a replacement or an adjustment of the locked invoice $of is made out to: $typed when staff put
+     * it right, else the one $of carries. With the fields that differ from $of's, for the Audit line (never
+     * their values).
+     *
+     * @return array{string, list<string>} [the snapshot JSON, the fields changed]
+     */
+    public static function buyerOf(stdClass $of, ?BillingCustomer $typed): array
+    {
+        $old = Cast::string($of->buyer_snapshot);
+        if ($typed === null) {
+            return [$old, []];
+        }
+        $before = json_decode($old, true, flags: JSON_THROW_ON_ERROR);
+        $after = $typed->toSnapshot();
+
+        return [InvoiceLocks::snapshot($typed), array_values(array_filter(SaveBillingAccount::FIELDS,
+            static fn (string $f): bool => (is_array($before) ? $before[$f] ?? null : null) !== ($after[$f] ?? null)))];
     }
 
     /**

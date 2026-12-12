@@ -21,8 +21,15 @@ use Throwable;
  * change is the correction) · nothing_to_fill · not_failed (only a failed invoice is asked again) ·
  * buyer_frozen (the buyer of an issued invoice is put right by a replacement or an adjustment) ·
  * account_unreadable (the customer's invoice details still cannot be read into an invoice) ·
- * nothing_waiting (the order has no invoice waiting for its customer's details) · not_written (the
- * database refused the write: nothing changed, try again).
+ * nothing_waiting (the order has no invoice waiting for its customer's details) · already_replaced (the
+ * invoice has a replacement requested or issued) · adjusted (the invoice has an adjustment requested or
+ * issued: adjust it again, never replace it) · replaced (the invoice has a replacement: adjust that one) ·
+ * adjusts_adjustment (an adjustment is never replaced or adjusted itself) · below_zero (the order's
+ * adjustments would take its invoiced amount, before tax or of tax, below zero) · earlier_adjustment (an
+ * earlier adjustment of the order is not issued yet: they are issued one at a time, in the order asked) ·
+ * several_rates (the order bills more than one tax code or rate: only information is adjusted) ·
+ * amount_invalid · issued_before_invoice (the issue time is before that of the invoice it replaces or
+ * adjusts) · not_written (the database refused the write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
 {
@@ -61,6 +68,24 @@ final class InvoiceRefused extends RuntimeException
     public const string ACCOUNT_UNREADABLE = 'account_unreadable';
 
     public const string NOTHING_WAITING = 'nothing_waiting';
+
+    public const string ALREADY_REPLACED = 'already_replaced';
+
+    public const string ADJUSTED = 'adjusted';
+
+    public const string REPLACED = 'replaced';
+
+    public const string ADJUSTS_ADJUSTMENT = 'adjusts_adjustment';
+
+    public const string BELOW_ZERO = 'below_zero';
+
+    public const string EARLIER_ADJUSTMENT = 'earlier_adjustment';
+
+    public const string SEVERAL_RATES = 'several_rates';
+
+    public const string AMOUNT_INVALID = 'amount_invalid';
+
+    public const string ISSUED_BEFORE_INVOICE = 'issued_before_invoice';
 
     public const string NOT_WRITTEN = 'not_written';
 
