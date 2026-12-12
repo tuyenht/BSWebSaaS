@@ -832,6 +832,7 @@ Hội đồng: DBA · Laravel · Thanh toán/kế toán · Bảo mật. Mỗi m�
 - Chọn: Action `ConfirmPayment(checkout_ulid, received_vnd, bank_ref)`, nhân viên bấm trong ứng dụng.
   - Cần quyền `platform.billing.manage`.
   - `received_vnd ≥ amount_vnd`, nếu không thì từ chối.
+  - Nhân viên nhập bắt buộc **thời điểm nhận tiền** (giờ ghi có trên sao kê ngân hàng), ghi vào `paid_at`. Không được sau lúc này, không được trước phút mở đơn (khi chuyển khoản sang đơn khác thì tính phút mở của đơn sớm hơn). Mọi phép thử «trả trong hạn» (đổi gói còn hợp) so với thời điểm này, không so với lúc bấm xác nhận. `applied_at` vẫn là lúc áp dụng.
   - `bank_ref` được **chuẩn hóa** (bỏ khoảng trắng, viết hoa) rồi ghi vào `gateway_ref` **trong cùng câu cập nhật có điều kiện**: `UPDATE … SET status='paid', gateway_ref=?, received_vnd=?, paid_at=…, applied_at=now() WHERE id=? AND status IN ('open','expired') AND applied_at IS NULL`. Có UNIQUE `(gateway, gateway_ref)`: **một khoản chuyển không xác nhận được hai đơn**, và bấm lại với mã khác không ghi đè được đơn đã áp dụng.
   - Thêm cột `received_vnd` bigint NULL CHECK ≥ 0 trên `billing_checkouts`. Phần trả thừa (`received_vnd − amount_vnd`) hiện trong hàng đợi của nhân viên để hoàn, không tự cộng vào đâu.
   - Đơn `cancelled` mà khách vẫn chuyển tiền: từ chối xác nhận, ghi Audit và đưa vào hàng đợi «cần xử lý tay» (giai đoạn 1 chưa có `billing_events`). Hai khoản chuyển cho một đơn, hoặc một khoản cho hai đơn: nhân viên xử lý tay (hoàn tiền hoặc mở đơn mới), ứng dụng không tự tách hay gộp.

@@ -48,9 +48,13 @@ use Throwable;
  * switched off, as the customers are), the items it names locked, priced again, the subscription locked and
  * read again, priced once more, then its checkouts still waiting: the same renewal already waiting (open, or
  * expired) → nothing; a plan change open for payment → nothing (it is looked at again on the next pass);
+ * a plan change whose time to pay ended within ExpireBilling's days of grace (ExpireBilling::inGrace) is
+ * left waiting, moved to expired when still open, and the renewal opened beside it: whichever is paid first
+ * wins (a change paid in time cancels this renewal, ApplyPaidCheckout; a renewal paid first sends the
+ * change's money to staff, ConfirmPayment), and ExpireBilling cancels the change at the end of its grace;
  * any other one (a renewal priced on what no longer holds: the waiting change or a renewal price moved
- * since; an expired plan change) is cancelled, and the renewal opened. Whatever changed between the reads →
- * nothing, next pass.
+ * since; a plan change past its grace) is cancelled, and the renewal opened. Whatever changed between the
+ * reads → nothing, next pass.
  *
  * Held back for staff (RenewalHeldBack), no order opened: a yearly ready plan whose price row in force when
  * the period ends has no yearly figure; a custom plan whose commitment ends by the period end while its
@@ -207,8 +211,16 @@ final readonly class OpenRenewal
                 throw new RenewalSkipped;
             }
         }
+        // a change in its days of grace stays payable beside the renewal (expired, so the renewal can be the
+        // one open checkout); ExpireBilling cancels it when its grace ends
+        $graced = ExpireBilling::inGrace($waiting);
         $replaced = [];
         foreach ($waiting as $checkout) {
+            if (in_array(Cast::int($checkout->id), $graced, true)) {
+                ExpireBilling::expire($checkout);
+
+                continue;
+            }
             CheckoutCancellation::cancel($locks, null, $checkout, null, 'billing.checkout.replaced');
             $replaced[] = Cast::string($checkout->ulid);
         }

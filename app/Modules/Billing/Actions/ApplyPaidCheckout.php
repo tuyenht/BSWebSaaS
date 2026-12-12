@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\SiteComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Billing\BillingCustomer;
@@ -14,6 +15,7 @@ use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Contracts\EInvoiceIssuer;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetSitePlan;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -33,14 +35,17 @@ use stdClass;
  *    price of the checkout's line now, its period unchanged; the set staged on the checkout comes into
  *    force (the custom plan), the set in force it replaces is retired, and a change waiting for the next
  *    period (a downgrade, its next set, a cycle change) is dropped: the plan paid for now is what renews.
+ *    A renewal order still waiting (open, or expired: opened beside the change while it was in its days of
+ *    grace) priced the next period on the plan it moves from: it is cancelled as replaced, the next renewal
+ *    pass opening it again at the new plan's price (the caller checks first that it is not paid).
  *    A commitment is never shortened nor cleared by a move up (commitment_ends_at stays, and with it
  *    commitment_months, which the database ties to it): it still holds a move down back until it ends
  *    (SchedulePlanChange: committed). Only its discount goes when the new plan's price takes none (a ready
  *    plan never does; a composition's quote records it only when it lowers the price): a ready plan's
  *    price, and what is quoted from one, ignore it. The website
  *    is put on the new plan (SetSitePlan) and given what it gives (SiteComposition). The caller checks
- *    first that the subscription is still what the checkout was priced from and that it is paid in time
- *    (changeStillFits());
+ *    first that the subscription is still what the checkout was priced from and that its money came
+ *    in time (changeStillFits(): the bank's received time, not the confirm clock);
  *  - service: an order of services changes no subscription;
  *  - renew: the payment is recorded for the next period it pays for (an Audit line naming the period), the
  *    running period unchanged: the period roll (RollPeriod) applies it once the period ends, the paid
@@ -54,7 +59,8 @@ use stdClass;
  * the payment still stands: no invoice, a `buyer_details` attention item for staff and an Audit line; the
  * original is requested when staff have put the details right.
  *
- * The caller authorizes and holds, FOR UPDATE, the subscription (when the checkout has one) and the checkout.
+ * The caller authorizes and holds, FOR UPDATE, the subscription (when the checkout has one) and the checkout,
+ * and for a plan change the subscription's checkouts still waiting (BillingLocks::waitingCheckoutsOf).
  * Locks after that: the website's stage (the customer row, the website row, each feature's lock), then the
  * invoice.
  */
@@ -75,20 +81,21 @@ final readonly class ApplyPaidCheckout
     /**
      * @param  stdClass  $checkout  id, ulid, code, tenant_id, site_id, purpose, gateway (paid by this transaction)
      * @param  stdClass|null  $subscription  id, site_id, item_id, price_id, kind, cycle, status (locked)
-     * @return array{invoice: bool, email: string|null, kept: list<string>}
+     * @return array{invoice: bool, email: string|null, kept: list<string>, replaced: list<string>} replaced: the renewal orders a plan change cancelled
      *
      * @throws CheckoutRefused not_payable_here
      */
     public function handle(BillingLocks $locks, User $actor, stdClass $checkout, ?stdClass $subscription): array
     {
         $kept = [];
+        $replaced = [];
         switch ($checkout->purpose) {
             case 'new':
                 $kept = $this->start($locks, $checkout, $subscription ?? throw new LogicException('A new plan is paid with its subscription.'));
                 break;
             case 'upgrade':
             case 'addon':
-                $kept = $this->change($locks, $actor, $checkout, $subscription ?? throw new LogicException('A plan change is paid with its subscription.'));
+                ['kept' => $kept, 'replaced' => $replaced] = $this->change($locks, $actor, $checkout, $subscription ?? throw new LogicException('A plan change is paid with its subscription.'));
                 break;
             case 'service':
                 break;
@@ -99,7 +106,7 @@ final readonly class ApplyPaidCheckout
                 throw new CheckoutRefused(CheckoutRefused::NOT_PAYABLE_HERE);
         }
 
-        return [...$this->requestInvoice($locks, $actor, $checkout), 'kept' => $kept];
+        return [...$this->requestInvoice($locks, $actor, $checkout), 'kept' => $kept, 'replaced' => $replaced];
     }
 
     /**
@@ -143,11 +150,13 @@ final readonly class ApplyPaidCheckout
     /**
      * Whether the running subscription $subscriptionId is still what plan change checkout $checkoutId was
      * priced from: active, on the item, price, cycle and set in force the checkout names, in the period it
-     * was priced for, which has not ended; and whether the checkout's time to pay is not over (its days were
-     * counted from its expiry: paid later, it would pay for days the old plan ran). Under the
-     * subscription's and the checkout's locks; otherwise the money is recorded for staff, never applied.
+     * was priced for, which has not ended; and whether the money came in by the checkout's expiry, at
+     * $receivedAt, the bank's time staff typed (its days were counted from its expiry: received later, it
+     * would pay for days the old plan ran). A transfer received in time and confirmed later still fits, as long
+     * as the subscription is still what it was priced from and its period runs. Under the subscription's and
+     * the checkout's locks; otherwise the money is recorded for staff, never applied.
      */
-    public static function changeStillFits(int $checkoutId, int $subscriptionId): bool
+    public static function changeStillFits(int $checkoutId, int $subscriptionId, DateTimeInterface $receivedAt): bool
     {
         return DB::selectOne(<<<'SQL'
             select 1 as fits
@@ -158,10 +167,10 @@ final readonly class ApplyPaidCheckout
                 and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
                 and s.current_period_end = (c.composition->'period'->>'end')::timestamptz
                 and s.current_period_end > now()
-                and now() <= c.expires_at
+                and ?::timestamptz <= c.expires_at
                 and (c.composition->'from'->>'set')::bigint is not distinct from
                     (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
-            SQL, [$subscriptionId, $checkoutId]) instanceof stdClass;
+            SQL, [$subscriptionId, $checkoutId, ConfirmPayment::sql($receivedAt)]) instanceof stdClass;
     }
 
     /**
@@ -183,10 +192,11 @@ final readonly class ApplyPaidCheckout
     }
 
     /**
-     * A plan change paid: the subscription on the line's item and price, the staged set in force, what
-     * waited for the next period dropped, the website on the new plan.
+     * A plan change paid: the renewal orders still waiting cancelled, the subscription on the line's item and
+     * price, the staged set in force, what waited for the next period dropped, the website on the new plan.
      *
-     * @return list<string> the keys a value given by hand kept
+     * @return array{kept: list<string>, replaced: list<string>} the keys a value given by hand kept; the
+     *                                                           references of the renewal orders cancelled
      */
     private function change(BillingLocks $locks, User $actor, stdClass $checkout, stdClass $subscription): array
     {
@@ -213,6 +223,19 @@ final readonly class ApplyPaidCheckout
         $keepsCommitment = $priceId === null && $binds instanceof stdClass && Cast::int($binds->binds) === 1;
 
         $locks->counted($subscriptionId);
+        // a renewal waiting priced the next period on the plan this change moves from (ConfirmPayment locked
+        // it with the checkout and checked the period is not paid); the next renewal pass opens it again
+        $replaced = [];
+        foreach (DB::select(<<<'SQL'
+            select id, ulid, code, purpose, status, amount_vnd from billing_checkouts
+            where subscription_id = ? and purpose = 'renew' and status in ('open', 'expired')
+            order by id
+            SQL, [$subscriptionId]) as $renewal) {
+            if ($renewal instanceof stdClass) {
+                CheckoutCancellation::cancel($locks, $actor, $renewal, null, 'billing.checkout.replaced');
+                $replaced[] = Cast::string($renewal->ulid);
+            }
+        }
         $locks->sets();
         // what was to hold the next period gives way to what is paid for now, then the set in force to the
         // staged one (none moving to a ready plan)
@@ -262,7 +285,7 @@ final readonly class ApplyPaidCheckout
                 : null,
         ]);
 
-        return $kept;
+        return ['kept' => $kept, 'replaced' => $replaced];
     }
 
     /**
