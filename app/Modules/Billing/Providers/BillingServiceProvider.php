@@ -6,14 +6,17 @@ namespace App\Modules\Billing\Providers;
 
 use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Console\FillPriceTiers;
+use App\Modules\Billing\Console\IssueRequestedInvoices;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\MoveGiftLanguages;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\SetAiCosting;
 use App\Modules\Billing\Console\SetTransferAccount;
+use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Issuers\ManualBkavIssuer;
+use App\Modules\Billing\Listeners\IssueOriginalInvoice;
 use App\Modules\Billing\Listeners\KeepPlanItemInStep;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
@@ -35,7 +38,9 @@ use Illuminate\Support\ServiceProvider;
  * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand), and
  * answers Tenancy which websites pay for a plan of their own (SitePlanHolder); all hold no state. Registers the staff commands that set the account receiving the transfers and the AI
  * costing of custom plans, and the release one-off that fills the catalog values custom-plan quotes need.
- * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy.
+ * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy. Once a payment is applied
+ * (CheckoutPaid) the issuer is asked for its original invoice; the `billing:issue-invoices` sweep asks again for every
+ * original still requested.
  */
 final class BillingServiceProvider extends ServiceProvider
 {
@@ -51,11 +56,12 @@ final class BillingServiceProvider extends ServiceProvider
         Event::listen(PlanSaved::class, [KeepPlanItemInStep::class, 'saved']);
         Event::listen(PlansReordered::class, [KeepPlanItemInStep::class, 'reordered']);
         Event::listen(PlanGrantsSaved::class, [KeepPlanItemInStep::class, 'grantsSaved']);
+        Event::listen(CheckoutPaid::class, IssueOriginalInvoice::class);
         Gate::policy(CustomerBilling::class, CustomerBillingPolicy::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
-                SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class]);
+                SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
         }
     }
 }

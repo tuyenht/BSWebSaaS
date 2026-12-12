@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Exceptions;
+
+use RuntimeException;
+use Throwable;
+
+/**
+ * An e-invoice write that staff asked for and that cannot be made, for a reason they read in plain words
+ * (four languages, text()). Nothing was written. The message IS the reason key.
+ *
+ * Reasons: invoice_not_found · already_issued (an issued invoice's series and number are never typed again:
+ * correct it once, or request a replacement or an adjustment) · not_issued (filling in or correcting needs
+ * an issued invoice) · series_invalid · number_invalid · lookup_code_invalid · lookup_url_invalid ·
+ * issued_in_future (the issue time is more than 5 minutes ahead: read in the wrong time zone?) ·
+ * issued_before_order (the issue time is before the minute the order was opened: the wrong zone or day?) ·
+ * number_taken (that series and number are on another invoice already) · already_corrected (the one
+ * correction was used) · nothing_to_correct · lookup_given (the lookup code or link is there already: a
+ * change is the correction) · nothing_to_fill · not_failed (only a failed invoice is asked again) ·
+ * buyer_frozen (the buyer of an issued invoice is put right by a replacement or an adjustment) ·
+ * account_unreadable (the customer's invoice details still cannot be read into an invoice) ·
+ * nothing_waiting (the order has no invoice waiting for its customer's details) · not_written (the
+ * database refused the write: nothing changed, try again).
+ */
+final class InvoiceRefused extends RuntimeException
+{
+    public const string INVOICE_NOT_FOUND = 'invoice_not_found';
+
+    public const string ALREADY_ISSUED = 'already_issued';
+
+    public const string NOT_ISSUED = 'not_issued';
+
+    public const string SERIES_INVALID = 'series_invalid';
+
+    public const string NUMBER_INVALID = 'number_invalid';
+
+    public const string LOOKUP_CODE_INVALID = 'lookup_code_invalid';
+
+    public const string LOOKUP_URL_INVALID = 'lookup_url_invalid';
+
+    public const string ISSUED_IN_FUTURE = 'issued_in_future';
+
+    public const string ISSUED_BEFORE_ORDER = 'issued_before_order';
+
+    public const string NUMBER_TAKEN = 'number_taken';
+
+    public const string ALREADY_CORRECTED = 'already_corrected';
+
+    public const string NOTHING_TO_CORRECT = 'nothing_to_correct';
+
+    public const string LOOKUP_GIVEN = 'lookup_given';
+
+    public const string NOTHING_TO_FILL = 'nothing_to_fill';
+
+    public const string NOT_FAILED = 'not_failed';
+
+    public const string BUYER_FROZEN = 'buyer_frozen';
+
+    public const string ACCOUNT_UNREADABLE = 'account_unreadable';
+
+    public const string NOTHING_WAITING = 'nothing_waiting';
+
+    public const string NOT_WRITTEN = 'not_written';
+
+    public function __construct(public readonly string $reason, ?Throwable $previous = null)
+    {
+        parent::__construct($reason, 0, $previous);
+    }
+
+    public function text(): string
+    {
+        return __('billing.invoice.refusal.'.$this->reason);
+    }
+}

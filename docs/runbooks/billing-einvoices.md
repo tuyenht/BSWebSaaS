@@ -1,0 +1,49 @@
+# E-invoices (phase 1: issued by hand on Bkav)
+
+Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `docs/notes/billing-pricing-spec.md` §13.3). The staff screens wait for the owner's design; until then the steps below name the Actions a screen will call.
+
+## How an invoice moves
+
+1. **Requested.** When staff confirm a payment (`ConfirmPayment`), the original invoice is requested in the same transaction, with the buyer's invoice details as they are at that moment. If the customer's details cannot be read into an invoice, the payment still stands, no invoice is requested, and a `buyer_details` item waits in the attention queue. Staff correct the details (`SaveBillingAccount`), then request the original, which also resolves the item (`RequestOriginalAfterAccountFix`, in the follow-up PR).
+2. **Asked of the issuer.** After the commit, `IssueEInvoiceJob` asks the bound issuer. Phase 1's `ManualBkavIssuer` always answers «requested», so nothing changes: the invoice waits in the staff queue (`InvoiceQueue`: requested first, then failed, oldest first). The `billing:issue-invoices` sweep (every 15 minutes) asks again for every original still requested, so an after-commit step that was lost never leaves an invoice behind. With phase 1's by-hand issuer the sweep asks nothing (it would only hear «requested» again); it starts asking once an API issuer is bound.
+3. **Issued by hand.** Staff issue the invoice on Bkav eHoadon, check what Bkav shows, then record it (`RecordInvoiceIssued`): series (upper case, spaces dropped, no format check until ND 254/2026 is read), number, the issue time Bkav shows (at most 5 minutes ahead of now, and not before the minute the order was opened: a time outside that is usually a time-zone slip or the wrong day, and the issue time can never be changed once saved), and the lookup code and link if Bkav gave them. The customer is e-mailed the invoice after the save.
+4. **Lookup details later** (follow-up PR). A lookup code or link left out at step 3 is filled in once (`FillInvoiceLookup`). This is not a correction. The customer is e-mailed again.
+5. **One correction** (follow-up PR). A typing mistake in the series, number, lookup code or link of an issued invoice is corrected once (`CorrectIssuedInvoice`). The database records the old values, who corrected them and when. A second correction is refused. The customer is e-mailed the corrected details.
+6. **Buyer** (follow-up PR). The buyer on an invoice can be put right while it is requested or failed (`CorrectInvoiceBuyer`). Once it is issued, the buyer is frozen: a wrong legal invoice is corrected on Bkav by a replacement or an adjustment invoice (next step of the billing work).
+7. **Failed.** A phase-2 API issuer may answer «failed». The invoice shows as failed, with the error code in the Audit log (`billing.invoice.failed`) and the app log. Staff ask again (`RetryInvoice`, one or a batch). The same row goes back to requested; a checkout never gets a second original.
+
+Every typing, filling, correction, retry and request writes one Audit line naming the person (`billing.invoice.*`). Lines the issuer writes name `system`.
+
+## Order of the steps: confirm the payment, then issue on Bkav
+
+The normal order is: confirm the payment in the app (`ConfirmPayment`), which requests the invoice, then issue it on Bkav and record it (step 3).
+
+If staff issued on Bkav first, before confirming the payment in the app: confirm the payment, then record the invoice with the real issue time Bkav shows. The app accepts it. The issue time only has to be no earlier than the minute the order was opened, not the minute the payment was confirmed, so a real time is never refused because the confirmation came later. Never type a later time to get past a refusal: the issue time is frozen once saved.
+
+## Before switching from the by-hand issuer to an API issuer
+
+The by-hand issuer (`ManualBkavIssuer`) leaves every original `requested` until staff record it. Once an API issuer is bound, the first `billing:issue-invoices` sweep asks the issuer to issue every original still `requested`. An original that staff already issued by hand on Bkav but never recorded in the app would be issued a second time: a second legal invoice for the same order.
+
+Before the switch:
+
+1. Record (step 3) every original already issued by hand on Bkav.
+2. List every `requested` original (`InvoiceQueue::page`, or on the database `select e.ulid, c.code, e.created_at from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.kind = 'original' and e.status = 'requested' order by e.created_at, e.id`) and look up each order code on Bkav. Every one left must be an invoice not yet issued on Bkav. None may be an invoice issued outside the app.
+3. Only then bind the API issuer.
+
+## Two invoices typed with each other's numbers
+
+Example: invoice A was really issued on Bkav as number 101 and invoice B as 102, but staff typed 102 on A and 101 on B. The correction cannot swap them. The (provider, series, number) key is checked row by row, so typing 101 on A while B still holds it is refused («this series and number are already recorded on another invoice»). Typing a stop-gap number first would use up A's only correction.
+
+What to do:
+
+1. Do not correct either row in the app. Write down both invoices' ulids, order codes, and the numbers Bkav really shows for each.
+2. Check on Bkav which buyer and amount each real number carries. If the legal invoices themselves are right and only our rows are swapped, the customers' legal documents are correct. What is wrong is our record and the e-mails sent.
+3. Ask the technical team for a one-off fix, reviewed like a migration and run only with the owner's OK for that release. The app cannot do it: the guard allows one correction per row and records it, and the key is not deferrable, so the swap needs a temporary number and more than one write per row. The one-off writes both rows in one transaction, keeps what each row held before (as `corrected_from` does), and writes an Audit line naming who asked.
+4. E-mail both customers the right details (the technical team can re-send the invoice mail after the fix).
+5. If a legal invoice on Bkav carries the wrong buyer or amount, that is not a typing mistake. Issue a replacement or adjustment invoice on Bkav (the replacement and adjustment step of the billing work).
+
+## Checks
+
+- Invoices waiting: the staff queue (`InvoiceQueue::page`), or on the database `select status, count(*) from einvoices where status in ('requested', 'failed') group by status`.
+- Paid orders with no original and no open `buyer_details` item should be 0: `select c.code from billing_checkouts c where c.status = 'paid' and not exists (select 1 from einvoices e where e.checkout_id = c.id and e.kind = 'original') and not exists (select 1 from billing_attention_items i where i.checkout_id = c.id and i.kind = 'buyer_details' and i.resolved_at is null)`.
+- The sweep runs: `php artisan schedule:list` in the scheduler container lists `billing:issue-invoices`.
