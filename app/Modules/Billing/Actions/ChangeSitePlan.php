@@ -52,7 +52,9 @@ use stdClass;
  * An add-on (the custom plan given more) never reprices what the set in force holds: its features keep
  * their price rows and amounts, and only what is added is priced today, as today's quote of the new
  * composition less today's quote of the one held (so a price rise on a held feature is not billed before
- * the period it may apply to), never more than the added units' tiered amounts. The staged set is the set
+ * the period it may apply to), never more than the added units' tiered amounts. What is held is sold
+ * already: its quote today is never refused under the price floor or the margin (a cost risen since does
+ * not keep the website from taking more), while the new composition's quote keeps both checks. The staged set is the set
  * in force with that added: a held feature keeps its line (a larger quantity adds its share to the line's
  * net, at the line's price row), a new one is at today's price row.
  *
@@ -126,13 +128,14 @@ final readonly class ChangeSitePlan
                 $codes[] = $pricedAs;
             }
             // an add-on prices today what the set in force holds too: its features and the plan it is priced
-            // through are locked with the rest
+            // through are locked with the rest. That part is sold already: quoted without the floor and margin
+            // checks, which guard the new composition ($quote) only
             /** @var list<int> $locked the item ids locked, once they are */
             $locked = [];
             $heldToday = null;
             if ($running['set'] !== null && OpenCheckout::exactPlan($first) === null) {
                 $held = self::setFeatures($running['set']);
-                $quoteHeld = fn (): Quote => $this->plans->composition($held, $running['commitment'], $running['cycle'], $locale);
+                $quoteHeld = fn (): Quote => $this->plans->sold($held, $running['commitment'], $running['cycle'], $locale);
                 array_push($codes, ...array_keys($held));
                 $heldAs = $quoteHeld()->composition['priced_as'] ?? null;
                 if (is_string($heldAs)) {

@@ -45,7 +45,8 @@ use App\Modules\Shared\Billing\TaxCode;
  *    counts them) + that AI's cost × 1.5 (§12.2), rounded UP to a number ending in 9 000 ₫; the price is
  *    the best price raised to that floor, never above the retail total rounded down;
  *  - refused when that price is still under the floor (§12.2), or its gross margin is under 60 %: cost =
- *    the features' marginal cost + the AI's cost (fees included, without the × 1.5).
+ *    the features' marginal cost + the AI's cost (fees included, without the × 1.5); sold() is the one
+ *    quote that is not (what a website holds already: the floor guards a new sale).
  * The bill has one line per feature at its price row's unit price × quantity; each line's discount is what
  * its tiers take off (its tier saving) plus its share of the rest (the tiered retail total less the price),
  * shared out over the lines in proportion to their tiered amounts (largest remainder), so the lines add
@@ -95,7 +96,25 @@ final class QuoteSiteComposition
         self::cycle($cycle);
         [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
 
-        return $this->compose($catalog, $version, $features, $commitmentMonths, $cycle, $locale);
+        return $this->compose($catalog, $version, $features, $commitmentMonths, $cycle, $locale, true);
+    }
+
+    /**
+     * The custom plan of $features a website holds already, as composition() quotes it today, but never
+     * refused under the floor or the 60 % margin: those guard a new sale, and what it holds is sold (a cost
+     * risen since must not keep it from taking more). The floor still raises the price as composition()
+     * does, so the two quotes subtract like for like. Only to price what an add-on adds (ChangeSitePlan:
+     * today's quote of the new composition, which keeps both checks, less this one); never a price the
+     * customer pays as it stands.
+     *
+     * @param  array<array-key, mixed>  $features  feature item code → quantity
+     */
+    public function sold(array $features, ?int $commitmentMonths = null, string $cycle = 'monthly', string $locale = 'vi'): Quote
+    {
+        self::cycle($cycle);
+        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
+
+        return $this->compose($catalog, $version, $features, $commitmentMonths, $cycle, $locale, false);
     }
 
     /**
@@ -124,15 +143,15 @@ final class QuoteSiteComposition
             $commitmentMonths = null;
         }
 
-        return $this->compose($catalog, $version, $features, $commitmentMonths, 'monthly', $locale);
+        return $this->compose($catalog, $version, $features, $commitmentMonths, 'monthly', $locale, true);
     }
 
     /**
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      */
-    private function compose(SiteCatalog $catalog, int $version, array $features, ?int $commitmentMonths, string $cycle, string $locale): Quote
+    private function compose(SiteCatalog $catalog, int $version, array $features, ?int $commitmentMonths, string $cycle, string $locale, bool $floorChecked): Quote
     {
-        $price = $this->price($catalog, $features, $commitmentMonths);
+        $price = $this->price($catalog, $features, $commitmentMonths, $floorChecked);
         $want = self::wanted($features);
 
         $line = null;
@@ -146,7 +165,7 @@ final class QuoteSiteComposition
         // a ready plan's price takes no commitment step: the composition that is exactly one binds nobody; nor
         // does a commitment that lowers nothing (the floor or the cap took its discount away)
         $binds = $commitmentMonths !== null && $commitmentMonths !== 0 && $price['exact'] === null
-            && $price['price'] < $this->price($catalog, $features, null)['price'];
+            && $price['price'] < $this->price($catalog, $features, null, $floorChecked)['price'];
 
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'custom',
@@ -168,14 +187,15 @@ final class QuoteSiteComposition
      * included, for staff and tests: never shown to the customer nor recorded on the checkout). tier_bp is
      * the discount step of the path the price came through; floor_raised whether the price was raised to
      * the floor above it (the bill then shows the final amount, never a percent worked back from tier_bp).
-     * A commitment of 0 or null is none.
+     * A commitment of 0 or null is none. With $floorChecked false (sold() only) a price under the floor or the
+     * 60 % margin is returned, not refused; the floor still raises it as it would.
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, words: int, images: int, cost: int, ai_cost: int, floor: int, floor_raised: bool}
      *
      * @throws QuoteRefused
      */
-    public function price(SiteCatalog $catalog, array $features, ?int $commitmentMonths = null): array
+    public function price(SiteCatalog $catalog, array $features, ?int $commitmentMonths = null, bool $floorChecked = true): array
     {
         $want = self::wanted($features);
         $commitment = $commitmentMonths ?? 0;
@@ -257,11 +277,11 @@ final class QuoteSiteComposition
         $floor = self::ceilDiv($floor2 - 18_000, 20_000) * 10_000 + 9_000;
         $price = max($best, min($floor, self::end9($retail, 1)));
 
-        if (2 * $price < $floor2) {
+        if ($floorChecked && 2 * $price < $floor2) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);
         }
         // gross margin (price − cost − AI) / price ≥ 60 %
-        if (($cost + $aiCost) * 10_000 > $price * 4_000) {
+        if ($floorChecked && ($cost + $aiCost) * 10_000 > $price * 4_000) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'margin']);
         }
 
