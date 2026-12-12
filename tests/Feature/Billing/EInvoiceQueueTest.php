@@ -10,6 +10,7 @@ use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\RetryInvoice;
 use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
+use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Billing\Jobs\IssueEInvoiceJob;
 use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Support\CatalogSettings;
@@ -27,12 +28,14 @@ use App\Modules\Shared\Contracts\EInvoiceIssuer;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Tests\Fixtures\FakeEInvoiceIssuer;
 
@@ -139,10 +142,10 @@ function eiqActors(string $action): array
     return DB::table('audit_logs')->where('action', $action)->orderBy('id')->pluck('actor_id')->map(fn (mixed $id): ?int => $id === null ? null : (int) $id)->all();
 }
 
-/** Staff record invoice $ulid as issued on Bkav with series $series and number $number, a minute ago. */
+/** Staff record invoice $ulid as issued on Bkav with series $series and number $number, just now (after its payment). */
 function eiqRecord(User $staff, string $ulid, string $series = 'C26TAA', int|string $number = 101, ?string $code = null, ?string $url = null): void
 {
-    app(RecordInvoiceIssued::class)->handle($staff, $ulid, $series, $number, CarbonImmutable::now()->subMinute(), $code, $url);
+    app(RecordInvoiceIssued::class)->handle($staff, $ulid, $series, $number, CarbonImmutable::now(), $code, $url);
 }
 
 /** Signs $member in on a session in which support staff act as them. */
@@ -184,8 +187,32 @@ it('issues an invoice whose after-commit event was lost through the sweep, made 
     expect($this->issuer->requests())->toBe([]);
 
     $this->issuer->issueNext(new EInvoiceResult(EInvoiceStatus::Issued, 'BKAV-77', 'C26TAA', 42, 'ABC123', 'https://van.bkav.test/tra-cuu?ma=ABC123', CarbonImmutable::now()->subMinute()));
+    // while the issuer answers, staff change the customer's details and put the waiting invoice's buyer right
+    app()->instance(EInvoiceIssuer::class, new class($this->issuer) implements EInvoiceIssuer
+    {
+        public function __construct(private FakeEInvoiceIssuer $fake) {}
+
+        public function provider(): string
+        {
+            return 'bkav';
+        }
+
+        public function issue(EInvoiceRequest $request): EInvoiceResult
+        {
+            $binh = ['buyer_kind' => 'person', 'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test'];
+            DB::table('billing_accounts')->where('tenant_id', 1)->update(['buyer_name' => $binh['buyer_name'], 'invoice_email' => $binh['invoice_email']]);
+            DB::table('einvoices')->where('ulid', $request->einvoiceUlid)->update(['buyer_snapshot' => json_encode($binh, JSON_UNESCAPED_UNICODE)]);
+
+            return $this->fake->issue($request);
+        }
+    });
     $this->artisan('billing:issue-invoices')->assertSuccessful();
 
+    $an = ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test'];
+    expect($this->issuer->requests())->toHaveCount(1)
+        ->and($this->issuer->requests()[0]->buyer->toSnapshot())->toEqual($an)
+        ->and(eiqRow($invoice)['buyer'])->toEqual($an)
+        ->and(DB::table('billing_accounts')->where('tenant_id', 1)->value('buyer_name'))->toBe('Trần Thị Bình');
     expect(eiqRow($invoice))->toMatchArray(['status' => 'issued', 'series' => 'C26TAA', 'number' => 42, 'lookup_code' => 'ABC123', 'issued_by' => null, 'issued_at' => true, 'corrected' => false])
         ->and(DB::table('einvoices')->where('ulid', $invoice)->value('provider_ref'))->toBe('BKAV-77')
         ->and(eiqAudits('billing.invoice.issued'))->toEqual([[
@@ -302,6 +329,8 @@ it('refuses to type a number again on an issued invoice, a number already on ano
     expect(eiqRefusal(fn () => eiqRecord($staff, $first, 'C26TAA', 102)))->toBe(InvoiceRefused::ALREADY_ISSUED)
         ->and(eiqRefusal(fn () => eiqRecord($staff, $second, 'c26taa', '101')))->toBe(InvoiceRefused::NUMBER_TAKEN)
         ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TAA', 102, CarbonImmutable::now()->addMinutes(10))))->toBe(InvoiceRefused::ISSUED_IN_FUTURE)
+        ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TAA', 102, CarbonImmutable::now()->subHours(7))))->toBe(InvoiceRefused::ISSUED_BEFORE_ORDER)
+        ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TAA', 102, CarbonImmutable::now()->subDay())))->toBe(InvoiceRefused::ISSUED_BEFORE_ORDER)
         ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TẠA', 102, $ago)))->toBe(InvoiceRefused::SERIES_INVALID)
         ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TAA', '0', $ago)))->toBe(InvoiceRefused::NUMBER_INVALID)
         ->and(eiqRefusal(fn () => $record->handle($staff, $second, 'C26TAA', '100000000', $ago)))->toBe(InvoiceRefused::NUMBER_INVALID)
@@ -313,7 +342,86 @@ it('refuses to type a number again on an issued invoice, a number already on ano
         ->and(eiqRow($second))->toMatchArray(['status' => 'requested', 'series' => null, 'number' => null])
         ->and(eiqAudits('billing.invoice.issued'))->toHaveCount(1);
     Notification::assertSentOnDemandTimes(InvoiceIssued::class, 1);
-    expect((new InvoiceRefused(InvoiceRefused::NUMBER_TAKEN))->text())->not->toBe('billing.invoice.refusal.number_taken');
+    expect((new InvoiceRefused(InvoiceRefused::NUMBER_TAKEN))->text())->not->toBe('billing.invoice.refusal.number_taken')
+        ->and((new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_ORDER))->text())->not->toBe('billing.invoice.refusal.issued_before_order');
+});
+
+it('takes an issue time from the minute the order was opened, before its payment was confirmed too, and refuses one a second before that minute', function (): void {
+    Notification::fake();
+    $staff = eiqStaff();
+    // two orders opened an hour before staff confirmed their payment (the opening time is frozen, so it is
+    // planted with the checks switched off, privileged role only): staff issued on Bkav in between
+    $openedHourAgo = function (string $ref, string $site) use ($staff): array {
+        [$opened, $invoice] = eiqPaid($staff, $ref, $site);
+        DB::connection('pgsql_admin')->transaction(function ($admin) use ($opened): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->update("update billing_checkouts set created_at = created_at - interval '1 hour' where ulid = ?", [$opened->ulid]);
+        });
+        $times = DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first(['created_at', 'paid_at']);
+
+        return [$invoice, CarbonImmutable::parse((string) $times?->created_at)->startOfMinute(), CarbonImmutable::parse((string) $times?->paid_at)->startOfMinute()];
+    };
+    [$atOpening, $minute, $paidMinute] = $openedHourAgo('FTEIQ10', 'SITEA000000000000000000001');
+    [$beforePaid] = $openedHourAgo('FTEIQ14', 'SITEB000000000000000000001');
+    $between = $minute->addMinutes(30);
+    $record = app(RecordInvoiceIssued::class);
+
+    expect($between->lessThan($paidMinute))->toBeTrue()
+        ->and(eiqRefusal(fn () => $record->handle($staff, $atOpening, 'C26TAA', 103, $minute->subSecond())))->toBe(InvoiceRefused::ISSUED_BEFORE_ORDER)
+        ->and(eiqRefusal(fn () => $record->handle($staff, $atOpening, 'C26TAA', 103, $minute->subDay())))->toBe(InvoiceRefused::ISSUED_BEFORE_ORDER)
+        ->and(eiqRow($atOpening))->toMatchArray(['status' => 'requested', 'number' => null, 'issued_at' => false])
+        ->and(eiqAudits('billing.invoice.issued'))->toBe([])
+        ->and(eiqRefusal(fn () => $record->handle($staff, $atOpening, 'C26TAA', 103, $minute)))->toBeNull()
+        ->and(eiqRow($atOpening))->toMatchArray(['status' => 'issued', 'number' => 103])
+        ->and(CarbonImmutable::parse((string) DB::table('einvoices')->where('ulid', $atOpening)->value('issued_at'))->equalTo($minute))->toBeTrue()
+        ->and(eiqRefusal(fn () => $record->handle($staff, $beforePaid, 'C26TAA', 104, $between)))->toBeNull()
+        ->and(eiqRow($beforePaid))->toMatchArray(['status' => 'issued', 'number' => 104])
+        ->and(CarbonImmutable::parse((string) DB::table('einvoices')->where('ulid', $beforePaid)->value('issued_at'))->equalTo($between))->toBeTrue();
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 2);
+});
+
+it('sweeps page after page, asking for each requested invoice exactly once, oldest first', function (): void {
+    DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 1, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    $staff = eiqStaff();
+    $invoices = [eiqPaid($staff, 'FTEIQ11')[1], eiqPaid($staff, 'FTEIQ12', 'SITEB000000000000000000001')[1], eiqPaid($staff, 'FTEIQ13', 'SITEC000000000000000000001')[1]];
+    expect(array_unique($invoices))->toHaveCount(3);
+    Queue::fake();
+    $asked = fn (): array => Queue::pushed(IssueEInvoiceJob::class)->map(fn (IssueEInvoiceJob $job): string => $job->einvoiceUlid)->values()->all();
+    // the pages read: each one is one select on einvoices
+    $pages = 0;
+    DB::listen(function (QueryExecuted $query) use (&$pages): void {
+        if (preg_match('/^\s*select\b.*\bfrom einvoices\b/is', $query->sql) === 1) {
+            $pages++;
+        }
+    });
+
+    // three invoices in pages of two: a full page, then a short one
+    $this->artisan('billing:issue-invoices', ['--page' => 2])->expectsOutput('Asked the issuer for 3 requested invoice(s).')->assertSuccessful();
+    expect($asked())->toBe($invoices)
+        ->and($pages)->toBe(2);
+
+    // three in pages of three: a full page, then an empty one
+    $pages = 0;
+    $this->artisan('billing:issue-invoices', ['--page' => 3])->assertSuccessful();
+    expect($asked())->toBe([...$invoices, ...$invoices])
+        ->and($pages)->toBe(2);
+
+    $this->artisan('billing:issue-invoices', ['--page' => 0])->assertFailed();
+    expect($asked())->toHaveCount(6);
+});
+
+it('asks a by-hand issuer once after the payment, and the sweep asks it nothing again', function (): void {
+    app()->instance(EInvoiceIssuer::class, new ManualBkavIssuer);
+    Queue::fake();
+    $staff = eiqStaff();
+    [, $invoice] = eiqPaid($staff, 'FTEIQ17');
+
+    Queue::assertPushedTimes(IssueEInvoiceJob::class, 1);
+    Queue::assertPushed(IssueEInvoiceJob::class, fn (IssueEInvoiceJob $job): bool => $job->einvoiceUlid === $invoice);
+
+    $this->artisan('billing:issue-invoices')->expectsOutput('The e-invoice issuer is staff issuing by hand: nothing to ask again.')->assertSuccessful();
+    Queue::assertPushedTimes(IssueEInvoiceJob::class, 1);
+    expect(eiqRow($invoice)['status'])->toBe('requested');
 });
 
 it('fills in a lookup code and link left out once each, which is no correction', function (): void {

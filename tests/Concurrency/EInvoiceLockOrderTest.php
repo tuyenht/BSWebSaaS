@@ -162,7 +162,7 @@ function eloRawRace(User $staff, string $ulid, array $steps): array
     expect(eloWaitForMark())->toBeTrue();
     $refused = null;
     try {
-        app(RecordInvoiceIssued::class)->handle($staff, $ulid, 'C26TAA', 101, CarbonImmutable::now()->subMinute());
+        app(RecordInvoiceIssued::class)->handle($staff, $ulid, 'C26TAA', 101, CarbonImmutable::now());
     } catch (InvoiceRefused $e) {
         $refused = $e->reason;
     }

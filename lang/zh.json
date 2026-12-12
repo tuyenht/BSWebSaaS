@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "这笔转账正在订单 :code 中等待处理。只能转到同一客户的另一个订单，且金额与收到的完全相同；否则请在订单 :code 中处理。",
     "billing.refusal.reference_settled": "这笔转账已在订单 :code 中处理（已退款或已转到其他订单）。请检查交易编号。",
     "billing.refusal.reference_dismissed": "这笔转账曾被误记并已撤销。若要再次使用该编号，请填写备注说明原因。",
-    "billing.refusal.not_payable_here": "续费、升级或加购订单的付款暂时无法在此记录。请联系技术团队。",
+    "billing.refusal.not_payable_here": "续费订单的付款暂时无法在此记录。请联系技术团队。",
     "billing.refusal.bought_foreign": "无法应用套餐：该网站的加购语言数曾被手动填写。请让技术团队将其移到“赠送语言”后再试。订单仍未付款。",
     "billing.refusal.not_applied": "这笔付款未被记录：应用套餐时出错，系统未作任何更改。请重试；如果仍然失败，请联系技术团队。",
     "billing.refusal.paid_through_gateway": "此订单通过外部支付系统付款，该系统会自动记录付款。无需在此确认。",
@@ -10866,6 +10866,7 @@
     "billing.invoice.refusal.lookup_code_invalid": "查询码不正确：只能包含不带声调的字母、数字和符号，不含空格，最多 40 个字符。请从 Bkav 重新复制。",
     "billing.invoice.refusal.lookup_url_invalid": "查询链接必须以 https:// 开头且不含空格（最多 500 个字符）。请从 Bkav 重新复制。",
     "billing.invoice.refusal.issued_in_future": "开具时间晚于当前时间。请检查日期，以及时间是否为 Bkav 显示的越南时间。",
+    "billing.invoice.refusal.issued_before_order": "开具时间早于该订单的下单时间。请检查日期，以及时间是否为 Bkav 显示的越南时间。",
     "billing.invoice.refusal.number_taken": "该发票代码和号码已记录在另一张发票上。请在 Bkav 上核对。",
     "billing.invoice.refusal.already_corrected": "这张发票已更正过一次，不能再更正。如果仍有错误，请申请替换发票或调整发票。",
     "billing.invoice.refusal.nothing_to_correct": "没有任何更改：输入的信息与发票现有信息相同。",
@@ -10911,5 +10912,12 @@
     "billing.quote.refusal.below_minimum": "此服务每次至少订购 :min 项。请添加更多项目。",
     "billing.quote.refusal.below_floor": "此组合无法以在线价格出售。请联系我们获取报价，或选择现成套餐。",
     "billing.quote.refusal.catalog_changing": "价目表正在更新。请稍后再试。",
-    "billing.quote.refusal.too_large": "此订单过大，无法在线下单。请联系我们。"
+    "billing.quote.refusal.too_large": "此订单过大，无法在线下单。请联系我们。",
+    "billing.refusal.plan_not_running": "该网站没有处于已付费期间、可以更改的套餐。请先购买套餐，或先支付续费。",
+    "billing.refusal.not_an_upgrade": "所选套餐不比当前套餐贵，或会去掉自选套餐中的部分功能。降级或去掉功能将从下一个周期起生效。",
+    "billing.refusal.two_tax_rates": "这两个套餐的税率不同，无法自动计算差价。请联系客服帮您更改套餐。",
+    "billing.refusal.plan_changed": "创建订单期间当前套餐发生了变化。请重试。",
+    "billing.refusal.nothing_added": "新的自定义套餐与当前套餐相比没有增加任何功能。请添加功能或增加数量。",
+    "billing.refusal.period_ending": "当前周期即将结束，无法计算剩余天数的差额。请在下一个周期开始后再更换套餐。",
+    "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
 }

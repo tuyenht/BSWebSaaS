@@ -99,6 +99,23 @@ final class InvoiceDesk
     }
 
     /**
+     * Refuses issue time $at earlier than the minute checkout $checkoutId (locked by the caller) was opened:
+     * the issue time is frozen for good (2123), so a time read in the wrong zone or on the wrong day must not
+     * get in. The opening, not the payment: paid_at is when staff confirmed the money in the app, and staff
+     * may have issued on Bkav before confirming, so a real issue time can come before it. The minute, not
+     * the second: Bkav may show the issue time to the minute.
+     *
+     * @throws InvoiceRefused issued_before_order
+     */
+    public static function notBeforeOrder(int $checkoutId, CarbonImmutable $at): void
+    {
+        $order = DB::selectOne('select created_at from billing_checkouts where id = ?', [$checkoutId]);
+        if (! $order instanceof stdClass || $at->lessThan(CarbonImmutable::parse(Cast::string($order->created_at))->startOfMinute())) {
+            throw new InvoiceRefused(InvoiceRefused::ISSUED_BEFORE_ORDER);
+        }
+    }
+
+    /**
      * One Audit line in the transaction of the write (a failed line rolls the write back), naming who did
      * it: $actor, or the issuer (`system`) when null.
      *

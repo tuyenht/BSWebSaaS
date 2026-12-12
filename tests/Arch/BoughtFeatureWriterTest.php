@@ -75,11 +75,12 @@ it('lets only the paid plan write a bought key, and only the release one-off mov
 /*
  * What a website's paid plan gives it reaches its feature values through one path: SiteComposition is the
  * only code that names SyncSiteFeatures (the platform's write under SiteComposition::REASON), and the only
- * payment that applies a plan inside the website's tenancy is ApplyPaidCheckout (applyInTenancy()).
+ * payment that applies a plan inside the website's tenancy is ApplyPaidCheckout (applyInTenancy(): a first
+ * plan, and a plan change paid mid-period).
  */
 const PAID_PLAN_WRITERS = [
     'SyncSiteFeatures' => ['app/Modules/Billing/Support/SiteComposition.php' => 2, 'app/Modules/Tenancy/Actions/SyncSiteFeatures.php' => 1],
-    'applyInTenancy' => ['app/Modules/Billing/Actions/ApplyPaidCheckout.php' => 1],
+    'applyInTenancy' => ['app/Modules/Billing/Actions/ApplyPaidCheckout.php' => 2],
 ];
 
 /**
