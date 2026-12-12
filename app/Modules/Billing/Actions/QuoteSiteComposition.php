@@ -102,9 +102,10 @@ final class QuoteSiteComposition
     /**
      * The custom plan of $features a website holds already, as composition() quotes it today, but never
      * refused under the floor or the 60 % margin: those guard a new sale, and what it holds is sold (a cost
-     * risen since must not keep it from taking more). The floor still raises the price as composition()
-     * does, so the two quotes subtract like for like. Only to price what an add-on adds (ChangeSitePlan:
-     * today's quote of the new composition, which keeps both checks, less this one); never a price the
+     * risen since must not keep it from taking more). Nor is it raised to the floor: the price is the best
+     * the discount steps and the ready plans give, which no cost moves, so a cost risen on what is held
+     * never makes what an add-on adds cheaper. Only to price what an add-on adds (ChangeSitePlan: today's
+     * quote of the new composition, which keeps the raise and both checks, less this one); never a price the
      * customer pays as it stands.
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
@@ -188,7 +189,7 @@ final class QuoteSiteComposition
      * the discount step of the path the price came through; floor_raised whether the price was raised to
      * the floor above it (the bill then shows the final amount, never a percent worked back from tier_bp).
      * A commitment of 0 or null is none. With $floorChecked false (sold() only) a price under the floor or the
-     * 60 % margin is returned, not refused; the floor still raises it as it would.
+     * 60 % margin is returned, not refused, and is never raised to the floor (floor_raised is then false).
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, words: int, images: int, cost: int, ai_cost: int, floor: int, floor_raised: bool}
@@ -275,7 +276,9 @@ final class QuoteSiteComposition
         // twice the floor (§12.2: cost + AI × 1.5), so it stays a whole number
         $floor2 = 2 * $cost + 3 * $aiCost;
         $floor = self::ceilDiv($floor2 - 18_000, 20_000) * 10_000 + 9_000;
-        $price = max($best, min($floor, self::end9($retail, 1)));
+        // the raise is part of the floor check: sold() takes the price as it stands, so a cost risen on what
+        // is held never lifts the held quote an add-on subtracts (the add-on would come out cheaper)
+        $price = $floorChecked ? max($best, min($floor, self::end9($retail, 1))) : $best;
 
         if ($floorChecked && 2 * $price < $floor2) {
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);

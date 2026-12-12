@@ -53,9 +53,9 @@ use stdClass;
  * their price rows and amounts, and only what is added is priced today, as today's quote of the new
  * composition less today's quote of the one held (so a price rise on a held feature is not billed before
  * the period it may apply to), never more than the added units' tiered amounts. What is held is sold
- * already: its quote today is never refused under the price floor or the margin (a cost risen since does
- * not keep the website from taking more), while the new composition's quote keeps both checks. The staged set is the set
- * in force with that added: a held feature keeps its line (a larger quantity adds its share to the line's
+ * already: its quote today is neither raised to the price floor nor refused under it or the margin (a
+ * cost risen since neither keeps the website from taking more nor makes what it adds cheaper), while the
+ * new composition's quote keeps the raise and both checks. The staged set is the set in force with that added: a held feature keeps its line (a larger quantity adds its share to the line's
  * net, at the line's price row), a new one is at today's price row.
  *
  * Refused: a website whose plan is not active in a paid period (plan_not_running), its last day under way
@@ -128,8 +128,8 @@ final readonly class ChangeSitePlan
                 $codes[] = $pricedAs;
             }
             // an add-on prices today what the set in force holds too: its features and the plan it is priced
-            // through are locked with the rest. That part is sold already: quoted without the floor and margin
-            // checks, which guard the new composition ($quote) only
+            // through are locked with the rest. That part is sold already: quoted without the floor raise and the
+            // floor and margin checks, which guard the new composition ($quote) only
             /** @var list<int> $locked the item ids locked, once they are */
             $locked = [];
             $heldToday = null;

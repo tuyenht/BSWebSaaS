@@ -773,3 +773,30 @@ it('still refuses an add-on whose new composition is under the floor, opening no
         ->and(DB::table('billing_checkouts')->where('purpose', 'addon')->exists())->toBeFalse()
         ->and(chgSets($sub))->toBe(['current']);
 });
+
+it('never makes an add-on cheaper when what is held costs the platform more: the held part is quoted unraised', function (): void {
+    $staff = chgStaff();
+    // the business plan and jobs: 299 000 + 39 000, so 329 000 (465 000 at retail)
+    $held = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.jobs' => 1];
+    $more = $held + ['feature.prod' => 1, 'feature.flow' => 1, 'feature.roles' => 1];
+    $sub = chgBuyCustom($staff, $held);
+    // seven tasks at 15 %: 1 462 000 → 1 239 000, so products, workflow and roles add 910 000
+    $before = app(QuoteSiteComposition::class)->composition($more)->totals['net'] - app(QuoteSiteComposition::class)->composition($held)->totals['net'];
+
+    // news now costs the platform 400 000: sold new, the held set would be raised to its cap 459 000 (still
+    // under the 489 000 floor, so refused); quoted as sold it stays 329 000, and what is added is not cheaper
+    chgCostNow('feature.news', 400_000);
+    $refusedHeld = chgQuoteRefusal(fn () => app(QuoteSiteComposition::class)->composition($held));
+    $sold = app(QuoteSiteComposition::class)->sold($held);
+    $addon = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, $more, CHG_RETURN);
+    $checkout = chgCheckout($addon);
+
+    expect($before)->toBe(910_000)
+        ->and($checkout['purpose'])->toBe('addon')
+        ->and($checkout['snapshot']['added'])->toBe(['vnd' => $before, 'quoted_vnd' => 1_239_000, 'held_quoted_vnd' => 329_000])
+        ->and($refusedHeld)->toBe([QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']])
+        ->and($sold->totals['net'])->toBe(329_000)
+        ->and($sold->composition['floor_raised'] ?? null)->toBeFalse()
+        ->and($checkout['snapshot']['from']['net_vnd'])->toBe(329_000)
+        ->and(chgSets($sub))->toBe(['current', 'staged']);
+});
