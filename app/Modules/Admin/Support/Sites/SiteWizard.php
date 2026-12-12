@@ -51,9 +51,13 @@ final class SiteWizard
      * or null when it is free. Its format first (the board's order), then whether the name is kept for
      * the platform or already names a website (any domain row, a website still proving it included).
      *
+     * $finishing: the customer of a run that stopped after making its website at this address. That
+     * website, still being made (`provisioning`) and its own, does not count as taking the address: the
+     * run is finished on it (ProvisionSite re-runs it). Anyone else's, or a live one, still does.
+     *
      * @return array{0: string, 1: array<string, string>}|null
      */
-    public function subError(string $sub): ?array
+    public function subError(string $sub, ?int $finishing = null): ?array
     {
         $sub = mb_strtolower(trim($sub));
         if ($sub === '') {
@@ -70,11 +74,19 @@ final class SiteWizard
             return ['admin.psites.wz_err_sub_dash', []];
         }
         $host = $sub.'.'.self::base();
-        if (! DomainName::isPlatformSubdomain($host) || HostnameRegistry::isTaken($host)) {
+        if (! DomainName::isPlatformSubdomain($host) || (HostnameRegistry::isTaken($host) && ! $this->beingFinished($host, $finishing))) {
             return ['admin.psites.wz_err_sub_taken', ['sub' => $sub]];
         }
 
         return null;
+    }
+
+    /** Whether $host is the address of $customer's own website that is still being made. */
+    private function beingFinished(string $host, ?int $customer): bool
+    {
+        $siteId = $customer === null ? null : HostnameRegistry::verifiedSiteId($host);
+
+        return $siteId !== null && Site::query()->whereKey($siteId)->where('tenant_id', $customer)->where('status', 'provisioning')->exists();
     }
 
     /**

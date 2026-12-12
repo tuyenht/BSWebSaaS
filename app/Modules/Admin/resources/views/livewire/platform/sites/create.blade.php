@@ -149,15 +149,20 @@
                     <div class="flex flex-col gap-3 p-4">
                         @if ($step === 1)
                             <h2 class="{{ $h2 }}" tabindex="-1" data-wz-focus>{{ __('admin.psites.wz_kh_h') }}</h2>
+                            {{-- only the choices the member may make: an existing customer (platform.tenants.view), a new one (platform.billing.manage) --}}
                             <div role="radiogroup" aria-label="{{ $labels[0] }}" class="grid grid-cols-1 gap-2 @min-[35rem]/wn:grid-cols-2" {!! $arrows !!}>
-                                <button type="button" role="radio" class="{{ $opt }} {{ ($khMode === 'old') ? $optOn : $optOff }}" aria-checked="{{ $khMode === 'old' ? 'true' : 'false' }}" wire:click="pickMode('old')">
-                                    <x-bs-admin::icon name="ri-building-2" class="{{ $optIcon }}" />
-                                    <span><b class="{{ $optName }}">{{ __('admin.psites.wz_kh_old') }}</b><span class="{{ $optSub }}">{{ __('admin.psites.wz_kh_old_sub') }}</span></span>
-                                </button>
-                                <button type="button" role="radio" class="{{ $opt }} {{ ($khMode === 'new') ? $optOn : $optOff }}" aria-checked="{{ $khMode === 'new' ? 'true' : 'false' }}" wire:click="pickMode('new')">
-                                    <x-bs-admin::icon name="ri-user-add" class="{{ $optIcon }}" />
-                                    <span><b class="{{ $optName }}">{{ __('admin.psites.wz_kh_new') }}</b><span class="{{ $optSub }}">{{ __('admin.psites.wz_kh_new_sub') }}</span></span>
-                                </button>
+                                @if ($canPick)
+                                    <button type="button" role="radio" class="{{ $opt }} {{ ($khMode === 'old') ? $optOn : $optOff }}" aria-checked="{{ $khMode === 'old' ? 'true' : 'false' }}" wire:click="pickMode('old')">
+                                        <x-bs-admin::icon name="ri-building-2" class="{{ $optIcon }}" />
+                                        <span><b class="{{ $optName }}">{{ __('admin.psites.wz_kh_old') }}</b><span class="{{ $optSub }}">{{ __('admin.psites.wz_kh_old_sub') }}</span></span>
+                                    </button>
+                                @endif
+                                @if ($canNew)
+                                    <button type="button" role="radio" class="{{ $opt }} {{ ($khMode === 'new') ? $optOn : $optOff }}" aria-checked="{{ $khMode === 'new' ? 'true' : 'false' }}" wire:click="pickMode('new')">
+                                        <x-bs-admin::icon name="ri-user-add" class="{{ $optIcon }}" />
+                                        <span><b class="{{ $optName }}">{{ __('admin.psites.wz_kh_new') }}</b><span class="{{ $optSub }}">{{ __('admin.psites.wz_kh_new_sub') }}</span></span>
+                                    </button>
+                                @endif
                             </div>
 
                             @if ($khMode === 'old')

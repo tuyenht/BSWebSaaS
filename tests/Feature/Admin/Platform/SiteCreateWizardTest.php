@@ -2,11 +2,17 @@
 
 use App\Modules\Admin\Livewire\Platform\Sites\Create;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Provisioning\Support\StaffSiteProvisioner;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Contracts\SiteProvisioner;
+use App\Modules\Shared\Sites\NewSite;
+use App\Modules\Shared\Sites\SiteRefused;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
@@ -15,6 +21,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -26,15 +33,17 @@ use Livewire\Livewire;
  * The console's «Tạo website mới» (design 04 "Website nền tảng", section #tao-website): six steps
  * (customer, website type, name and address, language, owner, review), each checked before moving on,
  * then the website made through ProvisionSite. A new customer starts on the plan chosen in step 1.
- * Only a member who may change websites (platform.sites.manage) gets past the first screen; the
- * answers are kept as a draft in the session. `sites`, `tenants`, `plans`, `domains` are platform-wide.
+ * Only a member who may change websites (platform.sites.manage) and name a customer (an existing one:
+ * platform.tenants.view; a new one: platform.billing.manage) gets past the first screen; the answers,
+ * and what a stopped run made, are kept as a draft in the session. A customer at its website limit is
+ * warned and still gets the website, recorded. `sites`, `tenants`, `plans`, `domains` are platform-wide.
  */
 
 beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement(
         'truncate tenant_probes, site_profile_translations, site_profiles, site_settings,
          site_locales, site_modules, site_features, content_sections, domains, sites, tenants,
-         tenant_users, users restart identity cascade'
+         tenant_users, users, audit_logs restart identity cascade'
     );
     deleteAllPlans();
     truncateRbac();
@@ -53,6 +62,60 @@ function scwStaff(string $role): User
     app(PlatformAccess::class)->forgetMemo();
 
     return $user->fresh();
+}
+
+/** A member holding only $permissions on the platform (no group): what each one opens is checked by itself. */
+function scwGrant(string ...$permissions): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->givePermissionTo($permissions));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh();
+}
+
+/** Runs $before (someone else acting at that moment) as the wizard asks for the website, then makes it as usual. */
+function scwMeanwhile(Closure $before): void
+{
+    $real = app(StaffSiteProvisioner::class);
+    app()->instance(SiteProvisioner::class, new readonly class($real, $before) implements SiteProvisioner
+    {
+        public function __construct(private SiteProvisioner $real, private Closure $before) {}
+
+        public function provision(NewSite $site): array
+        {
+            ($this->before)($site);
+
+            return $this->real->provision($site);
+        }
+
+        public function namesakes(string $name): string
+        {
+            return $this->real->namesakes($name);
+        }
+    });
+}
+
+/** The wizard at the review step for a new customer «Nha khoa Tâm Đức», address nha-khoa-tam-duc. */
+function scwFilledNew(User $user): Testable
+{
+    return Livewire::actingAs($user)->test(Create::class)
+        ->call('pickMode', 'new')->set('newName', 'Nha khoa Tâm Đức')->call('next')
+        ->call('next')
+        ->set('name', 'Nha khoa Tâm Đức')->call('next')
+        ->call('next')
+        ->set('email', 'chu@tamduc.vn')->call('next')
+        ->assertSet('step', 6);
+}
+
+/** Makes the step that switches the website's modules on fail while $fail is true (a run stopped after commit). */
+function scwFailModules(bool &$fail): void
+{
+    Event::listen('eloquent.creating: '.SiteModule::class, function () use (&$fail): void {
+        if ($fail) {
+            throw new RuntimeException('module insert failed');
+        }
+    });
 }
 
 function scwHost(): string
@@ -138,19 +201,47 @@ it('finds a customer by name', function (): void {
         ->set('khQ', 'zzz-none')->assertSee(__('admin.psites.wz_kh_none'));
 });
 
-it('stops at a customer whose plan allows no more websites, and says so', function (): void {
+it('warns at a customer whose plan allows no more websites, still creates one, and records who went past the limit', function (): void {
     scwSite($this->customer, 'first.platform.test'); // no plan: one website allowed
+    $staff = scwStaff('super_admin');
 
     $full = __('admin.psites.wz_kh_full_none', ['count' => 1, 'max' => 1]);
-    Livewire::actingAs(scwStaff('super_admin'))->test(Create::class)
+    expect($full)->toContain('Vẫn tạo được');
+    Livewire::actingAs($staff)->test(Create::class)
         ->call('pickCustomer', $this->customer->ulid)->assertSee($full)
-        ->call('next')->assertSet('step', 1)->assertDispatched('wz-invalid');
+        ->call('next')->assertSet('step', 2)->assertNotDispatched('wz-invalid')
+        ->call('next')
+        ->set('name', 'Nha khoa Tâm Đức')->set('sub', 'nha-khoa')->call('next')
+        ->call('next')
+        ->set('email', 'chu@tamduc.vn')->call('next')
+        ->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa.platform.test');
+
+    $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
+    $row = AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->sole();
+    expect(Site::query()->where('tenant_id', $this->customer->id)->count())->toBe(2)
+        ->and($row->actor_id)->toBe($staff->id)
+        ->and($row->site_id)->toBe($site->id)
+        ->and($row->meta)->toMatchArray(['customer' => $this->customer->ulid, 'site' => $site->ulid, 'limit' => 1, 'count' => 1]);
 
     $this->customer->forceFill(['plan_id' => scwPlan('basic', 'Cơ bản')->id])->save();
     Livewire::actingAs(scwStaff('super_admin'))->test(Create::class)
-        ->assertSee(__('admin.psites.wz_kh_row', ['plan' => 'Cơ bản', 'n' => 1]))
+        ->assertSee(__('admin.psites.wz_kh_row', ['plan' => 'Cơ bản', 'n' => 2]))
         ->call('pickCustomer', $this->customer->ulid)
-        ->assertSee(__('admin.psites.wz_kh_full', ['count' => 1, 'max' => 1, 'plan' => 'Cơ bản']));
+        ->assertSee(__('admin.psites.wz_kh_full', ['count' => 2, 'max' => 1, 'plan' => 'Cơ bản']));
+});
+
+it('keeps the website limit for every caller but the console\'s staff run', function (): void {
+    scwSite($this->customer, 'first.platform.test'); // no plan: one website allowed
+    $data = fn (bool $allow, ?int $actor): ProvisionSiteData => new ProvisionSiteData(
+        tenantName: $this->customer->name, siteName: 'Second', hostname: 'second.platform.test', ownerEmail: 'owner@second.platform.test',
+        ownerName: 'Owner', ownerPassword: 'a-strong-password', tenantId: $this->customer->id, actorUserId: $actor, allowOverLimit: $allow,
+    );
+
+    expect(fn () => app(ProvisionSite::class)->handle($data(false, scwStaff('super_admin')->id)))->toThrow(SiteLimitReachedException::class);
+    // an override must name the person behind it
+    expect(fn () => app(ProvisionSite::class)->handle($data(true, null)))->toThrow(SiteLimitReachedException::class);
+    expect(Site::query()->count())->toBe(1)
+        ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
 });
 
 it('checks a new customer\'s name, phone and plan', function (): void {
@@ -242,6 +333,18 @@ it('creates a new customer on the chosen plan, with its phone, and its first web
         ->and(TenantHistory::query()->where('tenant_id', $tenant->id)->where('kind', TenantHistory::KIND_CUSTOMER_CREATED)->value('to_plan_id'))->toBe($pro->id);
 });
 
+it('names the staff member who made the customer and the website in its history and the trail', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $staff = scwStaff('super_admin');
+
+    scwFilledNew($staff)->call('createSite')->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    $tenant = Tenant::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
+    $history = TenantHistory::query()->where('tenant_id', $tenant->id)->orderBy('id')->pluck('actor_user_id', 'kind')->all();
+    expect($history)->toBe([TenantHistory::KIND_CUSTOMER_CREATED => $staff->id, TenantHistory::KIND_SITE_CREATED => $staff->id])
+        ->and(AuditLog::query()->where('action', 'provisioning.site.provisioned')->sole()->actor_id)->toBe($staff->id);
+});
+
 it('never starts a new customer on a plan that is not sold', function (): void {
     $old = scwPlan('old', 'Cũ', 1, false);
 
@@ -256,10 +359,11 @@ it('never starts a new customer on a plan that is not sold', function (): void {
 
 it('checks every answer again when «Tạo website» is pressed, opening the first step with a problem', function (): void {
     $wizard = scwFilled(scwStaff('super_admin'), $this->customer);
-    // the customer reached its limit meanwhile
-    scwSite($this->customer, 'other.platform.test');
+    // another customer took the address meanwhile
+    scwSite(Tenant::query()->create(['name' => 'Other']), 'nha-khoa.platform.test');
 
-    $wizard->call('createSite')->assertSet('step', 1)->assertSet('stopped', null)->assertDispatched('wz-invalid');
+    $wizard->call('createSite')->assertSet('step', 3)->assertSet('stopped', null)->assertDispatched('wz-invalid')
+        ->assertSee(__('admin.psites.wz_err_sub_taken', ['sub' => 'nha-khoa']));
     expect(Site::query()->count())->toBe(1);
 });
 
@@ -280,8 +384,10 @@ it('says where a run stopped and finishes it with «Thử lại»', function ():
         ->set('email', 'chu@tamduc.vn')->call('next')
         ->call('createSite')
         ->assertSet('stopped.done', 3)->assertSet('stopped.message', __('admin.psites.wz_run_failed'))
-        ->assertSee(__('admin.psites.wz_run_stopped'))->assertSee(__('admin.psites.wz_retry'));
+        ->assertSee(__('admin.psites.wz_run_stopped'))->assertSee(__('admin.psites.wz_retry'))
+        ->assertSet('stoppedHost', 'nha-khoa-tam-duc.platform.test');
     expect(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->count())->toBe(1);
+    $wizard->assertSet('createdCustomer', Tenant::query()->where('name', 'Nha khoa Tâm Đức')->value('ulid'));
 
     $fail = false;
     $wizard->call('retry')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
@@ -318,4 +424,168 @@ it('keeps the answers as a draft and offers them back', function (): void {
 
     Livewire::actingAs($user)->test(Create::class)->call('dropDraft')->assertDontSee(__('admin.psites.wz_draft_use'));
     expect(session()->has(Create::DRAFT))->toBeFalse();
+});
+
+it('lets only a member who may change websites and name a customer make one', function (): void {
+    // websites only: no way to name a customer, so the screen is locked and answers nothing
+    $sitesOnly = scwGrant('platform.sites.view', 'platform.sites.manage');
+    Livewire::actingAs($sitesOnly)->test(Create::class)->assertSee('data-state="noperm"', false)->assertDontSee(__('admin.psites.wz_kh_h'));
+    foreach ([['next'], ['pickMode', 'old'], ['pickMode', 'new'], ['pickCustomer', $this->customer->ulid], ['createSite'], ['retry']] as $call) {
+        Livewire::actingAs($sitesOnly)->test(Create::class)->call(...$call)->assertForbidden();
+    }
+    Livewire::actingAs($sitesOnly)->test(Create::class)->set('khQ', 'An Vinh')->assertForbidden();
+    expect(Site::query()->count())->toBe(0);
+});
+
+it('keeps «Khách hàng mới» to a member who may change plans', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $member = scwGrant('platform.sites.view', 'platform.sites.manage', 'platform.tenants.view');
+
+    Livewire::actingAs($member)->test(Create::class)
+        ->assertSee(__('admin.psites.wz_kh_old'))->assertDontSee(__('admin.psites.wz_kh_new'))->assertSee('Công ty An Vinh')
+        ->set('khMode', 'new')->assertSet('khMode', 'old');
+    Livewire::actingAs($member)->test(Create::class)->call('pickMode', 'new')->assertForbidden();
+    Livewire::actingAs($member)->test(Create::class)->call('pickPlan', 'basic')->assertForbidden();
+
+    // a forged answer still makes no customer: the run goes to the customer picked, or nowhere
+    Livewire::actingAs($member)->test(Create::class)
+        ->set('newName', 'Nha khoa Tâm Đức')->set('khMode', 'new')->set('name', 'Nha khoa')->set('sub', 'nha-khoa')
+        ->set('email', 'chu@tamduc.vn')->set('step', 6)->call('createSite')->assertSet('step', 1)->assertSet('done', null);
+    expect(Tenant::query()->count())->toBe(1)->and(Site::query()->count())->toBe(0);
+});
+
+it('keeps the customer list to a member who may see customers', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $member = scwGrant('platform.sites.view', 'platform.sites.manage', 'platform.billing.manage');
+
+    Livewire::actingAs($member)->test(Create::class)
+        ->assertSet('khMode', 'new')->assertSee(__('admin.psites.wz_kh_new'))->assertDontSee(__('admin.psites.wz_kh_old'))
+        ->set('khQ', 'An Vinh')->assertDontSee('Công ty An Vinh')
+        ->set('khMode', 'old')->assertSet('khMode', 'new');
+    Livewire::actingAs($member)->test(Create::class)->call('pickCustomer', $this->customer->ulid)->assertForbidden();
+    Livewire::actingAs($member)->test(Create::class)->call('pickMode', 'old')->assertForbidden();
+
+    scwFilledNew($member)->call('createSite')->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+    expect(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->exists())->toBeTrue();
+});
+
+it('never makes a new customer with no plan when its plan stops being sold during the run', function (): void {
+    $plan = scwPlan('basic', 'Cơ bản');
+    $wizard = scwFilledNew(scwStaff('super_admin'));
+
+    // the plan is taken off sale right after the run checked it
+    $armed = true;
+    DB::listen(function (QueryExecuted $query) use (&$armed, $plan): void {
+        if ($armed && str_contains($query->sql, 'from "plans"') && str_contains($query->sql, 'exists')) {
+            $armed = false;
+            DB::connection('pgsql_admin')->table('plans')->where('id', $plan->id)->update(['is_active' => false]);
+        }
+    });
+
+    $wizard->call('createSite')->assertSet('step', 1)->assertSet('done', null)->assertDispatched('wz-invalid')
+        ->assertSee(__('admin.psites.wz_err_plan'));
+    expect($armed)->toBeFalse()
+        ->and(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->exists())->toBeFalse()
+        ->and(Site::query()->count())->toBe(0);
+});
+
+it('checks every answer again on «Thử lại»', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew(scwStaff('super_admin'))->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+
+    // an answer changed after the run stopped is checked before the run goes on
+    $wizard->set('email', 'not-an-email')->call('retry')
+        ->assertSet('stopped', null)->assertSet('step', 5)->assertSee(__('admin.psites.wz_err_email'))->assertSet('done', null);
+    expect(Site::query()->sole()->status)->toBe('provisioning')
+        ->and(User::query()->where('email', 'not-an-email')->exists())->toBeFalse();
+
+    // its own website, still being made at the address, does not count as taking it
+    $wizard->set('email', 'khac@tamduc.vn')->call('next')->assertSet('step', 6)
+        ->call('createSite')->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+    expect(Site::query()->sole()->status)->toBe('active')
+        ->and(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->count())->toBe(1)
+        ->and(User::query()->where('email', 'khac@tamduc.vn')->exists())->toBeTrue();
+});
+
+it('finishes a stopped run from the draft after leaving the screen', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $user = scwStaff('super_admin');
+    $fail = true;
+    scwFailModules($fail);
+    scwFilledNew($user)->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    $made = Tenant::query()->where('name', 'Nha khoa Tâm Đức')->value('ulid');
+
+    Livewire::actingAs($user)->test(Create::class)
+        ->assertSee(__('admin.psites.wz_draft_use'))->call('useDraft')
+        ->assertSet('createdCustomer', $made)->assertSet('stoppedHost', 'nha-khoa-tam-duc.platform.test')->assertSet('step', 6)
+        ->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    expect(Tenant::query()->where('name', 'Nha khoa Tâm Đức')->count())->toBe(1)
+        ->and(Site::query()->sole()->status)->toBe('active');
+});
+
+it('says an address another customer took during the run is taken, and keeps nothing of theirs', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    scwMeanwhile(fn () => scwSite($this->customer, 'nha-khoa-tam-duc.platform.test'));
+
+    scwFilledNew(scwStaff('super_admin'))->call('createSite')
+        ->assertSet('stopped.done', 0)->assertSet('stopped.message', __('admin.psites.wz_err_sub_taken', ['sub' => 'nha-khoa-tam-duc']))
+        ->assertSet('createdCustomer', '')->assertSet('stoppedHost', '');
+    expect(Tenant::query()->count())->toBe(1);
+});
+
+it('never takes another customer\'s website for its own when a run fails', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    scwMeanwhile(function (): void {
+        scwSite($this->customer, 'nha-khoa-tam-duc.platform.test');
+
+        throw new RuntimeException('the server went away');
+    });
+
+    scwFilledNew(scwStaff('super_admin'))->call('createSite')
+        ->assertSet('stopped.done', 0)->assertSet('stopped.message', __('admin.psites.wz_run_failed'))
+        ->assertSet('createdCustomer', '')->assertSet('stoppedHost', '');
+});
+
+it('says a customer of the same name made during the run exists', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    scwMeanwhile(fn () => Tenant::query()->create(['name' => 'NHA KHOA TÂM ĐỨC']));
+
+    scwFilledNew(scwStaff('super_admin'))->call('createSite')
+        ->assertSet('stopped.done', 0)->assertSet('stopped.message', __('admin.psites.wz_err_new_name_taken', ['name' => 'Nha khoa Tâm Đức']))
+        ->assertSet('createdCustomer', '');
+    expect(Site::query()->count())->toBe(0);
+});
+
+it('turns the refusals a person can act on into SiteRefused', function (): void {
+    scwSite($this->customer, 'first.platform.test'); // no plan: one website allowed
+    $old = scwPlan('old', 'Cũ', 1, false);
+    $staff = scwStaff('super_admin');
+    $refused = function (NewSite $site): SiteRefused {
+        try {
+            app(SiteProvisioner::class)->provision($site);
+        } catch (SiteRefused $e) {
+            return $e;
+        }
+
+        throw new RuntimeException('not refused');
+    };
+    $new = fn (string $host, string $name = 'Fresh', ?int $plan = null): NewSite => new NewSite(
+        siteName: 'Fresh', hostname: $host, locale: 'vi', ownerEmail: 'owner@fresh.vn', ownerName: 'Owner',
+        newTenantName: $name, newTenantPlanId: $plan, actorUserId: $staff->id,
+    );
+
+    $limit = $refused(new NewSite(siteName: 'Second', hostname: 'second.platform.test', locale: 'vi', ownerEmail: 'owner@fresh.vn',
+        ownerName: 'Owner', tenantId: $this->customer->id, actorUserId: $staff->id));
+    expect([$limit->reason, $limit->count, $limit->limit])->toBe([SiteRefused::LIMIT, 1, 1])
+        ->and($refused($new('shop.example.com'))->reason)->toBe(SiteRefused::ADDRESS)
+        ->and($refused($new('first.platform.test'))->reason)->toBe(SiteRefused::ADDRESS)
+        ->and($refused($new('fresh.platform.test', 'công ty an vinh'))->reason)->toBe(SiteRefused::NAME)
+        ->and($refused($new('fresh.platform.test', 'Fresh', $old->id))->reason)->toBe(SiteRefused::PLAN)
+        ->and(Site::query()->count())->toBe(1)
+        ->and(Tenant::query()->count())->toBe(1);
 });

@@ -11,15 +11,19 @@ use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
 use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
 use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use App\Modules\Shared\Sites\NewSite;
 use App\Modules\Shared\Sites\SiteRefused;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Tenant;
 
 /**
- * SiteProvisioner for the console's «Tạo website»: one language, the default modules, and ProvisionSite's
- * refusals the person can act on turned into SiteRefused.
+ * SiteProvisioner for the console's «Tạo website»: one language, the default modules, the staff member
+ * named as the one who made it, and ProvisionSite's refusals the person can act on turned into
+ * SiteRefused. It is the only caller that may go past the customer's website limit, and only when the
+ * screen says its member was shown the limit ($overLimit); site:provision keeps the limit.
  */
 final readonly class StaffSiteProvisioner implements SiteProvisioner
 {
@@ -43,12 +47,26 @@ final readonly class StaffSiteProvisioner implements SiteProvisioner
                 newTenantName: $site->newTenantName,
                 newTenantPlanId: $site->newTenantPlanId,
                 newTenantPhone: $site->newTenantPhone,
+                actorUserId: $site->actorUserId,
+                newTenantUlid: $site->newTenantUlid,
+                allowOverLimit: $site->overLimit,
             ));
         } catch (SiteLimitReachedException $e) {
             throw new SiteRefused(SiteRefused::LIMIT, $e->count, $e->limit, $e);
         } catch (HostnameNotPlatformSubdomainException|HostnamePendingVerificationException|HostnameOwnedByAnotherTenantException $e) {
             // a reserved label too (HostnameReservedLabelException extends the first)
             throw new SiteRefused(SiteRefused::ADDRESS, previous: $e);
+        } catch (TenantSelectionException $e) {
+            // a new customer was asked for, and meanwhile the address got a website (host_taken) or
+            // another customer took the name (name_exists): the two races ProvisionSite settles under its locks
+            throw match ($e->reason) {
+                'host_taken' => new SiteRefused(SiteRefused::ADDRESS, previous: $e),
+                'name_exists' => new SiteRefused(SiteRefused::NAME, previous: $e),
+                default => $e,
+            };
+        } catch (PlanChangeRejectedException $e) {
+            // the new customer's plan stopped being sold after the screen checked it
+            throw $e->reason === 'plan_not_sold' ? new SiteRefused(SiteRefused::PLAN, previous: $e) : $e;
         }
 
         return ['ulid' => $made->ulid, 'name' => $made->name];
