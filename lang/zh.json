@@ -11052,5 +11052,12 @@
     "billing.refusal.plan_past_due": "该套餐的已付费周期已结束且续费未付款，因此无法设置为继续。所欠周期的续费订单付款后，套餐即可继续；否则可以停止该套餐。",
     "billing.refusal.no_change": "该网站已在使用此套餐（或正是这些功能），因此没有需要更改的内容。",
     "billing.refusal.reason_required": "请填写更换套餐的原因（最多 500 个字符）。",
-    "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
+    "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）",
+    "signup.code_mail.subject": "您的 :brand 验证码：:code",
+    "signup.code_mail.greeting": "您好，:name：",
+    "signup.code_mail.greeting_plain": "您好：",
+    "signup.code_mail.intro": "请使用以下验证码验证您的邮箱并创建账户：",
+    "signup.code_mail.expiry": "验证码将在 :minutes 分钟后过期。请勿告诉任何人，包括自称是 :brand 员工的人。",
+    "signup.code_mail.not_you": "如果您没有注册，请忽略此邮件，不会创建任何账户。",
+    "admin.audit.act.signup.code.send_failed": "无法发送注册验证码邮件"
 }
