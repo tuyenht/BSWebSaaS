@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Tracking\Consent;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\ThirdPartyCode;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
 
@@ -41,7 +43,7 @@ use Illuminate\Http\Request;
  */
 final class ConsentBanner
 {
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|false|null */
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
@@ -53,7 +55,7 @@ final class ConsentBanner
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -62,7 +64,7 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
@@ -89,7 +91,40 @@ final class ConsentBanner
             'policy' => $this->policy->url($locale),
             'path' => RecordConsent::PATH,
             'bar' => $bar,
+            'cleanup' => self::cleanup($request),
         ];
+    }
+
+    /**
+     * The parent domain of this page's host where the website's Google cookies may still be from
+     * before the tag kept them to the host (GoogleTag::INIT's cookie_domain; Google's `auto` wrote them
+     * on the registrable domain), so a refusal deletes them there too: the website's own domain only.
+     * Nothing for a platform subdomain, whose parent is shared by every website under it, nor for a
+     * domain that is, holds or sits under a platform base domain. Empty when the host is the
+     * registrable domain itself (the host is cleaned anyway).
+     *
+     * @return list<string>
+     */
+    private static function cleanup(Request $request): array
+    {
+        $resolved = $request->attributes->get(ResolvedHost::class);
+        if (! $resolved instanceof ResolvedHost || $resolved->isPlatformSubdomain) {
+            return [];
+        }
+        $host = strtolower(rtrim($request->getHost(), '.'));
+        $apex = DomainName::registrable($host);
+        if ($apex === $host || ! str_ends_with($host, '.'.$apex) || DomainName::isReserved($apex)) {
+            return [];
+        }
+        $bases = [...Cast::strings(config('tenancy.base_domains')), ...Cast::strings([config('tenancy.primary_base')])];
+        foreach ($bases as $base) {
+            $base = strtolower(trim($base, ' .'));
+            if ($base !== '' && ($base === $host || str_ends_with($host, '.'.$base) || str_ends_with($base, '.'.$apex))) {
+                return [];
+            }
+        }
+
+        return [$apex];
     }
 
     /** A website's own page as anyone may open it: a website host, no preview, a GET or HEAD. */

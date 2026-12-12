@@ -3,6 +3,7 @@
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\Leads\LeadAttribution;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
@@ -41,11 +42,18 @@ beforeEach(function (): void {
 });
 
 /** The headers of a visitor who granted ads consent. */
-const LAT_ADS = ['Cookie' => 'bs_consent=v1.010'];
+const LAT_ADS = ['Cookie' => 'bs_consent=v2.010.vi:{now}'];
 
-/** Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would. */
+/**
+ * Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would.
+ * `{now}` in the Cookie header is the version of the notice the website's Vietnamese pages show now.
+ */
 function latPost(?string $referer, array $headers = [], string $host = 'a.test', array $extra = []): void
 {
+    if (str_contains($headers['Cookie'] ?? '', '{now}')) {
+        $version = app(Tenancy::class)->enter($host === 'b.test' ? 2 : 1, fn () => app(ConsentNotices::class)->shown('vi', app(ConsentNotices::class)->tools())['version']);
+        $headers['Cookie'] = str_replace('{now}', $version, $headers['Cookie']);
+    }
     test()->withHeaders(array_filter([
         'Referer' => $referer,
         'User-Agent' => 'Mozilla/5.0 PestAttribution',
@@ -134,9 +142,9 @@ it('keeps no ad click id without the visitor’s ads consent, and no row when a 
         ->and($rows[0]->last_touch)->toEqualCanonicalizing(['utm_source' => 'google', 'path' => '/lp']);
 })->with([
     'no consent cookie' => [[]],
-    'analytics only' => [['Cookie' => 'bs_consent=v1.100']],
-    'granted, but the browser sends GPC' => [['Cookie' => 'bs_consent=v1.111', 'Sec-GPC' => '1']],
-    'granted, but the browser sends DNT' => [['Cookie' => 'bs_consent=v1.111', 'DNT' => '1']],
+    'analytics only' => [['Cookie' => 'bs_consent=v2.100.vi:{now}']],
+    'granted, but the browser sends GPC' => [['Cookie' => 'bs_consent=v2.111.vi:{now}', 'Sec-GPC' => '1']],
+    'granted, but the browser sends DNT' => [['Cookie' => 'bs_consent=v2.111.vi:{now}', 'DNT' => '1']],
     'a cookie of another shape' => [['Cookie' => 'bs_consent=v1.11']],
 ]);
 
@@ -183,13 +191,14 @@ it('keeps the visitor’s ads consent as the lead’s conversion reads it', func
 
     expect(latRows()[0]->consent_ads)->toBe($ads);
 })->with([
-    'ads granted' => ['bs_consent=v1.010', [], true],
-    'everything granted' => ['bs_consent=v1.111', [], true],
-    'analytics only' => ['bs_consent=v1.100', [], false],
+    'ads granted' => ['bs_consent=v2.010.vi:{now}', [], true],
+    'everything granted' => ['bs_consent=v2.111.vi:{now}', [], true],
+    'analytics only' => ['bs_consent=v2.100.vi:{now}', [], false],
     'no consent cookie' => ['', [], false],
     'a cookie of another shape' => ['bs_consent=v1.11', [], false],
-    'granted, but the browser sends GPC' => ['bs_consent=v1.111', ['Sec-GPC' => '1'], false],
-    'granted, but the browser sends DNT' => ['bs_consent=v1.111', ['DNT' => '1'], false],
+    'an answer to older words' => ['bs_consent=v2.010.vi:default-000000000000', [], false],
+    'granted, but the browser sends GPC' => ['bs_consent=v2.111.vi:{now}', ['Sec-GPC' => '1'], false],
+    'granted, but the browser sends DNT' => ['bs_consent=v2.111.vi:{now}', ['DNT' => '1'], false],
 ]);
 
 it('keeps the visitor’s lead, confirmation and webhook when the row is refused, and logs no value', function (): void {

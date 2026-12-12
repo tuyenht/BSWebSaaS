@@ -156,13 +156,45 @@ it('prints nothing in a preview or for a request with no website host, and no ba
         ->and($banner(fn (Request $r) => null))->toBeNull();
 });
 
+it('names the website’s own parent domain for a refusal to clear Google’s older cookies there, never a platform’s shared one', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    config(['tenancy.base_domains' => ['baoson.net', 'web.baoson.vn'], 'tenancy.primary_base' => 'baoson.net']);
+
+    $page = function (string $host, bool $platform, string $what = 'cleanup'): mixed {
+        $request = Request::create("https://{$host}/");
+        $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, $platform, true, $host));
+        app()->instance('request', $request);
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn () => $what === 'cleanup'
+            ? app(ConsentBanner::class)->forPage('vi')['cleanup']
+            : view('theme::partials.consent', ['lang' => 'vi'])->render());
+    };
+
+    // a customer's own domain: Google's `auto` wrote on its registrable domain before the tag kept to the host
+    expect($page('www.anvinh.vn', false))->toBe(['anvinh.vn'])
+        ->and($page('shop.anvinh.com.vn', false))->toBe(['anvinh.com.vn'])
+        // the host is the registrable domain: cleaned as the host already
+        ->and($page('anvinh.vn', false))->toBe([])
+        // a platform subdomain: its parent is every website's, never named
+        ->and($page('av1.baoson.net', true))->toBe([])
+        // nor a platform base domain, a name under one, or a name above one, however the host was resolved
+        ->and($page('av1.baoson.net', false))->toBe([])
+        ->and($page('shop.baoson.vn', false))->toBe([]);
+
+    // the page hands it to the island, and only where there is one
+    expect($page('www.anvinh.vn', false, 'html'))->toContain(e('"c":["anvinh.vn"]'))
+        ->and($page('av1.baoson.net', true, 'html'))->toContain('data-sf-consent="')->not->toContain(e('"c":'));
+});
+
 it('sends every visitor the same page, whatever their choice or privacy signal: the browser decides, and the server never loads Ads', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
     cgOn(1, 'gads', 'AW-123456789');
 
     $none = cgGet($this, 'http://a.test/')->assertOk();
-    $accepted = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.111'), 'http://a.test/')->assertOk();
-    $refused = cgGet($this->withUnencryptedCookie('bs_consent', 'v1.000'), 'http://a.test/')->assertOk();
+    $version = ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4'], 'ads' => ['Google Ads']]);
+    $accepted = cgGet($this->withUnencryptedCookie('bs_consent', 'v2.111.vi:'.$version), 'http://a.test/')->assertOk();
+    $refused = cgGet($this->withUnencryptedCookie('bs_consent', 'v2.000.vi:'.$version), 'http://a.test/')->assertOk();
     $gpc = cgGet($this, 'http://a.test/', ['Sec-GPC' => '1'])->assertOk();
 
     foreach ([$accepted, $refused, $gpc] as $other) {

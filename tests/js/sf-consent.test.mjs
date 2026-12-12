@@ -38,8 +38,10 @@ const groupHtml = (group) => `<div class="sf-cookie-dlg__group"><p id="sf-cookie
 
 const VERSION = 'default-aaaaaaaaaaaa';
 const KEY_B = 'B'.repeat(24);
-/** The island's memo for a visitor $key who answered $notices ({locale: version}). */
-const memoOf = (notices = { vi: VERSION }, key = KEY_B) => ({ k: key, n: notices });
+/** The island's memo for a visitor $key. */
+const memoOf = (key = KEY_B) => ({ k: key });
+/** The `bs_consent` value of a choice ($digits: analytics, ads, functional) answering $notices. */
+const V = (digits, notices = [`vi:${VERSION}`]) => `v2.${digits}.${notices.join('~')}`;
 /** Lets the island's awaited answer and what follows it run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -49,8 +51,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * 'hold'); $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer.
  */
-function page({ groups = ['analytics', 'ads'], version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait } = {}) {
-    const cfg = JSON.stringify({ l: 'vi', v: version, p: '/_consent', g: groups }).replace(/"/g, '&quot;');
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup } = {}) {
+    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head><script data-sf-gtag="${tag}">${INIT}</script></head><body>
@@ -140,13 +142,13 @@ test('«Đồng ý tất cả»: recorded first, then the cookie, the Ads tag co
     await clicked;
 
     // functional is not offered on this page (no tool needs it), so it is not granted
-    assert.equal(p.consentCookie(), 'v1.110');
+    assert.equal(p.consentCookie(), V('110'));
     assert.deepEqual(p.updates(), [{ ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted', analytics_storage: 'granted' }]);
     assert.deepEqual(p.configs(), [ADS]);
     assert.equal(p.bar.hidden, true);
     assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '');
     assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'the line is said only after a refusal');
-    assert.equal(p.memoNow().n.vi, VERSION, 'the notice it answered, for this language');
+    assert.equal(p.consentCookie(), V('110'), 'with the notice it answered, for this language');
     assert.equal(p.reloads.length, 0);
 
     const [post] = p.posts;
@@ -156,7 +158,7 @@ test('«Đồng ý tất cả»: recorded first, then the cookie, the Ads tag co
     assert.equal(post.keepalive, true);
     assert.equal(post.headers['Content-Type'], 'text/plain');
     assert.match(post.body.visitor_key, /^[A-Za-z0-9_-]{22,64}$/);
-    assert.equal(p.memoNow().k, post.body.visitor_key);
+    assert.deepEqual(p.memoNow(), { k: post.body.visitor_key }, 'storage keeps the key alone');
     assert.deepEqual({ ...post.body, visitor_key: 'k' }, { visitor_key: 'k', locale: 'vi', version: VERSION, source: 'banner', gpc: false, choices: { analytics: true, ads: true, functional: false } });
 });
 
@@ -184,7 +186,7 @@ for (const [answer, status] of [['too many choices from this address (429)', 429
         // once the website records it, the same click counts
         p.answer.status = 204;
         await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
-        assert.equal(p.consentCookie(), 'v1.100');
+        assert.equal(p.consentCookie(), V('100'));
         assert.equal(p.bar.hidden, true);
     });
 }
@@ -213,7 +215,7 @@ test('the same grant clicked again while it waits for its answer is sent once', 
 
     assert.equal(p.posts.length, 1);
     assert.equal(p.posts[0].signal.aborted, false);
-    assert.equal(p.consentCookie(), 'v1.110');
+    assert.equal(p.consentCookie(), V('110'));
 });
 
 test('a refusal while a grant waits takes effect at once; the grant is aborted, and its late 2xx is ignored', async () => {
@@ -225,16 +227,16 @@ test('a refusal while a grant waits takes effect at once; the grant is aborted, 
     await p.click('.sf-cookie [data-sf-consent-do="reject"]');
     assert.equal(p.posts.length, 2, 'the refusal is sent too');
     assert.equal(p.posts[0].signal.aborted, true, 'the waiting grant is aborted');
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.equal(p.bar.hidden, true);
 
     // the website records the grant after all, and answers late
     p.held[0].resolve(204);
     await settle();
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.deepEqual(p.configs(), [], 'Ads never starts');
     assert.deepEqual(p.updates(), [{ ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' }]);
-    assert.equal(p.memoNow().n.vi, VERSION);
+    assert.match(p.memoNow().k, /^[A-Za-z0-9_-]{22,64}$/);
 });
 
 test('a different grant while one waits replaces it: only the newest answer counts', async () => {
@@ -250,7 +252,7 @@ test('a different grant while one waits replaces it: only the newest answer coun
     await settle();
     p.held[0].resolve(204);
     await settle();
-    assert.equal(p.consentCookie(), 'v1.100', 'the analytics-only choice, not the earlier «accept all»');
+    assert.equal(p.consentCookie(), V('100'), 'the analytics-only choice, not the earlier «accept all»');
     assert.deepEqual(p.configs(), []);
 });
 
@@ -272,14 +274,14 @@ test('a grant with no answer in time grants nothing; its request is aborted and 
     // asking again sends again
     p.answer.status = 204;
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
-    assert.equal(p.consentCookie(), 'v1.110');
+    assert.equal(p.consentCookie(), V('110'));
 });
 
 test('«Từ chối»: written at once, nothing granted, nothing configured, the saved line for 4 seconds', async () => {
     const p = page({ status: 'offline' });
     await p.click('.sf-cookie [data-sf-consent-do="reject"]');
 
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.deepEqual(p.configs(), []);
     assert.deepEqual(p.updates(), [{ ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' }]);
     assert.equal(p.bar.hidden, true);
@@ -293,7 +295,7 @@ test('Global Privacy Control: «Đồng ý tất cả» never grants Advertising
     const p = page({ gpc: true });
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
 
-    assert.equal(p.consentCookie(), 'v1.100');
+    assert.equal(p.consentCookie(), V('100'));
     assert.deepEqual(p.configs(), []);
     assert.equal(p.posts[0].body.gpc, true);
     assert.deepEqual(p.posts[0].body.choices, { analytics: true, ads: false, functional: false });
@@ -303,48 +305,90 @@ test('a group the page does not offer is never granted', async () => {
     const p = page({ groups: ['analytics'] });
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
 
-    assert.equal(p.consentCookie(), 'v1.100');
+    assert.equal(p.consentCookie(), V('100'));
     assert.deepEqual(p.configs(), []);
 });
 
 test('a returning visitor who answered this notice: no bar, and their choice reaches the tag on load', () => {
-    const granted = page({ cookie: 'v1.010', memo: memoOf() });
+    const granted = page({ cookie: V('010'), memo: memoOf() });
     assert.equal(granted.bar.hidden, true);
     assert.deepEqual(granted.configs(), [ADS]);
     assert.equal(granted.posts.length, 0);
 
-    const refused = page({ cookie: 'v1.000', memo: memoOf() });
+    const refused = page({ cookie: V('000'), memo: memoOf() });
     assert.equal(refused.bar.hidden, true);
     assert.deepEqual(refused.configs(), []);
 });
 
-test('a new notice is asked again, per language: an older version of this language drops the choice', () => {
-    const stale = page({ cookie: 'v1.110', memo: memoOf({ vi: 'default-000000000000', en: VERSION }) });
+test('a new notice is asked again, per language: an older version of this language is no choice, and the cookie is left as it is', () => {
+    const old = V('110', ['vi:default-000000000000', `en:${VERSION}`]);
+    const stale = page({ cookie: old, memo: memoOf() });
     assert.equal(stale.bar.hidden, false);
-    assert.equal(stale.consentCookie(), null, 'an answer to older words no longer counts');
-    assert.deepEqual(stale.configs(), []);
+    assert.deepEqual(stale.configs(), [], 'an answer to older words no longer counts');
     assert.deepEqual(stale.updates(), []);
+    assert.equal(stale.consentCookie(), old, 'the website itself trusts it only for the notice it shows now');
 });
 
-test('a choice made on another language’s page, or with no notice kept, is no choice here, and its cookie goes', () => {
-    for (const memo of [memoOf({ en: VERSION }), undefined, { k: KEY_B, l: 'vi', v: VERSION }, memoOf({})]) {
-        const p = page({ cookie: 'v1.110', memo });
-        assert.equal(p.bar.hidden, false, JSON.stringify(memo));
+test('a choice made only on another language’s page, or naming no notice, is no choice here; the cookie stays', () => {
+    for (const cookie of [V('110', [`en:${VERSION}`]), 'v1.110', 'v2.110.', V('110', [`vi-x:${VERSION}`])]) {
+        const p = page({ cookie, memo: memoOf() });
+        assert.equal(p.bar.hidden, false, cookie);
         assert.deepEqual(p.configs(), [], 'a cookie alone grants nothing');
         assert.deepEqual(p.updates(), []);
-        assert.equal(p.consentCookie(), null, 'the website never reads a cookie this page’s notice does not back');
-        if (memo?.n?.en) {
-            assert.equal(p.memoNow().n.en, VERSION, 'the other language’s answer stays in the memo');
-        }
+        assert.equal(p.consentCookie(), cookie, 'not deleted: it may be another language’s answer');
     }
 });
 
-test('answering here keeps the other languages’ answers', async () => {
-    const p = page({ memo: memoOf({ en: 'e1' }) });
-    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+test('vi → en → vi: a visit to another language neither asks again on return nor drops the choice', async () => {
+    const vi = page();
+    await vi.click('.sf-cookie [data-sf-consent-do="accept"]');
+    const chosen = vi.consentCookie();
+    assert.equal(chosen, V('110'));
 
-    assert.deepEqual(p.memoNow(), { k: KEY_B, n: { en: 'e1', vi: VERSION } });
-    assert.equal(p.posts[0].body.visitor_key, KEY_B);
+    // the English page has its own notice: not answered there, so the bar asks and nothing is granted
+    const en = page({ lang: 'en', version: 'en-1', cookie: chosen, memo: vi.memoNow() });
+    assert.equal(en.bar.hidden, false);
+    assert.deepEqual(en.configs(), []);
+    assert.deepEqual(en.updates(), []);
+    assert.equal(en.consentCookie(), chosen, 'the Vietnamese answer is left alone');
+
+    // back on a Vietnamese page: the choice still counts, with no question
+    const back = page({ cookie: en.consentCookie(), memo: en.memoNow() });
+    assert.equal(back.bar.hidden, true);
+    assert.deepEqual(back.configs(), [ADS]);
+    assert.deepEqual(back.updates(), [{ ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted', analytics_storage: 'granted' }]);
+    assert.equal(back.posts.length, 0);
+});
+
+test('answering on another language’s page: the same or less keeps the other answers, more answers that notice alone', async () => {
+    // the same choice in English: both languages answered
+    const same = page({ lang: 'en', version: 'en-1', cookie: V('110'), memo: memoOf() });
+    await same.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(same.consentCookie(), V('110', ['en:en-1', `vi:${VERSION}`]));
+    assert.equal(same.posts[0].body.visitor_key, KEY_B);
+    const viAgain = page({ cookie: same.consentCookie() });
+    assert.equal(viAgain.bar.hidden, true);
+    assert.deepEqual(viAgain.configs(), [ADS]);
+
+    // a refusal in English takes the grant back on the Vietnamese pages too
+    const refused = page({ lang: 'en', version: 'en-1', cookie: V('110'), status: 'offline' });
+    await refused.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(refused.consentCookie(), V('000', ['en:en-1', `vi:${VERSION}`]));
+    const viRefused = page({ cookie: refused.consentCookie() });
+    assert.equal(viRefused.bar.hidden, true);
+    assert.deepEqual(viRefused.configs(), []);
+
+    // granting more in English than the Vietnamese answer did answers the English notice alone
+    const more = page({ lang: 'en', version: 'en-1', cookie: V('100') });
+    await more.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(more.consentCookie(), V('110', ['en:en-1']));
+    assert.equal(page({ cookie: more.consentCookie() }).bar.hidden, false, 'asked again in Vietnamese');
+
+    // answering again here replaces this language's older answer, and keeps the newest few
+    const many = Array.from({ length: 9 }, (_, i) => `l${String.fromCharCode(97 + i)}:x`);
+    const again = page({ cookie: V('110', ['vi:default-000000000000', ...many]) });
+    await again.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(again.consentCookie(), V('000', [`vi:${VERSION}`, ...many.slice(0, 7)]));
 });
 
 test('«Tùy chọn»: every switch off; turning one on and saving grants that group alone, from the banner', async () => {
@@ -360,7 +404,7 @@ test('«Tùy chọn»: every switch off; turning one on and saving grants that g
     assert.equal(p.$('[data-sf-consent-group="ads"]').textContent, 'Bật');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
 
-    assert.equal(p.consentCookie(), 'v1.010');
+    assert.equal(p.consentCookie(), V('010'));
     assert.deepEqual(p.configs(), [ADS]);
     assert.equal(p.dialog.hasAttribute('open'), false);
     assert.equal(p.bar.hidden, true);
@@ -386,14 +430,14 @@ const GOOGLE_COOKIES = ['_ga=GA1.1.1.1; Path=/', '_ga_ABC123=GS1.1; Path=/', '_g
 const cookieNames = (p) => p.d.cookie.split('; ').map((pair) => pair.split('=')[0]).filter(Boolean).sort();
 
 test('the footer link opens the dialog with the saved choice; refusing all of it is a withdrawal that deletes Google’s cookies and unloads the tag', async () => {
-    const p = page({ cookie: 'v1.110', memo: memoOf(), others: GOOGLE_COOKIES, status: 'offline' });
+    const p = page({ cookie: V('110'), memo: memoOf(), others: GOOGLE_COOKIES, status: 'offline' });
     await p.click('[data-sf-consent-open]');
 
     assert.deepEqual([...p.dialog.querySelectorAll('[data-sf-consent-group]')].map((sw) => sw.getAttribute('aria-checked')), ['true', 'true']);
     await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
 
     // written at once, whatever the website answers
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.equal(p.posts[0].body.source, 'withdraw');
     assert.equal(p.posts[0].body.visitor_key, KEY_B, 'the same visitor key');
     assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
@@ -403,7 +447,7 @@ test('the footer link opens the dialog with the saved choice; refusing all of it
 });
 
 test('after that reload the page says the refusal was saved, once', () => {
-    const p = page({ cookie: 'v1.000', memo: memoOf(), said: '1' });
+    const p = page({ cookie: V('000'), memo: memoOf(), said: '1' });
 
     assert.equal(p.bar.hidden, true);
     assert.equal(p.$('.sf-cookie-toast__box').hidden, false);
@@ -413,7 +457,7 @@ test('after that reload the page says the refusal was saved, once', () => {
 test('Google’s cookies go from this host only: a parent domain’s belong to the other websites under it', async () => {
     const p = page({
         url: 'https://shop.a.test/',
-        cookie: 'v1.100',
+        cookie: V('100'),
         memo: memoOf(),
         others: ['_ga=GA1.1.1.1; Path=/; Domain=a.test', '_ga_X=1; Path=/; Domain=shop.a.test', '_gid=1; Path=/'],
     });
@@ -432,9 +476,37 @@ test('Google’s cookies go from this host only: a parent domain’s belong to t
     assert.equal(fresh.$('.sf-cookie-toast__box').hidden, false);
 });
 
+test('a customer’s own domain: a refusal also clears Google’s cookies left on its registrable domain', async () => {
+    const others = ['_ga=GA1.1.1.1; Path=/; Domain=anvinh.vn', '_gcl_au=1; Path=/; Domain=anvinh.vn', '_gid=1; Path=/', 'other=1; Path=/; Domain=anvinh.vn'];
+    const p = page({ url: 'https://www.anvinh.vn/', cleanup: ['anvinh.vn'], others, status: 'offline' });
+    assert.deepEqual(cookieNames(p), ['_ga', '_gcl_au', '_gid', 'other']);
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+
+    assert.deepEqual(cookieNames(p), ['bs_consent', 'other'], 'only Google’s go, from the host and the website’s own domain');
+    assert.equal(p.reloads.length, 1);
+
+    // a name the page did not hand over, or one this host is not under, is never touched
+    for (const cleanup of [undefined, ['other.vn'], ['nvinh.vn'], 'anvinh.vn']) {
+        const q = page({ url: 'https://www.anvinh.vn/', cleanup, others: ['_ga=GA1.1.1.1; Path=/; Domain=anvinh.vn'] });
+        await q.click('.sf-cookie [data-sf-consent-do="reject"]');
+        assert.deepEqual(cookieNames(q), ['_ga', 'bs_consent'], JSON.stringify(cleanup));
+        assert.equal(q.reloads.length, 0);
+    }
+});
+
+test('a platform subdomain: a refusal never touches the shared base domain', async () => {
+    const others = ['_ga=GA1.1.1.1; Path=/; Domain=baoson.net', '_gcl_au=1; Path=/; Domain=baoson.net', '_gid=1; Path=/'];
+    // the website names no clean-up domain for a platform subdomain (ConsentBanner)
+    const p = page({ url: 'https://av1.baoson.net/', cookie: V('110'), memo: memoOf(), others });
+    await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+
+    assert.deepEqual(cookieNames(p), ['_ga', '_gcl_au', 'bs_consent'], 'the base domain’s cookies belong to every website under it');
+});
+
 test('every Google cookie of a group goes: _gat* with Analytics, _gac_* (including _gac_gb_*) with Ads', async () => {
     const others = ['_gat=1; Path=/', '_gat_UA123=1; Path=/', '_gac_UA-1-1=1.2; Path=/', '_gac_gb_ABC=1.2; Path=/', '_gacx=1; Path=/'];
-    const p = page({ cookie: 'v1.110', memo: memoOf(), others });
+    const p = page({ cookie: V('110'), memo: memoOf(), others });
     await p.click('[data-sf-consent-open]');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
 
@@ -444,12 +516,12 @@ test('every Google cookie of a group goes: _gat* with Analytics, _gac_* (includi
 
 for (const [answer, status] of [['recorded', 204], ['429', 429], ['no network', 'offline'], ['500', 500], ['no answer yet', 'hold']]) {
     test(`turning one granted group off takes effect at once (${answer}): the other is kept, the dropped group’s cookies go`, async () => {
-        const p = page({ cookie: 'v1.110', memo: memoOf(), others: GOOGLE_COOKIES, status });
+        const p = page({ cookie: V('110'), memo: memoOf(), others: GOOGLE_COOKIES, status });
         await p.click('[data-sf-consent-open]');
         await p.click('[data-sf-consent-group="ads"]');
         await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
 
-        assert.equal(p.consentCookie(), 'v1.100');
+        assert.equal(p.consentCookie(), V('100'));
         assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' });
         assert.equal(p.posts[0].body.source, 'settings');
         assert.deepEqual(p.posts[0].body.choices, { analytics: true, ads: false, functional: false });
@@ -461,14 +533,14 @@ for (const [answer, status] of [['recorded', 204], ['429', 429], ['no network', 
 }
 
 test('a choice that grants one group and drops another: the drop takes effect at once, the grant only once recorded', async () => {
-    const p = page({ cookie: 'v1.100', memo: memoOf(), others: GOOGLE_COOKIES, status: 'offline' });
+    const p = page({ cookie: V('100'), memo: memoOf(), others: GOOGLE_COOKIES, status: 'offline' });
     await p.click('[data-sf-consent-open]');
     await p.click('[data-sf-consent-group="analytics"]');
     await p.click('[data-sf-consent-group="ads"]');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
 
     // the website did not record it: Analytics is off all the same, Ads is not granted
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
     assert.deepEqual(cookieNames(p), ['_gcl_au', 'bs_consent', 'other']);
     assert.deepEqual(p.configs(), []);
@@ -478,23 +550,24 @@ test('a choice that grants one group and drops another: the drop takes effect at
     // recorded: Ads is granted, and the page loads again without the Analytics tag
     p.answer.status = 204;
     await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
-    assert.equal(p.consentCookie(), 'v1.010');
+    assert.equal(p.consentCookie(), V('010'));
     assert.deepEqual(p.configs(), [ADS]);
     assert.equal(p.reloads.length, 1);
 });
 
 test('a refusal under a new notice still clears cookies left by a grant under the old one', async () => {
-    const p = page({ cookie: 'v1.110', memo: memoOf({ vi: 'default-000000000000' }), others: GOOGLE_COOKIES });
-    assert.equal(p.consentCookie(), null, 'the old answer’s cookie went on load');
+    const p = page({ cookie: V('110', ['vi:default-000000000000']), memo: memoOf(), others: GOOGLE_COOKIES });
+    assert.equal(p.bar.hidden, false, 'the old answer does not count');
     await p.click('.sf-cookie [data-sf-consent-do="reject"]');
 
     assert.equal(p.posts[0].body.source, 'banner', 'a first answer to this notice');
     assert.deepEqual(cookieNames(p), ['bs_consent', 'other']);
+    assert.equal(p.consentCookie(), V('000'), 'the answer to the new notice replaces the old one');
     assert.equal(p.reloads.length, 1);
 });
 
 test('a visitor with a session: no bar, but the footer link opens the dialog and can withdraw', async () => {
-    const p = page({ bar: false, cookie: 'v1.110', memo: memoOf(), others: GOOGLE_COOKIES });
+    const p = page({ bar: false, cookie: V('110'), memo: memoOf(), others: GOOGLE_COOKIES });
     assert.equal(p.$('.sf-cookie'), null);
     assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '');
 
@@ -502,7 +575,7 @@ test('a visitor with a session: no bar, but the footer link opens the dialog and
     assert.ok(p.dialog.hasAttribute('open'));
     await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
 
-    assert.equal(p.consentCookie(), 'v1.000');
+    assert.equal(p.consentCookie(), V('000'));
     assert.equal(p.posts[0].body.source, 'withdraw');
     assert.deepEqual(cookieNames(p), ['bs_consent', 'other']);
 
@@ -512,7 +585,7 @@ test('a visitor with a session: no bar, but the footer link opens the dialog and
 });
 
 test('under GPC the dialog locks Advertising off and says why', async () => {
-    const p = page({ gpc: true, cookie: 'v1.110', memo: memoOf() });
+    const p = page({ gpc: true, cookie: V('110'), memo: memoOf() });
     await p.click('[data-sf-consent-open]');
 
     const ads = p.$('[data-sf-consent-group="ads"]');
@@ -541,11 +614,41 @@ test('Tab and Shift+Tab go round the dialog', async () => {
     assert.equal(p.d.activeElement, last);
 });
 
-test('no storage: the choice is still written and recorded, with a fresh key', async () => {
-    const p = page();
-    Object.defineProperty(p.win, 'localStorage', { configurable: true, get: () => { throw new Error('blocked'); } });
-    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+const blockStorage = (win) => Object.defineProperty(win, 'localStorage', { configurable: true, get: () => { throw new Error('blocked'); } });
 
-    assert.equal(p.consentCookie(), 'v1.000');
+test('no storage: the choice is still written and recorded, with a fresh key, and counts on the next page', async () => {
+    const p = page();
+    blockStorage(p.win);
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+
+    assert.equal(p.consentCookie(), V('110'));
     assert.match(p.posts[0].body.visitor_key, /^[A-Za-z0-9_-]{22,64}$/);
+
+    // the next page: the cookie names the notice it answers, so no storage is needed to match it
+    const next = page({ cookie: p.consentCookie() });
+    assert.equal(next.bar.hidden, true);
+    assert.deepEqual(next.configs(), [ADS]);
+});
+
+test('no storage and no cookie kept: a grant recorded on this page counts on it, so turning it off is at once', async () => {
+    const p = page();
+    blockStorage(p.win);
+    // a browser that keeps no cookie for the website: writes are dropped
+    Object.defineProperty(p.d, 'cookie', { configurable: true, get: () => '', set: () => {} });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.deepEqual(p.configs(), [ADS], 'granted once recorded');
+    assert.equal(p.bar.hidden, true);
+
+    // the dialog shows what took effect here
+    p.answer.status = 'offline';
+    await p.click('[data-sf-consent-open]');
+    assert.deepEqual([...p.dialog.querySelectorAll('[data-sf-consent-group]')].map((sw) => sw.getAttribute('aria-checked')), ['true', 'true']);
+
+    // Advertising off, with no network: no proof needed, the Google tag is told at once
+    await p.click('[data-sf-consent-group="ads"]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="save"]');
+    assert.equal(p.posts.length, 2);
+    assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' });
+    assert.equal(p.dialog.hasAttribute('open'), false);
+    assert.equal(p.reloads.length, 1, 'the loaded Ads tag goes with the reload');
 });

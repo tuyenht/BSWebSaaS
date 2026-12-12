@@ -2,18 +2,21 @@
 // page that prints it. The edge keeps one copy of the page for every visitor, so everything about this
 // visitor is decided here:
 //  - a visitor without a choice for this page's notice sees the bar (moved right after the skip link, so it
-//    is the next stop for Tab). A choice counts only for the notice it answered, per language: the version
-//    each language's notice had is kept beside the visitor's key, and a choice with no version for this
-//    page's language, or another one, is no choice: the bar asks again, and the `bs_consent` cookie is
-//    deleted on load, so the website never reads a choice made for other words (or with no storage at
-//    all). The cookie lives 12 months, then the visitor is asked again;
+//    is the next stop for Tab). A choice counts only for the notice it answered, per language: the
+//    `bs_consent` cookie names, beside the choice, the version of each language's notice it answers
+//    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
+//    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
+//    language has no entry, or another version, there is no choice: the bar asks, and the cookie is left
+//    as it is, so a choice made in one language survives a visit to another. The cookie lives 12 months,
+//    then the visitor is asked again;
 //  - «Từ chối», «Đồng ý tất cả», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside,
 //    Esc or × closes it and changes nothing); the footer's «Cài đặt cookie» opens it with the saved choice.
 //    A page for a visitor with a session has no bar, only the dialog;
 //  - a choice is sent to the website (POST /_consent, a text/plain JSON body, no cookie sent) and written
-//    into the `bs_consent` cookie (`v1.<analytics><ads><functional>`, the contract ConsentCookie reads),
-//    passed to the Google tag as a Consent Mode v2 update of all four signals (a granted Google Ads starts
-//    at once), and the bar goes. Withdrawing is never harder than granting:
+//    into the cookie for this page's notice, passed to the Google tag as a Consent Mode v2 update of all
+//    four signals (a granted Google Ads starts at once), and the bar goes. The other languages' entries
+//    stay when the choice grants nothing the cookie did not (they answered at least as much); a choice
+//    that grants more answers this notice alone. Withdrawing is never harder than granting:
 //     - a choice that grants nothing new (a refusal, or fewer groups than were granted) takes effect at
 //       once, whatever the website answers;
 //     - one that adds a group counts only once the website has recorded it (2xx, within WAIT); the groups
@@ -22,20 +25,27 @@
 //       no answer in time) grants nothing and the bar (or the dialog) stays;
 //     - the newest click decides: one made while a grant waits stops that grant (its request is aborted
 //       and a late answer to it is ignored);
+//     - a grant recorded on this page counts on it even when the browser keeps neither the cookie nor
+//       storage, so turning it off later is at once too;
 //  - a choice that leaves off a group granted before, or whose Google cookies are on this host, deletes
 //    that group's Google cookies (_ga, _ga_*, _gid, _gat*; _gcl_*, _gac_*) on this host, where the Google
-//    tag writes them (GoogleTag::INIT's cookie_domain), and reloads the page, so the loaded Google tag is
-//    gone. Cookies of a parent domain belong to the other websites under it and stay;
+//    tag writes them (GoogleTag::INIT's cookie_domain), and on the website's own parent domain the page
+//    names (`c`: where the tag wrote them before it kept to the host; never a platform's shared domain),
+//    and reloads the page, so the loaded Google tag is gone. Any other parent domain's cookies belong to
+//    other websites and stay;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one.
-// Without localStorage no choice can be matched to its notice, so the bar asks on every page.
+// Storage keeps only the visitor's key (`k`, sent with each choice).
 const COOKIE = 'bs_consent';
 const STORE = 'bs_consent';
 const MAX_AGE = 31536000;
 const GROUPS = ['analytics', 'ads', 'functional'];
 const KEY = /^[A-Za-z0-9_-]{22,64}$/;
 const GOOGLE = { analytics: /^(?:_ga|_ga_.+|_gid|_gat.*)$/, ads: /^(?:_gcl_.+|_gac_.+)$/ };
+// one notice a choice answers, `<locale>:<version>` (ConsentNotices::LOCALE, ::VERSION); at most ANSWERS kept
+const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
+const ANSWERS = 8;
 // how long a grant waits for the website to record it, in ms
 const WAIT = 10000;
 const SAID = 'bs_consent_said';
@@ -72,11 +82,17 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     let pending = null;
     // whether this page runs a Google tag for a group the visitor has since turned off (gone on a reload)
     let stale = false;
+    // the choice that took effect on this page, for a browser that keeps no cookie
+    let held = null;
+    const host = w.location.hostname;
+    // where Google's cookies may be: this host, and the website's own parent domain the page names
+    const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
     const gpc = () => nav.globalPrivacyControl === true || nav.doNotTrack === '1' || w.doNotTrack === '1';
+    // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null.
     const stored = () => {
-        const m = /(?:^|;\s*)bs_consent=v1\.([01])([01])([01])(?:;|$)/.exec(d.cookie);
-        return m ? { analytics: m[1] === '1', ads: m[2] === '1', functional: m[3] === '1' } : null;
+        const m = /(?:^|;\s*)bs_consent=v2\.([01])([01])([01])\.([^;\s]+)/.exec(d.cookie);
+        return m ? { analytics: m[1] === '1', ads: m[2] === '1', functional: m[3] === '1', n: m[4].split('~').filter((a) => ANSWER.test(a)) } : null;
     };
     const memo = () => {
         try {
@@ -86,12 +102,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             return {};
         }
     };
-    const answered = (last) => (last.n && typeof last.n === 'object' ? last.n : {});
     const remember = (value) => {
         try {
             w.localStorage.setItem(STORE, JSON.stringify(value));
         } catch {
-            // no storage: the next choice gets a new key, and no page can match it to its notice
+            // no storage: the next choice is sent with a new key; the cookie still holds the choice
         }
     };
     // sessionStorage, quietly: put() a value, peek() at it, take() it away
@@ -112,17 +127,22 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const write = (value, age) => {
         d.cookie = `${COOKIE}=${value}; Max-Age=${age}; Path=/; SameSite=Lax${w.location.protocol === 'https:' ? '; Secure' : ''}`;
     };
-    // The saved choice, when it answered the notice this page shows; null otherwise.
-    const valid = () => (answered(memo())[cfg.l] === cfg.v ? stored() : null);
-    // The same, deleting a cookie that answers no notice of this page.
-    const current = () => {
-        const choice = valid();
-        if (!choice && stored()) {
-            write('', 0);
-        }
-        return choice;
-    };
     const digits = (choice) => GROUPS.map((group) => (choice[group] ? '1' : '0')).join('');
+    const here = `${cfg.l}:${cfg.v}`;
+    // The saved choice, when it answered the notice this page shows; else the one that took effect on this
+    // page (a browser that keeps no cookie); else null. Another language's choice is left alone.
+    const valid = () => {
+        const saved = stored();
+        return saved?.n.includes(here) ? saved : held;
+    };
+    // Writes $choice for this page's notice; the other notices' entries stay when it grants nothing more
+    // than the cookie did.
+    const save = (choice) => {
+        const was = stored();
+        const others = was && GROUPS.every((group) => !choice[group] || was[group]) ? was.n.filter((a) => !a.startsWith(`${cfg.l}:`)) : [];
+        write(`v2.${digits(choice)}.${[here, ...others].slice(0, ANSWERS).join('~')}`, MAX_AGE);
+        held = choice;
+    };
     const newKey = () => {
         const bytes = new Uint8Array(18);
         w.crypto.getRandomValues(bytes);
@@ -141,13 +161,14 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             .split(';')
             .map((pair) => pair.split('=')[0].trim())
             .filter((name) => groups.some((group) => GOOGLE[group]?.test(name) === true));
-    // Deletes Google's cookies of $groups on this host, where the Google tag writes them; true when one
-    // went. A parent domain's cookie is another website's: left alone, and not counted.
+    // Deletes Google's cookies of $groups on this host, where the Google tag writes them, and on the
+    // website's own parent domain; true when one went. Any other parent domain's cookie is another
+    // website's: left alone, and not counted.
     const forget = (groups) => {
         const had = google(groups);
         for (const name of new Set(had)) {
-            for (const domain of ['', `; Domain=${w.location.hostname}`]) {
-                d.cookie = `${name}=; Max-Age=0; Path=/${domain}`;
+            for (const domain of ['', ...domains]) {
+                d.cookie = `${name}=; Max-Age=0; Path=/${domain && `; Domain=${domain}`}`;
             }
         }
         return google(groups).length < had.length;
@@ -213,7 +234,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         pending = null;
 
         const from = bar && !bar.hidden ? 'banner' : 'settings';
-        const before = stored();
+        const before = valid();
         const grants = key !== '000';
         const off = GROUPS.filter((group) => !choice[group]);
         const last = memo();
@@ -238,8 +259,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         };
         // the whole choice, kept for this page's notice
         const keep = () => {
-            remember({ k: visitor, n: { ...answered(last), [cfg.l]: cfg.v } });
-            write(`v1.${key}`, MAX_AGE);
+            remember({ k: visitor });
+            save(choice);
             withdraw(choice);
             hideBar();
             shut();
@@ -264,7 +285,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         if (off.some((group) => granted[group] === true || google([group]).length > 0)) {
             const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
             if (off.some((group) => granted[group] === true)) {
-                write(`v1.${digits(kept)}`, MAX_AGE);
+                save(kept);
             }
             withdraw(kept);
         }
@@ -323,7 +344,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     };
     const open = (from) => {
         opener = from;
-        const choice = current() || {};
+        const choice = valid() || {};
         const locked = gpc();
         for (const sw of switches) {
             const lock = locked && sw.dataset.sfConsentGroup === 'ads';
@@ -392,7 +413,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         opener = null;
     });
 
-    const choice = current();
+    const choice = valid();
     if (choice) {
         signal(choice);
     } else if (bar) {
