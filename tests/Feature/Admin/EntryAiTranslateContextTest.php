@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Entries\EntryTranslationContext;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
@@ -358,6 +359,174 @@ it('reads the website and the fixed terms in the same number of queries whatever
         return [$count(1), $count(8)];
     });
 
-    // a post: two queries for the website (one per language) and one for the fixed terms
-    expect($one)->toBe(3)->and($many)->toBe($one);
+    // a post: two queries for the website (one per language) and two for the fixed terms (the entry's
+    // categories, then the website's names the texts hold)
+    expect($one)->toBe(4)->and($many)->toBe($one);
+});
+
+/** A published top-level page of site 1 (under $parent when given) titled $vi, and $en in English when given. */
+function aicNamedPage(string $vi, ?string $en, ?Entry $parent = null, string $status = 'published'): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => $status, 'parent_id' => $parent?->id, 'meta' => []]);
+    $page->translations()->create(['locale' => 'vi', 'title' => $vi, 'slug' => Str::slug($vi).'-'.Str::lower(Str::random(4)), 'status' => $status]);
+    if ($en !== null) {
+        $page->translations()->create(['locale' => 'en', 'title' => $en, 'slug' => Str::slug($en).'-'.Str::lower(Str::random(4)), 'status' => $status]);
+    }
+
+    return $page;
+}
+
+/** A published product of site 1 named $vi, and $en in English when given. */
+function aicProduct(string $vi, ?string $en, string $status = 'published'): Product
+{
+    $product = Product::query()->create(['status' => $status, 'price' => 1000000, 'stock' => 1, 'sku' => 'AIC-'.Str::upper(Str::random(6))]);
+    $product->translations()->create(['locale' => 'vi', 'name' => $vi, 'slug' => Str::slug($vi).'-'.Str::lower(Str::random(4))]);
+    if ($en !== null) {
+        $product->translations()->create(['locale' => 'en', 'name' => $en, 'slug' => Str::slug($en).'-'.Str::lower(Str::random(4))]);
+    }
+
+    return $product;
+}
+
+/** A draft post of site 1 with $title and $html as its body; returns it with the texts its translation sends. */
+function aicPost(string $title, string $html): Entry
+{
+    $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+    $post->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'bai-'.Str::lower(Str::random(6)), 'status' => 'draft',
+        'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]]]]]);
+
+    return $post->fresh() ?? $post;
+}
+
+it('sends the website\'s category names, navigation page titles and product names the texts hold, and no other names', function (): void {
+    aicFake();
+    $member = aicMember();
+    // another website's names, which the text holds too, are never read
+    app(Tenancy::class)->enter(2, function (): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Bảo hành', 'slug' => 'bao-hanh-'.Str::lower(Str::random(4))]);
+        $category->translations()->create(['locale' => 'en', 'name' => 'Warranty', 'slug' => 'warranty-'.Str::lower(Str::random(4))]);
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Bảng giá', 'slug' => 'bang-gia-'.Str::lower(Str::random(4)), 'status' => 'published']);
+        $page->translations()->create(['locale' => 'en', 'title' => 'Price list', 'slug' => 'price-list-'.Str::lower(Str::random(4)), 'status' => 'published']);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        aicCategory('Gia công CNC', 'CNC machining');
+        aicCategory('Đồ gá', 'Fixtures', 'product_cat');
+        aicCategory('Sơn tĩnh điện', 'Powder coating');     // not in the text
+        aicCategory('Khoan', 'Drilling');                   // only «khoang» in the text: another word
+        aicCategory('An toàn', 'Safety', Taxonomy::TAG);    // a tag: a free keyword, not a fixed name
+        aicCategory('Tin nội bộ', null);                    // no English name
+        aicNamedPage('Dịch vụ', 'Services');               // a top-level page
+        $company = aicNamedPage('Công ty', 'Company');
+        $capacity = aicNamedPage('Năng lực sản xuất', 'Production capacity', $company);   // a sub-page some menu links to
+        aicNamedPage('Quy trình', 'Process', $company);    // a sub-page no menu links to
+        aicNamedPage('Tuyển dụng', 'Careers', status: 'draft');   // not shown on the website
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'primary-'.Str::lower(Str::random(4))]);
+        MenuItem::query()->create(['menu_id' => $menu->id, 'position' => 0, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $capacity->id]);
+        aicProduct('Máy phay mini', 'Mini milling machine');
+        aicProduct('Máy tiện', 'Lathe', 'draft');           // not shown on the website
+
+        aicTranslate($member, aicPost('Gia công CNC cho đồ gá', '<p>Xem DỊCH VỤ, năng lực sản xuất và <strong>máy phay mini</strong>. '
+            .'Tuyển dụng, máy tiện, quy trình, an toàn, khoang chứa, tin nội bộ, bảo hành, bảng giá.</p>'));
+    });
+
+    $instructions = aicInstructions();
+    expect($instructions)
+        ->toContain('- "Gia công CNC" → "CNC machining"')
+        ->toContain('- "Đồ gá" → "Fixtures"')
+        ->toContain('- "Dịch vụ" → "Services"')
+        ->toContain('- "Năng lực sản xuất" → "Production capacity"')
+        ->toContain('- "Máy phay mini" → "Mini milling machine"')
+        ->not->toContain('Powder coating')->not->toContain('Drilling')->not->toContain('Safety')
+        ->not->toContain('"Process"')->not->toContain('Careers')->not->toContain('Lathe')
+        ->not->toContain('Warranty')->not->toContain('Price list')->not->toContain('"Company"');
+    // categories, then pages, then products
+    expect(strpos($instructions, '"Đồ gá" → "Fixtures"'))->toBeLessThan(strpos($instructions, '"Dịch vụ" → "Services"'))
+        ->and(strpos($instructions, '"Dịch vụ" → "Services"'))->toBeLessThan(strpos($instructions, '"Máy phay mini" → "Mini milling machine"'));
+});
+
+it('keeps the entry\'s own categories first and sends at most 40 fixed terms', function (): void {
+    $terms = app(Tenancy::class)->enter(1, function (): array {
+        aicEnglish();
+        $own = aicCategory('Đào tạo', 'Training');
+        $words = [];
+        for ($i = 1; $i <= 45; $i++) {
+            aicCategory("Mục {$i}", "Section {$i}");
+            if ($i !== 1) {
+                $words[] = "mục {$i}";   // «mục 1» itself is never written, only «mục 10» to «mục 19» that start with it
+            }
+        }
+        $post = aicPost('Tin', '<p>'.implode(', ', $words).'</p>');
+        $post->assignCategories([$own->id]);
+        $post = $post->fresh() ?? $post;
+
+        return app(EntryTranslationContext::class)->for($post, 'vi', 'en', ['title' => 'Tin'], ['Tin', '<p>'.implode(', ', $words).'</p>'])->terms;
+    });
+
+    expect($terms)->toHaveCount(40)
+        ->and($terms[0])->toBe(['Đào tạo', 'Training'])
+        ->and(array_unique(array_column($terms, 0)))->toHaveCount(40)
+        // «Mục 1» is not read inside «Mục 10»: each name only as a whole word
+        ->and(collect($terms)->filter(fn (array $pair): bool => $pair[0] === 'Mục 1')->count())->toBe(0)
+        ->and(collect($terms)->filter(fn (array $pair): bool => $pair[0] === 'Mục 10')->count())->toBe(1);
+});
+
+it('reads the website\'s names in the same number of queries whatever their number', function (): void {
+    [[$few, $fewTerms], [$many, $manyTerms]] = app(Tenancy::class)->enter(1, function (): array {
+        aicEnglish();
+        SiteProfile::query()->create(['brand_name' => 'Cơ Khí An Vinh']);
+        $count = function (int $names): array {
+            $words = [];
+            for ($i = 1; $i <= $names; $i++) {
+                $tag = Str::lower(Str::random(5));
+                aicCategory("Nhóm {$tag}", "Group {$tag}");
+                aicNamedPage("Trang {$tag}", "Page {$tag}");
+                aicProduct("Hàng {$tag}", "Item {$tag}");
+                $words[] = "nhóm {$tag}, trang {$tag}, hàng {$tag}";
+            }
+            $texts = ['Tin', '<p>'.implode('; ', $words).'</p>'];
+            $post = aicPost('Tin', $texts[1]);
+            $context = app(EntryTranslationContext::class);
+            $context->for($post, 'vi', 'en', ['title' => 'Tin'], $texts);   // the site's languages, read once per request
+            $terms = [];
+            $queries = countQueries(function () use ($context, $post, $texts, &$terms): void {
+                $terms = $context->for($post, 'vi', 'en', ['title' => 'Tin'], $texts)->terms;
+            });
+
+            return [$queries, $terms];
+        };
+
+        return [$count(1), $count(10)];
+    });
+
+    // two for the website, one for the entry's categories, one for every name of the website together
+    expect($few)->toBe(4)->and($many)->toBe($few)
+        ->and($fewTerms)->toHaveCount(3)
+        ->and(count($manyTerms))->toBeGreaterThanOrEqual(30);
+});
+
+it('sends no trashed, scheduled or half-translated name, nor the entry\'s own title, and reads no-break spaces and case variants as one name', function (): void {
+    $terms = app(Tenancy::class)->enter(1, function (): array {
+        aicEnglish();
+        aicNamedPage('Bị xóa', 'Trashed page')->delete();
+        aicProduct('Hàng xóa', 'Trashed product')->delete();
+        $future = aicProduct('Hàng hẹn giờ', 'Scheduled product');
+        $future->forceFill(['published_at' => now()->addDay()])->save();
+        $scheduledPage = aicNamedPage('Trang hẹn giờ', 'Scheduled page');
+        $scheduledPage->forceFill(['published_at' => now()->addDay()])->save();
+        $draftTarget = aicNamedPage('Trang nháp dịch', 'Draft target page');
+        $draftTarget->translations()->where('locale', 'en')->update(['status' => 'draft']);
+        $self = aicNamedPage('Chính nó', 'Itself');
+        aicNamedPage('Gia công nhôm', 'Aluminium machining');
+        aicCategory('GIA CÔNG NHÔM', 'Aluminium work');   // the same word in another case, from a category: kind 1 wins
+
+        $html = '<p>Bị xóa, hàng xóa, hàng hẹn giờ, trang hẹn giờ, trang nháp dịch, chính nó, gia&nbsp;công   nhôm.</p>';
+
+        return app(EntryTranslationContext::class)->for($self, 'vi', 'en', ['title' => 'Chính nó'], ['Chính nó', $html])->terms;
+    });
+
+    expect($terms)->toBe([['GIA CÔNG NHÔM', 'Aluminium work']]);
 });
