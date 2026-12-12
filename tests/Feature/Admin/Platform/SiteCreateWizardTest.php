@@ -2,8 +2,11 @@
 
 use App\Modules\Admin\Livewire\Platform\Sites\Create;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
@@ -13,6 +16,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use App\Modules\Shared\Sites\NewSite;
 use App\Modules\Shared\Sites\SiteRefused;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
@@ -23,8 +28,14 @@ use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -43,7 +54,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement(
         'truncate tenant_probes, site_profile_translations, site_profiles, site_settings,
          site_locales, site_modules, site_features, content_sections, domains, sites, tenants,
-         tenant_users, users, audit_logs restart identity cascade'
+         tenant_users, users, password_reset_tokens, audit_logs restart identity cascade'
     );
     deleteAllPlans();
     truncateRbac();
@@ -82,11 +93,11 @@ function scwMeanwhile(Closure $before): void
     {
         public function __construct(private SiteProvisioner $real, private Closure $before) {}
 
-        public function provision(NewSite $site): array
+        public function provision(NewSite $site, ?Closure $ownerMade = null): array
         {
             ($this->before)($site);
 
-            return $this->real->provision($site);
+            return $this->real->provision($site, $ownerMade);
         }
 
         public function namesakes(string $name): string
@@ -306,7 +317,7 @@ it('creates a website for an existing customer, with its owner and language', fu
         ->and(Tenant::query()->count())->toBe(1);
 
     $wizard->assertSet('done.ulid', $site->ulid)->assertSet('step', 1)->assertSet('name', '')
-        ->assertSee(__('admin.psites.wz_done', ['name' => 'Nha khoa Tâm Đức', 'host' => 'nha-khoa.platform.test']))
+        ->assertSee(__('admin.psites.wz_done_invited', ['name' => 'Nha khoa Tâm Đức', 'host' => 'nha-khoa.platform.test', 'email' => 'chu@tamduc.vn']))
         ->assertSeeHtml('href="'.route('platform.sites.show', $site->ulid).'"')
         ->call('again')->assertSet('done', null)->assertSee(__('admin.psites.wz_kh_h'));
     expect(session()->has(Create::DRAFT))->toBeFalse();
@@ -712,4 +723,232 @@ it('keeps the customer of a stopped run whose website exists', function (): void
         ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa')
         ->call('retry')->assertSet('done.host', 'nha-khoa.platform.test');
     expect(Site::query()->sole()->tenant_id)->toBe($this->customer->id);
+});
+
+/** The set-password link of the invitation $owner was sent, and its query. */
+function scwInviteLink(User $owner): array
+{
+    $url = '';
+    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, function (SiteOwnerInvitationNotification $mail) use ($owner, &$url): bool {
+        $url = (string) $mail->toMail($owner)->actionUrl;
+
+        return true;
+    });
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    return ['url' => $url, 'query' => $query];
+}
+
+/** The website's reset page, opened from $query, asked to set $password. */
+function scwSetPassword(int $siteId, array $query, string $password): Testable
+{
+    return app(Tenancy::class)->enter($siteId, fn () => Livewire::withQueryParams($query)->test(ResetPassword::class)
+        ->set('password', $password)->set('password_confirmation', $password)
+        ->call('resetPassword'));
+}
+
+it('invites an owner the run makes, once, with a link that sets the password on the website\'s admin', function (): void {
+    Notification::fake();
+    fakePwnedVerifier();
+
+    scwFilled(scwStaff('super_admin'), $this->customer)
+        ->assertSee(__('admin.psites.wz_run_invite', ['email' => 'chu@tamduc.vn']))
+        ->call('createSite')->assertSet('stopped', null)->assertSet('done.invite', 'sent')
+        ->assertSee(__('admin.psites.wz_done_invited', ['name' => 'Nha khoa Tâm Đức', 'host' => 'nha-khoa.platform.test', 'email' => 'chu@tamduc.vn']))
+        ->assertDontSee(__('admin.psites.wz_invite_failed', ['email' => 'chu@tamduc.vn']));
+
+    $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
+    $owner = User::query()->where('email', 'chu@tamduc.vn')->firstOrFail();
+    Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
+    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en');
+
+    $link = scwInviteLink($owner);
+    expect(parse_url($link['url'], PHP_URL_HOST))->toBe('nha-khoa.platform.test')
+        ->and(parse_url($link['url'], PHP_URL_PATH))->toBe('/'.config('admin.prefix', 'admin').'/reset-password')
+        ->and($link['query'])->toMatchArray(['email' => 'chu@tamduc.vn', 'invite' => '1']);
+
+    // opened days later, past a reset link's hour: the owner's own password, set on the website's page
+    $this->travel(3)->days();
+    scwSetPassword($site->id, $link['query'], 'chu-website-pass-2026')->assertHasNoErrors();
+    expect(Hash::check('chu-website-pass-2026', (string) $owner->fresh()?->password))->toBeTrue();
+});
+
+it('sends no set-password link to an owner who already has an account', function (): void {
+    Notification::fake();
+    $owner = User::factory()->create(['email' => 'chu@tamduc.vn']);
+
+    scwFilled(scwStaff('super_admin'), $this->customer)
+        ->assertDontSee(__('admin.psites.wz_run_invite', ['email' => 'chu@tamduc.vn']))
+        ->call('createSite')->assertSet('done.invite', 'none')
+        ->assertSee(__('admin.psites.wz_done', ['name' => 'Nha khoa Tâm Đức', 'host' => 'nha-khoa.platform.test']));
+
+    Notification::assertNotSentTo($owner, SiteOwnerInvitationNotification::class);
+    expect(DB::table('password_reset_tokens')->where('email', 'chu@tamduc.vn')->exists())->toBeFalse();
+});
+
+it('invites the owner whose account a stopped run made, once the run is finished', function (): void {
+    Notification::fake();
+    $fail = true;
+    // fails after the owner's account is committed, as the website is switched on
+    Event::listen('eloquent.updating: '.Site::class, function (Site $site) use (&$fail): void {
+        if ($fail && $site->status === 'active') {
+            throw new RuntimeException('activation failed');
+        }
+    });
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')->assertSet('done', null);
+    $owner = User::query()->where('email', 'chu@tamduc.vn')->firstOrFail();
+    Notification::assertNothingSent();
+    $wizard->assertSee(__('admin.psites.wz_run_invite', ['email' => 'chu@tamduc.vn']));
+
+    $fail = false;
+    $wizard->call('retry')->assertSet('done.invite', 'sent');
+    Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
+});
+
+it('invites no account made elsewhere after the run stopped before making the owner\'s', function (): void {
+    Notification::fake();
+    $fail = true;
+    scwFailModules($fail); // rolls back with the owner's account: the run stops before it exists
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('done', null)->assertSet('ownerMade', '');
+    expect(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeFalse();
+
+    // meanwhile, an account for that email is made somewhere else (another website, a sign-up)
+    $owner = User::factory()->create(['email' => 'chu@tamduc.vn']);
+    $fail = false;
+    $wizard->call('retry')->assertSet('done.invite', 'none');
+    Notification::assertNotSentTo($owner, SiteOwnerInvitationNotification::class);
+    expect(DB::table('password_reset_tokens')->where('email', 'chu@tamduc.vn')->exists())->toBeFalse();
+});
+
+it('queues the invitation encrypted, so its link is never kept readable in the queue', function (): void {
+    Queue::fake();
+
+    scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')->assertSet('done.invite', 'sent');
+
+    Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SiteOwnerInvitationNotification
+        && $job->shouldBeEncrypted === true);
+});
+
+it('lets a reset request for the owner\'s email replace a pending invitation (one live link per person)', function (): void {
+    fakePwnedVerifier();
+    scwSite($this->customer, 'first.platform.test');
+    $siteId = Site::query()->sole()->id;
+    $owner = User::query()->where('email', 'owner@first.platform.test')->firstOrFail();
+    $invites = app(OwnerInvites::class);
+    $invite = $invites->broker()->createToken($owner);
+
+    $reset = Password::broker()->createToken($owner); // «Quên mật khẩu» for the same email
+    expect(DB::table('password_reset_tokens')->where('email', $owner->email)->count())->toBe(1)
+        ->and($invites->broker()->tokenExists($owner, $invite))->toBeFalse()
+        ->and(Password::broker()->tokenExists($owner, $reset))->toBeTrue();
+    scwSetPassword($siteId, ['email' => $owner->email, 'invite' => '1', 'token' => $invite], 'replaced-invite-2026')->assertHasErrors('email');
+    expect(Hash::check('replaced-invite-2026', (string) $owner->fresh()?->password))->toBeFalse();
+});
+
+it('keeps the address and the customer of a stopped run\'s website when the customer answer is cleared', function (): void {
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('stoppedHost', 'nha-khoa.platform.test');
+    $fail = false;
+
+    $wizard->set('kh', '')->assertSet('stoppedHost', 'nha-khoa.platform.test')->assertSet('kh', $this->customer->ulid)
+        ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa')
+        ->call('retry')->assertSet('done.host', 'nha-khoa.platform.test');
+    expect(Site::query()->sole()->tenant_id)->toBe($this->customer->id);
+});
+
+it('keeps the website when its invitation cannot be sent, and says so', function (): void {
+    Event::listen(NotificationSending::class, function (NotificationSending $event): void {
+        if ($event->notification instanceof SiteOwnerInvitationNotification) {
+            throw new RuntimeException('mail server down');
+        }
+    });
+
+    scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('stopped', null)->assertSet('done.invite', 'failed')
+        ->assertSee(__('admin.psites.wz_done', ['name' => 'Nha khoa Tâm Đức', 'host' => 'nha-khoa.platform.test']))
+        ->assertSee(__('admin.psites.wz_invite_failed', ['email' => 'chu@tamduc.vn']));
+
+    $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->sole();
+    expect($site->status)->toBe('active')
+        ->and(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeTrue()
+        ->and(AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->exists())->toBeTrue();
+});
+
+it('lets an invitation link work for the invitation window only, and never as a reset link', function (): void {
+    fakePwnedVerifier();
+    scwSite($this->customer, 'first.platform.test');
+    $siteId = Site::query()->sole()->id;
+    $owner = User::query()->where('email', 'owner@first.platform.test')->firstOrFail(); // a member of that website
+    $invites = app(OwnerInvites::class);
+    $query = ['email' => $owner->email, 'invite' => '1'];
+
+    // an invitation token is no reset token, and a reset token no invitation
+    $token = $invites->broker()->createToken($owner);
+    expect(Password::broker()->tokenExists($owner, $token))->toBeFalse()
+        ->and($invites->broker()->tokenExists($owner, $token))->toBeTrue();
+    $reset = Password::createToken($owner);
+    expect($invites->broker()->tokenExists($owner, $reset))->toBeFalse();
+    scwSetPassword($siteId, [...$query, 'token' => $reset], 'reset-as-invite-2026')->assertHasErrors('email');
+    expect(Password::broker()->tokenExists($owner, $reset))->toBeTrue();
+
+    // past the window: refused
+    $token = $invites->broker()->createToken($owner);
+    $this->travel($invites->minutes() + 1)->minutes();
+    scwSetPassword($siteId, [...$query, 'token' => $token], 'too-late-pass-2026')->assertHasErrors('email');
+    expect(Hash::check('too-late-pass-2026', (string) $owner->fresh()?->password))->toBeFalse();
+
+    // inside it: the password is set, and the link is spent
+    $token = $invites->broker()->createToken($owner);
+    $this->travel($invites->minutes() - 1)->minutes();
+    scwSetPassword($siteId, [...$query, 'token' => $token], 'in-time-pass-2026')->assertHasNoErrors();
+    expect(Hash::check('in-time-pass-2026', (string) $owner->fresh()?->password))->toBeTrue()
+        ->and($invites->broker()->tokenExists($owner, $token))->toBeFalse();
+    // without the mark, the reset broker turns the same kind of link down
+    $token = $invites->broker()->createToken($owner);
+    scwSetPassword($siteId, ['email' => $owner->email, 'token' => $token], 'unmarked-pass-2026')->assertHasErrors('email');
+});
+
+it('shows the limit warning before going past it when the customer filled up after step 1', function (): void {
+    $staff = scwStaff('super_admin');
+    // under its limit (no plan: one website) when step 1 is passed
+    $wizard = scwFilled($staff, $this->customer)->assertSet('warnedFor', '');
+    scwSite($this->customer, 'first.platform.test'); // meanwhile, someone else's run fills it
+
+    $wizard->call('createSite')->assertSet('step', 1)->assertSet('done', null)
+        ->assertSee(__('admin.psites.wz_kh_full_none', ['count' => 1, 'max' => 1]));
+    expect(Site::query()->where('tenant_id', $this->customer->id)->count())->toBe(1)
+        ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
+
+    // seen now: going on makes it, recorded
+    $wizard->call('next')->assertSet('warnedFor', $this->customer->ulid)
+        ->call('next')->call('next')->call('next')->call('next')->assertSet('step', 6)
+        ->call('createSite')->assertSet('done.host', 'nha-khoa.platform.test');
+    expect(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->count())->toBe(1);
+});
+
+it('finds the address of a customer\'s first website by its platform subdomain, whichever domain is primary', function (): void {
+    scwSite($this->customer, 'first.platform.test');
+    $site = Site::query()->where('tenant_id', $this->customer->id)->sole();
+    Domain::query()->where('hostname', 'first.platform.test')->update(['is_primary' => false]);
+    Domain::query()->create(['site_id' => $site->id, 'hostname' => 'www.anvinh-example.vn', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now()]);
+
+    expect(HostnameRegistry::firstSiteHost($this->customer->id))->toBe('first.platform.test');
+});
+
+it('lets another customer be picked when the customer of a stopped run is removed', function (): void {
+    $other = Tenant::query()->create(['name' => 'Công ty Khác']);
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilled(scwStaff('super_admin'), $this->customer)->call('createSite')
+        ->assertSet('stoppedHost', 'nha-khoa.platform.test');
+    $fail = false;
+    $this->customer->delete();
+
+    $wizard->call('pickCustomer', $other->ulid)->assertSet('stoppedHost', '')->assertSet('kh', $other->ulid)
+        ->set('sub', 'nha-khoa-khac')->assertSet('sub', 'nha-khoa-khac')
+        ->call('retry')->assertSet('done.host', 'nha-khoa-khac.platform.test');
+    expect(Site::query()->where('tenant_id', $other->id)->count())->toBe(1);
 });

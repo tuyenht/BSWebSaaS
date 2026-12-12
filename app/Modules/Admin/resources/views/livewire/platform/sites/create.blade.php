@@ -72,8 +72,18 @@
         <div class="{{ $card }}">
             <div class="flex flex-col gap-3 p-4">
                 <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status" tabindex="-1" data-wz-focus>
-                    {{ __('admin.psites.wz_done', ['name' => $done['name'], 'host' => $done['host']]) }}
+                    @if ($done['invite'] === 'sent')
+                        {{ __('admin.psites.wz_done_invited', ['name' => $done['name'], 'host' => $done['host'], 'email' => $done['email']]) }}
+                    @else
+                        {{ __('admin.psites.wz_done', ['name' => $done['name'], 'host' => $done['host']]) }}
+                    @endif
                 </x-bs-admin::alert>
+                @if ($done['invite'] === 'failed')
+                    {{-- the website stands; the invitation could not be handed to the mail queue --}}
+                    <x-bs-admin::alert color="warning" icon="ri-error-warning" role="alert">
+                        {{ __('admin.psites.wz_invite_failed', ['email' => $done['email']]) }}
+                    </x-bs-admin::alert>
+                @endif
                 <h2 class="{{ $h2 }}">{{ __('admin.psites.wz_next_h') }}</h2>
                 <div class="grid grid-cols-1 gap-2 @min-[43.75rem]/wn:grid-cols-3">
                     <a href="{{ route('platform.sites.show', $done['ulid']) }}" wire:navigate class="{{ $opt }} {{ $optOff }}">
