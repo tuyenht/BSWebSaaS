@@ -216,7 +216,7 @@ MIG_NONADD='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|S
 # SCHEMA_REMOVED_NONE when it changes no snapshot line (a drop of what the same file adds, a rename back)
 # (any SQL DROP; ALTER with or without COLUMN, then TYPE; NOT NULL set; a constraint validated; a partition attached;
 # any whitespace between the words)
-MIG_SHRINK='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|\bDROP\b|SET[[:space:]]+NOT[[:space:]]+NULL|ALTER[[:space:]]+COLUMN\b|ALTER[[:space:]]+[A-Za-z_"]+[[:space:]]+(SET[[:space:]]+DATA[[:space:]]+)?TYPE\b|VALIDATE[[:space:]]+CONSTRAINT|ATTACH[[:space:]]+PARTITION'
+MIG_SHRINK='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|\bDROP\b|SET[[:space:]]+NOT[[:space:]]+NULL|ALTER[[:space:]]+COLUMN\b|ALTER[[:space:]]+[A-Za-z0-9_"]+[[:space:]]+(SET[[:space:]]+DATA[[:space:]]+)?TYPE\b|VALIDATE[[:space:]]+CONSTRAINT|ATTACH[[:space:]]+PARTITION'
 MIG_ELOQUENT='::(create|insert|upsert|firstOrCreate|updateOrCreate|forceCreate|query|where|destroy|forceDestroy|truncate|all|find|findOrFail|first)\('   # Model::create(…) & co.; Schema::create is removed first
 mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonadd table concurrent
     local t f= e w

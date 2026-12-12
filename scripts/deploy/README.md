@@ -46,7 +46,7 @@ that is not a plain `extends Migration`, a trait used in it, or a hand-written `
 prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`; every `concurrent`
 file needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
 A file whose `up()` drops, renames or changes a column, an index or a constraint (`->change()`, `->drop…(`,
-`Schema::drop`, `rename`, `nullable(false)`, any SQL `DROP`, `SET NOT NULL`, `ALTER [COLUMN] … [SET DATA] TYPE`,
+`Schema::drop`, `rename`, `nullable(false)`, any SQL `DROP`, `SET NOT NULL`, any `ALTER COLUMN` (even `SET DEFAULT`), `ALTER … [SET DATA] TYPE`,
 `VALIDATE CONSTRAINT`, `ATTACH PARTITION`) stops the plan and step 1 while `SCHEMA_REMOVED_OK` is empty (one check per
 release, not per file): list every snapshot line step 4 will see removed or changed (a dropped unique key removes its
 `con|` and its `idx|` line; a dropped column takes its indexes and constraints with it), or, when none
