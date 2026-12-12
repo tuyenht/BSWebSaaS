@@ -7,11 +7,11 @@
 #     `ai:writing-guide` stores a Markdown guide in platform_settings (group ai, key writing_guide), audited;
 #     when set, the translation prompt carries it in a cached system block. Unset = the prompt as today.
 #   fix(ai): prompt-cache tokens recorded and priced in the AI usage ledger (#1533; Opus 5.5 + Fable 5.2,
-#     PASS on 375e2673d): cache write 1.25x input, cache read 0.1x, into the existing cache_read/cache_write
+#     PASS on 375e2673d): cache write 1.25x input, cache read 0.1x, into the existing cache_read_tokens/cache_write_tokens
 #     columns (migration 2108, already on prod). Customer word charges and the quota are unchanged.
 #   the release 54 file, tooling only.
 # No migration, schedule, env or PgBouncer step. config/bs-ai.php gains cache prices per model (repo config,
-#   no env key). No billing code; step 0 and the smoke stay release 54's.
+#   no env key). No billing code; the smoke stays release 54's; step 0 adds one guide check.
 # One-off load_writing_guide (after reload, new code serving): copies the private guide (kept outside the
 #   repo on this host, pinned by its SHA-256) into prod storage, loads it with the command, removes the copy.
 #   Preview 1 = this version is not stored yet. Undo: `ai:writing-guide --clear` (audited); a code rollback
@@ -48,7 +48,7 @@ GUIDE_SRC=/opt/bswebsaas/dev/plans/ai/writing-guide-web.md
 GUIDE_SHA256=5101bbae01f3d642
 GUIDE_VERSION=8df0806854d6
 GUIDE_SQL="select count(*) from platform_settings where group_name = 'ai' and key = 'writing_guide' and value->>'version' like '${GUIDE_VERSION}-%'"
-GUIDE_ANY_SQL="select count(*) from platform_settings where group_name = 'ai' and key = 'writing_guide'"
+GUIDE_OTHER_SQL="select count(*) from platform_settings where group_name = 'ai' and key = 'writing_guide' and value->>'version' not like '${GUIDE_VERSION}-%'"
 
 CHECKOUT_SWITCH_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled'"
 # the smoke expects the release 50 jobs to find nothing: step 0 checks there is nothing (any row would be news,
@@ -66,7 +66,8 @@ release_before() { # read-only, step 0, old code serving
     expect "đơn đang mở hoặc đã hết hạn" "$(q "$LIVE_CHECKOUTS_SQL")" "0"
     expect "hoá đơn điện tử chờ xuất (requested/failed) của đơn đã trả" "$(q "$PAID_WAITING_INVOICES_SQL")" "0"
     expect "đơn đã trả chưa có hoá đơn gốc đã xuất" "$(q "$PAID_WITHOUT_ISSUED_SQL")" "0"
-    expect "chưa có hướng dẫn viết cho AI (lệnh nạp chưa có trên prod)" "$(q "$GUIDE_ANY_SQL")" "0"
+    # none, or this reviewed version (a run from step 0 after a code rollback finds the row the one-off wrote)
+    expect "không có hướng dẫn viết cho AI của phiên bản khác" "$(q "$GUIDE_OTHER_SQL")" "0"
     local s
     s=$(q "$EINVOICES_BY_KIND_SQL")
     [[ -n "$s" ]] || die "đếm hoá đơn điện tử theo loại và trạng thái không ra kết quả"
