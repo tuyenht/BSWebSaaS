@@ -792,7 +792,9 @@ it('draws a capability post without share bar, neighbours, related cards or thei
         $log = array_column(DB::getQueryLog(), 'query');
         DB::disableQueryLog();
 
-        return [$html, count(array_filter($log, fn (string $q): bool => str_contains(strtolower($q), 'union all')))];
+        // the neighbours' and related cards' reads; the storefront settings read (one per page) carries
+        // the plan's search-engine answer as a union row of its own
+        return [$html, count(array_filter($log, fn (string $q): bool => str_contains(strtolower($q), 'union all') && ! str_contains($q, 'site_settings')))];
     };
 
     [, $newsUnions] = $queries('/tin-tuc/ong-dang-doc');

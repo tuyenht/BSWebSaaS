@@ -22,6 +22,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductCap;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductPrice;
 use App\Modules\Catalog\Support\ProductSearchWords;
@@ -2380,6 +2381,16 @@ final class Editor extends Component
         $this->authorize('fileUnder', [Product::class, $this->categoryId]);
         if ($this->ulid === null) {
             $this->authorize('create', Product::class);
+            // the plan's cap on products (the free trial's), under its lock: nothing is written past it
+            $full = app(ProductCap::class)->refusal();
+            if ($full !== null) {
+                // a link made for a save that failed must not stay behind: it would pin the old name
+                if ($filled) {
+                    $this->slug = '';
+                }
+
+                throw ValidationException::withMessages(['name' => $full]);
+            }
             $product = Product::query()->create($attributes + ['status' => $this->status]);
             $this->ulid = $product->ulid;
             $this->productId = $product->id;

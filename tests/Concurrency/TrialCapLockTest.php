@@ -1,0 +1,184 @@
+<?php
+
+use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Actions\DuplicateEntry;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
+
+/*
+ * The free trial caps the pages and posts, and the products, a website holds (TrialRules::hasRoom()):
+ * a new row decides "is there room?" under one per-site, per-cap advisory lock taken inside the
+ * write's transaction, before it counts. Two writes racing for the last place therefore run one after
+ * the other: the second waits for the first to finish, then counts the cap and is refused.
+ *
+ * PHP runs one statement at a time, so the race is staged on two real connections (as in
+ * ContentBlockCapLockTest): the first write runs on pgsql_admin and stays uncommitted while the
+ * second runs on the app connection with a short lock_timeout. Without the lock the second would
+ * count one below the cap (it cannot see the first's row) and get in, leaving one past it; with the
+ * lock it waits and times out, and once the first commits it is refused with the cap's sentence.
+ */
+
+const TCL_CAP = 3;
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy(); // sites 1 (a.test) / 2 (b.test)
+    deleteAllPlans();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs, users restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Cache::flush();
+
+    // website 1 on a small trial: room for TCL_CAP pages and posts, and TCL_CAP products
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId([
+        'key' => 'tcl-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0,
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    foreach (['trial.entries_max' => TCL_CAP, 'trial.products_max' => TCL_CAP] as $key => $value) {
+        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+
+    $writer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'tcl-writer', ['entries.view', 'entries.create', 'catalog.view', 'catalog.manage', 'media.view']));
+    $this->writerId = $writer->id;
+});
+
+afterEach(function (): void {
+    deleteAllPlans();
+});
+
+/**
+ * Run $write on the app connection, in website 1, giving up on a lock after a short wait. Returns what
+ * $write returns (null when it went through, else the refusal), or the SQLSTATE of a database error
+ * (55P03 = gave up waiting for a lock).
+ *
+ * @param  Closure(): ?string  $write
+ */
+function tclOnApp(Closure $write): ?string
+{
+    $previous = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql');
+
+    try {
+        return app(Tenancy::class)->enter(1, function () use ($write): ?string {
+            DB::statement("set local lock_timeout = '300ms'");
+
+            return $write();
+        });
+    } catch (QueryException $e) {
+        return (string) $e->getCode();
+    } finally {
+        DB::setDefaultConnection($previous);
+    }
+}
+
+/**
+ * Run $first on pgsql_admin in website 1 and keep it uncommitted while $second runs on the app
+ * connection, then commit the first. Returns what each got.
+ *
+ * @param  Closure(): ?string  $first
+ * @param  Closure(): ?string  $second
+ * @return array{0: ?string, 1: ?string}
+ */
+function tclWhileFirstOpen(Closure $first, Closure $second): array
+{
+    $previous = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+
+    try {
+        return app(Tenancy::class)->enter(1, function () use ($first, $second): array {
+            $got = $first();
+
+            return [$got, tclOnApp($second)];
+        });
+    } finally {
+        DB::setDefaultConnection($previous);
+    }
+}
+
+/** How many rows of $table website 1 holds, committed, its Trash included (read past RLS). */
+function tclHeld(string $table): int
+{
+    return DB::connection('pgsql_admin')->table($table)->where('site_id', 1)->count();
+}
+
+it('lets exactly one of two racing copies take the last page or post under the cap', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        }
+    });
+    $source = app(Tenancy::class)->enter(1, fn (): string => Entry::query()->orderBy('id')->value('ulid'));
+    $writerId = $this->writerId;
+
+    // a copy as the list's «Nhân bản» makes it, read on whichever connection runs it
+    $copy = function () use ($source, $writerId): ?string {
+        try {
+            app(DuplicateEntry::class)->handle(Entry::query()->where('ulid', $source)->firstOrFail(), User::query()->findOrFail($writerId));
+        } catch (AuthorizationException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    };
+
+    // the second copy waits for the first one's lock: it neither counts one below the cap nor gets in
+    [$first, $whileOpen] = tclWhileFirstOpen($copy, $copy);
+    expect($first)->toBeNull()
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('entries'))->toBe(TCL_CAP);
+
+    // run again once the first has committed: it now counts the cap and is refused in plain words
+    expect(tclOnApp($copy))->toBe(__('entries.err_cap_full', ['max' => TCL_CAP]))
+        ->and(tclHeld('entries'))->toBe(TCL_CAP);
+});
+
+it('lets exactly one of two racing first saves take the last product under the cap', function (): void {
+    enableCatalog(1);
+    $categories = app(Tenancy::class)->enter(1, function (): array {
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            Product::query()->create(['status' => 'draft']);
+        }
+        $ids = [];
+        foreach (['nhom-mot', 'nhom-hai'] as $slug) {
+            $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+            $category->translations()->create(['locale' => 'vi', 'name' => 'Nhóm '.$slug, 'slug' => $slug]);
+            $ids[] = $category->id;
+        }
+
+        return $ids;
+    });
+    $writerId = $this->writerId;
+
+    // a new product saved from the editor, each in its own category and with its own address (so
+    // the two share no lock but the cap's); the error it is refused with, or null
+    $save = fn (int $category, string $name): Closure => function () use ($category, $name, $writerId): ?string {
+        $errors = Livewire::actingAs(User::query()->findOrFail($writerId))->test(ProductEditor::class)
+            ->set('name', $name)
+            ->set('categoryId', $category)
+            ->call('save')
+            ->errors();
+
+        return $errors->first('name') ?: null;
+    };
+
+    [$first, $whileOpen] = tclWhileFirstOpen($save($categories[0], 'Đồ gá thứ nhất'), $save($categories[1], 'Đồ gá thứ hai'));
+    expect($first)->toBeNull()
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('products'))->toBe(TCL_CAP);
+
+    expect(tclOnApp($save($categories[1], 'Đồ gá thứ hai')))->toBe(__('catalog.err_cap_full', ['max' => TCL_CAP]))
+        ->and(tclHeld('products'))->toBe(TCL_CAP);
+});

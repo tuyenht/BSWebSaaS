@@ -154,20 +154,20 @@ final class FeatureRegistry
             // key existed, or with no plan when the switch was turned on, keeps them as its own value
             // (billing:keep-existing-features --in-use); one on a plan has the plan's answer.
             'forms.attachments' => ['name' => 'Nhận yêu cầu báo giá kèm tệp', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
-            // What the free trial («Dùng thử») holds back, declared only: no code reads them yet. Only the trial
-            // grants them, so each default is what every other website has today — found by search engines, no
+            // What the free trial («Dùng thử») holds back (read by TrialRules: `seo.indexable`, the page and product
+            // caps, the ad day; the form, footer and read-only keys have no reader yet). Only the trial grants them, so each default is what every other website has today — found by search engines, no
             // cap on pages, posts, products or form submissions, no platform ad, no trial notice, nothing
             // read-only — and a plan or website that holds none of them keeps that answer with nothing written.
             // Whether search engines may find the website. Off: every page says noindex and there is no
-            // sitemap (to be read with the website's own «Cho Google tìm thấy website», which stays as it is).
+            // sitemap, with the website's own «Cho Google tìm thấy website» left as it is (SiteSeo).
             'seo.indexable' => ['name' => 'Cho công cụ tìm kiếm tìm thấy website', 'kind' => 'boolean', 'default' => true, 'scope' => 'site'],
             // Pages and posts a website may hold, its products, and the form submissions it takes in a month.
             'trial.entries_max' => ['name' => 'Số trang và bài viết tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
             'trial.products_max' => ['name' => 'Số sản phẩm tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
             'trial.form_submissions_monthly' => ['name' => 'Số lượt gửi biểu mẫu mỗi tháng', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
             // Days from the website's creation before the platform's ad block shows on it; the widest limit means
-            // never, so a smaller value is less for the customer, as with every limit. Its reader must take
-            // LIMIT_MAX as «never», not add it to created_at as days (999.999.999 days overflows a date).
+            // never, so a smaller value is less for the customer, as with every limit. Its reader (TrialRules::adsFrom)
+            // takes LIMIT_MAX as «never», never adding it to created_at as days (999.999.999 days overflows a date).
             'trial.ads_after_days' => ['name' => 'Hiện quảng cáo nền tảng sau số ngày', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
             // The trial's line in the website's footer, and its advanced settings shown but not saved.
             // Both restrict when on (`restricts`): on is less for the customer, off is what every other website has.

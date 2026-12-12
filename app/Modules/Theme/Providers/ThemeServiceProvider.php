@@ -3,6 +3,7 @@
 namespace App\Modules\Theme\Providers;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\BranchesComponent;
@@ -14,6 +15,7 @@ use App\Modules\Theme\Theming\HeadingDecor;
 use App\Modules\Theme\Theming\SiteSeo;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -331,6 +333,10 @@ final class ThemeServiceProvider extends ServiceProvider
         };
         SiteSetting::saved($forget);
         SiteSetting::deleted($forget);
+        // the copy also holds what the website's plan says about being found (SiteSeo): a new plan drops it
+        Event::listen(PublicSiteChanged::class, static function (PublicSiteChanged $event): void {
+            app(SiteSeo::class)->forget($event->siteId);
+        });
 
         // The AI crawler check: at most this many runs a minute across the whole platform (each is
         // six outbound requests); the rest wait in the queue.
