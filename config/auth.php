@@ -103,6 +103,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Website owner invitations
+    |--------------------------------------------------------------------------
+    |
+    | The set-password link mailed to the owner account «Tạo website» makes. Its own broker
+    | (Identity\Passwords\OwnerInvites) on the reset token table: the link lives longer than a reset
+    | link, and its tokens are hashed apart from reset tokens, so neither kind is accepted as the
+    | other. Kept out of `passwords` on purpose: the framework's broker manager would build a broker
+    | from that list without the separation, and a reset token would then live as long as this one.
+    |
+    */
+
+    'owner_invites' => [
+        'provider' => 'users',
+        'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
+        'expire' => 60 * 24 * 7,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Password Confirmation Timeout
     |--------------------------------------------------------------------------
     |

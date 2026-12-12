@@ -26,7 +26,7 @@ final class AuditCatalog
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
             'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
-            'identity.email.notice_failed',
+            'identity.email.notice_failed', 'signup.code.send_failed',
         ],
         'members' => [
             'rbac.role.assigned', 'rbac.role.revoked', 'rbac.role.created', 'rbac.role.updated', 'rbac.role.deleted', 'rbac.role.restored', 'rbac.role.purged',
@@ -67,7 +67,7 @@ final class AuditCatalog
             'tenancy.site.feature_override_cleared', 'provisioning.site.feature_override_cleared',
             'provisioning.site.locale_changed', 'provisioning.site.ai_unpaused',
         ],
-        'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden'],
+        'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],
         'settings' => ['settings.support_access.changed', 'settings.locales.changed', 'settings.locales.default_changed', 'settings.maintenance.on', 'settings.maintenance.off', 'settings.embed_code.on', 'settings.embed_code.off', 'settings.embed_code.changed', 'settings.admin_ip.on', 'settings.admin_ip.off', 'settings.admin_ip.changed', 'settings.integrations.changed', 'settings.integrations.help_requested', 'platform.security.turnstile_login', 'platform.oauth_social.status', 'platform.oauth_social.keys', 'platform.oauth_social.switch', 'platform.oauth_social.disconnected', 'audit.month_deleted', 'audit.months_pruned',
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged'],

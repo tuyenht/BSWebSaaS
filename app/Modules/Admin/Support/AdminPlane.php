@@ -48,10 +48,17 @@ final class AdminPlane
      * The subdomain serves the same website, so the page there checks the same membership. On the
      * platform console it is the console's own link.
      *
+     * $siteId names the website from elsewhere (the console inviting a new website's owner): the link
+     * is then that website's admin page, on that website's platform subdomain, whatever the request.
+     *
      * @param  array<string, mixed>  $parameters
      */
-    public static function accountRoute(string $name, array $parameters = []): string
+    public static function accountRoute(string $name, array $parameters = [], ?int $siteId = null): string
     {
+        if ($siteId !== null) {
+            return self::onHost(self::subdomainOf($siteId), fn (UrlGenerator $url): string => $url->route('admin.'.$name, $parameters));
+        }
+
         return self::onAccountHost(fn (UrlGenerator $url): string => $url->route(self::prefix().'.'.$name, $parameters));
     }
 
@@ -82,31 +89,44 @@ final class AdminPlane
      */
     private static function onAccountHost(Closure $build): string
     {
-        $url = app(UrlGenerator::class);
         $site = app(CurrentSite::class);
 
         if (! $site->hasId()) {
-            return $build($url);
+            return $build(app(UrlGenerator::class));
         }
 
-        $host = app(SiteResolver::class)->platformSubdomainFor($site->id());
+        return self::onHost(self::subdomainOf($site->id()), $build);
+    }
+
+    /** The website's platform subdomain, the only host an account link of it is built on. */
+    private static function subdomainOf(int $siteId): string
+    {
+        $host = app(SiteResolver::class)->platformSubdomainFor($siteId);
 
         if ($host === null) {
             // Should not happen (the subdomain is made with the site and cannot be removed). Every
             // other host of a website is its owner's own domain, so no link is built on it: the ask
             // fails rather than send the secret there.
             Log::error('Account link refused: the website has no verified platform subdomain.', [
-                'site_id' => $site->id(),
+                'site_id' => $siteId,
                 'host' => request()->getHost(),
             ]);
 
             throw new AccountHostMissing('No platform host to build an account link on.');
         }
 
+        return $host;
+    }
+
+    /**
+     * @param  Closure(UrlGenerator): string  $build
+     */
+    private static function onHost(string $host, Closure $build): string
+    {
         // A copy that builds on the subdomain, so the origin never reaches the URLs the rest of
         // this request (one Octane worker) builds. setRequest() gives the copy its own route
         // generator: the shared one reads the root of the original.
-        $onSubdomain = clone $url;
+        $onSubdomain = clone app(UrlGenerator::class);
         $onSubdomain->setRequest(request());
         $onSubdomain->useOrigin(request()->getScheme().'://'.$host);
 

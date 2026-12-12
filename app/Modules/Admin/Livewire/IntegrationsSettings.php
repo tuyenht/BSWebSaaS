@@ -102,11 +102,11 @@ final class IntegrationsSettings extends Component
         'ga4' => ['G-XXXXXXXXXX', 'https://support.google.com/analytics/answer/9539598', 'https://analytics.google.com/', 'https://analytics.google.com/analytics/web/#/provision'],
         'clarity' => ['abcdefghij', 'https://learn.microsoft.com/clarity/setup-and-installation/clarity-setup', 'https://clarity.microsoft.com/', 'https://clarity.microsoft.com/'],
         'meta' => ['0000000000000000', 'https://www.facebook.com/business/help/952192354843755', 'https://business.facebook.com/events_manager2/', 'https://www.facebook.com/business/tools/meta-pixel'],
-        'gads' => ['AW-XXXXXXXXX', 'https://support.google.com/google-ads/answer/6095821', 'https://ads.google.com/', 'https://ads.google.com/'],
+        'gads' => ['AW-XXXXXXXXX', 'https://support.google.com/google-ads/answer/15107467', 'https://ads.google.com/', 'https://ads.google.com/'],
         'tiktok' => ['CXXXXXXXXXXXXXXXXX', 'https://ads.tiktok.com/help/article/get-started-pixel', 'https://ads.tiktok.com/', 'https://ads.tiktok.com/'],
         'zalo' => ['1234567890123', 'https://business.zalo.me', 'https://business.zalo.me/', 'https://business.zalo.me/'],
         'zalo_oa' => ['1234567890', 'https://oa.zalo.me', 'https://oa.zalo.me/', 'https://oa.zalo.me/'],
-        'messenger' => ['100000000000000', 'https://developers.facebook.com/docs/messenger-platform/discovery/facebook-chat-plugin', 'https://business.facebook.com/settings/pages', ''],
+        'messenger' => ['100000000000000', 'https://www.facebook.com/help/1503421039731588', 'https://www.facebook.com/help/1503421039731588', ''],
         'tawk' => ['xxxxxxxxxxxxxxxxxxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
         'gtm' => ['GTM-XXXXXXX', 'https://support.google.com/tagmanager/answer/6103696', 'https://tagmanager.google.com/', 'https://tagmanager.google.com/'],
         'webhook' => ['https://hooks.zapier.com/…', 'https://zapier.com/apps/webhook/integrations', '', 'https://zapier.com/apps/webhook/integrations'],
@@ -114,7 +114,7 @@ final class IntegrationsSettings extends Component
         'linkedin' => ['1234567', 'https://www.linkedin.com/help/lms/answer/a418880', 'https://www.linkedin.com/campaignmanager/', 'https://www.linkedin.com/campaignmanager/'],
         'x_ads' => ['o1abc', 'https://business.x.com/en/help/campaign-measurement-and-analytics/conversion-tracking-for-websites', 'https://ads.x.com/', 'https://ads.x.com/'],
         'snapchat' => ['xxxxxxxx-xxxx-xxxx', 'https://businesshelp.snapchat.com/s/article/snap-pixel-about', 'https://ads.snapchat.com/', 'https://ads.snapchat.com/'],
-        'reddit' => ['t2_xxxxxxxx', 'https://business.reddithelp.com/s/article/install-the-reddit-pixel', 'https://ads.reddit.com/', 'https://ads.reddit.com/'],
+        'reddit' => ['t2_xxxxxxxx', 'https://business.reddithelp.com/s/article/Install-the-Reddit-Pixel-on-your-website', 'https://ads.reddit.com/', 'https://ads.reddit.com/'],
     ];
 
     /** @var array<string, bool> provider or tool → switched on; changed only through toggle() */

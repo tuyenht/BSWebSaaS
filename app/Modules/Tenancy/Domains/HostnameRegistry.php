@@ -30,13 +30,15 @@ final class HostnameRegistry
 
     /**
      * The address of the customer's first website, or null: a customer made by a run of «Tạo website»
-     * gets its first website in the same transaction, so this is the address that run made it at.
+     * gets its first website in the same transaction, so this is the address that run made it at. That
+     * is the website's platform subdomain, made with it and never removed, whichever domain is primary
+     * since (a customer's own domain may have become primary before the run is finished).
      */
     public static function firstSiteHost(int $tenantId): ?string
     {
-        $host = Domain::query()->whereNotNull('verified_at')->where('is_primary', true)
+        $host = Domain::query()->whereNotNull('verified_at')->where('kind', 'subdomain')
             ->whereIn('site_id', Site::query()->where('tenant_id', $tenantId)->select('id'))
-            ->orderBy('site_id')->value('hostname');
+            ->orderBy('site_id')->orderBy('id')->value('hostname');
 
         return is_string($host) ? $host : null;
     }
