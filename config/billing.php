@@ -14,8 +14,11 @@ return [
     |
     | Rotating: move the current key and its version to TRIAL_CLAIM_PREVIOUS_KEY and
     | TRIAL_CLAIM_PREVIOUS_KEY_VERSION, set a new TRIAL_CLAIM_KEY with the next version. Lookups run
-    | under both, new claims are written under the new one. Drop the previous key only once no claim
-    | under its version is needed any more.
+    | under both, new claims are written under the new one. A stored claim cannot be re-keyed (the
+    | value is not stored), so the previous key stays as long as its claims must count; dropping it
+    | frees those people to start another trial. `php artisan billing:trial-claim-keys` lists the
+    | claims per key version and fails on claims under a key that is no longer set. The previous key
+    | must differ from the current one in version and in value (refused otherwise).
     |
     */
 

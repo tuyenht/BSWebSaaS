@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Providers;
 
+use App\Modules\Billing\Console\CheckTrialClaimKeys;
 use App\Modules\Billing\Console\ExpireBillingCommand;
 use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Console\FillPriceTiers;
@@ -65,7 +66,7 @@ final class BillingServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
-            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class]);
+            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class]);
         }
     }
 }

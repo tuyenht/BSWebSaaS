@@ -27,12 +27,18 @@ use Illuminate\Support\Facades\DB;
  * Then, in the same transaction:
  *  1. an owner that is not an account (written before the check existed) is cleared, so the step
  *     below can give that customer a real one;
- *  2. every customer with no owner gets one, by one fixed rule: the customer's first website still in
- *     use (lowest id, not in the trash), and on it the first account (lowest id) holding the website
- *     role `owner` (a role not in the trash) — the account provisioning gave the website, the same
- *     account Provisioning\Support\FirstOwner names. A customer whose first website has no such
- *     account, or that has no website in use, keeps NULL (customer-wide actions then wait for staff
- *     to name an owner). An owner already set is never changed, so a second run writes nothing.
+ *  2. a customer with no owner gets one only where the account is beyond doubt. The candidates are the
+ *     accounts holding the website role `owner` (a role not in the trash) on the customer's first
+ *     website still in use (lowest id, not in the trash): the accounts Provisioning\Support\FirstOwner
+ *     reads. Exactly one candidate → that account. Several → the one candidate who is a member of the
+ *     customer (tenant_users, which provisioning writes for the account it gives the website), when
+ *     exactly one is; an agency or staff account given the owner role later is no member. Anything
+ *     else (no candidate, several members, no member among several, no website in use) keeps NULL:
+ *     the lowest id is no proof, and a wrong owner set here would never be corrected by a re-run.
+ *     A NULL owner is what the application already handles: the platform's customer list and customer
+ *     page show «Chưa có» (admin.customers_none) and search finds the customer by its own name only;
+ *     no other code reads the column yet. An owner already set is never changed, so a second run
+ *     writes nothing.
  *
  * Size: one row per customer (about 10,000 at the target), so the backfill is one short UPDATE;
  * read the role tables through their site_id indexes.
@@ -102,25 +108,29 @@ return new class extends Migration
                     FROM public.sites s
                     WHERE s.deleted_at IS NULL
                     ORDER BY s.tenant_id, s.id
-                ), first_owner AS (
-                    SELECT f.tenant_id, (
-                        SELECT min(m.model_id)
-                        FROM public.model_has_roles m
-                        JOIN public.roles r ON r.id = m.role_id
-                        JOIN public.users u ON u.id = m.model_id
-                        WHERE m.site_id = f.site_id
-                          AND m.model_type = ?
-                          AND r.site_id = f.site_id
-                          AND r.name = 'owner'
-                          AND r.deleted_at IS NULL
-                    ) AS user_id
+                ), candidates AS (
+                    SELECT DISTINCT f.tenant_id, m.model_id AS user_id,
+                           EXISTS (SELECT 1 FROM public.tenant_users tu WHERE tu.tenant_id = f.tenant_id AND tu.user_id = m.model_id) AS member
                     FROM first_site f
+                    JOIN public.model_has_roles m ON m.site_id = f.site_id AND m.model_type = ?
+                    JOIN public.roles r ON r.id = m.role_id
+                    JOIN public.users u ON u.id = m.model_id
+                    WHERE r.site_id = f.site_id
+                      AND r.name = 'owner'
+                      AND r.deleted_at IS NULL
+                ), picked AS (
+                    SELECT tenant_id,
+                           CASE WHEN count(*) = 1 THEN min(user_id)
+                                WHEN count(*) FILTER (WHERE member) = 1 THEN min(user_id) FILTER (WHERE member)
+                           END AS user_id
+                    FROM candidates
+                    GROUP BY tenant_id
                 )
-                UPDATE public.tenants t SET owner_user_id = o.user_id
-                FROM first_owner o
-                WHERE o.tenant_id = t.id
+                UPDATE public.tenants t SET owner_user_id = p.user_id
+                FROM picked p
+                WHERE p.tenant_id = t.id
                   AND t.owner_user_id IS NULL
-                  AND o.user_id IS NOT NULL
+                  AND p.user_id IS NOT NULL
                 SQL, [User::class]);
         });
     }

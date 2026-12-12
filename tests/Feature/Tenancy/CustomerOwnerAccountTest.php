@@ -10,8 +10,9 @@ use Illuminate\Support\Facades\DB;
  * The account that owns a customer, tenants.owner_user_id (migration 2133_01_01_000000). Two
  * triggers hold it like a foreign key (a key would make the suite's TRUNCATE users CASCADE empty
  * every customer): it must name an account, and deleting the account clears it. The migration gives
- * every customer with no owner the first owner of its first website in use, and never changes an
- * owner already set.
+ * a customer with no owner the owner of its first website in use only when that account is beyond
+ * doubt (the one owner there, or the one owner there who is a member of the customer), and never
+ * changes an owner already set.
  */
 
 function customerOwnerMigration(): Migration
@@ -58,6 +59,12 @@ function ownerTestRole(User $user, int $site, string $role = 'owner'): void
             'created_at' => now(), 'updated_at' => now(),
         ]);
     $admin->table('model_has_roles')->insert(['role_id' => $roleId, 'model_type' => User::class, 'model_id' => $user->id, 'site_id' => $site]);
+}
+
+/** Makes $user a member of customer $tenant (tenant_users), as provisioning does for the owner it names. */
+function ownerTestMember(User $user, int $tenant): void
+{
+    DB::connection('pgsql_admin')->table('tenant_users')->insert(['tenant_id' => $tenant, 'user_id' => $user->id, 'created_at' => now(), 'updated_at' => now()]);
 }
 
 /** @return array<int, int|null> customer id => owner account id */
@@ -107,7 +114,7 @@ it('clears the owner of every customer whose account is deleted, and only theirs
     expect(customerOwners())->toBe([1 => null, 2 => null, 3 => $stays->id]);
 });
 
-it('gives each customer the first owner of its first website in use, keeps an owner already set, and a second run changes nothing', function (): void {
+it('gives a customer the owner of its first website in use only when that account is beyond doubt, keeps an owner already set, and a second run changes nothing', function (): void {
     $admin = DB::connection('pgsql_admin');
     // made in this order, so ids rise: $other is the lowest
     $other = User::factory()->create(['email' => 'owner-acct-0@example.test']);
@@ -116,12 +123,14 @@ it('gives each customer the first owner of its first website in use, keeps an ow
     $kept = User::factory()->create(['email' => 'owner-acct-3@example.test']);
     $late = User::factory()->create(['email' => 'owner-acct-4@example.test']);
 
-    // customer 1 (sites 1 and 2): site 1's owners are $second and $first; $other owns only site 2
-    // and is an editor on site 1, so neither counts
-    ownerTestRole($second, 1);
+    // customer 1 (sites 1 and 2): site 1's owners are $other (the lowest id, an agency account given the
+    // role later) and $first, the one member of the customer; $second owns only site 2 and is an editor
+    // on site 1, so neither counts
+    ownerTestRole($other, 1);
     ownerTestRole($first, 1);
-    ownerTestRole($other, 1, 'editor');
-    ownerTestRole($other, 2);
+    ownerTestMember($first, 1);
+    ownerTestRole($second, 1, 'editor');
+    ownerTestRole($second, 2);
     // customer 2: its only website has no owner
     ownerTestCustomer(2, [10 => false]);
     // customer 3: its first website is in the trash; the next one in use counts
@@ -140,10 +149,23 @@ it('gives each customer the first owner of its first website in use, keeps an ow
     ownerTestRole($second, 14);
     // customer 6: no website at all
     ownerTestCustomer(6, []);
+    // customer 7: two owners on its website, neither a member: no proof which, so none
+    ownerTestCustomer(7, [15 => false]);
+    ownerTestRole($first, 15);
+    ownerTestRole($second, 15);
+    // customer 8: two owners, both members: no proof which, so none
+    ownerTestCustomer(8, [16 => false]);
+    ownerTestRole($first, 16);
+    ownerTestRole($late, 16);
+    ownerTestMember($first, 8);
+    ownerTestMember($late, 8);
+    // customer 9: one owner, not a member (a staff-made website): the only candidate, so that one
+    ownerTestCustomer(9, [17 => false]);
+    ownerTestRole($other, 17);
 
     runCustomerOwnerMigration();
 
-    $expected = [1 => $first->id, 2 => null, 3 => $late->id, 4 => $kept->id, 5 => $second->id, 6 => null];
+    $expected = [1 => $first->id, 2 => null, 3 => $late->id, 4 => $kept->id, 5 => $second->id, 6 => null, 7 => null, 8 => null, 9 => $other->id];
     expect(customerOwners())->toBe($expected);
 
     $updatedAt = $admin->table('tenants')->orderBy('id')->pluck('updated_at')->all();

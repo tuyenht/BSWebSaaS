@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -7,9 +8,11 @@ use Illuminate\Support\Facades\DB;
 /*
  * The trial_claims table (migration 2131_01_01_000000): one claimed value per row, as a 32-byte HMAC,
  * with the version of its key and of its normalisation. The database itself takes only the two kinds,
- * one row per value under one key, and keeps a claim when its website row is deleted (SET NULL).
- * Platform-wide with no row-level security (listed in RlsCoverageTest); app_user reads, adds and
- * turns a claim verified, and never deletes one. down() refuses while a claim is stored.
+ * one row per value under one key, a verified_at exactly when verified, and keeps a claim when its
+ * website row is deleted (SET NULL). Platform-wide with no row-level security (listed in
+ * RlsCoverageTest); app_user reads, adds and turns a claim verified, and never deletes one or
+ * rewrites when it was made. up() and down() wait at most 5s for a lock (the key to sites locks
+ * sites). down() refuses while a claim is stored.
  */
 
 function trialClaimsMigration(): Migration
@@ -33,9 +36,10 @@ function asTrialClaimsMigrator(Closure $step): mixed
 function insertTrialClaim(array $overrides = []): void
 {
     $row = array_merge(['kind' => 'email', 'hmac' => str_repeat('ab', 32), 'key_version' => 1, 'norm_version' => 1, 'site_id' => 1, 'verified' => true], $overrides);
+    $row['verified_at'] = array_key_exists('verified_at', $overrides) ? $overrides['verified_at'] : ($row['verified'] ? now() : null);
     DB::connection('pgsql_admin')->insert(
-        "insert into trial_claims (kind, value_hmac, key_version, norm_version, site_id, verified) values (?, decode(?, 'hex'), ?, ?, ?, ?)",
-        [$row['kind'], $row['hmac'], $row['key_version'], $row['norm_version'], $row['site_id'], $row['verified']],
+        "insert into trial_claims (kind, value_hmac, key_version, norm_version, site_id, verified, verified_at) values (?, decode(?, 'hex'), ?, ?, ?, ?, ?)",
+        [$row['kind'], $row['hmac'], $row['key_version'], $row['norm_version'], $row['site_id'], $row['verified'], $row['verified_at']],
     );
 }
 
@@ -63,6 +67,7 @@ it('has its columns, keys, index and grants, and no row-level security', functio
         ['norm_version', 'smallint', 'NO'],
         ['site_id', 'bigint', 'YES'],
         ['verified', 'boolean', 'NO'],
+        ['verified_at', 'timestamp with time zone', 'YES'],
         ['created_at', 'timestamp with time zone', 'NO'],
     ]);
 
@@ -75,6 +80,7 @@ it('has its columns, keys, index and grants, and no row-level security', functio
         'trial_claims_site_id_foreign' => 'FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE SET NULL',
         'trial_claims_value_hmac_check' => 'CHECK ((octet_length(value_hmac) = 32))',
         'trial_claims_value_unique' => 'UNIQUE (kind, value_hmac, key_version)',
+        'trial_claims_verified_at_check' => 'CHECK ((verified = (verified_at IS NOT NULL)))',
     ]);
 
     $index = $admin->selectOne("select pg_get_indexdef(indexrelid) as def from pg_index where indexrelid = to_regclass('trial_claims_site_id_index')");
@@ -89,6 +95,7 @@ it('has its columns, keys, index and grants, and no row-level security', functio
                has_table_privilege('app_user', 'trial_claims', 'DELETE') as deletes,
                has_table_privilege('app_user', 'trial_claims', 'TRUNCATE') as truncates,
                has_column_privilege('app_user', 'trial_claims', 'verified', 'UPDATE') as verifies,
+               has_column_privilege('app_user', 'trial_claims', 'verified_at', 'UPDATE') as stamps,
                has_column_privilege('app_user', 'trial_claims', 'site_id', 'UPDATE') as moves,
                has_column_privilege('app_user', 'trial_claims', 'created_at', 'UPDATE') as dates,
                has_column_privilege('app_user', 'trial_claims', 'value_hmac', 'UPDATE') as rewrites,
@@ -97,7 +104,7 @@ it('has its columns, keys, index and grants, and no row-level security', functio
         SQL);
     expect((array) $can)->toBe([
         'reads' => true, 'adds' => true, 'deletes' => false, 'truncates' => false,
-        'verifies' => true, 'moves' => true, 'dates' => true,
+        'verifies' => true, 'stamps' => true, 'moves' => true, 'dates' => false,
         'rewrites' => false, 'rekinds' => false, 'rekeys' => false,
     ]);
 });
@@ -111,6 +118,8 @@ it('refuses a value the table does not take', function (array $row, string $cons
     'key version 0' => [['key_version' => 0], 'trial_claims_key_version_check'],
     'normalisation version 0' => [['norm_version' => 0], 'trial_claims_norm_version_check'],
     'a website that does not exist' => [['site_id' => 999999], 'trial_claims_site_id_foreign'],
+    'verified with no time' => [['verified_at' => null], 'trial_claims_verified_at_check'],
+    'a time but not verified' => [['verified' => false, 'verified_at' => '2026-12-01 00:00:00+00'], 'trial_claims_verified_at_check'],
 ]);
 
 it('keeps one row per value under one key version', function (): void {
@@ -139,7 +148,8 @@ it('lets the app read and add claims but never delete one', function (): void {
 
     expect(DB::table('trial_claims')->count())->toBe(1)
         ->and(fn () => DB::table('trial_claims')->delete())->toThrow(QueryException::class, 'permission denied')
-        ->and(fn () => DB::table('trial_claims')->update(['kind' => 'phone']))->toThrow(QueryException::class, 'permission denied');
+        ->and(fn () => DB::table('trial_claims')->update(['kind' => 'phone']))->toThrow(QueryException::class, 'permission denied')
+        ->and(fn () => DB::table('trial_claims')->update(['created_at' => now()]))->toThrow(QueryException::class, 'permission denied');
 });
 
 it('refuses to roll back while a claim is stored, and drops nothing', function (): void {
@@ -156,6 +166,17 @@ it('drops the table when it is empty, and up() puts it back the same, twice over
         "select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'trial_claims'::regclass order by conname"
     );
     $before = $shape();
+    // every statement the migration sends, so the lock limit can be seen to come first
+    $sent = [];
+    DB::connection('pgsql_admin')->listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+    $limitFirst = static function (array $sent, string $ddl): bool {
+        $limit = array_search("SET LOCAL lock_timeout = '5s'", $sent, true);
+        $at = array_key_first(array_filter($sent, static fn (string $sql): bool => str_contains($sql, $ddl)));
+
+        return $limit !== false && $at !== null && $limit < $at;
+    };
 
     try {
         asTrialClaimsMigrator(function () use ($migration): void {
@@ -163,6 +184,8 @@ it('drops the table when it is empty, and up() puts it back the same, twice over
             $migration->down();
         });
         $dropped = DB::connection('pgsql_admin')->scalar("select to_regclass('public.trial_claims') is null");
+        $downSent = $sent;
+        $sent = [];
     } finally {
         // Whatever failed above, the schema is left as it was found.
         asTrialClaimsMigrator(function () use ($migration): void {
@@ -171,5 +194,7 @@ it('drops the table when it is empty, and up() puts it back the same, twice over
         });
     }
 
-    expect($dropped)->toBeTrue()->and($shape())->toEqual($before);
+    expect($dropped)->toBeTrue()->and($shape())->toEqual($before)
+        ->and($limitFirst($downSent, 'LOCK TABLE public.trial_claims'))->toBeTrue()
+        ->and($limitFirst($sent, 'CREATE TABLE IF NOT EXISTS public.trial_claims'))->toBeTrue();
 })->skip(getenv('CI') !== 'true', 'drops and re-creates the table: runs on CI\'s own database only');

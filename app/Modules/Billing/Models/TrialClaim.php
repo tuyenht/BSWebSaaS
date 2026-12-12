@@ -9,9 +9,10 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * GLOBAL table (D6): one value (an email, a phone) that started a free trial, stored only as an HMAC
- * (migration 2131_01_01_000000). Written and read only through Billing\Support\TrialClaims: it keys
- * the value, checks every live key version and runs inside the caller's transaction. Nothing is
- * mass-assignable; rows are never deleted by the application and have no updated_at.
+ * (migration 2131_01_01_000000). Written and read only through Billing\Support\TrialClaims: it
+ * normalises and keys the value, checks every live key and normalisation version and runs inside the
+ * caller's transaction. Nothing is mass-assignable; rows are never deleted by the application and have
+ * no updated_at.
  *
  * value_hmac is bytea (PDO hands it back as a stream), so it stays hidden; compare it in SQL.
  *
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $norm_version
  * @property int|null $site_id
  * @property bool $verified
+ * @property CarbonImmutable|null $verified_at
  * @property CarbonImmutable $created_at
  */
 final class TrialClaim extends Model
@@ -47,6 +49,7 @@ final class TrialClaim extends Model
             'norm_version' => 'integer',
             'site_id' => 'integer',
             'verified' => 'boolean',
+            'verified_at' => 'immutable_datetime',
             'created_at' => 'immutable_datetime',
         ];
     }
