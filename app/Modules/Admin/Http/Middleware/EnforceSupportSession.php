@@ -81,6 +81,18 @@ final readonly class EnforceSupportSession
     }
 
     /**
+     * Whether the request carries a support session that handle() would end now. Writes no audit row
+     * and signs no one out (at most it drops a support key left by another account, as any admin page
+     * would), so a page that runs without this middleware (the storefront) can treat it as a visitor's.
+     */
+    public function over(): bool
+    {
+        $session = $this->support->current();
+
+        return $session !== null && ($this->endedElsewhere($session) || $this->whyEnd($session) !== null);
+    }
+
+    /**
      * Whether the session's end is already on record (one lookup on the session-code index; the
      * session began at most the longest duration, plus the link's minute, before it expires).
      *

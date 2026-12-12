@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -7,6 +9,7 @@ use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * A website its owner has put under maintenance (Cài đặt › Bảo mật & Nâng cao) answers every
@@ -153,6 +156,39 @@ it('shows the maintenance page to anyone who is not a signed-in member of this w
     'a member of another website' => [fn ($test) => $test->actingAs(blockLibraryUser(2, 'owner'))->withCookie((string) config('session.cookie'), 'x')->get('http://a.test/')],
     'an account with no role here' => [fn ($test) => $test->actingAs(User::factory()->create())->withCookie((string) config('session.cookie'), 'x')->get('http://a.test/')],
 ]);
+
+it('shows the maintenance page to a member whose session was signed out from another device', function (): void {
+    mtSet(1, ['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null]);
+    $member = blockLibraryUser(1, 'owner');
+    $sid = Str::random(40);
+
+    // the same session, still valid, sees the website
+    $this->actingAs($member)->withCookie((string) config('session.cookie'), $sid)->get('http://a.test/')->assertOk();
+
+    app(SignedInDevices::class)->forget($member->id, SignedInDevices::keyOf($sid));
+
+    $response = $this->actingAs($member)->withCookie((string) config('session.cookie'), $sid)->get('http://a.test/');
+    $response->assertStatus(503);
+    expect((string) $response->getContent())->not->toContain('Trang chủ Ánh Kim Hà');
+});
+
+it('shows the maintenance page to a member on a request from an address the website\'s admin refuses', function (): void {
+    mtSet(1, ['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null]);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY],
+        ['value' => ['on' => true, 'entries' => [['address' => '203.0.113.0/24', 'note' => '']]]],
+    ));
+    $member = blockLibraryUser(1, 'owner');
+
+    // from a listed address the member sees the website
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.24'])->actingAs($member)
+        ->withCookie((string) config('session.cookie'), 'member')->get('http://a.test/')->assertOk();
+
+    $response = $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs($member)
+        ->withCookie((string) config('session.cookie'), 'member')->get('http://a.test/');
+    $response->assertStatus(503);
+    expect((string) $response->getContent())->not->toContain('Trang chủ Ánh Kim Hà');
+});
 
 it('leaves another website open', function (): void {
     mtSet(1, ['on' => true, 'messages' => ['vi' => 'Bảo trì'], 'reopens_at' => null]);
