@@ -215,7 +215,8 @@ it('never puts a bigint id in a link', function (): void {
 
     expect($links[1])->not->toBeEmpty();
     foreach ($links[1] as $segment) {
-        expect($segment)->toMatch('/^[0-9A-Z]{26}$/');
+        // «Tạo website» opens /sites/new: a fixed word, not a row's key
+        expect($segment)->toMatch('/^(?:[0-9A-Z]{26}|new)$/');
     }
 });
 

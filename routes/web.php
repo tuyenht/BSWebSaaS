@@ -54,6 +54,7 @@ use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
@@ -196,6 +197,9 @@ Route::domain((string) config('tenancy.platform_host'))
 
         // Operator site directory (read-only) + global audit log (cross-site).
         Route::get('/sites', SiteIndex::class)->name('platform.sites.index');
+        // «Tạo website»: seeing it needs platform.sites.view, every step platform.sites.manage (checked by
+        // the component on every request, including Livewire updates). Before /sites/{ulid}.
+        Route::get('/sites/new', SiteCreate::class)->name('platform.sites.create');
         Route::get('/sites/{ulid}', SiteDetail::class)->name('platform.sites.show');
         // One site's domain names; reading needs platform.sites.view, changing platform.sites.manage
         // (checked by the component on every request, including Livewire updates).

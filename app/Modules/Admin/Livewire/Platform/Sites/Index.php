@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire\Platform\Sites;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
@@ -221,6 +222,9 @@ final class Index extends Component
             'canOpenCustomers' => $permissions->canOpenCustomers($member),
             'canImpersonate' => $permissions->canImpersonate($member),
             'roleStrip' => $permissions->roleStrip($member),
+            // «Tạo website»: locked with the reason for a member who may only look (the board's manageWhy)
+            'createLock' => $permissions->canManage($member) ? null
+                : Cast::string(__('admin.psites.wz_locked_why', ['role' => app(CustomerPermissions::class)->groupName($member)])),
         ]);
         $view->title(__('admin.platform_sites'));
 
