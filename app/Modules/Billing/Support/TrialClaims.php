@@ -31,7 +31,18 @@ use RuntimeException;
  *  - the normalisation (NORMALISERS): this class normalises what the caller passes (the value as
  *    typed, or already normalised: normalising is idempotent) under every live version; new claims
  *    are written under the newest. A changed rule is a new version added to the list, so claims made
- *    under the old rule still count while it stays listed.
+ *    under the old rule still count while it stays listed, but only for a value whose form under
+ *    the old rule is the one the claim was made with. A claim holds an HMAC, never the value, so it
+ *    can never be normalised again under a later rule: a later rule that folds less, or refuses what
+ *    the old one took, can miss an old verified claim of the same person (a form the old rule kept
+ *    apart, a value the newest rule refuses, or any claim once the old version is unlisted). That is
+ *    inherent to storing only an HMAC; a new version is a change to weigh, not a free fix.
+ *
+ * A key version is held to the key it was first used with (trial_claim_keys): on its first use its
+ * check value (HMAC-SHA-256 of a fixed label under the key) is stored, and every use compares it, for
+ * the current and the previous key alike. A key changed under the same version would make every
+ * claim made under that version silently unfindable (its HMACs no longer match), so it is refused
+ * with a RuntimeException instead, and `billing:trial-claim-keys` fails on it too.
  *
  * Only a verified claim refuses another trial: an email proven by its code or by Google, a phone once
  * phones are verified. An unverified claim is stored (one row per value and key) and refuses nothing;
@@ -48,6 +59,9 @@ final class TrialClaims
     public const array NORMALISERS = [1 => TrialClaimNormaliserV1::class];
 
     private const int MIN_KEY_BYTES = 32;
+
+    /** What a key's check value is the HMAC of (trial_claim_keys.check_value). */
+    private const string KEY_CHECK_LABEL = "trial_claims key check\n1";
 
     /** smallint */
     private const int MAX_VERSION = 32767;
@@ -72,7 +86,7 @@ final class TrialClaims
 
         $forms = $this->forms($kind, $value);
         $normVersion = array_key_first($forms);
-        $keys = $this->keys();
+        ['keys' => $keys] = $this->keys(record: true);
         $current = array_key_first($keys);
         $written = self::digest($kind, $forms[$normVersion], $keys[$current]);
 
@@ -101,18 +115,22 @@ final class TrialClaims
     /** Whether $value already has a verified claim, under any live key and normalisation. */
     public function isClaimed(TrialClaimKind $kind, string $value): bool
     {
-        return $this->verifiedUnder($kind, self::digests($kind, $this->forms($kind, $value), $this->keys()));
+        $forms = $this->forms($kind, $value);
+
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']));
     }
 
     /**
      * The claims stored per key version, and which versions are live (checked as claim() checks
-     * them: a key that would be refused throws here too).
+     * them: a key that would be refused, or that is not the key its version was first used with,
+     * throws here too). Read-only: a live version not used yet is listed as unchecked, not recorded.
      *
-     * @return array{live: list<int>, counts: array<int, int>} counts: key version => claims
+     * @return array{live: list<int>, unchecked: list<int>, counts: array<int, int>} counts: key version => claims
      */
     public function keyVersionCounts(): array
     {
-        $live = array_keys($this->keys());
+        ['keys' => $keys, 'unchecked' => $unchecked] = $this->keys(record: false);
+        $live = array_keys($keys);
         $counts = [];
         /** @var list<object{key_version: int|string, claims: int|string}> $rows */
         $rows = DB::select('select key_version, count(*) as claims from trial_claims group by key_version order by key_version');
@@ -120,7 +138,7 @@ final class TrialClaims
             $counts[Cast::int($row->key_version)] = Cast::int($row->claims);
         }
 
-        return ['live' => $live, 'counts' => $counts];
+        return ['live' => $live, 'unchecked' => $unchecked, 'counts' => $counts];
     }
 
     /**
@@ -200,11 +218,13 @@ final class TrialClaims
     }
 
     /**
-     * The live keys, the current one first.
+     * The live keys, the current one first, each held to the key its version was first used with
+     * (checkKeys). With $record, a version used for the first time has its check value stored.
      *
-     * @return non-empty-array<int, string> key version => key
+     * @return array{keys: non-empty-array<int, string>, unchecked: list<int>} key version => key; the
+     *                                                                         versions with no check value stored
      */
-    private function keys(): array
+    private function keys(bool $record): array
     {
         $config = Cast::arr(config('billing.trial_claim_keys'));
         $current = Cast::arr($config['current'] ?? null);
@@ -223,7 +243,67 @@ final class TrialClaims
             $keys[$version] = $key;
         }
 
-        return $keys;
+        return ['keys' => $keys, 'unchecked' => self::checkKeys($keys, $record)];
+    }
+
+    /**
+     * Compares each live key with the check value stored for its version, and throws when one differs:
+     * a key replaced under the same version would leave every claim of that version unfindable. With
+     * $record, the versions with no check value yet get one (a concurrent first use may win the insert;
+     * the values are read again and compared either way).
+     *
+     * @param  non-empty-array<int, string>  $keys  key version => key
+     * @return list<int> the versions that still have no check value
+     */
+    private static function checkKeys(array $keys, bool $record): array
+    {
+        $stored = self::storedKeyChecks(array_keys($keys));
+        $missing = array_diff_key($keys, $stored);
+        if ($missing !== [] && $record) {
+            $rows = [];
+            $bindings = [];
+            foreach ($missing as $version => $key) {
+                $rows[] = "(?, decode(?, 'hex'))";
+                array_push($bindings, $version, self::keyCheck($key));
+            }
+            DB::insert('insert into trial_claim_keys (key_version, check_value) values '.implode(', ', $rows).' on conflict (key_version) do nothing', $bindings);
+            $stored = self::storedKeyChecks(array_keys($keys));
+        }
+
+        $current = array_key_first($keys);
+        foreach ($keys as $version => $key) {
+            if (isset($stored[$version]) && ! hash_equals($stored[$version], self::keyCheck($key))) {
+                $name = $version === $current ? 'TRIAL_CLAIM_KEY' : 'TRIAL_CLAIM_PREVIOUS_KEY';
+                throw new RuntimeException("{$name} is not the key that key version {$version} was first used with, so no claim made under that version would be found. Put that version's key back; a new key takes the next version (and the old one stays as TRIAL_CLAIM_PREVIOUS_KEY while its claims must count).");
+            }
+        }
+
+        return array_values(array_diff(array_keys($keys), array_keys($stored)));
+    }
+
+    /**
+     * @param  list<int>  $versions
+     * @return array<int, string> key version => check value as hex
+     */
+    private static function storedKeyChecks(array $versions): array
+    {
+        $checks = [];
+        /** @var list<object{key_version: int|string, check_hex: string}> $rows */
+        $rows = DB::select(
+            "select key_version, encode(check_value, 'hex') as check_hex from trial_claim_keys where key_version in (".implode(', ', array_fill(0, count($versions), '?')).')',
+            $versions,
+        );
+        foreach ($rows as $row) {
+            $checks[Cast::int($row->key_version)] = Cast::string($row->check_hex);
+        }
+
+        return $checks;
+    }
+
+    /** A key's check value, as hex: HMAC-SHA-256 of a fixed label under the key. */
+    private static function keyCheck(string $key): string
+    {
+        return hash_hmac('sha256', self::KEY_CHECK_LABEL, $key);
     }
 
     /** @param  array<string, mixed>  $entry */

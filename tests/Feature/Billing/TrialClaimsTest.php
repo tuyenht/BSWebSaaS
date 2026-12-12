@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\DB;
  * One free trial per person (issue #1312): TrialClaims normalises each email or phone and stores an
  * HMAC of it under a key of its own (never the value, never APP_KEY or the pepper), inside the
  * transaction that creates the trial website. Only a verified claim refuses a second trial, and a
- * claim made under the previous key, or under an older normalisation still listed, still counts.
+ * claim made under the previous key, or under an older normalisation still listed, still counts. A key
+ * version stays held to the key it was first used with (trial_claim_keys): a key changed under the same
+ * version is refused, never a silent loss of every claim made under it.
  */
 
 /** A stand-in second normalisation version: version 1, and dots dropped from every email name. */
@@ -61,12 +63,12 @@ function tcRows(): array
 
 beforeEach(function (): void {
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate trial_claims restart identity');
+    DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
     tcKeys(1, tcKey('a'));
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate trial_claims restart identity');
+    DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
 });
 
 it('records a verified email under the current key, never the email itself, and refuses it a second time', function (): void {
@@ -153,6 +155,25 @@ it('normalises what it is given, so the forms of one inbox or one number are one
     ]);
 });
 
+it('normalises idempotently, so a normalised value given again is the same claim', function (TrialClaimKind $kind, string $typed, string $form): void {
+    $v1 = new TrialClaimNormaliserV1;
+
+    expect($v1->normalise($kind, $typed))->toBe($form)
+        ->and($v1->normalise($kind, $form))->toBe($form);
+})->with([
+    'a tag after a dot' => [TrialClaimKind::Email, 'john.+promo@example.com', 'john@example.com'],
+    'Gmail, a tag after a dot' => [TrialClaimKind::Email, ' Jo.hn.+promo@GoogleMail.com', 'john@gmail.com'],
+    'a name that is only a tag' => [TrialClaimKind::Email, '+shop@Example.vn', '+shop@example.vn'],
+    'an internationalised domain' => [TrialClaimKind::Email, 'An+1@BảoSơn.vn', 'an@xn--bosn-ngb7665b.vn'],
+    'a national phone number' => [TrialClaimKind::Phone, '0901 234 567', '+84901234567'],
+]);
+
+it('claims the dotted, tagged form of an inbox as that inbox', function (): void {
+    expect(tcClaim(TrialClaimKind::Email, 'john.+promo@example.com', 1))->toBeTrue()
+        ->and(app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'john@example.com'))->toBeTrue()
+        ->and(tcClaim(TrialClaimKind::Email, 'john@example.com', 2))->toBeFalse();
+});
+
 it('refuses a value the newest normalisation does not take', function (TrialClaimKind $kind, string $value): void {
     expect(fn () => DB::transaction(fn () => app(TrialClaims::class)->claim($kind, $value, 1, true)))
         ->toThrow(InvalidArgumentException::class, 'the newest normalisation refused the value')
@@ -219,6 +240,50 @@ it('refuses a key that is missing, short, broken, or not its own', function (Clo
     'previous key the same as the current' => [fn () => tcKeys(2, tcKey('a'), 1, tcKey('a')), 'the same key as TRIAL_CLAIM_KEY'],
     'previous key the same bytes, written plain' => [fn () => tcKeys(2, tcKey('a'), 1, str_repeat('a', 32)), 'the same key as TRIAL_CLAIM_KEY'],
 ]);
+
+it('holds each key version to the key it was first used with, the current and the previous alike', function (): void {
+    $checks = static fn (): array => array_map(
+        static fn (object $row): array => [(int) $row->key_version, $row->check_hex],
+        DB::connection('pgsql_admin')->select("select key_version, encode(check_value, 'hex') as check_hex from trial_claim_keys order by key_version"),
+    );
+    $check = static fn (string $byte): string => hash_hmac('sha256', "trial_claims key check\n1", str_repeat($byte, 32));
+
+    // a read records the version on its first use too
+    expect(app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'an@example.com'))->toBeFalse()
+        ->and($checks())->toBe([[1, $check('a')]]);
+    tcClaim(TrialClaimKind::Email, 'an@example.com', 1);
+
+    // TRIAL_CLAIM_KEY changed under the same version: refused, never a silent miss
+    tcKeys(1, tcKey('z'));
+    expect(fn () => app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'an@example.com'))
+        ->toThrow(RuntimeException::class, 'TRIAL_CLAIM_KEY is not the key that key version 1 was first used with')
+        ->and(fn () => tcClaim(TrialClaimKind::Email, 'binh@example.com', 2))
+        ->toThrow(RuntimeException::class, 'TRIAL_CLAIM_KEY is not the key that key version 1 was first used with');
+    expect(Artisan::call('billing:trial-claim-keys'))->toBe(1)
+        ->and(Artisan::output())->toContain('TRIAL_CLAIM_KEY is not the key that key version 1 was first used with');
+
+    // a proper rotation records the new version; the previous key is checked as well
+    tcKeys(2, tcKey('b'), 1, tcKey('a'));
+    expect(app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'an@example.com'))->toBeTrue()
+        ->and($checks())->toBe([[1, $check('a')], [2, $check('b')]]);
+    tcKeys(2, tcKey('b'), 1, tcKey('z'));
+    expect(fn () => app(TrialClaims::class)->isClaimed(TrialClaimKind::Email, 'an@example.com'))
+        ->toThrow(RuntimeException::class, 'TRIAL_CLAIM_PREVIOUS_KEY is not the key that key version 1 was first used with');
+    expect(Artisan::call('billing:trial-claim-keys'))->toBe(1)
+        ->and(Artisan::output())->toContain('TRIAL_CLAIM_PREVIOUS_KEY is not the key that key version 1 was first used with');
+
+    // nothing was written under a refused key, and no check value was replaced
+    expect(tcRows())->toHaveCount(1)
+        ->and($checks())->toBe([[1, $check('a')], [2, $check('b')]]);
+});
+
+it('checks without recording: a version not used yet is reported, not stored', function (): void {
+    tcKeys(4, tcKey('d'));
+
+    expect(Artisan::call('billing:trial-claim-keys'))->toBe(0)
+        ->and(Artisan::output())->toContain('Key version 4 has not been used yet')
+        ->and((int) DB::connection('pgsql_admin')->scalar('select count(*) from trial_claim_keys'))->toBe(0);
+});
 
 it('counts the claims per key version, and fails on claims under a key that is no longer set', function (): void {
     tcClaim(TrialClaimKind::Email, 'an@example.com', 1);

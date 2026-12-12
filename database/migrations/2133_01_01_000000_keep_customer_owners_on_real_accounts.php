@@ -30,11 +30,13 @@ use Illuminate\Support\Facades\DB;
  *  2. a customer with no owner gets one only where the account is beyond doubt. The candidates are the
  *     accounts holding the website role `owner` (a role not in the trash) on the customer's first
  *     website still in use (lowest id, not in the trash): the accounts Provisioning\Support\FirstOwner
- *     reads. Exactly one candidate → that account. Several → the one candidate who is a member of the
- *     customer (tenant_users, which provisioning writes for the account it gives the website), when
- *     exactly one is; an agency or staff account given the owner role later is no member. Anything
- *     else (no candidate, several members, no member among several, no website in use) keeps NULL:
- *     the lowest id is no proof, and a wrong owner set here would never be corrected by a re-run.
+ *     reads. The owner is the one candidate who is a member of the customer (tenant_users, which
+ *     provisioning writes for the account it gives the website), when exactly one is, whether that
+ *     candidate is alone or among several: an agency or staff account given the owner role is no
+ *     member, and a sole owner who is no member of the customer is no proof either. Anything else (no
+ *     candidate, a sole candidate who is no member, several members, no member among several, no
+ *     website in use) keeps NULL: the lowest id is no proof, and a wrong owner set here would never
+ *     be corrected by a re-run.
  *     A NULL owner is what the application already handles: the platform's customer list and customer
  *     page show «Chưa có» (admin.customers_none) and search finds the customer by its own name only;
  *     no other code reads the column yet. An owner already set is never changed, so a second run
@@ -120,8 +122,8 @@ return new class extends Migration
                       AND r.deleted_at IS NULL
                 ), picked AS (
                     SELECT tenant_id,
-                           CASE WHEN count(*) = 1 THEN min(user_id)
-                                WHEN count(*) FILTER (WHERE member) = 1 THEN min(user_id) FILTER (WHERE member)
+                           -- alone or among several, only a member of the customer is proof
+                           CASE WHEN count(*) FILTER (WHERE member) = 1 THEN min(user_id) FILTER (WHERE member)
                            END AS user_id
                     FROM candidates
                     GROUP BY tenant_id

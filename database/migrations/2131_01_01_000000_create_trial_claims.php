@@ -34,6 +34,12 @@ use Illuminate\Support\Facades\DB;
  *    lookup reads. An unverified row is turned verified (with the new website) by the first verified
  *    claim of the same value; a verified row is never claimed again.
  *
+ *  - trial_claim_keys — one row per key version: check_value, HMAC-SHA-256 of a fixed label under
+ *    the key that version was first used with (32 bytes, CHECK), written on that first use. Every
+ *    use compares it, so a key changed under the same version (which would leave every claim of that
+ *    version unfindable, silently) is refused instead (Billing\Support\TrialClaims). It reveals
+ *    nothing of the key. app_user: SELECT and INSERT only (a version's key is never re-recorded).
+ *
  * Platform-wide (list D6 in docs/design.md §17): a person's trial is per platform, not per website,
  * and the sign-up that writes it runs on the platform's sign-up host with no website context. The
  * table carries a site_id with NO row-level security, an exception listed in
@@ -44,14 +50,14 @@ use Illuminate\Support\Facades\DB;
  * Indexes: the UNIQUE above serves every lookup (kind, value_hmac, key_version). trial_claims_site_id_index
  * (partial on IS NOT NULL) serves deleting a website (the SET NULL lookup) and finding a website's claims.
  *
- * app_user: SELECT and INSERT; UPDATE only of what turning an unverified claim verified writes
+ * app_user on trial_claims: SELECT and INSERT; UPDATE only of what turning an unverified claim verified writes
  * (verified, verified_at, site_id); no DELETE: a claim is kept (how long is an open question for the
  * owner).
  *
  * Locks: the new table takes none that matter, but its FOREIGN KEY to sites takes SHARE ROW EXCLUSIVE
  * on sites until this commits: reads of sites go on, writes to sites wait. lock_timeout 5s (up and
  * down): a wait that runs out rolls everything back, and the migration can be run again. down()
- * refuses while any claim is stored.
+ * refuses while any claim is stored; with none, it drops trial_claim_keys too.
  */
 return new class extends Migration
 {
@@ -85,13 +91,24 @@ return new class extends Migration
 
                 CREATE INDEX IF NOT EXISTS trial_claims_site_id_index ON public.trial_claims (site_id) WHERE site_id IS NOT NULL;
 
+                CREATE TABLE IF NOT EXISTS public.trial_claim_keys (
+                    key_version smallint PRIMARY KEY,
+                    check_value bytea NOT NULL,
+                    created_at  timestamptz NOT NULL DEFAULT now(),
+                    CONSTRAINT trial_claim_keys_key_version_check CHECK (key_version >= 1),
+                    CONSTRAINT trial_claim_keys_check_value_check CHECK (octet_length(check_value) = 32)
+                );
+
                 REVOKE ALL ON public.trial_claims FROM PUBLIC;
+                REVOKE ALL ON public.trial_claim_keys FROM PUBLIC;
                 DO $do$
                 BEGIN
                     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
                         REVOKE ALL ON public.trial_claims FROM app_user;
                         GRANT SELECT, INSERT ON public.trial_claims TO app_user;
                         GRANT UPDATE (verified, verified_at, site_id) ON public.trial_claims TO app_user;
+                        REVOKE ALL ON public.trial_claim_keys FROM app_user;
+                        GRANT SELECT, INSERT ON public.trial_claim_keys TO app_user;
                     END IF;
                 END
                 $do$;
@@ -107,21 +124,22 @@ return new class extends Migration
 
         DB::transaction(function (): void {
             DB::statement("SET LOCAL lock_timeout = '5s'");
-            if (Cast::bool(DB::scalar("SELECT to_regclass('public.trial_claims') IS NULL"))) {
-                return;
+            if (Cast::bool(DB::scalar("SELECT to_regclass('public.trial_claims') IS NOT NULL"))) {
+                // Hold the table, so no claim can be written between the count and the drop.
+                DB::statement('LOCK TABLE public.trial_claims IN ACCESS EXCLUSIVE MODE');
+                $stored = Cast::int(DB::scalar('SELECT count(*) FROM public.trial_claims'));
+                if ($stored > 0) {
+                    throw new RuntimeException(
+                        "Refused: trial_claims holds {$stored} claim(s); dropping it would let each of those people start another free trial. "
+                        .'Remove the claims on purpose first, then roll back.'
+                    );
+                }
+
+                DB::statement('DROP TABLE public.trial_claims');
             }
 
-            // Hold the table, so no claim can be written between the count and the drop.
-            DB::statement('LOCK TABLE public.trial_claims IN ACCESS EXCLUSIVE MODE');
-            $stored = Cast::int(DB::scalar('SELECT count(*) FROM public.trial_claims'));
-            if ($stored > 0) {
-                throw new RuntimeException(
-                    "Refused: trial_claims holds {$stored} claim(s); dropping it would let each of those people start another free trial. "
-                    .'Remove the claims on purpose first, then roll back.'
-                );
-            }
-
-            DB::statement('DROP TABLE public.trial_claims');
+            // with no claim left, which key each version had no longer matters
+            DB::statement('DROP TABLE IF EXISTS public.trial_claim_keys');
         });
     }
 };

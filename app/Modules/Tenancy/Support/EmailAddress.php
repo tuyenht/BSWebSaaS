@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Signup\Support;
+namespace App\Modules\Tenancy\Support;
 
 /**
  * The two forms of an email typed at sign-up.
@@ -15,9 +15,15 @@ namespace App\Modules\Signup\Support;
  *    folding below would see that, so one inbox could pass as any number of people.
  *  - identity(): the person behind the address, for "one sign-up, one trial per person" and the
  *    sign-up limits: as normalize(), with a `+tag` dropped from the name part (an@x.vn and
- *    an+2@x.vn are one inbox) and, for Gmail only (gmail.com, googlemail.com, which are one
- *    service), the dots in the name dropped and the domain written gmail.com. Other providers
- *    may treat dots as part of the name, so theirs are kept.
+ *    an+2@x.vn are one inbox) and the dots left at its end by that dropped (john.+x@x.vn is
+ *    john@x.vn), and, for Gmail only (gmail.com, googlemail.com, which are one service), the dots in
+ *    the name dropped and the domain written gmail.com. Other providers may treat dots as part of
+ *    the name, so theirs are kept. What it returns is itself a valid address whose identity is
+ *    itself, so an identity passed back in is unchanged; anything that would not be is null.
+ *
+ * In the base module (Tenancy) because two modules need the one rule: the sign-up (its limits) and
+ * Billing's trial claims (Billing\Support\TrialClaimNormaliserV1), whose stored claims a second copy
+ * of the rule would drift away from.
  */
 final class EmailAddress
 {
@@ -58,7 +64,8 @@ final class EmailAddress
         }
 
         [$local, $domain] = explode('@', $address, 2);
-        $untagged = explode('+', $local, 2)[0];
+        // a tag goes with the dots before it: john.+x is john, never «john.», which is no address
+        $untagged = rtrim(explode('+', $local, 2)[0], '.');
         if ($untagged !== '') {
             $local = $untagged;
         }
@@ -68,7 +75,10 @@ final class EmailAddress
             $domain = 'gmail.com';
         }
 
-        return $local === '' ? null : $local.'@'.$domain;
+        $identity = $local.'@'.$domain;
+
+        // what the sign-up and the trial claims store must come back unchanged when it is read again
+        return $local !== '' && self::normalize($identity) === $identity ? $identity : null;
     }
 
     /** The address's domain in ASCII, or null when the address is not valid. */

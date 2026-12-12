@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * website row is deleted (SET NULL). Platform-wide with no row-level security (listed in
  * RlsCoverageTest); app_user reads, adds and turns a claim verified, and never deletes one or
  * rewrites when it was made. up() and down() wait at most 5s for a lock (the key to sites locks
- * sites). down() refuses while a claim is stored.
+ * sites). down() refuses while a claim is stored. Beside it, trial_claim_keys: one 32-byte check value
+ * per key version, which app_user reads and adds and never changes.
  */
 
 function trialClaimsMigration(): Migration
@@ -45,11 +46,11 @@ function insertTrialClaim(array $overrides = []): void
 
 beforeEach(function (): void {
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate trial_claims restart identity');
+    DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate trial_claims restart identity');
+    DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
 });
 
 it('has its columns, keys, index and grants, and no row-level security', function (): void {
@@ -107,6 +108,49 @@ it('has its columns, keys, index and grants, and no row-level security', functio
         'verifies' => true, 'stamps' => true, 'moves' => true, 'dates' => false,
         'rewrites' => false, 'rekinds' => false, 'rekeys' => false,
     ]);
+});
+
+it('keeps one 32-byte check value per key version, which the app reads and adds but never changes', function (): void {
+    $admin = DB::connection('pgsql_admin');
+
+    $columns = array_map(
+        static fn (object $c): array => [$c->column_name, $c->data_type, $c->is_nullable],
+        $admin->select("select column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name = 'trial_claim_keys' order by ordinal_position"),
+    );
+    expect($columns)->toBe([
+        ['key_version', 'smallint', 'NO'],
+        ['check_value', 'bytea', 'NO'],
+        ['created_at', 'timestamp with time zone', 'NO'],
+    ]);
+
+    $constraints = collect($admin->select("select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'trial_claim_keys'::regclass order by conname"))
+        ->mapWithKeys(static fn (object $c): array => [$c->conname => $c->def])->all();
+    expect($constraints)->toBe([
+        'trial_claim_keys_check_value_check' => 'CHECK ((octet_length(check_value) = 32))',
+        'trial_claim_keys_key_version_check' => 'CHECK ((key_version >= 1))',
+        'trial_claim_keys_pkey' => 'PRIMARY KEY (key_version)',
+    ]);
+
+    $can = $admin->selectOne(<<<'SQL'
+        select has_table_privilege('app_user', 'trial_claim_keys', 'SELECT') as reads,
+               has_table_privilege('app_user', 'trial_claim_keys', 'INSERT') as adds,
+               has_table_privilege('app_user', 'trial_claim_keys', 'UPDATE') as changes,
+               has_table_privilege('app_user', 'trial_claim_keys', 'DELETE') as deletes,
+               has_table_privilege('app_user', 'trial_claim_keys', 'TRUNCATE') as truncates,
+               has_table_privilege('public', 'trial_claim_keys', 'SELECT') as public_reads
+        SQL);
+    expect((array) $can)->toBe(['reads' => true, 'adds' => true, 'changes' => false, 'deletes' => false, 'truncates' => false, 'public_reads' => false]);
+
+    DB::insert("insert into trial_claim_keys (key_version, check_value) values (1, decode(?, 'hex'))", [str_repeat('ab', 32)]);
+    expect(DB::table('trial_claim_keys')->count())->toBe(1)
+        ->and(fn () => DB::insert("insert into trial_claim_keys (key_version, check_value) values (2, decode(?, 'hex'))", [str_repeat('ab', 31)]))
+        ->toThrow(QueryException::class, 'trial_claim_keys_check_value_check')
+        ->and(fn () => DB::insert("insert into trial_claim_keys (key_version, check_value) values (0, decode(?, 'hex'))", [str_repeat('ab', 32)]))
+        ->toThrow(QueryException::class, 'trial_claim_keys_key_version_check')
+        ->and(fn () => DB::insert("insert into trial_claim_keys (key_version, check_value) values (1, decode(?, 'hex'))", [str_repeat('cd', 32)]))
+        ->toThrow(QueryException::class, 'trial_claim_keys_pkey')
+        ->and(fn () => DB::table('trial_claim_keys')->update(['created_at' => now()]))->toThrow(QueryException::class, 'permission denied')
+        ->and(fn () => DB::table('trial_claim_keys')->delete())->toThrow(QueryException::class, 'permission denied');
 });
 
 it('refuses a value the table does not take', function (array $row, string $constraint): void {
@@ -183,7 +227,7 @@ it('drops the table when it is empty, and up() puts it back the same, twice over
             $migration->down();
             $migration->down();
         });
-        $dropped = DB::connection('pgsql_admin')->scalar("select to_regclass('public.trial_claims') is null");
+        $dropped = DB::connection('pgsql_admin')->scalar("select to_regclass('public.trial_claims') is null and to_regclass('public.trial_claim_keys') is null");
         $downSent = $sent;
         $sent = [];
     } finally {
@@ -195,6 +239,8 @@ it('drops the table when it is empty, and up() puts it back the same, twice over
     }
 
     expect($dropped)->toBeTrue()->and($shape())->toEqual($before)
+        ->and(DB::connection('pgsql_admin')->scalar("select to_regclass('public.trial_claim_keys') is not null"))->toBeTrue()
+        ->and(DB::connection('pgsql_admin')->scalar("select has_table_privilege('app_user', 'trial_claim_keys', 'INSERT')"))->toBeTrue()
         ->and($limitFirst($downSent, 'LOCK TABLE public.trial_claims'))->toBeTrue()
         ->and($limitFirst($sent, 'CREATE TABLE IF NOT EXISTS public.trial_claims'))->toBeTrue();
 })->skip(getenv('CI') !== 'true', 'drops and re-creates the table: runs on CI\'s own database only');

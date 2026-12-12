@@ -10,12 +10,14 @@ use RuntimeException;
 
 /**
  * Read-only check of the trial claim keys (Billing\Support\TrialClaims): prints how many claims are
- * stored under each key version, and fails when the keys are refused or when claims are stored under a
- * version that is neither the current nor the previous key. Those claims no longer count (a row cannot
+ * stored under each key version, and fails when the keys are refused, when a key is not the one its
+ * version was first used with (trial_claim_keys: a key changed under the same version leaves every
+ * claim of that version unfindable), or when claims are stored under a version that is neither the
+ * current nor the previous key. Those claims no longer count (a row cannot
  * be re-keyed: the value is not stored), so each of those people could start another trial; put that
  * key back as TRIAL_CLAIM_PREVIOUS_KEY before going on.
  *
- * A release that changes the keys runs it before and after.
+ * A release that changes a key runs it before (exit 0 required) and after.
  */
 final class CheckTrialClaimKeys extends Command
 {
@@ -23,12 +25,12 @@ final class CheckTrialClaimKeys extends Command
     protected $signature = 'billing:trial-claim-keys';
 
     #[\Override]
-    protected $description = 'Count the trial claims per key version and fail when claims are under a key that is no longer set (read-only)';
+    protected $description = 'Count the trial claims per key version; fail when a key is refused, is not the key its version was first used with, or claims are under a key no longer set (read-only)';
 
     public function handle(TrialClaims $claims): int
     {
         try {
-            ['live' => $live, 'counts' => $counts] = $claims->keyVersionCounts();
+            ['live' => $live, 'unchecked' => $unchecked, 'counts' => $counts] = $claims->keyVersionCounts();
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
 
@@ -36,6 +38,9 @@ final class CheckTrialClaimKeys extends Command
         }
 
         $this->line('Live key versions: '.implode(', ', $live));
+        foreach ($unchecked as $version) {
+            $this->line("Key version {$version} has not been used yet: its first use records which key it is.");
+        }
         $this->table(['Key version', 'Claims', 'Live'], array_map(
             static fn (int $version, int $count): array => [$version, $count, in_array($version, $live, true) ? 'yes' : 'NO'],
             array_keys($counts),

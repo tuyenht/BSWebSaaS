@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
  * triggers hold it like a foreign key (a key would make the suite's TRUNCATE users CASCADE empty
  * every customer): it must name an account, and deleting the account clears it. The migration gives
  * a customer with no owner the owner of its first website in use only when that account is beyond
- * doubt (the one owner there, or the one owner there who is a member of the customer), and never
+ * doubt (the one owner there who is a member of the customer, alone or among several), and never
  * changes an owner already set.
  */
 
@@ -137,6 +137,7 @@ it('gives a customer the owner of its first website in use only when that accoun
     ownerTestCustomer(3, [11 => true, 12 => false]);
     ownerTestRole($other, 11);
     ownerTestRole($late, 12);
+    ownerTestMember($late, 3);
     // customer 4: an owner already set stays, though its website has another
     ownerTestCustomer(4, [13 => false], $kept->id);
     ownerTestRole($first, 13);
@@ -147,6 +148,7 @@ it('gives a customer the owner of its first website in use only when that accoun
         $admin->table('tenants')->where('id', 5)->update(['owner_user_id' => 987654321]);
     });
     ownerTestRole($second, 14);
+    ownerTestMember($second, 5);
     // customer 6: no website at all
     ownerTestCustomer(6, []);
     // customer 7: two owners on its website, neither a member: no proof which, so none
@@ -159,13 +161,17 @@ it('gives a customer the owner of its first website in use only when that accoun
     ownerTestRole($late, 16);
     ownerTestMember($first, 8);
     ownerTestMember($late, 8);
-    // customer 9: one owner, not a member (a staff-made website): the only candidate, so that one
+    // customer 9: one owner, not a member of the customer (an agency or staff account): no proof, so none
     ownerTestCustomer(9, [17 => false]);
     ownerTestRole($other, 17);
+    // customer 10: one owner, a member: that one
+    ownerTestCustomer(10, [18 => false]);
+    ownerTestRole($first, 18);
+    ownerTestMember($first, 10);
 
     runCustomerOwnerMigration();
 
-    $expected = [1 => $first->id, 2 => null, 3 => $late->id, 4 => $kept->id, 5 => $second->id, 6 => null, 7 => null, 8 => null, 9 => $other->id];
+    $expected = [1 => $first->id, 2 => null, 3 => $late->id, 4 => $kept->id, 5 => $second->id, 6 => null, 7 => null, 8 => null, 9 => null, 10 => $first->id];
     expect(customerOwners())->toBe($expected);
 
     $updatedAt = $admin->table('tenants')->orderBy('id')->pluck('updated_at')->all();
