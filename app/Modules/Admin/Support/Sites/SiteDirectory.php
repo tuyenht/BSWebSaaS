@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Reads the platform's website list (design 04 "Website nền tảng"). `sites`, `domains`, `tenants`,
@@ -42,6 +43,9 @@ final class SiteDirectory
     public const array PER_PAGE = [10, 20, 50];
 
     public const int SEARCH_MAX = 100;
+
+    /** How many letters or digits in a row a trigram index can look up. */
+    private const int TRIGRAM = 3;
 
     /** What a page row needs from `sites`. */
     private const array PICKED = ['sites.id', 'sites.ulid', 'sites.tenant_id', 'sites.site_type_id', 'sites.name', 'sites.status', 'sites.created_at'];
@@ -102,6 +106,69 @@ final class SiteDirectory
             'newer' => $hasNewer && $rows->isNotEmpty() ? $rows->first()->ulid : null,
             ...$this->tally($this->groups($search), $types, $plans),
         ];
+    }
+
+    /**
+     * The websites matching $search for the console's search, in the list's order (newest first, on the
+     * identity key), after the website $after (a ulid; one that is no website continues nothing), each
+     * with the address shown under its name (shownHost: its main name, else its first): one statement,
+     * the matches found as the list finds them. Only a search an index serves (looksUp()); nothing else.
+     *
+     * @param  positive-int  $per
+     * @return array{rows: list<Site>, older: string|null}
+     */
+    public function matches(string $search, int $per, string $after = ''): array
+    {
+        if (! self::looksUp($search)) {
+            return ['rows' => [], 'older' => null];
+        }
+        $anchor = null;
+        if ($after !== '') {
+            // trashed or not: a row moved to the trash after its page was shown still marks where it ended
+            $anchor = Site::query()->withTrashed()->where('ulid', $after)->value('id');
+            if ($anchor === null) {
+                return ['rows' => [], 'older' => null];
+            }
+        }
+        $rows = $this->filtered($search)
+            ->when($anchor !== null, fn (Builder $w) => $w->where('sites.id', '<', Cast::int($anchor)))
+            ->select(['sites.id', 'sites.ulid', 'sites.name', 'sites.status'])
+            ->addSelect(['shown_host' => DB::table('domains')->select('hostname')->whereColumn('domains.site_id', 'sites.id')
+                ->orderByDesc('is_primary')->orderBy('id')->limit(1)])
+            ->orderBy('sites.id', 'desc')
+            ->limit($per + 1)
+            ->get();
+        $shown = array_values($rows->take($per)->all());
+        $last = $shown === [] ? null : $shown[array_key_last($shown)];
+
+        return ['rows' => $shown, 'older' => $rows->count() > $per && $last !== null ? $last->ulid : null];
+    }
+
+    /**
+     * How many websites match $search, counted up to $cap + 1 at most (the console search's «100+»); 0 for
+     * a search no index serves (looksUp()).
+     *
+     * @param  positive-int  $cap
+     */
+    public function matchCountUpTo(string $search, int $cap): int
+    {
+        if (! self::looksUp($search)) {
+            return 0;
+        }
+        $matches = $this->filtered($search)->toBase()->select('sites.id')->limit($cap + 1);
+
+        return Cast::int(DB::query()->fromSub($matches, 'm')->count());
+    }
+
+    /**
+     * Whether the console's search looks for websites at all: the text holds TRIGRAM letters or digits in
+     * a row, what the trigram indexes on the names can look up (a website's code has six). A shorter one
+     * would fold the name of every website and customer (no word index serves `sites.name`), so the
+     * search leaves websites out; the websites list itself still reads it.
+     */
+    public static function looksUp(string $search): bool
+    {
+        return preg_match('/[\p{L}\p{Nd}]{'.self::TRIGRAM.'}/u', self::needle($search)) === 1;
     }
 
     /**
