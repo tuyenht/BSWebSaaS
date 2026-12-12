@@ -42,11 +42,8 @@ use stdClass;
  *    first that the subscription is still what the checkout was priced from and that it is paid in time
  *    (changeStillFits());
  *  - service: an order of services changes no subscription;
- *  - renew: a running plan's next period paid ahead (OpenRenewal): recorded on the checkout only. The
- *    running plan, its price and its period stay as they are; the period end applies what was paid (the
- *    price it names becomes the subscription's then). The caller checks first that it still prices the
- *    next period to come (RenewalCheckouts::stillFits());
- *  - anything else: refused (not_payable_here), nothing written.
+ *  - renew: refused (not_payable_here), nothing written. No renewal order can be opened yet: the step that
+ *    opens them decides how their payment is applied (a renewal paid early extends the running period).
  *
  * Then the original invoice is requested in the same transaction (an `einvoices` row, `requested`), made out
  * to the customer's invoice details as they are at this moment (BillingCustomer::toSnapshot()). When those
@@ -91,11 +88,6 @@ final readonly class ApplyPaidCheckout
                 $kept = $this->change($locks, $actor, $checkout, $subscription ?? throw new LogicException('A plan change is paid with its subscription.'));
                 break;
             case 'service':
-                break;
-            case 'renew':
-                if ($subscription === null || $subscription->kind !== 'plan' || $subscription->status !== 'active') {
-                    throw new LogicException('A renewal is paid with its running plan subscription.');
-                }
                 break;
             default:
                 throw new CheckoutRefused(CheckoutRefused::NOT_PAYABLE_HERE);

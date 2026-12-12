@@ -22,11 +22,17 @@ use Throwable;
  *  - checkouts(): an open checkout whose time to pay is over (expires_at) becomes `expired`. It keeps the
  *    prices its lines hold and can still be paid by a late transfer (ConfirmPayment): only cancelling
  *    releases its prices. The subscription is locked before it, as every writer takes them.
+ *  - changeCheckouts(): a plan change's checkout (upgrade, add-on) whose time to pay ended LATE_DAYS days
+ *    ago or more is cancelled, which releases the prices it held and retires the custom plan's set it
+ *    staged. It could not be paid anyway once its time was over (its days were counted from then: a
+ *    transfer for it waits for staff); the days of grace only keep it in sight while that transfer comes.
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
- *    days ago or more with no checkout open to pay it becomes `expired`; in the same transaction its
- *    checkouts still waiting (open past their time, or expired) are cancelled, which releases the prices
- *    they held, and the custom plan's set it held is retired. The website stays on the plan it had (the
- *    trial), its data untouched. A transfer that comes later waits for staff (a transfer item).
+ *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
+ *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
+ *    still starts the plan. In the same transaction its checkouts still waiting (open past their time, or
+ *    expired) are cancelled, which releases the prices they held, and the custom plan's set it held is
+ *    retired. The website stays on the plan it had (the trial), its data untouched. A transfer that comes
+ *    later still waits for staff (a transfer item).
  *
  * Each change writes one Audit line naming `system`; the gateway is told of each cancelled checkout after
  * the commit.
@@ -35,6 +41,12 @@ final readonly class ExpireBilling
 {
     /** How many days a website's first plan waits to be paid before it expires. */
     public const int PENDING_DAYS = 7;
+
+    /**
+     * How many days after a checkout's time to pay ended a late transfer may still reach it before the
+     * platform cancels it (a pending plan's, with its subscription; a plan change's).
+     */
+    public const int LATE_DAYS = 7;
 
     /** How many rows are read at a time. */
     public const int PAGE = 200;
@@ -85,6 +97,51 @@ final readonly class ExpireBilling
         return $expired;
     }
 
+    /** @return int how many plan change checkouts were cancelled */
+    public function changeCheckouts(int $page = self::PAGE): int
+    {
+        $after = ['1970-01-01 00:00:00+00', 0];
+        $cancelled = 0;
+        do {
+            $rows = DB::select(<<<'SQL'
+                select id, subscription_id, expires_at from billing_checkouts
+                where purpose in ('upgrade', 'addon') and status in ('open', 'expired')
+                    and expires_at < now() - make_interval(days => ?) and (expires_at, id) > (?::timestamptz, ?)
+                order by expires_at, id
+                limit ?
+                SQL, [self::LATE_DAYS, ...$after, $page]);
+            foreach ($rows as $row) {
+                if (! $row instanceof stdClass) {
+                    continue;
+                }
+                $after = [Cast::string($row->expires_at), Cast::int($row->id)];
+                $ulid = BillingLocks::run(static function (BillingLocks $locks) use ($row): ?string {
+                    $sub = $row->subscription_id === null ? null : $locks->subscription(Cast::int($row->subscription_id));
+                    $checkout = $locks->checkout(Cast::int($row->id));
+                    // read again under the locks: paid or cancelled meanwhile → nothing
+                    $due = $checkout !== null && DB::table('billing_checkouts')->where('id', Cast::int($row->id))
+                        ->whereIn('purpose', ['upgrade', 'addon'])->whereIn('status', ['open', 'expired'])
+                        ->whereRaw('expires_at < now() - make_interval(days => ?)', [self::LATE_DAYS])->exists();
+                    if (! $due) {
+                        return null;
+                    }
+                    CheckoutCancellation::cancel($locks, null, $checkout, $sub, 'billing.checkout.cancelled');
+                    // the staged set checked now, not at the commit
+                    DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
+
+                    return Cast::string($checkout->ulid);
+                });
+                if ($ulid === null) {
+                    continue;
+                }
+                $cancelled++;
+                $this->tell([$ulid]);
+            }
+        } while (count($rows) === $page);
+
+        return $cancelled;
+    }
+
     /** @return int how many pending subscriptions became expired */
     public function pendingSubscriptions(int $page = self::PAGE): int
     {
@@ -126,13 +183,7 @@ final readonly class ExpireBilling
                     continue;
                 }
                 $expired++;
-                foreach ($cancelled as $ulid) {
-                    try {
-                        $this->gateway->cancelCheckout($ulid);
-                    } catch (Throwable $e) {
-                        report($e);
-                    }
-                }
+                $this->tell($cancelled);
             }
         } while (count($ids) === $page);
 
@@ -140,13 +191,30 @@ final readonly class ExpireBilling
     }
 
     /**
-     * Pending for PENDING_DAYS days or more, with no checkout open to pay it ($q reads `subscriptions as s`).
+     * Tells the gateway, after the commit, of the checkouts cancelled; the cancellation stands whatever it answers.
+     *
+     * @param  list<string>  $ulids
+     */
+    private function tell(array $ulids): void
+    {
+        foreach ($ulids as $ulid) {
+            try {
+                $this->gateway->cancelCheckout($ulid);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+    }
+
+    /**
+     * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose time to pay ended less
+     * than LATE_DAYS days ago, or has not ended ($q reads `subscriptions as s`).
      */
     private static function stale(Builder $q): void
     {
         $q->where('s.status', 'pending')
             ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_DAYS])
             ->whereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
-                ->where('c.status', 'open')->whereRaw('c.expires_at > now()'));
+                ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at > now() - make_interval(days => ?)', [self::LATE_DAYS]));
     }
 }

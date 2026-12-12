@@ -4,11 +4,11 @@ use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\OpenRenewal;
-use App\Modules\Billing\Actions\SchedulePlanChange;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
@@ -25,8 +25,7 @@ use Symfony\Component\Process\Process;
  * same moment, from two connections: the rival, a PHP process of its own, runs one of them whole and holds
  * its transaction open just before the commit; ours starts then, waits on what the rival holds, and reads
  * what it committed. Neither deadlocks:
- *  - the renewal paid first: a change of the next period is refused (renewal_paid);
- *  - the change of the next period written first: the renewal it cancelled, paid now, waits for staff;
+ *  - the change of the next period written first: a transfer for the renewal it cancelled waits for staff;
  *  - the renewal opened first on a scheduled price for renewals: cancelling that price is refused until
  *    staff cancel the order.
  *
@@ -51,6 +50,7 @@ beforeEach(function (): void {
         'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
         'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
     ]);
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
@@ -103,9 +103,9 @@ function rnrRenewal(int $sub): array
 }
 
 /**
- * The rival: boots the application and, as user $argv[3], either confirms checkout $argv[4] for $argv[5]
- * đồng with reference $argv[6] (`confirm`), moves website 1 down to plan.lpk from the next period
- * (`schedule`), or opens the renewal of subscription $argv[4] (`renew`). Just before its transaction commits
+ * The rival: boots the application and, as user $argv[3], either moves website 1 down to plan.lpk from the
+ * next period (`schedule`), or opens the renewal of subscription $argv[4] (`renew`); $argv[5] and $argv[6]
+ * are not used. Just before its transaction commits
  * what it came for, it takes the mark $argv[7] and waits until another session waits on it; prints what it
  * got.
  */
@@ -118,7 +118,6 @@ const RNR_RIVAL = <<<'PHP'
     Illuminate\Support\Facades\Event::listen(Illuminate\Database\Events\TransactionCommitting::class, function () use (&$held, $mode, $target, $mark): void {
         $db = Illuminate\Support\Facades\DB::connection();
         $done = match ($mode) {
-            'confirm' => $db->table('billing_checkouts')->where('ulid', $target)->value('status') === 'paid',
             'schedule' => $db->table('subscriptions')->where('site_id', 1)->whereNotNull('next_item_id')->exists(),
             default => $db->table('billing_checkouts')->where('purpose', 'renew')->where('status', 'open')->exists(),
         };
@@ -143,7 +142,6 @@ const RNR_RIVAL = <<<'PHP'
     $actor = App\Modules\Identity\Models\User::query()->findOrFail((int) $user);
     try {
         echo json_encode(match ($mode) {
-            'confirm' => ['result' => app(App\Modules\Billing\Actions\ConfirmPayment::class)->handle($actor, $target, (int) $vnd, $ref)->result, 'held' => $held],
             'schedule' => ['next' => app(App\Modules\Billing\Actions\SchedulePlanChange::class)->plan($actor, 'SITEA000000000000000000001', 'plan.lpk')?->itemId, 'held' => $held],
             default => ['opened' => app(App\Modules\Billing\Actions\OpenRenewal::class)->handle((int) $target) !== null, 'held' => $held],
         });
@@ -198,22 +196,7 @@ function rnrRace(array $args, Closure $ours): array
     return ['ours' => $result, 'refused' => $refused, 'rival' => json_decode($rival->getOutput(), true) ?? $rival->getOutput().$rival->getErrorOutput()];
 }
 
-it('refuses a change of the next period at the moment its renewal is paid', function (): void {
-    $staff = rnrStaff();
-    $sub = rnrRunning();
-    app(OpenRenewal::class)->handle($sub);
-    [$ulid, $amount] = rnrRenewal($sub);
-
-    $race = rnrRace(['confirm', (string) $staff->getKey(), $ulid, (string) $amount, 'FTRNR1'],
-        fn () => app(SchedulePlanChange::class)->plan($staff, RNR_SITE, 'plan.lpk'));
-
-    expect($race['rival'])->toBe(['result' => ConfirmedPayment::APPLIED, 'held' => true])
-        ->and($race['refused'] instanceof CheckoutRefused ? $race['refused']->reason : $race['refused'])->toBe(CheckoutRefused::RENEWAL_PAID)
-        ->and(DB::table('subscriptions')->where('id', $sub)->value('next_item_id'))->toBeNull()
-        ->and(DB::table('billing_checkouts')->where('ulid', $ulid)->value('status'))->toBe('paid');
-});
-
-it('has staff settle a renewal paid at the moment a change of the next period cancels it', function (): void {
+it('has staff settle a transfer for a renewal at the moment a change of the next period cancels it', function (): void {
     $staff = rnrStaff();
     $sub = rnrRunning();
     app(OpenRenewal::class)->handle($sub);

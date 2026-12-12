@@ -235,17 +235,23 @@ final readonly class OpenCheckout
      * A checkout the platform opens on its own, with nobody behind it (a scheduled run: OpenRenewal), along
      * the customers' path: the items $codes locked, priced under the locks ($price), what it holds written
      * under them ($subscribe), the checks before it is written, the gateway asked after the commit. Its
-     * created_by is NULL and its Audit line names `system`; the caller decided it is due.
+     * created_by is NULL and its Audit line names `system`; the caller decided it is due. Refused, as the
+     * customers are, while checkout is switched off (CheckoutSwitch): the platform opens nothing for them to
+     * pay either.
      *
      * @param  array{id: int, tenant: int}  $site
      * @param  list<string>  $codes
      * @param  Closure(list<int>): Quote  $price
      * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
      *
-     * @throws CheckoutRefused
+     * @throws CheckoutRefused checkout_off · and those of the customers' path
      */
     public function forPlatform(array $site, array $codes, Closure $price, Closure $subscribe, string $locale = 'vi'): OpenedCheckout
     {
+        if (! CheckoutSwitch::enabled()) {
+            throw new CheckoutRefused(CheckoutRefused::CHECKOUT_OFF);
+        }
+
         return $this->open(null, $site, $codes, $price, $subscribe, url('/admin'), $locale);
     }
 

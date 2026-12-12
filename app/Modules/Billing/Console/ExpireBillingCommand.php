@@ -9,8 +9,9 @@ use Illuminate\Console\Command;
 
 /**
  * The expiry pass (scheduled): checkouts whose time to pay is over become expired (a late transfer can
- * still pay them), then websites' first plans never paid within ExpireBilling::PENDING_DAYS days expire
- * with their checkouts cancelled (ExpireBilling). Safe to re-run.
+ * still pay them), plan change checkouts ExpireBilling::LATE_DAYS days past their time are cancelled, then
+ * websites' first plans never paid within ExpireBilling::PENDING_DAYS days, and with no checkout ended less
+ * than LATE_DAYS days ago, expire with their checkouts cancelled (ExpireBilling). Safe to re-run.
  */
 final class ExpireBillingCommand extends Command
 {
@@ -23,8 +24,9 @@ final class ExpireBillingCommand extends Command
     public function handle(ExpireBilling $expire): int
     {
         $checkouts = $expire->checkouts();
+        $changes = $expire->changeCheckouts();
         $subscriptions = $expire->pendingSubscriptions();
-        $this->info("Expired {$checkouts} checkout(s) and {$subscriptions} plan(s) never paid.");
+        $this->info("Expired {$checkouts} checkout(s); cancelled {$changes} plan change checkout(s) past their days of grace; expired {$subscriptions} plan(s) never paid.");
 
         return self::SUCCESS;
     }

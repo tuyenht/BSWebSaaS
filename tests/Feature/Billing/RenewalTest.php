@@ -4,29 +4,39 @@ use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\CancelSubscription;
 use App\Modules\Billing\Actions\ChangeSitePlan;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\SchedulePlanChange;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
+use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Billing\BillingCustomer;
+use App\Modules\Shared\Billing\CheckoutRequest;
+use App\Modules\Shared\Billing\CheckoutSession;
+use App\Modules\Shared\Contracts\BillingGateway;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /*
  * The renewal pass (billing:renew: a running plan's renewal order opened a week before its period ends,
- * priced as HeldPeriod reads it), what changes the next period does to a renewal waiting, a renewal paid
- * early (recorded on the order only), the expiry pass (billing:expire) and a plan set to stop at its period
- * end (CancelSubscription). On the starting catalog with lpk, biz and ind open, a bank account and the
- * customer's invoice details.
+ * priced as HeldPeriod reads it), what changes the next period does to a renewal waiting, a renewal order
+ * not payable yet (until the period roll exists), the expiry pass (billing:expire) and a plan set to stop at
+ * its period end (CancelSubscription). On the starting catalog with lpk, biz and ind open, a bank account,
+ * the customer's invoice details and checkout switched on.
  */
 
 const RNW_SITE = 'SITEA000000000000000000001';
@@ -46,6 +56,7 @@ beforeEach(function (): void {
         'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
         'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
     ]);
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
@@ -132,6 +143,56 @@ function rnwRefusal(Closure $run): ?string
     return null;
 }
 
+/**
+ * A renewal order marked paid in the database, as the period roll's payment will mark it (ConfirmPayment
+ * refuses it until then): what the writers that change the next period must then refuse.
+ */
+function rnwPaidByHand(string $ulid, int $amount, string $reference): void
+{
+    DB::update(<<<'SQL'
+        update billing_checkouts set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = now(), applied_at = now(), updated_at = now()
+        where ulid = ? and purpose = 'renew' and status = 'open'
+        SQL, [$reference, $amount, $ulid]);
+}
+
+/**
+ * The starting gateway, bound in its place, noting each checkout it is told is cancelled and how many
+ * transactions were open then (0: after the commit).
+ */
+function rnwGateway(): object
+{
+    $gateway = new class(app(SelfGateway::class)) implements BillingGateway
+    {
+        /** @var list<array{0: string, 1: int}> */
+        public array $cancelled = [];
+
+        public function __construct(private readonly BillingGateway $inner) {}
+
+        public function key(): string
+        {
+            return $this->inner->key();
+        }
+
+        public function ensureCustomer(BillingCustomer $customer): string
+        {
+            return $this->inner->ensureCustomer($customer);
+        }
+
+        public function openCheckout(CheckoutRequest $request): CheckoutSession
+        {
+            return $this->inner->openCheckout($request);
+        }
+
+        public function cancelCheckout(string $checkoutUlid): void
+        {
+            $this->cancelled[] = [$checkoutUlid, DB::transactionLevel()];
+        }
+    };
+    app()->instance(BillingGateway::class, $gateway);
+
+    return $gateway;
+}
+
 it('opens a running plan\'s renewal a week before its period ends, at the newest price for renewals in force by then, once', function (): void {
     $held = rnwPriceNow('plan.biz');
     $sub = rnwRunning();
@@ -187,27 +248,29 @@ it('opens again, at the new price, a renewal priced before a newer price for ren
         ->and(DB::table('audit_logs')->where('action', 'billing.checkout.replaced')->count())->toBe(1);
 });
 
-it('records a renewal paid early on the order only: the running plan keeps its price and period, the next pass opens nothing', function (): void {
+it('refuses to apply a renewal order until the period roll exists: not payable here, nothing written, the next pass opens nothing new', function (): void {
     $staff = rnwStaff();
-    $held = rnwPriceNow('plan.biz');
     $sub = rnwRunning();
-    $rise = rnwPrice('plan.biz', 319_000, '2 days');
     rnwRenew();
     $before = DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'current_period_start', 'current_period_end', 'status']);
     $order = rnwRenewals($sub)[0];
+    $audits = DB::table('audit_logs')->count();
 
-    $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1');
+    $refused = rnwRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW1'));
     rnwRenew();
 
-    expect($paid->result)->toBe(ConfirmedPayment::APPLIED)
+    expect($refused)->toBe(CheckoutRefused::NOT_PAYABLE_HERE)
         ->and(DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'current_period_start', 'current_period_end', 'status']))->toEqual($before)
-        ->and($before->price_id)->toBe($held)
-        ->and(array_map(fn (array $o): array => [$o['status'], $o['price']], rnwRenewals($sub)))->toBe([['paid', $rise]])
-        ->and(DB::table('einvoices')->count())->toBe(1);
+        ->and(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['open'])
+        ->and(DB::table('billing_checkouts')->where('ulid', $order['ulid'])->first(['gateway_ref', 'received_vnd', 'applied_at']))->toEqual((object) ['gateway_ref' => null, 'received_vnd' => null, 'applied_at' => null])
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(DB::table('billing_attention_items')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->count())->toBe($audits);
 });
 
-it('cancels a waiting renewal when the next period changes, opens it again at what was asked, and refuses changes once it is paid', function (): void {
+it('cancels a waiting renewal when the next period changes, telling the gateway after the commit, opens it again at what was asked, and refuses changes once it is paid', function (): void {
     $staff = rnwStaff();
+    $gateway = rnwGateway();
     $sub = rnwRunning();
     rnwRenew();
 
@@ -215,9 +278,12 @@ it('cancels a waiting renewal when the next period changes, opens it again at wh
     rnwRenew();
 
     $orders = rnwRenewals($sub);
-    expect(array_map(fn (array $o): array => [$o['status'], $o['item']], $orders))->toBe([['cancelled', rnwItem('plan.biz')], ['open', rnwItem('plan.lpk')]]);
+    expect(array_map(fn (array $o): array => [$o['status'], $o['item']], $orders))->toBe([['cancelled', rnwItem('plan.biz')], ['open', rnwItem('plan.lpk')]])
+        ->and($gateway->cancelled)->toBe([[$orders[0]['ulid'], 0]]);
 
-    expect(app(ConfirmPayment::class)->handle($staff, $orders[1]['ulid'], $orders[1]['amount'], 'FTRNW2')->result)->toBe(ConfirmedPayment::APPLIED)
+    rnwPaidByHand($orders[1]['ulid'], $orders[1]['amount'], 'FTRNW2');
+    rnwRenew();
+    expect(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['cancelled', 'paid'])
         ->and(rnwRefusal(fn () => app(SchedulePlanChange::class)->plan($staff, RNW_SITE, 'plan.biz')))->toBe(CheckoutRefused::RENEWAL_PAID)
         ->and(rnwRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, RNW_SITE, 'plan.ind', RNW_RETURN)))->toBe(CheckoutRefused::RENEWAL_PAID)
         ->and(rnwRefusal(fn () => app(CancelSubscription::class)->atPeriodEnd($staff, RNW_SITE)))->toBe(CheckoutRefused::RENEWAL_PAID)
@@ -240,20 +306,69 @@ it('lets a plan change paid now replace an open renewal, which the next pass ope
     expect(array_map(fn (array $o): array => [$o['status'], $o['item']], rnwRenewals($sub)))->toBe([['cancelled', rnwItem('plan.biz')], ['open', rnwItem('plan.ind')]]);
 });
 
-it('turns into a transfer for staff a renewal paid for a next period that will not come', function (): void {
+it('turns into a transfer for staff a late payment of a renewal order cancelled since', function (): void {
     $staff = rnwStaff();
     $sub = rnwRunning();
     rnwRenew();
     $order = rnwRenewals($sub)[0];
-    // the plan set to stop by a write that left the order open (CancelSubscription cancels it)
-    DB::table('subscriptions')->where('id', $sub)->update(['cancel_at_period_end' => true]);
+    app(CancelSubscription::class)->atPeriodEnd($staff, RNW_SITE);
 
     $paid = app(ConfirmPayment::class)->handle($staff, $order['ulid'], $order['amount'], 'FTRNW4');
 
     expect($paid->result)->toBe(ConfirmedPayment::RECORDED)
-        ->and(DB::table('billing_checkouts')->where('ulid', $order['ulid'])->value('status'))->toBe('open')
+        ->and(DB::table('billing_checkouts')->where('ulid', $order['ulid'])->value('status'))->toBe('cancelled')
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });
+
+it('opens no renewal while checkout is switched off, as the customers cannot', function (): void {
+    $sub = rnwRunning();
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->delete();
+
+    $output = rnwRenew();
+    $direct = rnwRefusal(fn () => app(OpenCheckout::class)->forPlatform(['id' => 1, 'tenant' => 1], ['plan.biz'],
+        fn () => throw new LogicException('priced while switched off'), fn () => throw new LogicException('held while switched off')));
+
+    expect($output)->toContain(CheckoutRefused::CHECKOUT_OFF)
+        ->and($direct)->toBe(CheckoutRefused::CHECKOUT_OFF)
+        ->and(rnwRenewals($sub))->toBe([])
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.opened')->count())->toBe(0);
+});
+
+it('reads a renewal already waiting at what the next period costs with no lock, and takes none', function (): void {
+    $sub = rnwRunning();
+    rnwRenew();
+    $locking = [];
+    DB::listen(function (QueryExecuted $query) use (&$locking): void {
+        if (preg_match('/\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b|pg_advisory/i', $query->sql) === 1) {
+            $locking[] = $query->sql;
+        }
+    });
+
+    rnwRenew();
+
+    expect($locking)->toBe([])
+        ->and(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['open']);
+});
+
+it('cancels the renewal waiting when the pass cannot open it again at what it costs now, telling the gateway after the commit', function (string $why, bool $printed): void {
+    $gateway = rnwGateway();
+    $sub = rnwRunning(cycle: 'yearly');
+    rnwRenew();
+    $first = rnwRenewals($sub)[0];
+    // a newer price for renewals by the period end: with no yearly figure (held back), or of nothing (refused)
+    rnwPrice('plan.biz', $why === RenewalHeldBack::NO_YEARLY_FIGURE ? 319_000 : 0, '1 day', yearly: $why === RenewalHeldBack::NO_YEARLY_FIGURE ? null : 10);
+
+    $output = rnwRenew();
+    rnwRenew();
+
+    expect(array_map(fn (array $o): string => $o['status'], rnwRenewals($sub)))->toBe(['cancelled'])
+        ->and(str_contains($output, $why))->toBe($printed)
+        ->and($gateway->cancelled)->toBe([[$first['ulid'], 0]])
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->pluck('actor_label')->all())->toBe(['system']);
+})->with([
+    'held back: no yearly figure' => [RenewalHeldBack::NO_YEARLY_FIGURE, true],
+    'refused: nothing to pay' => [CheckoutRefused::ZERO_TOTAL, false],
+]);
 
 it('holds back for staff a yearly plan whose price for renewals in force by the period end has no yearly figure', function (): void {
     $sub = rnwRunning(cycle: 'yearly');
@@ -315,14 +430,14 @@ it('expires checkouts past their time to pay, once, keeping what they hold', fun
         ->and(DB::table('audit_logs')->where('action', 'billing.checkout.expired')->count())->toBe(1);
 });
 
-it('expires a first plan never paid within a week with its checkouts, which releases the scheduled price it held', function (): void {
+it('expires a first plan never paid within a week, its checkout a week past its time, with its checkouts, which releases the scheduled price it held', function (): void {
     $staff = rnwStaff();
     $scheduled = rnwPrice('plan.biz', 319_000, '20 days');
     $sub = (int) DB::table('subscriptions')->insertGetId([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => rnwItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
         'cycle' => 'monthly', 'price_id' => $scheduled, 'status' => 'pending', 'created_at' => now()->subDays(8),
     ]);
-    $ulid = rnwHandCheckout($sub, $scheduled, "now() + interval '1 millisecond'");
+    $ulid = rnwHandCheckout($sub, $scheduled, "now() + interval '7 days'", '15 days');
     $cancelPrice = function () use ($staff): ?string {
         try {
             app(CancelScheduledPrice::class)->handle($staff, 'plan.biz');
@@ -356,6 +471,52 @@ it('leaves a first plan pending while a checkout of it can still be paid', funct
         ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('pending');
 });
 
+it('keeps a first plan pending for a week after its last order\'s time to pay ended, so a transfer sent in time and confirmed late still starts it', function (): void {
+    $staff = rnwStaff();
+    $sub = (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => rnwItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
+        'cycle' => 'monthly', 'price_id' => rnwPriceNow('plan.biz'), 'status' => 'pending', 'created_at' => now()->subDays(20),
+    ]);
+    $ulid = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '10 days');
+
+    expect(Artisan::call('billing:expire'))->toBe(0);
+    expect([DB::table('subscriptions')->where('id', $sub)->value('status'), DB::table('billing_checkouts')->where('ulid', $ulid)->value('status')])->toBe(['pending', 'expired']);
+
+    expect(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW5')->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active');
+});
+
+it('expires a first plan once its last order\'s time to pay ended a week ago, cancelling the order: a transfer after that waits for staff', function (): void {
+    $staff = rnwStaff();
+    $sub = (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => rnwItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
+        'cycle' => 'monthly', 'price_id' => rnwPriceNow('plan.biz'), 'status' => 'pending', 'created_at' => now()->subDays(20),
+    ]);
+    $ulid = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '15 days');
+
+    expect(Artisan::call('billing:expire'))->toBe(0);
+
+    expect([DB::table('subscriptions')->where('id', $sub)->value('status'), DB::table('billing_checkouts')->where('ulid', $ulid)->value('status')])->toBe(['expired', 'cancelled'])
+        ->and(app(ConfirmPayment::class)->handle($staff, $ulid, 328_900, 'FTRNW6')->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
+});
+
+it('cancels a plan change order a week after its time to pay ended, telling the gateway after the commit, and keeps a younger one', function (): void {
+    $gateway = rnwGateway();
+    $sub = rnwRunning();
+    $old = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '15 days', 'upgrade');
+    DB::table('billing_checkouts')->where('ulid', $old)->update(['status' => 'expired']);
+    $young = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '10 days', 'addon');
+
+    expect(Artisan::call('billing:expire'))->toBe(0);
+    expect(Artisan::call('billing:expire'))->toBe(0);
+
+    expect([DB::table('billing_checkouts')->where('ulid', $old)->value('status'), DB::table('billing_checkouts')->where('ulid', $young)->value('status')])->toBe(['cancelled', 'expired'])
+        ->and($gateway->cancelled)->toBe([[$old, 0]])
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->pluck('actor_label')->all())->toBe(['system'])
+        ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active');
+});
+
 it('stops a running plan at its period end, cancelling its waiting renewal; going on again lets the next pass open it', function (): void {
     $staff = rnwStaff();
     $sub = rnwRunning();
@@ -377,17 +538,57 @@ it('lets nobody but staff or who may pay for the website stop its plan', functio
     rnwRunning();
 
     expect(fn () => app(CancelSubscription::class)->atPeriodEnd(User::factory()->create(), RNW_SITE))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(CancelSubscription::class)->atPeriodEnd(blockLibraryUser(1, 'editor'), RNW_SITE))->toThrow(AuthorizationException::class)
         ->and((bool) DB::table('subscriptions')->value('cancel_at_period_end'))->toBeFalse();
 });
 
-/** A checkout of subscription $sub written by hand: purpose new, one plan.biz line on $priceId, open until $expires (SQL); its reference. */
-function rnwHandCheckout(int $sub, int $priceId, string $expires): string
+it('lets who may pay for the website stop its plan at the period end and go on again, in their name', function (): void {
+    $sub = rnwRunning();
+    $owner = blockLibraryUser(1, 'owner');
+
+    expect(app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE))->toBeTrue()
+        ->and((bool) DB::table('subscriptions')->where('id', $sub)->value('cancel_at_period_end'))->toBeTrue()
+        ->and(app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE, false))->toBeTrue()
+        ->and((bool) DB::table('subscriptions')->where('id', $sub)->value('cancel_at_period_end'))->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.cancel_at_period_end')->pluck('actor_id')->all())->toBe([$owner->id, $owner->id]);
+});
+
+it('refuses to stop a plan inside a support session, to the customer and to staff, before reading the website', function (): void {
+    $sub = rnwRunning();
+    $owner = blockLibraryUser(1, 'owner');
+    $staff = rnwStaff();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($owner);
+    app(SupportSession::class)->start(User::factory()->create(), $owner, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+
+    expect(fn () => app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(fn () => app(CancelSubscription::class)->atPeriodEnd($staff, RNW_SITE))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        // a website that does not exist: the support session is refused first
+        ->and(fn () => app(CancelSubscription::class)->atPeriodEnd($staff, 'SITEZ000000000000000000009'))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and((bool) DB::table('subscriptions')->where('id', $sub)->value('cancel_at_period_end'))->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.cancel_at_period_end')->count())->toBe(0);
+
+    app(SupportSession::class)->end();
+});
+
+/**
+ * A checkout of subscription $sub written by hand: purpose $purpose, one plan.biz line on $priceId, open until
+ * $expires (SQL); with $back (a Postgres interval), its opening and its deadline are then planted that much
+ * earlier. Its reference.
+ */
+function rnwHandCheckout(int $sub, int $priceId, string $expires, ?string $back = null, string $purpose = 'new'): string
 {
     $ulid = (string) Str::ulid();
-    DB::transaction(function () use ($ulid, $sub, $priceId, $expires): void {
+    DB::transaction(function () use ($ulid, $sub, $priceId, $expires, $purpose): void {
         $id = DB::table('billing_checkouts')->insertGetId([
             'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $sub,
-            'purpose' => 'new', 'cycle' => 'monthly', 'net_vnd' => 299_000, 'vat_vnd' => 29_900, 'amount_vnd' => 328_900, 'pricing_version' => 1,
+            'purpose' => $purpose, 'cycle' => 'monthly', 'net_vnd' => 299_000, 'vat_vnd' => 29_900, 'amount_vnd' => 328_900, 'pricing_version' => 1,
             'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw($expires),
         ]);
         DB::table('billing_checkout_lines')->insert([
@@ -397,6 +598,13 @@ function rnwHandCheckout(int $sub, int $priceId, string $expires): string
     });
     for ($i = 0; $i < 100 && str_contains($expires, 'millisecond') && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where ulid = ?', [$ulid]); $i++) {
         usleep(2_000);
+    }
+    if ($back !== null) {
+        // the opening time is frozen: planted back with the checks switched off, privileged role only
+        DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $back): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->update('update billing_checkouts set created_at = created_at - ?::interval, expires_at = expires_at - ?::interval where ulid = ?', [$back, $back, $ulid]);
+        });
     }
 
     return $ulid;

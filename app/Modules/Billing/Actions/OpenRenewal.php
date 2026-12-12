@@ -16,10 +16,12 @@ use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\RenewalCheckouts;
+use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use stdClass;
+use Throwable;
 
 /**
  * The renewal order of a website's running plan for its next period (billing:renew), opened by the
@@ -31,34 +33,40 @@ use stdClass;
  * custom set, the other cycle) is what it prices. Its composition records the next period it pays for
  * (`renewal`: from = current_period_end, item, cycle, set) and the AI it includes.
  *
- * Paying it changes nothing now: the running plan, its price and its period stay as they are, and the
- * period end applies what was paid (the renewal half of the price rule: price_id moves at the period end).
+ * It cannot be paid yet: ConfirmPayment refuses it (not_payable_here) until the period roll that applies
+ * what it pays for exists, and billing:renew is not scheduled before then.
  *
- * Re-run safe. Read first with no lock, then, in one transaction along OpenCheckout's path, the items it
- * names locked, priced again, the subscription locked and read again, priced once more, then its checkouts
- * still waiting: the same renewal already waiting (open, or expired and payable late) → nothing; a plan
- * change open for payment → nothing (it is looked at again on the next pass); any other one (a renewal
- * priced on what no longer holds: the waiting change or a renewal price moved since; an expired plan
- * change) is cancelled, and the renewal opened. Whatever changed between the reads → nothing, next pass.
+ * Re-run safe. Read first with no lock: a renewal already waiting that prices the same next period → nothing,
+ * and no lock is taken. Then, in one transaction along OpenCheckout's path (refused while checkout is
+ * switched off, as the customers are), the items it names locked, priced again, the subscription locked and
+ * read again, priced once more, then its checkouts still waiting: the same renewal already waiting (open, or
+ * expired) → nothing; a plan change open for payment → nothing (it is looked at again on the next pass);
+ * any other one (a renewal priced on what no longer holds: the waiting change or a renewal price moved
+ * since; an expired plan change) is cancelled, and the renewal opened. Whatever changed between the reads →
+ * nothing, next pass.
  *
- * Held back for staff (RenewalHeldBack), nothing written: a yearly ready plan whose price row in force when
+ * Held back for staff (RenewalHeldBack), no order opened: a yearly ready plan whose price row in force when
  * the period ends has no yearly figure; a custom plan whose commitment ends by the period end while its
  * lines carry a discount beyond their tiers (HeldPeriod keeps that discount, and the commitment's share of
- * it cannot be told apart); a subscription the renewal cannot be priced from.
+ * it cannot be told apart); a subscription the renewal cannot be priced from. Held back, or refused by the
+ * checkout's own checks (zero_total, account_missing, checkout_off, …), the renewal orders still waiting are
+ * cancelled in a transaction of their own (the subscription, then its checkouts, locked), the gateway told
+ * after the commit: none of them is what the next period costs now, and a renewal at an old price never
+ * stays waiting.
  */
 final readonly class OpenRenewal
 {
     /** How many days before a period ends its renewal order is opened. */
     public const int DAYS_AHEAD = 7;
 
-    public function __construct(private OpenCheckout $checkouts) {}
+    public function __construct(private OpenCheckout $checkouts, private BillingGateway $gateway) {}
 
     /**
      * @return OpenedCheckout|null null when nothing was opened on this pass
      *
      * @throws RenewalHeldBack
-     * @throws CheckoutRefused zero_total · account_missing · transfer_account_missing · amount_too_large ·
-     *                         open_exists · gateway_not_supported
+     * @throws CheckoutRefused checkout_off · zero_total · account_missing · transfer_account_missing ·
+     *                         amount_too_large · open_exists · gateway_not_supported
      */
     public function handle(int $subscriptionId, string $locale = 'vi'): ?OpenedCheckout
     {
@@ -66,7 +74,31 @@ final readonly class OpenRenewal
         if ($seen === null || RenewalCheckouts::nextPaid($subscriptionId)) {
             return null;
         }
+
+        try {
+            return $this->open($subscriptionId, $seen, $locale);
+        } catch (RenewalSkipped) {
+            return null;
+        } catch (RenewalHeldBack|CheckoutRefused $e) {
+            $this->dropWaiting($subscriptionId, $seen);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $seen
+     *
+     * @throws RenewalHeldBack
+     * @throws RenewalSkipped
+     * @throws CheckoutRefused
+     */
+    private function open(int $subscriptionId, array $seen, string $locale): ?OpenedCheckout
+    {
         $first = self::period($subscriptionId, $seen, $locale);
+        if (self::waiting($subscriptionId, self::quote($first))) {
+            return null;
+        }
         $items = [Cast::int($seen['item_id']), ...array_map(static fn (QuoteLine $l): int => $l->itemId, $first->lines)];
         if ($seen['next_item_id'] !== null) {
             $items[] = Cast::int($seen['next_item_id']);
@@ -74,25 +106,70 @@ final readonly class OpenRenewal
         $codes = array_values(array_map(static fn (mixed $code): string => Cast::string($code),
             DB::table('billing_items')->whereIn('id', array_values(array_unique($items)))->orderBy('id')->pluck('code')->all()));
 
-        try {
-            return $this->checkouts->forPlatform(
-                ['id' => Cast::int($seen['site_id']), 'tenant' => Cast::int($seen['tenant_id'])],
-                $codes,
-                static function (array $locked) use ($subscriptionId, $seen, $locale): Quote {
-                    $quote = self::quote(self::period($subscriptionId, $seen, $locale));
-                    foreach ($quote->lines as $line) {
-                        if (! in_array($line->itemId, $locked, true)) {
-                            throw new RenewalSkipped;
-                        }
+        return $this->checkouts->forPlatform(
+            ['id' => Cast::int($seen['site_id']), 'tenant' => Cast::int($seen['tenant_id'])],
+            $codes,
+            static function (array $locked) use ($subscriptionId, $seen, $locale): Quote {
+                $quote = self::quote(self::period($subscriptionId, $seen, $locale));
+                foreach ($quote->lines as $line) {
+                    if (! in_array($line->itemId, $locked, true)) {
+                        throw new RenewalSkipped;
                     }
+                }
 
-                    return $quote;
-                },
-                static fn (BillingLocks $locks, Quote $quote): array => self::hold($locks, $quote, $subscriptionId, $seen, $locale),
-                $locale,
-            );
-        } catch (RenewalSkipped) {
-            return null;
+                return $quote;
+            },
+            static fn (BillingLocks $locks, Quote $quote): array => self::hold($locks, $quote, $subscriptionId, $seen, $locale),
+            $locale,
+        );
+    }
+
+    /**
+     * Read with no lock: whether a renewal order of subscription $subscriptionId waiting (open, or expired)
+     * prices the same next period as $quote. hold() reads it again under the locks.
+     */
+    private static function waiting(int $subscriptionId, Quote $quote): bool
+    {
+        $ids = DB::table('billing_checkouts')->where('subscription_id', $subscriptionId)->where('purpose', 'renew')
+            ->whereIn('status', ['open', 'expired'])->orderBy('id')->pluck('id')->all();
+        foreach ($ids as $id) {
+            if (self::waitsAlready(Cast::int($id), $quote)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The renewal could not be opened at what it costs now (held back, or refused): the renewal orders of
+     * subscription $subscriptionId still waiting are cancelled, the subscription and then its checkouts
+     * locked, while it is still the one read first ($seen) and its next period is not paid; the gateway is
+     * told after the commit. With none waiting (read with no lock), nothing is locked.
+     *
+     * @param  array<string, mixed>  $seen
+     */
+    private function dropWaiting(int $subscriptionId, array $seen): void
+    {
+        if (! DB::table('billing_checkouts')->where('subscription_id', $subscriptionId)->where('purpose', 'renew')
+            ->whereIn('status', ['open', 'expired'])->exists()) {
+            return;
+        }
+        /** @var list<string> $dropped */
+        $dropped = BillingLocks::run(static function (BillingLocks $locks) use ($subscriptionId, $seen): array {
+            if ($locks->subscription($subscriptionId) === null || self::due($subscriptionId) !== $seen || RenewalCheckouts::nextPaid($subscriptionId)) {
+                return [];
+            }
+            $locks->counted($subscriptionId);
+
+            return RenewalCheckouts::drop($locks, null, $subscriptionId, 'billing.checkout.cancelled');
+        });
+        foreach ($dropped as $ulid) {
+            try {
+                $this->gateway->cancelCheckout($ulid);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
     }
 

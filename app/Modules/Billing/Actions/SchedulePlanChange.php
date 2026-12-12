@@ -18,12 +18,14 @@ use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use stdClass;
+use Throwable;
 
 /**
  * What a website's running plan becomes from its next period (billing-pricing-spec §8.9, §12.10): a smaller
@@ -63,8 +65,9 @@ use stdClass;
  * yearly figure, one not on sale).
  *
  * The next period's renewal order, when one waits (open, or expired and payable late: OpenRenewal), prices
- * what this changes: it is cancelled in the same transaction, after the subscription, and the next renewal
- * pass opens it again at what is now asked. Once that period is paid, nothing changes: renewal_paid.
+ * what this changes: it is cancelled in the same transaction, after the subscription, the gateway told after
+ * the commit, and the next renewal pass opens it again at what is now asked. Once that period is paid,
+ * nothing changes: renewal_paid.
  */
 final readonly class SchedulePlanChange
 {
@@ -73,6 +76,7 @@ final readonly class SchedulePlanChange
         private QuoteSiteComposition $plans,
         private SupportSession $support,
         private BillingAccess $access,
+        private BillingGateway $gateway,
     ) {}
 
     /**
@@ -176,7 +180,8 @@ final readonly class SchedulePlanChange
             }
         }
 
-        return BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $to, $reason, $locale, $running, $custom, $codes, $quote): ?HeldPeriod {
+        /** @var array{0: HeldPeriod|null, 1: list<string>} $done */
+        $done = BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $to, $reason, $locale, $running, $custom, $codes, $quote): array {
             $locked = $locks->itemsByCode($codes);
             $sub = $locks->sitePlanSubscription($site['id']);
             if ($sub === null || $sub->status !== 'active') {
@@ -196,12 +201,12 @@ final readonly class SchedulePlanChange
             $same = $target['item'] === $running['item'] && $target['lines'] === null;
             $asRunning = $same && $target['cycle'] === $running['cycle'];
             if ($asRunning && $running['next_item'] === null && $running['next_cycle'] === null) {
-                return self::asRunning($subscriptionId, $locale);
+                return [self::asRunning($subscriptionId, $locale), []];
             }
 
             $locks->counted($subscriptionId);
-            // the renewal orders waiting price the next period this changes: cancelled, the next renewal pass
-            // opens it again at what is now asked (renewals are the platform's own orders: no gateway to tell)
+            // the renewal orders waiting price the next period this changes: cancelled (the gateway told after
+            // the commit), the next renewal pass opens it again at what is now asked
             $renewals = RenewalCheckouts::drop($locks, $actor, $subscriptionId, 'billing.checkout.replaced');
             $locks->sets();
             $retired = DB::selectOne(<<<'SQL'
@@ -237,8 +242,17 @@ final readonly class SchedulePlanChange
                 'reason' => $reason, 'renewals_cancelled' => $renewals,
             ]);
 
-            return $next;
+            return [$next, $renewals];
         });
+        foreach ($done[1] as $ulid) {
+            try {
+                $this->gateway->cancelCheckout($ulid);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $done[0];
     }
 
     /** The months a period of $cycle lasts: a year is 12 (its price, yearly_months × the monthly one, is paid for 12). */
