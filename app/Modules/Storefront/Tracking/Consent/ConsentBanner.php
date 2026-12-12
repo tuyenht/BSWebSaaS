@@ -31,7 +31,8 @@ use Illuminate\Http\Request;
  * The edge keeps one copy of a page for every visitor, so the page carries the banner hidden and
  * resources/js/sf-consent.js decides in the browser: it shows the bar to a visitor without a choice for
  * this notice, records the choice through RecordConsent, writes it into the `__Host-bs_consent` cookie
- * (ConsentCookie) and tells the Google tag (GoogleTag) through a Consent Mode update.
+ * (ConsentCookie; over plain HTTP on a customer's own domain, `bs_consent`, never on a platform
+ * subdomain: `platform`) and tells the Google tag (GoogleTag) through a Consent Mode update.
  *
  * A group shows only when one of the website's tools needs it, with the names of those tools («Đang
  * dùng»). The words and the tools make the notice (ConsentNotices::shown()), and a choice answers
@@ -45,7 +46,7 @@ use Illuminate\Http\Request;
  */
 final class ConsentBanner
 {
-    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|false|null */
+    /** @var array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false|null */
     private array|false|null $page = null;
 
     public function __construct(
@@ -58,7 +59,7 @@ final class ConsentBanner
     /**
      * What the banner of a page in $locale shows, or null when the page has no banner.
      *
-     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|null
+     * @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|null
      */
     public function forPage(string $locale): ?array
     {
@@ -67,7 +68,7 @@ final class ConsentBanner
         return $this->page === false ? null : $this->page;
     }
 
-    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>}|false */
+    /** @return array{locale: string, version: string, text: array<string, string>, groups: array<string, list<string>>, policy: string|null, path: string, bar: bool, cleanup: list<string>, platform: bool}|false */
     private function decide(string $locale): array|false
     {
         $request = request();
@@ -95,6 +96,7 @@ final class ConsentBanner
             'path' => RecordConsent::PATH,
             'bar' => $bar,
             'cleanup' => $this->cleanup($request),
+            'platform' => self::platformSubdomain($request),
         ];
     }
 
@@ -127,6 +129,18 @@ final class ConsentBanner
         $same = $resolved->primaryHost === $apex || $this->sites->resolve($apex)?->siteId === $resolved->siteId;
 
         return $same ? [$apex] : [];
+    }
+
+    /**
+     * Whether this page's host is a platform subdomain, under a base domain shared with every other
+     * website on it: there the script keeps and reads the choice only in the `__Host-` cookie, even on
+     * a page over plain HTTP (a sibling website could write the plain name for this one).
+     */
+    private static function platformSubdomain(Request $request): bool
+    {
+        $resolved = $request->attributes->get(ResolvedHost::class);
+
+        return $resolved instanceof ResolvedHost && $resolved->isPlatformSubdomain;
     }
 
     /** A website's own page as anyone may open it: a website host, no preview, a GET or HEAD. */

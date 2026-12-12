@@ -28,7 +28,8 @@ use Throwable;
  *  - A browser that asks not to be tracked (`Sec-GPC: 1` or `DNT: 1`) sends nothing, whatever its
  *    consent cookie says: the rule the tags follow in the browser (GoogleTag).
  *  - Consent comes from the `__Host-bs_consent` cookie (ConsentCookie), when the browser sent exactly
- *    one (over plain HTTP, with none of it, from one `bs_consent`), and counts only when it answers the notice the website shows now in the language of the
+ *    one (over plain HTTP on a customer's own domain, from one `bs_consent` and nothing else; only()),
+ *    and counts only when it answers the notice the website shows now in the language of the
  *    form's page (ConsentNotices::shown()): a choice made for older words, or in another language
  *    only, grants nothing here, as the page's own script treats it. Ads need its ads digit: only then are the email and phone hashed (LeadHashes)
  *    and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google Analytics needs analytics consent and the
@@ -221,13 +222,17 @@ final readonly class LeadConversions
     }
 
     /**
-     * The consent cookie's value, or null (nothing granted): the `__Host-` cookie when the browser sent
-     * exactly one of it; for a request not over HTTPS that sent none of it, the plain name when exactly
-     * one of that came (ConsentCookie::PLAIN). One cookie of a name per host is all a browser keeps, so a
-     * second can only be planted (a nameless cookie whose value spells the name, which an older browser
-     * still takes from a sibling host; over HTTP, one written on the parent domain). A Cookie header
-     * longer than COOKIE_HEADER_MAX is not read at all: padding could push the visitor's own cookie past
-     * any cut and leave a planted one before it.
+     * The consent cookie's value, or null (nothing granted). One cookie of a name per host is all a
+     * browser keeps, so a second copy can only be planted (a nameless cookie whose value spells the
+     * name, which an older browser still takes from a sibling host; over HTTP, one written on the parent
+     * domain), and any second copy means no choice:
+     *  - over HTTPS, and on a platform subdomain whatever the scheme (where a sibling website could
+     *    write the plain name for every other), only the `__Host-` cookie, when exactly one came;
+     *  - over plain HTTP on a customer's own domain (ConsentCookie::PLAIN), the copies of both names
+     *    together, when exactly one came and it is the plain name: a browser sends no `__Host-` cookie
+     *    over HTTP, so one there can only be planted.
+     * A Cookie header longer than COOKIE_HEADER_MAX is not read at all: padding could push the
+     * visitor's own cookie past any cut and leave a planted one before it.
      */
     private static function only(Request $request): ?string
     {
@@ -236,11 +241,13 @@ final readonly class LeadConversions
             return null;
         }
         $found = self::copies($header, ConsentCookie::NAME);
-        if ($found === [] && ! $request->isSecure()) {
-            $found = self::copies($header, ConsentCookie::PLAIN);
+        $host = $request->attributes->get(ResolvedHost::class);
+        if ($request->isSecure() || ($host instanceof ResolvedHost && $host->isPlatformSubdomain)) {
+            return count($found) === 1 ? $found[0] : null;
         }
+        $plain = self::copies($header, ConsentCookie::PLAIN);
 
-        return count($found) === 1 ? $found[0] : null;
+        return $found === [] && count($plain) === 1 ? $plain[0] : null;
     }
 
     /**

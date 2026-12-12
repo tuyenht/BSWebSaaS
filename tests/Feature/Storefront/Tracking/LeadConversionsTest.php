@@ -108,11 +108,14 @@ function lcvNow(string $cookies, int $siteId = 1): string
     return str_replace('{now}', $version, $cookies);
 }
 
-/** Posts the contact form of $host (over HTTPS when $secure) with the cookies and headers given, as a visitor's browser would. */
-function lcvPost(string $cookies = '', array $headers = [], string $host = 'a.test', array $extra = [], bool $secure = false): void
+/**
+ * Posts the contact form of $host (over HTTPS when $secure) with the cookies and headers given, as a
+ * visitor's browser would; $server sets the request's server variables (the peer's address).
+ */
+function lcvPost(string $cookies = '', array $headers = [], string $host = 'a.test', array $extra = [], bool $secure = false, array $server = []): void
 {
     $scheme = $secure ? 'https' : 'http';
-    test()->withHeaders(array_filter([
+    test()->withServerVariables($server)->withHeaders(array_filter([
         'Cookie' => lcvNow($cookies, $host === 'b.test' ? 2 : 1),
         'User-Agent' => LCV_UA,
         'Referer' => "{$scheme}://{$host}/lien-he?email=khach%40example.test#form",
@@ -167,6 +170,17 @@ function lcvRequest(string $cookies, array $server = []): Request
     return $request;
 }
 
+/** A customer's own domain of site 1 (not a platform subdomain), verified, its HTTPS not on yet. */
+function lcvCustomerDomain(string $host = 'khach.test'): string
+{
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => null, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return $host;
+}
+
 function lcvLead(int $siteId = 1, bool $spam = false): FormSubmission
 {
     return app(Tenancy::class)->enter($siteId, fn () => Form::query()->where('key', 'contact')->firstOrFail()->submissions()->create([
@@ -211,24 +225,62 @@ it('sends to each tool only what the visitor consented to', function (string $co
     'two of the name (only a planted one can be the second) grant nothing' => ['__Host-bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
 ]);
 
-// Over plain HTTP (a customer's own domain before its HTTPS is on) the browser drops a `__Host-`
+// Over plain HTTP on a customer's own domain (before its HTTPS is on) the browser drops a `__Host-`
 // cookie, so the script keeps the choice in a plain `bs_consent` for the host alone; it is read only
-// there, only with no `__Host-` copy sent, and only when exactly one came.
-it('reads the plain bs_consent only on a form posted over plain HTTP', function (string $cookies, bool $secure, array $expected): void {
+// there, and only when it is the one consent cookie that came: a browser sends no `__Host-` cookie over
+// HTTP, so one there can only be planted.
+it('reads the plain bs_consent only on a form posted over plain HTTP to a customer’s own domain', function (string $cookies, bool $secure, array $expected): void {
     Queue::fake();
     lcvTools();
     lcvFakeTools();
 
-    lcvPost($cookies, secure: $secure);
+    lcvPost($cookies, host: lcvCustomerDomain(), secure: $secure);
 
     expect(lcvRun())->toBe($expected);
 })->with([
     'over HTTP the plain name counts' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, ['ga4', 'meta', 'tiktok']],
     'over HTTP the plain name’s refusal counts too' => ['bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
     'over HTTPS the plain name grants nothing' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, true, []],
-    'over HTTP a `__Host-` copy outranks the plain one' => ['bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTPS the `__Host-` name counts' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, true, ['ga4', 'meta', 'tiktok']],
+    'over HTTP a planted `__Host-` grant beside the plain refusal grants nothing' => ['__Host-bs_consent=v2.111.vi:{now}; bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTP a planted `__Host-` copy beside the plain grant makes no choice' => ['__Host-bs_consent=v2.000.vi:{now}; bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+    'over HTTP a planted `__Host-` grant alone grants nothing' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
     'over HTTP two plain copies (one written on the parent domain) grant nothing' => ['bs_consent=v2.111.vi:{now}; bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
     'over HTTP two `__Host-` copies grant nothing, whatever the plain one says' => ['__Host-bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, false, []],
+]);
+
+// A platform subdomain sits under a base domain shared with every other website on it, where a sibling
+// can write a plain `bs_consent` for all of them: only the `__Host-` name counts there, even on a
+// request the app sees as plain HTTP (a proxy in front that does not say it was HTTPS).
+it('reads only the `__Host-` name on a platform subdomain, even over plain HTTP', function (string $cookies, array $expected): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost($cookies);
+
+    expect(lcvRun())->toBe($expected);
+})->with([
+    'a plain grant alone grants nothing' => ['bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, []],
+    'the `__Host-` grant counts' => ['__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['ga4', 'meta', 'tiktok']],
+    'a plain grant never outranks the `__Host-` refusal' => ['bs_consent=v2.111.vi:{now}; __Host-bs_consent=v2.000.vi:{now}; '.LCV_GA.'; '.LCV_ADS, []],
+]);
+
+// The edge proxy talks plain HTTP to the app from a private address and says the visit was HTTPS in
+// X-Forwarded-Proto (bootstrap/app.php trusts that header from private ranges and loopback only).
+it('takes a form behind the edge proxy as HTTPS, and the same header from anyone else as plain HTTP', function (string $peer, string $cookies, array $expected): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost($cookies, ['X-Forwarded-Proto' => 'https'], lcvCustomerDomain(), server: ['REMOTE_ADDR' => $peer]);
+
+    expect(lcvRun())->toBe($expected);
+})->with([
+    'the edge proxy: the plain name grants nothing' => ['172.18.0.5', 'bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, []],
+    'the edge proxy: the `__Host-` name counts' => ['10.0.0.5', '__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['ga4', 'meta', 'tiktok']],
+    'a public peer: the header is not trusted, the plain name counts' => ['203.0.113.9', 'bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, ['ga4', 'meta', 'tiktok']],
+    'a public peer: the `__Host-` name grants nothing' => ['203.0.113.9', '__Host-bs_consent=v2.111.vi:{now}; '.LCV_GA.'; '.LCV_ADS, []],
 ]);
 
 it('reads no consent from a Cookie header longer than it reads, whatever is in it', function (): void {

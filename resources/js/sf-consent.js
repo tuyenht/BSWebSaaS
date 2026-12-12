@@ -13,7 +13,9 @@
 //    can neither plant nor shadow it, and a plain `bs_consent` is never read and is deleted on this
 //    host. A page over plain HTTP (a customer's own domain before its HTTPS is on, where the browser
 //    drops a `__Host-` cookie) keeps the choice in a plain `bs_consent` for this host alone (no Domain,
-//    no Secure) instead. Two of the name read (only a planted one can be the second) count as no choice;
+//    no Secure) instead; never on a platform subdomain (`s` in the page's config), which keeps to the
+//    `__Host-` name even over HTTP. Two of the name read (only a planted one can be the second) count as
+//    no choice;
 //  - «Từ chối», «Đồng ý tất cả», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside,
 //    Esc or × closes it and changes nothing); the footer's «Cài đặt cookie» opens it with the saved choice.
 //    A page for a visitor with a session has no bar, only the dialog;
@@ -93,9 +95,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // the choice that took effect on this page, for a browser that keeps no cookie
     let held = null;
     const host = w.location.hostname;
-    const http = w.location.protocol === 'http:';
+    // a page over plain HTTP keeps the choice in the plain name, except on a platform subdomain (`s`),
+    // whose base domain every other website under it can write that name for
+    const plain = w.location.protocol === 'http:' && cfg.s !== 1;
     // the cookie this page keeps the choice in
-    const own = http ? PLAIN : COOKIE;
+    const own = plain ? PLAIN : COOKIE;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
@@ -146,9 +150,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         return value;
     });
     const write = (value, age) => {
-        // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it; over HTTP the plain name, to
-        // this host alone as well (no Domain)
-        d.cookie = `${own}=${value}; Max-Age=${age}; Path=/${http ? '' : '; Secure'}; SameSite=Lax`;
+        // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it; over HTTP off a platform
+        // subdomain the plain name, to this host alone as well (no Domain)
+        d.cookie = `${own}=${value}; Max-Age=${age}; Path=/${plain ? '' : '; Secure'}; SameSite=Lax`;
     };
     const digits = (choice) => GROUPS.map((group) => (choice[group] ? '1' : '0')).join('');
     const here = `${cfg.l}:${cfg.v}`;
@@ -445,8 +449,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         opener = null;
     });
 
-    // over HTTPS the plain name is never read: this host's own copy goes
-    if (!http && copies(PLAIN).length > 0) {
+    // where the plain name is never read (HTTPS, a platform subdomain): this host's own copy goes
+    if (!plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
     const choice = valid();
