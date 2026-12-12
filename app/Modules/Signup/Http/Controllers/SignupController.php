@@ -22,6 +22,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Throwable;
 
 /**
  * The customer sign-up pages on the sign-up host: step 1 «Tạo tài khoản» and step 2 «Xác minh
@@ -128,8 +129,6 @@ final readonly class SignupController
 
     public function start(Request $request): RedirectResponse
     {
-        $back = redirect()->route('signup.start')->withInput($request->only(['name', 'email', 'phone', 'terms', 'marketing']));
-
         $validator = Validator::make($request->all(), [
             'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME, $this->name()],
             'email' => ['bail', 'required', 'string', 'max:254', $this->email()],
@@ -149,16 +148,16 @@ final readonly class SignupController
             'terms.accepted' => __('signup.page.error.terms'),
         ]);
         if ($validator->fails()) {
-            return $back->withErrors($validator);
+            return self::backToForm($request)->withErrors($validator);
         }
 
         $ip = (string) $request->ip();
         // a network over its hourly caps is told so before Cloudflare is asked anything
         if (! $this->signups->ipMayStart($ip) || ! $this->signups->ipMayMail($ip)) {
-            return $back->withErrors(['form' => __('signup.page.error.ip_limit')]);
+            return self::backToForm($request)->withErrors(['form' => __('signup.page.error.ip_limit')]);
         }
         if (! $this->turnstile->passes(self::text($request, 'cf-turnstile-response'), $ip)) {
-            return $back->withErrors(['form' => __('signup.page.error.bot')]);
+            return self::backToForm($request)->withErrors(['form' => __('signup.page.error.bot')]);
         }
 
         $session = $request->session();
@@ -175,7 +174,7 @@ final readonly class SignupController
             session: $session->getId(),
         );
         if ($token instanceof SignupRefusal) {
-            return $back->withErrors(match ($token) {
+            return self::backToForm($request)->withErrors(match ($token) {
                 SignupRefusal::InvalidEmail => ['email' => __('signup.page.error.email')],
                 SignupRefusal::InvalidPhone => ['phone' => __('signup.page.error.phone')],
                 default => ['form' => __('signup.page.error.ip_limit')],
@@ -241,19 +240,31 @@ final readonly class SignupController
             };
         }
 
+        // Where the proved sign-up goes is read before the session moves on. When a read fails (the
+        // database, or the trial-claim key), the session still holds the sign-up and its proof is kept
+        // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
+        try {
+            $taken = User::query()->where('email', $result->email)->exists();
+            $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);
+        } catch (Throwable $e) {
+            report($e);
+
+            return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.check_failed')]);
+        }
+
         // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
         // session that started on this page with someone else's id cannot carry the proved sign-up on.
         $session->forget([self::TOKEN, self::UNSENT]);
         $session->regenerate(true);
 
-        if (User::query()->where('email', $result->email)->exists()) {
+        if ($taken) {
             $this->signups->forget($token);
             $session->flash(self::EMAIL_TAKEN, true);
 
             return $back->withInput(self::formValues($result));
         }
 
-        if ($this->claims->isClaimed(TrialClaimKind::Email, $result->email)) {
+        if ($trialUsed) {
             $this->signups->forget($token);
             $session->flash(self::TRIAL_USED, self::mask($result->email));
 
@@ -349,6 +360,17 @@ final readonly class SignupController
         return $back->withErrors(['form' => __('signup.page.error.gone')]);
     }
 
+    /**
+     * Step 1 drawn again with what was typed (never the password). Only text is kept: a field sent as
+     * a list (name[]=…) is refused by the rules and must not reach the page, where it cannot be drawn.
+     */
+    private static function backToForm(Request $request): RedirectResponse
+    {
+        $typed = array_filter($request->only(['name', 'email', 'phone', 'terms', 'marketing']), is_string(...));
+
+        return redirect()->route('signup.start')->withInput($typed);
+    }
+
     /** A step-2 form drawn for another sign-up than the session's (a tab left open): drawn again, untouched. */
     private function stale(): RedirectResponse
     {
@@ -432,10 +454,15 @@ final readonly class SignupController
     private function name(): Closure
     {
         return static function (string $attribute, mixed $value, Closure $fail): void {
-            $word = '[\p{L}\p{M}](?:[\p{L}\p{M}\'\x{2019}\x{2018}\x{2013}\x{00B7}\x{30FB}-]*[\p{L}\p{M}])?\.?';
-            // Hangul fillers, variation selectors, the Mongolian vowel separator and the Braille blank
-            // count as letters or spaces to the pattern but print as nothing.
-            $blank = '/[\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{180E}\x{2800}]/u';
+            // A word starts with a letter and its last letter may carry marks (Vietnamese typed as base
+            // letters and marks ends in one: "Ha\u{0300}"); a mark is never a word on its own.
+            $letter = '\p{L}\p{M}*';
+            $word = $letter.'(?:[\p{L}\p{M}\'\x{2019}\x{2018}\x{2013}\x{00B7}\x{30FB}-]*'.$letter.')?\.?';
+            // Hangul fillers, the variation selectors FE00–FE0F, the combining grapheme joiner, the Khmer
+            // inherent vowels and the Braille blank print as nothing. The Mongolian vowel separator
+            // (180E, a space to the pattern) and the ideographic variation selectors (E0100–E01EF) are
+            // real spelling, in traditional Mongolian and in Japanese names, and stay allowed.
+            $blank = '/[\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{034F}\x{17B4}\x{17B5}\x{2800}]/u';
             $name = Cast::string($value);
             if (preg_match($blank, $name) === 1 || preg_match('/\A'.$word.'(?:\h+'.$word.')*\z/u', $name) !== 1) {
                 $fail(__('signup.page.error.name_chars'));

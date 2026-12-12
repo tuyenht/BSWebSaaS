@@ -11134,6 +11134,7 @@
     "signup.page.error.code_short": "请输入完整的 6 位验证码。",
     "signup.page.error.code_wrong": "验证码不正确。还可尝试 :count 次。",
     "signup.page.error.code_unusable": "该验证码已无法使用。请点击“重新发送验证码”获取新的验证码。",
+    "signup.page.error.check_failed": "因临时错误，验证未完成。您的验证码仍然保留，请再次点击“验证”。",
     "signup.page.verify.title": "验证邮箱",
     "signup.page.verify.lead": "已向 :email 发送 6 位验证码。",
     "signup.page.verify.lead_unsent": "尚未向 :email 发送验证码：该邮箱在一分钟内刚收到过验证码。下方等待时间结束后，请点击“重新发送验证码”获取新的验证码。",

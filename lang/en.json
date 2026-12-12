@@ -11134,6 +11134,7 @@
     "signup.page.error.code_short": "Enter all 6 digits of the code.",
     "signup.page.error.code_wrong": "That code is not right. :count tries left.",
     "signup.page.error.code_unusable": "This code can no longer be used. Press “Send a new code” to get a new one.",
+    "signup.page.error.check_failed": "A temporary error stopped the check. Your code is kept: press “Verify” again.",
     "signup.page.verify.title": "Verify your email",
     "signup.page.verify.lead": "We sent a 6-digit code to :email.",
     "signup.page.verify.lead_unsent": "No code has been sent to :email yet: this email got a code less than a minute ago. When the wait below is over, press “Send a new code” to get one.",

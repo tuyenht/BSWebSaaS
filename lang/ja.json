@@ -11134,6 +11134,7 @@
     "signup.page.error.code_short": "コードの6桁をすべて入力してください。",
     "signup.page.error.code_wrong": "コードが正しくありません。あと :count 回試せます。",
     "signup.page.error.code_unusable": "このコードはもう使えません。「コードを再送」を押して新しいコードを受け取ってください。",
+    "signup.page.error.check_failed": "一時的なエラーで確認が完了しませんでした。コードはそのまま有効です。もう一度「確認する」を押してください。",
     "signup.page.verify.title": "メールアドレスの確認",
     "signup.page.verify.lead": ":email に6桁のコードを送信しました。",
     "signup.page.verify.lead_unsent": ":email にはまだコードを送信していません。このメールアドレスには1分以内にコードが送信されています。下の待ち時間が終わったら「コードを再送」を押してください。",

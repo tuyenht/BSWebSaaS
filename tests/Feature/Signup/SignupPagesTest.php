@@ -13,6 +13,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -275,6 +276,56 @@ it('checks every field at step 1, keeps what was typed (never the password) and 
         ->not->toContain('xyzq')
         ->and(preg_match('/<input id="su-email"[^>]*aria-invalid="true"[^>]*autofocus/s', $html))->toBe(1)
         ->and(substr_count($html, 'autofocus'))->toBe(1);
+});
+
+it('draws step 1 again when a field is sent as a list, keeping only what was typed as text', function (string $field): void {
+    $response = suStart(suEmail(), [$field => ['x']]);
+
+    if ($field === 'marketing') {
+        // not a box ticked: the sign-up goes on without the opt-in, and a form that passed keeps nothing typed
+        $response->assertSessionHasNoErrors();
+        expect(app('session')->driver()->get('_old_input'))->toBeNull()
+            ->and(app(PendingSignups::class)->find((string) suToken())?->marketingOptIn)->toBeFalse();
+        suPage();
+
+        return;
+    }
+    $response->assertRedirect('https://signup.test/dang-ky')->assertSessionHasErrors($field);
+    $html = (string) suPage()->getContent();
+
+    Notification::assertNothingSent();
+    expect($html)->not->toContain('value="x"')
+        ->and($html)->toContain($field === 'name' ? 'value="0901 234 567"' : 'value="Nguyễn Văn An"');
+})->with(['name', 'email', 'phone', 'password', 'terms', 'marketing']);
+
+it('keeps a proved code when a read after it fails, so «Xác minh» again finishes the sign-up', function (): void {
+    Exceptions::fake();
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = (string) suToken();
+    $before = $GLOBALS['suSession'];
+
+    // no trial-claim key: every check of a trial throws
+    config(['billing.trial_claim_keys.current.key' => '']);
+    suVerify($code)->assertRedirect('https://signup.test/dang-ky')
+        ->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+
+    Exceptions::assertReported(RuntimeException::class);
+    $session = app('session')->driver();
+    expect($session->get(SignupController::TOKEN))->toBe($token)
+        ->and($session->has(SignupController::VERIFIED))->toBeFalse()
+        ->and($GLOBALS['suSession'])->toBe($before)
+        ->and(app(PendingSignups::class)->proved($token)?->email)->toBe($email);
+    $page = suPage();
+    expect(suText($page))->toContain(__('signup.page.error.check_failed'))
+        ->and($page->getContent())->toContain('name="code[]"')->toContain('value="'.$code[0].'"');
+
+    // the key is back: the same press finishes it, with a new session id
+    config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
+    suVerify($code)->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
+        ->and($GLOBALS['suSession'])->not->toBe($before);
 });
 
 it('counts Gmail dots and plus addresses as one person: one trial, and the same code limits', function (): void {
@@ -752,5 +803,16 @@ it('takes a person\'s name in any script, and refuses markup, addresses, digits 
     'a right-to-left override' => ["An \u{202E}nv.x", false],
     'a Hangul filler' => ["Nguyễn\u{3164}An", false],
     'a variation selector' => ["An\u{FE0F}", false],
-    'a Braille blank between letters' => ["Hà\u{2800}An", false],
+    'a half-width Hangul filler between letters' => ["Nguyễn\u{FFA0}An", false],
+    'a Hangul vowel filler between letters' => ["Nguyễn\u{1160}An", false],
+    'a Mongolian variation selector alone' => ["\u{180B}", false],
+    'marks only' => ["\u{180B}\u{180B} \u{180C}", false],
+    'a lone combining mark' => ["\u{0301}", false],
+    'a word that starts with a mark' => ["An \u{0301}Hà", false],
+    'a combining grapheme joiner' => ["An\u{034F}Bình", false],
+    'a Khmer inherent vowel' => ["An\u{17B4}Bình", false],
+    'another Khmer inherent vowel' => ["An\u{17B5}Bình", false],
+    'Vietnamese typed as letters and marks, words ending in a mark' => ["Le\u{0302} Thi\u{0323} Ha\u{0300}", true],
+    'Japanese with an ideographic variation selector' => ["葛\u{E0100}城 太郎", true],
+    'traditional Mongolian with the vowel separator' => ["ᠨᠠᠷ\u{180E}ᠠ ᠪᠠᠶᠠᠷ", true],
 ]);

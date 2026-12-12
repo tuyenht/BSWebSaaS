@@ -11134,6 +11134,7 @@
     "signup.page.error.code_short": "Hãy nhập đủ 6 số của mã.",
     "signup.page.error.code_wrong": "Mã chưa đúng. Còn :count lần thử.",
     "signup.page.error.code_unusable": "Mã này không còn dùng được. Bấm «Gửi lại mã» để nhận mã mới.",
+    "signup.page.error.check_failed": "Có lỗi tạm thời nên chưa xác minh xong. Mã bạn nhập vẫn được giữ: hãy bấm «Xác minh» lần nữa.",
     "signup.page.verify.title": "Xác minh email",
     "signup.page.verify.lead": "Đã gửi mã 6 số tới :email.",
     "signup.page.verify.lead_unsent": "Chưa gửi mã tới :email vì email này vừa nhận một mã chưa đầy một phút trước. Hết giờ chờ bên dưới thì bấm «Gửi lại mã» để nhận mã mới.",
