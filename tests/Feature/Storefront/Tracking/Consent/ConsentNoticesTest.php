@@ -158,3 +158,17 @@ it('lets only someone who manages the website’s settings publish', function ()
     }))->toThrow(HttpException::class);
     expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0);
 });
+
+it('never counts a leftover row of the retired Messenger chat as a tool that needs consent', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteIntegration::query()->create(['provider' => 'messenger', 'enabled' => true, 'public_id' => '100063789074118', 'load_strategy' => 'facade']);
+    });
+    expect(cnsAs(1, fn (ConsentNotices $n) => $n->tools()))->toBe([]);
+
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->create(['provider' => 'ga4', 'enabled' => true, 'public_id' => 'G-AAAA1111']));
+    $shown = cnsAs(1, fn (ConsentNotices $n) => [$n->tools(), $n->shown('vi', $n->tools())]);
+
+    // the banner names Google Analytics alone, and its version is the one Analytics alone gets
+    expect($shown[0])->toBe(['analytics' => ['Google Analytics 4']])
+        ->and($shown[1]['version'])->toBe(ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4']]));
+});
