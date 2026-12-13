@@ -68,7 +68,6 @@ final class TrackingProviders
             'tiktok' => $tool('TikTok Pixel', 'ads', '/^C[A-Z0-9]{10,}$/', 'marketing', ['analytics.tiktok.com'], 20, ['server', 'secret']),
             'zalo' => $tool('Zalo Pixel', 'ads', '/^\d{8,}$/', 'marketing', ['sp.zalo.me'], 14),
             'zalo_oa' => $tool('Zalo OA Chat', 'support', '/^\d{6,}$/', null, ['sp.zalo.me'], 40, ['heavy']),
-            'messenger' => $tool('Facebook Messenger Chat', 'support', '/^\d{8,}$/', 'marketing', ['connect.facebook.net'], 55, ['heavy']),
             // property id (24 hex) / widget id: nothing that could break out of a script or attribute when printed
             'tawk' => $tool('Tawk.to Live Chat', 'support', '/^[a-f0-9]{24}\/[a-z0-9]{1,32}$/i', null, ['*.tawk.to'], 35, ['heavy']),
             'gtm' => $tool('Google Tag Manager (client)', 'advanced', '/^GTM-[A-Z0-9]{5,}$/i', 'marketing', ['googletagmanager.com'], 45, ['heavy']),
@@ -163,7 +162,7 @@ final class TrackingProviders
             'gads' => self::upper(self::firstMatch('/AW-\d{6,}/i', $text)),
             'tiktok' => self::firstMatch('/ttq\.load\(\s*[\'"](C[A-Z0-9]{10,})[\'"]/', $text, 1)
                 ?? self::firstMatch('/\bC[A-Z0-9]{10,}\b/', $text),
-            'zalo', 'zalo_oa', 'messenger' => preg_match('/\D/', $text) === 1 ? self::firstMatch('/\d{6,}/', $text) : null,
+            'zalo', 'zalo_oa' => preg_match('/\D/', $text) === 1 ? self::firstMatch('/\d{6,}/', $text) : null,
             'tawk' => self::firstMatch('/(?<![a-f0-9])[a-f0-9]{24}\/[A-Za-z0-9]{1,32}(?![A-Za-z0-9_-])/i', $text),
             // the board's extractor: the first web address in a pasted sentence
             'webhook' => self::firstMatch('/https?:\/\/[^\s"\'<>]+/i', $text),

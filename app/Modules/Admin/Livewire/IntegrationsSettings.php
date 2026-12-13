@@ -106,7 +106,6 @@ final class IntegrationsSettings extends Component
         'tiktok' => ['CXXXXXXXXXXXXXXXXX', 'https://ads.tiktok.com/help/article/get-started-pixel', 'https://ads.tiktok.com/', 'https://ads.tiktok.com/'],
         'zalo' => ['1234567890123', 'https://business.zalo.me', 'https://business.zalo.me/', 'https://business.zalo.me/'],
         'zalo_oa' => ['1234567890', 'https://oa.zalo.me', 'https://oa.zalo.me/', 'https://oa.zalo.me/'],
-        'messenger' => ['100000000000000', 'https://www.facebook.com/help/1503421039731588', 'https://www.facebook.com/help/1503421039731588', ''],
         'tawk' => ['xxxxxxxxxxxxxxxxxxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
         'gtm' => ['GTM-XXXXXXX', 'https://support.google.com/tagmanager/answer/6103696', 'https://tagmanager.google.com/', 'https://tagmanager.google.com/'],
         'webhook' => ['https://hooks.zapier.com/…', 'https://zapier.com/apps/webhook/integrations', '', 'https://zapier.com/apps/webhook/integrations'],
