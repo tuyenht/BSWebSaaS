@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 60030
+      "css": 62039
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -97,7 +97,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 26130,
+      "js": 26681,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -195,7 +195,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 33636,
+      "js": 34877,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 215618,
+      "js": 222211,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -223,7 +223,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 58606,
+      "js": 60631,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -280,6 +280,10 @@
     },
     "resources/js/admin-social.js": {
       "js": 1311,
+      "css": 0
+    },
+    "resources/js/admin-search-quick.js": {
+      "js": 1326,
       "css": 0
     }
   }

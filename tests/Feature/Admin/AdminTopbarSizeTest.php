@@ -25,11 +25,18 @@ beforeEach(function (): void {
  */
 function topbarShell(): HTMLDocument
 {
+    return HTMLDocument::createFromString(topbarHtml(), LIBXML_NOERROR);
+}
+
+/**
+ * The rendered tenant admin shell's HTML, as an editor.
+ */
+function topbarHtml(): string
+{
     $user = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
-    $html = test()->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent();
 
-    return HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    return (string) test()->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent();
 }
 
 it('sizes every topbar icon button as a main control, 44 on touch', function (): void {
@@ -39,10 +46,11 @@ it('sizes every topbar icon button as a main control, 44 on touch', function ():
         fn (Element $button): bool => $button->closest('[role=dialog]') === null,
     );
 
-    // menu (phone) · collapse (desktop) · phone search (magnifier and its ✕) · language · fullscreen ·
-    // light/dark · notifications. The user block is its own slab (a 40/44 tile below 1024px).
+    // menu (phone) · collapse (desktop) · phone search (the magnifier) · language · fullscreen · light/dark ·
+    // notifications. The user block is its own slab (a 40/44 tile below 1024px). The magnifier opens the
+    // board's full-screen search, which has its own ← (checked below), so no ✕ sits in the bar.
     $buttons = array_filter($buttons, fn (Element $button): bool => $button->getAttribute('aria-haspopup') !== 'true');
-    expect($buttons)->toHaveCount(8);
+    expect($buttons)->toHaveCount(7);
     foreach ($buttons as $button) {
         $classes = explode(' ', (string) $button->getAttribute('class'));
         // The language button is the board's wide one (.tb-lb): a main control high, at least as wide, 44 on touch.
@@ -51,6 +59,28 @@ it('sizes every topbar icon button as a main control, 44 on touch', function ():
             : expect($classes)->toContain('size-control', 'any-pointer-coarse:size-hit');
         expect($classes)->not->toContain('size-10');
     }
+});
+
+it('sizes the phone search dialog\'s buttons and field as 44px touch targets', function (): void {
+    // The dialog is put at the end of the page (<template x-teleport>), so its markup is read from the
+    // template's source: the DOM keeps a template's content out of querySelector's reach.
+    $html = topbarHtml();
+    $at = strpos($html, '<template x-teleport="body">');
+    expect($at)->toBeInt();
+    $dialog = HTMLDocument::createFromString('<!doctype html><body>'.substr($html, (int) $at + strlen('<template x-teleport="body">')), LIBXML_NOERROR)
+        ->querySelector('[role=dialog]');
+    expect($dialog)->toBeInstanceOf(Element::class);
+    assert($dialog instanceof Element);
+
+    // Board 01's phone search: ← «Đóng tìm kiếm» 44×44 and the field box 44 high; it only shows below 640px.
+    $buttons = iterator_to_array($dialog->querySelectorAll('button'));
+    expect($buttons)->toHaveCount(1)
+        ->and($buttons[0]->getAttribute('aria-label'))->toBe(__('admin.search_close'))
+        ->and(explode(' ', (string) $buttons[0]->getAttribute('class')))->toContain('size-hit')->not->toContain('size-10');
+    $field = $dialog->querySelector('input[type=search]')?->closest('label');
+    expect($field)->toBeInstanceOf(Element::class);
+    assert($field instanceof Element);
+    expect(explode(' ', (string) $field->getAttribute('class')))->toContain('h-hit', 'text-lead');
 });
 
 it('sizes the language and account menu rows as menu rows at the user text size', function (): void {
