@@ -127,13 +127,18 @@ final readonly class TrialSiteGuard
 
     /**
      * Pauses open website $siteId after a refusal ($reason, one of judge()'s), audited with $meta beside
-     * the reason; whether it was paused (a website no longer open is left as it is).
+     * the reason; whether it was paused (a website no longer in status $from is left as it is). $from is
+     * `active`, or `provisioning` for a website made but never opened (the sign-up's first website, judged
+     * before it opens).
      *
      * @param  array<string, mixed>  $meta
      */
-    public function pause(int $siteId, string $reason, array $meta = []): bool
+    public function pause(int $siteId, string $reason, array $meta = [], string $from = 'active'): bool
     {
-        if (DB::update("update sites set status = 'paused' where id = ? and status = 'active'", [$siteId]) !== 1) {
+        if (! in_array($from, ['active', 'provisioning'], true)) {
+            throw new InvalidArgumentException("A website is paused from active or provisioning, not {$from}.");
+        }
+        if (DB::update("update sites set status = 'paused' where id = ? and status = ?", [$siteId, $from]) !== 1) {
             return false;
         }
         Audit::recordOrFail(self::AUDIT, ['site_id' => $siteId, 'actor_label' => 'system', 'meta' => ['reason' => $reason, ...$meta]]);
