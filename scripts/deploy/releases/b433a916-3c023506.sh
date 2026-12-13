@@ -1,6 +1,6 @@
-# Release file: prod b433a916 → 93cbf8a1 (main on 13/12, the merge of #1557). Data checks only; the engine
+# Release file: prod b433a916 → 3c023506 (main on 13/12, the merge of #1563). Data checks only; the engine
 # (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/b433a916-93cbf8a1.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/b433a916-3c023506.sh
 # Runs after 879bc461-b433a916.sh (step 0 stops unless prod is at b433a916).
 # Range (release 60):
 #   fix(storefront): the plain consent cookie is never read on a platform subdomain or beside a second copy (#1559):
@@ -17,6 +17,12 @@
 #   feat(signup): sign-up pages, steps 1-2, switched off (#1557): every route stays inside
 #     `if (SignupHost::host() !== null)` (routes/web.php:276-288); SIGNUP_HOST is blank on prod, so none is
 #     registered. New Vite inputs resources/css/signup.css and resources/js/signup.js.
+#   fix(admin): sign-in codes and one-time token links are queued encrypted (#1563): EmailOtpNotification,
+#     EmailChangeCodeNotification, ResetPasswordLinkNotification and MemberInvitationNotification implement
+#     ShouldBeEncrypted, so their queued job's command is encrypted with the app key (laravel/framework 13.45.0,
+#     unchanged in this range: Queue.php:200-202, :299-305; SendQueuedNotifications.php:122). A worker unserializes a
+#     command that starts with `O:` as it is and decrypts any other (CallQueuedHandler.php:113-124), so jobs already
+#     queued in plain text still run, and old code after a rollback still runs encrypted ones. No data step, no env key.
 #   chore(deploy): the release 59 file (#1558).
 # Migrations (both inside a transaction; each has raw SQL, so each has its MIG_OK line):
 #   - 2134_000000 adds sites.last_admin_seen_at (timestamptz, nullable, no default), swaps sites_status_check for one
@@ -42,7 +48,8 @@
 # Step 0 also: release 59's billing checks, the AI writing guide check and the platform outbox gate, unchanged; the
 #   sites column absent and sites_status_check validated without `paused` (the old shape); the number of sites rows
 #   2134_000000 writes, and the highest sites id (step 4 and the smoke check that no row up to it is left NULL);
-#   av1's domain kind (a platform subdomain gets `s` in the banner's config).
+#   av1's domain kind (a platform subdomain gets `s` in the banner's config); the number of jobs of #1563's four mails
+#   waiting in Valkey (read-only: INFO, SCAN, TYPE, LRANGE, ZRANGE; printed, not gated).
 # Smoke also: the 2134 schema facts; no website paused; TRIAL_IDLE_PAUSE_ENABLED resolves to false;
 #   `billing:pause-idle-trials --dry-run` (SELECTs only: PauseIdleTrials.php:29-33, PauseIdleTrialSites.php:81-123)
 #   would pause 0; no sign-up route and sign-up off; admin.search.quick and platform.search.quick are GET|HEAD routes
@@ -57,7 +64,7 @@
 #   `active` (b433a916 EnsureSiteActive.php:28).
 # shellcheck shell=bash disable=SC2034
 OLD=b433a916e354ac39d1b75669bf3ae693b4a4b1b4
-TARGET=93cbf8a13b24d17fd0a90ea210eb43c676380ac5
+TARGET=3c023506e0bc1f27678dd74888eaaab2f43499a5
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
@@ -142,6 +149,27 @@ rel_consent_post() { # rel_consent_post <body>: POST /_consent on av1 through th
     docker exec "${PREFIX}app" curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Host: $HOST" \
         -H 'Content-Type: text/plain' --data-binary "$1" "http://localhost:80/_consent"
 }
+# #1563: the four mails now queued encrypted, as each queued job's JSON names them ("displayName", one job per line)
+REL_MAIL_JOB_RE='"displayName":"App[\\]+Modules[\\]+Admin[\\]+Notifications[\\]+(EmailOtp|EmailChangeCode|ResetPasswordLink|MemberInvitation)Notification"'
+rel_valkey() { docker exec "${PREFIX}valkey" valkey-cli "$@"; }
+rel_queued_mails() { # how many jobs of those mails wait in Valkey (ready, delayed or reserved), read-only; «chưa kiểm» on any error
+    local err="$STATE/valkey-read.err" dbs db keys k t c n=0
+    dbs=$(rel_valkey INFO keyspace 2>"$err") || { echo "chưa kiểm (valkey-cli INFO: $(tr '\n' ' ' < "$err"))"; return 0; }
+    for db in $(sed -nE 's/^db([0-9]+):.*/\1/p' <<< "$dbs"); do
+        keys=$(rel_valkey -n "$db" --scan --pattern '*queues:*' 2>"$err") || { echo "chưa kiểm (SCAN db $db: $(tr '\n' ' ' < "$err"))"; return 0; }
+        while IFS= read -r k; do
+            [ -n "$k" ] || continue
+            t=$(rel_valkey -n "$db" TYPE "$k" 2>"$err") || { echo "chưa kiểm (TYPE $k: $(tr '\n' ' ' < "$err"))"; return 0; }
+            case "${t//[[:space:]]/}" in
+                list) c=$(rel_valkey -n "$db" LRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (LRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
+                zset) c=$(rel_valkey -n "$db" ZRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (ZRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
+                *) continue ;;
+            esac
+            n=$(( n + $(grep -cE -- "$REL_MAIL_JOB_RE" <<< "$c" || true) ))
+        done <<< "$keys"
+    done
+    echo "$n"
+}
 rel_seen_checks() { # #1556 schema facts after the migrations (step 4 and the smoke)
     local max sql
     max=$(cat "$STATE/sites-max-id")
@@ -200,6 +228,8 @@ release_before() { # read-only, step 0, old code serving
     [[ "$s" =~ ^(subdomain|custom)$ ]] || die "loại tên miền av1.baoson.net (đã xác minh) không ra subdomain hay custom: '$s'"
     printf '%s\n' "$s" > "$STATE/av1-domain-kind"
     note "loại tên miền av1.baoson.net: $s (subdomain = cấu hình thanh cookie có s = 1)"
+    # #1563: plain-text jobs of these mails already waiting still run after the deploy (CallQueuedHandler reads `O:` as is)
+    note "việc gửi thư mã đăng nhập, mã đổi email, liên kết đặt lại mật khẩu, lời mời thành viên đang chờ trong hàng đợi (chữ thường, vẫn chạy sau khi lên): $(rel_queued_mails)"
     # #1549: an av1 address that exists but is not published, 404 now for a guest
     while IFS= read -r p; do
         [ -n "$p" ] || continue
