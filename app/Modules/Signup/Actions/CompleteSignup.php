@@ -12,6 +12,7 @@ use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
+use ArrayObject;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -22,8 +23,9 @@ use Throwable;
  * owns and that customer's first website, queued.
  *
  * Exactly once per proved sign-up. The proof is claimed with one atomic add in the sign-up store under a
- * key of its token, so of two presses at once only the first goes on; the other waits a few seconds for
- * the first one's result and answers with it (read by token, like any later press). When the first
+ * key of its token, held CLAIM_SECONDS at most (a press that dies mid-way blocks the next one no longer),
+ * so of two presses at once only the first goes on; the other waits about a second for the first one's
+ * result and answers with it (read by token, like any later press), or with "busy". When the first
  * press's transaction fails (the database, not a taken email), the claim is released, so pressing again
  * finishes it; nothing was written.
  *
@@ -33,20 +35,26 @@ use Throwable;
  * insert, and again by the unique key under it (another sign-up committing at the same moment). Either
  * way the proved sign-up is forgotten: it can make nothing.
  *
- * After the commit the website job is queued (ProvisionSignupWebsite), its progress set to queued, and
- * the proved sign-up forgotten. Finishes per network address are capped like starts (signup.per_ip_per_hour).
+ * The result (for any later press) and the queued progress are written inside that transaction, last, and
+ * forgotten when it rolls back: once it commits both are there whatever happens next, and a press after a
+ * rollback finds neither. After the commit the proved sign-up is forgotten and the website job queued
+ * (ProvisionSignupWebsite); a run lost on the way is tried again from step 4 (RetrySignupWebsite).
+ * Finishes per network address are capped like starts (signup.per_ip_per_hour).
  */
 final readonly class CompleteSignup
 {
     /** How long the result of a finished sign-up is kept for a press that comes after it. */
     public const int RESULT_HOURS = 24;
 
+    /** How long a press holds its claim at most. */
+    public const int CLAIM_SECONDS = 60;
+
     public function __construct(
         private PendingSignups $signups,
         private SignupProgress $progress,
         private CreateSignupCustomer $customers,
         /** How long a press that lost the claim waits for the winner's result. */
-        private int $waitMilliseconds = 10_000,
+        private int $waitMilliseconds = 1_000,
     ) {}
 
     public function handle(string $token, SignupWebsite $website, string $ip): SignupCompletion
@@ -65,7 +73,7 @@ final readonly class CompleteSignup
         }
 
         // one atomic claim: of two presses at once, only the first makes anything
-        if (! $store->add($this->claimKey($key), 1, now()->addHours(self::RESULT_HOURS))) {
+        if (! $store->add($this->claimKey($key), 1, self::CLAIM_SECONDS)) {
             return $this->awaitResult($key);
         }
 
@@ -76,17 +84,33 @@ final readonly class CompleteSignup
             return SignupCompletion::refused(SignupCompletion::IP_LIMIT);
         }
 
+        $locale = app()->getLocale();
+        /** @var ArrayObject<string, string> $written what the transaction wrote to the sign-up store */
+        $written = new ArrayObject;
         try {
-            $made = DB::transaction(fn (): ?array => $this->customers->handle(
-                name: $signup->name,
-                email: $signup->email,
-                password: $signup->password(),
-                phone: $signup->phone,
-                termsVersion: $signup->termsVersion,
-                marketingOptIn: $signup->marketingOptIn,
-                at: CarbonImmutable::now(),
-            ));
+            $made = DB::transaction(function () use ($signup, $website, $key, $locale, $written): ?array {
+                $made = $this->customers->handle(
+                    name: $signup->name,
+                    email: $signup->email,
+                    password: $signup->password(),
+                    phone: $signup->phone,
+                    termsVersion: $signup->termsVersion,
+                    marketingOptIn: $signup->marketingOptIn,
+                    at: CarbonImmutable::now(),
+                );
+                if ($made === null) {
+                    return null;
+                }
+
+                // last in the transaction, and forgotten below should it roll back
+                $written['customer'] = $made['customer'];
+                SignupStore::repository()->put($this->resultKey($key), SignupCompletion::made($made['customer'], $made['user']->id)->toArray(), now()->addHours(self::RESULT_HOURS));
+                $this->progress->queue($made['customer'], $website->input($made['user']->id, $locale));
+
+                return $made;
+            });
         } catch (UniqueConstraintViolationException $e) {
+            $this->rolledBack($key, $written);
             if (! str_contains($e->getMessage(), 'users_email_unique')) {
                 $store->forget($this->claimKey($key));
 
@@ -94,46 +118,58 @@ final readonly class CompleteSignup
             }
             $made = null;
         } catch (Throwable $e) {
-            // nothing was written: pressing again finishes the sign-up
+            // nothing was kept: pressing again finishes the sign-up
+            $this->rolledBack($key, $written);
             $store->forget($this->claimKey($key));
 
             throw $e;
         }
 
         if ($made === null) {
-            return $this->finish($token, $key, SignupCompletion::refused(SignupCompletion::EMAIL_TAKEN));
+            return $this->refuse($token, $key, SignupCompletion::refused(SignupCompletion::EMAIL_TAKEN));
         }
 
         ['user' => $user, 'customer' => $customer] = $made;
-        $result = $this->finish($token, $key, SignupCompletion::made($customer, $user->id));
-
-        $input = [
-            'name' => trim($website->name),
-            'hostname' => $website->hostname(),
-            'type' => $website->siteType,
-            'template' => $website->template,
-            'locale' => app()->getLocale(),
-            'user' => $user->id,
-        ];
-        $this->progress->queue($customer, $input);
+        // it can make nothing more
+        $this->signups->forget($token);
         try {
-            ProvisionSignupWebsite::dispatch($customer, $user->id, $input['name'], $input['hostname'], $input['locale']);
+            ProvisionSignupWebsite::dispatch($customer, $user->id, trim($website->name), $website->hostname(), $locale);
         } catch (Throwable $e) {
             // the account is kept; the website can be tried again from step 4
             report($e);
             $this->progress->failed($customer, 'error');
         }
 
-        return $result;
+        return SignupCompletion::made($customer, $user->id);
     }
 
-    /** Keeps the result for any later press, and forgets the proved sign-up: it can make nothing more. */
-    private function finish(string $token, string $key, SignupCompletion $result): SignupCompletion
+    /**
+     * Keeps a refusal for any later press (never over a result already kept), and forgets the proved
+     * sign-up: it can make nothing more.
+     */
+    private function refuse(string $token, string $key, SignupCompletion $result): SignupCompletion
     {
-        SignupStore::repository()->put($this->resultKey($key), $result->toArray(), now()->addHours(self::RESULT_HOURS));
+        $store = SignupStore::repository();
+        if (! $store->add($this->resultKey($key), $result->toArray(), now()->addHours(self::RESULT_HOURS))) {
+            $result = SignupCompletion::fromArray($store->get($this->resultKey($key))) ?? $result;
+        }
         $this->signups->forget($token);
 
         return $result;
+    }
+
+    /**
+     * The transaction rolled back: what it wrote to the sign-up store goes too. Only what this press
+     * wrote: a press that lost on the unique key wrote nothing, and the result kept there is another's.
+     *
+     * @param  ArrayObject<string, string>  $written
+     */
+    private function rolledBack(string $key, ArrayObject $written): void
+    {
+        if (isset($written['customer'])) {
+            SignupStore::repository()->forget($this->resultKey($key));
+            $this->progress->forget($written['customer']);
+        }
     }
 
     /** A press that lost the claim: the winner's result once it is there, or "busy" after the wait. */

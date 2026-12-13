@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Actions;
 
+use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
@@ -13,12 +14,20 @@ use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
- * «Thử lại» on step 4c: queues the first website of a customer made at sign-up again, with what step 3
- * asked for (kept in its progress record).
+ * «Thử lại» on step 4c: queues the first website of a customer made at sign-up again.
  *
- * Only when the progress says the run failed for a reason a new run may get past
- * (SignupProgress::RETRYABLE), and only for the account that owns the customer (the caller passes the
- * pair its session made; the ownership is read again here). Throttled in the sign-up store, each count
+ * Only for the account that owns the customer (the caller passes the pair its session made; the ownership
+ * is read again here), and then:
+ *
+ *  - while the customer has a website (the run made it, then failed): only for a reason a new run may get
+ *    past (SignupProgress::RETRYABLE), and with what step 3 asked for, kept in the progress record: the
+ *    website keeps its address, whatever the form now says, so a retry never makes a second one;
+ *  - while it has none: when the run failed (whatever the reason: an address taken meanwhile is tried
+ *    with a new one), when the record is gone (it lapsed, or was never written), or when the run has been
+ *    queued or running for SignupProgress::STALE_MINUTES (lost on the way). The input comes from the
+ *    retry form (step 3's fields, which the page fills from the record), else from the record.
+ *
+ * Throttled in the sign-up store, each count
  * taken before it is checked (one atomic increment): PER_ACCOUNT retries per customer and PER_NETWORK
  * per network address (PendingSignups::network) in WINDOW seconds. One retry runs at a time per
  * customer (an atomic add), and it clears a one-run lock the failed run may have left behind.
@@ -39,7 +48,8 @@ final readonly class RetrySignupWebsite
 
     public function __construct(private SignupProgress $progress, private PendingSignups $signups) {}
 
-    public function handle(string $customer, int $userId, string $ip): string
+    /** @param  SignupWebsite|null  $website  the retry form's fields, already checked as step 3 checks them */
+    public function handle(string $customer, int $userId, string $ip, ?SignupWebsite $website = null): string
     {
         // one retry at a time per customer: a second press at the same moment reads the state the
         // first one leaves
@@ -50,21 +60,35 @@ final readonly class RetrySignupWebsite
         }
 
         try {
-            return $this->retry($customer, $userId, $ip);
+            return $this->retry($customer, $userId, $ip, $website);
         } finally {
             $store->forget($busy);
         }
     }
 
-    private function retry(string $customer, int $userId, string $ip): string
+    private function retry(string $customer, int $userId, string $ip, ?SignupWebsite $website): string
     {
+        $customerId = DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')->value('id');
         $record = $this->progress->get($customer);
-        $input = $this->progress->input($customer);
-        if ($record === null || $input === null || $record['state'] !== SignupProgress::FAILED
-            || ! in_array($record['reason'], SignupProgress::RETRYABLE, true)
-            || $input['user'] !== $userId
-            || ! DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')->exists()) {
+        $kept = $this->progress->input($customer);
+        if ($customerId === null || ($kept !== null && $kept['user'] !== $userId)) {
             return self::REFUSED;
+        }
+
+        if (DB::table('sites')->where('tenant_id', $customerId)->whereNull('deleted_at')->exists()) {
+            if ($record === null || $kept === null || $record['state'] !== SignupProgress::FAILED
+                || ! in_array($record['reason'], SignupProgress::RETRYABLE, true)) {
+                return self::REFUSED;
+            }
+            $input = $kept;
+        } else {
+            if ($record !== null && $record['state'] !== SignupProgress::FAILED && ! $this->progress->stale($customer)) {
+                return self::REFUSED;
+            }
+            $input = $website?->input($userId, app()->getLocale()) ?? $kept;
+            if ($input === null) {
+                return self::REFUSED;
+            }
         }
 
         $limiter = SignupStore::limiter();
@@ -74,8 +98,8 @@ final readonly class RetrySignupWebsite
         }
 
         $job = new ProvisionSignupWebsite($customer, $userId, $input['name'], $input['hostname'], $input['locale']);
-        // the run failed, so none is in progress: a one-run lock it left behind (a worker that died,
-        // the moment between its failure and its end) must not swallow this retry in silence
+        // the run failed or was lost, so none is in progress: a one-run lock it left behind (a worker
+        // that died, the moment between its failure and its end) must not swallow this retry in silence
         (new UniqueLock(app(Cache::class)))->release($job);
         $this->progress->queue($customer, $input);
         dispatch($job);

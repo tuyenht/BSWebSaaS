@@ -103,13 +103,16 @@ function swHandoffUrl(): string
     return $url;
 }
 
-function swEnter(string $url): TestResponse
+function swEnter(string $url, ?string $userAgent = null): TestResponse
 {
     $test = test();
     (fn () => $this->defaultCookies = [])->call($test->target);
     // a browser that never visited the website
     app('session')->driver()->flush();
     auth()->forgetGuards();
+    if ($userAgent !== null) {
+        $test->withHeader('User-Agent', $userAgent);
+    }
 
     return $test->get($url);
 }
@@ -120,6 +123,7 @@ function swUser(): User
 }
 
 it('finishes step 3 from the sign-up the session proved, and reports the website ready', function (): void {
+    $this->freezeSecond();
     swProved();
 
     swComplete()->assertStatus(303)->assertRedirect(route('signup.progress'));
@@ -127,11 +131,13 @@ it('finishes step 3 from the sign-up the session proved, and reports the website
     $user = swUser();
     $customer = Tenant::query()->where('owner_user_id', $user->id)->sole();
     $made = app('session')->driver()->get(SignupWebsiteController::MADE);
-    expect($made)->toBe(['customer' => $customer->ulid, 'user' => $user->id])
+    expect($made)->toBe(['customer' => $customer->ulid, 'user' => $user->id, 'at' => now()->getTimestamp()])
         ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBeNull();
     $site = Site::query()->where('tenant_id', $customer->id)->sole();
     expect(swProgress())->toMatchArray([
         'state' => SignupProgress::READY, 'reason' => null, 'site' => $site->ulid, 'hostname' => 'tanphat.platform.test',
+        // what step 3 asked for, for the retry form to start from
+        'input' => ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate', 'template' => null],
     ]);
 });
 
@@ -189,12 +195,18 @@ it('retries a failed run from the browser that made the account, and from no oth
     app(SignupProgress::class)->failed($made['customer'], 'error');
     $mine = $GLOBALS['swSession'];
 
+    $fields = ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'];
+
     $GLOBALS['swSession'] = null;
-    swSend('POST', '/dang-ky/thu-lai')->assertRedirect(route('signup.start'));
+    swSend('POST', '/dang-ky/thu-lai', $fields)->assertRedirect(route('signup.start'));
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 
     $GLOBALS['swSession'] = $mine;
-    swSend('POST', '/dang-ky/thu-lai')->assertStatus(303)->assertRedirect(route('signup.progress'));
+    // the fields are checked as step 3 checks them
+    swSend('POST', '/dang-ky/thu-lai', ['slug' => 'ab'] + $fields)->assertRedirect(route('signup.progress'))->assertSessionHasErrors('slug');
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+
+    swSend('POST', '/dang-ky/thu-lai', $fields)->assertStatus(303)->assertRedirect(route('signup.progress'));
     Queue::assertPushed(ProvisionSignupWebsite::class, 2);
     expect(swProgress())->toMatchArray(['state' => SignupProgress::QUEUED, 'notice' => 'queued']);
 });
@@ -231,22 +243,36 @@ it('hands off once per account: a second link for the same account is refused', 
     swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
 });
 
-it('refuses a hand-off link on another website, after its two minutes, or for an account with a second factor', function (string $case): void {
+it('refuses a hand-off link on another website, after its two minutes, in another browser, for an account with a second factor or with no role on the website', function (string $case): void {
     swProved();
     swComplete();
     $user = swUser();
     $url = swHandoffUrl();
+    $agent = null;
 
     match ($case) {
         'site' => $url = str_replace('tanphat.platform.test', 'a.test', $url),
         'expired' => $this->travel(121)->seconds(),
+        'browser' => $agent = 'Another browser/1.0',
         '2fa' => $user->forceFill(['two_factor_secret' => 'x', 'two_factor_confirmed_at' => now()])->save(),
         'passkey' => DB::table('user_passkeys')->insert(spPasskeyRow($user->id)),
+        'role' => DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $user->id)->delete(),
     };
 
-    swEnter($url)->assertRedirect(route('admin.login'));
+    swEnter($url, $agent)->assertRedirect(route('admin.login'));
     $this->assertGuest();
-})->with(['site', 'expired', '2fa', 'passkey']);
+})->with(['site', 'expired', 'browser', '2fa', 'passkey', 'role']);
+
+it('issues no hand-off half an hour after the account was made', function (): void {
+    swProved();
+    swComplete();
+    expect(swProgress()['state'])->toBe(SignupProgress::READY);
+
+    $this->travel(31)->minutes();
+
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+    expect(swProgress()['notice'])->toBe('handoff_refused');
+});
 
 it('issues a hand-off only for the account and website made in this browser, once the website is ready', function (): void {
     Queue::fake();

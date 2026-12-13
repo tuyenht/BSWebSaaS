@@ -15,11 +15,14 @@ use App\Modules\Shared\Support\Cast;
  * - queued: the website job is waiting (written when the account is made, and by a retry);
  * - running: the job started;
  * - ready: the website is open, with its ulid and address;
- * - failed: with a reason (FINAL_REASONS cannot change by trying again; RETRYABLE may).
+ * - failed: with a reason (RETRYABLE ones a new run may get past while the customer has a website; with
+ *   none, RetrySignupWebsite takes any failed run).
  *
  * Only real steps are reported: the board's separate lines (sample design, sample pages, HTTPS) do not
- * exist as steps yet. The record also keeps what step 3 asked for (`input`), so a retry makes the same
- * website. Every call names the customer; nothing is kept between calls (Octane).
+ * exist as steps yet. The record also keeps what step 3 asked for (`input`), which the retry form starts
+ * from, and when it last changed (`at`), so a run that has been queued or running for STALE_MINUTES is
+ * known to be lost (a job runs for a minute at most). Every call names the customer; nothing is kept
+ * between calls (Octane).
  */
 final readonly class SignupProgress
 {
@@ -33,11 +36,17 @@ final readonly class SignupProgress
 
     public const int HOURS = 24;
 
-    /** Failures a new run may get past: an unexpected error, or a trial claim that could not be checked. */
-    public const array RETRYABLE = ['error', 'unchecked'];
+    /**
+     * Failures a new run may get past: an unexpected error, or an address taken meanwhile (tried again with
+     * a new one). A refused trial is not one: its website is paused, and a run never opens it again.
+     */
+    public const array RETRYABLE = ['error', 'address'];
+
+    /** Queued or running this long without a change: the run is lost (a worker died, the queue lost it). */
+    public const int STALE_MINUTES = 10;
 
     /**
-     * @param  array{name: string, hostname: string, type: string, template: string|null, locale: string, user: int}  $input
+     * @param  array{name: string, slug: string, hostname: string, type: string, template: string|null, locale: string, user: int}  $input
      */
     public function queue(string $customer, array $input): void
     {
@@ -60,7 +69,7 @@ final readonly class SignupProgress
     }
 
     /**
-     * @return array{state: string, reason: string|null, site: string|null, hostname: string|null, input: array<mixed>}|null
+     * @return array{state: string, reason: string|null, site: string|null, hostname: string|null, input: array<mixed>, at: int|null}|null
      */
     public function get(string $customer): ?array
     {
@@ -75,13 +84,23 @@ final readonly class SignupProgress
             'site' => is_string($record['site'] ?? null) ? $record['site'] : null,
             'hostname' => is_string($record['hostname'] ?? null) ? $record['hostname'] : null,
             'input' => is_array($record['input'] ?? null) ? $record['input'] : [],
+            'at' => is_int($record['at'] ?? null) ? $record['at'] : null,
         ];
+    }
+
+    /** Whether the record says queued or running and has not changed for STALE_MINUTES. */
+    public function stale(string $customer): bool
+    {
+        $record = $this->get($customer);
+
+        return $record !== null && in_array($record['state'], [self::QUEUED, self::RUNNING], true)
+            && ($record['at'] ?? 0) <= now()->subMinutes(self::STALE_MINUTES)->getTimestamp();
     }
 
     /**
      * What step 3 asked for, as queue() kept it; null when the record is gone or never had it.
      *
-     * @return array{name: string, hostname: string, type: string, template: string|null, locale: string, user: int}|null
+     * @return array{name: string, slug: string, hostname: string, type: string, template: string|null, locale: string, user: int}|null
      */
     public function input(string $customer): ?array
     {
@@ -92,6 +111,7 @@ final readonly class SignupProgress
 
         return [
             'name' => $input['name'],
+            'slug' => is_string($input['slug'] ?? null) ? $input['slug'] : (strstr($input['hostname'], '.', true) ?: $input['hostname']),
             'hostname' => $input['hostname'],
             'type' => Cast::string($input['type'] ?? null),
             'template' => is_string($input['template'] ?? null) ? $input['template'] : null,
@@ -100,11 +120,17 @@ final readonly class SignupProgress
         ];
     }
 
+    /** Forgets the record: the transaction that queued it rolled back, so there is nothing to report. */
+    public function forget(string $customer): void
+    {
+        SignupStore::repository()->forget($this->key($customer));
+    }
+
     /** @param  array<string, mixed>  $changes */
     private function write(string $customer, array $changes): void
     {
         $record = $this->get($customer) ?? ['state' => self::QUEUED, 'reason' => null, 'site' => null, 'hostname' => null, 'input' => []];
-        SignupStore::repository()->put($this->key($customer), array_replace($record, $changes), now()->addHours(self::HOURS));
+        SignupStore::repository()->put($this->key($customer), array_replace($record, $changes, ['at' => now()->getTimestamp()]), now()->addHours(self::HOURS));
     }
 
     private function key(string $customer): string

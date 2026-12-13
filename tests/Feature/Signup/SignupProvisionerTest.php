@@ -3,6 +3,8 @@
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
+use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\RetrySignupWebsite;
 use App\Modules\Signup\Data\SignupCompletion;
@@ -10,6 +12,7 @@ use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\Domain;
@@ -17,6 +20,8 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
@@ -293,6 +298,8 @@ it('retries only a failed run, for its own account, a few times per account and 
     // still queued: nothing to retry
     expect($retry->handle($customer, $user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
 
+    // the website exists: only a reason a new run may get past is tried again
+    spRun(spJob($customer));
     $progress->failed($customer, 'error');
     // someone else's account
     expect($retry->handle($customer, $user + 1, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
@@ -331,4 +338,215 @@ it('caps retries from one network across accounts', function (): void {
         RetrySignupWebsite::QUEUED => RetrySignupWebsite::PER_NETWORK,
         RetrySignupWebsite::THROTTLED => 4 * RetrySignupWebsite::PER_ACCOUNT - RetrySignupWebsite::PER_NETWORK,
     ]);
+});
+
+it('opens the website only once its trial is judged: a judge that throws leaves it closed, never public', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    // a claim key the claim rule refuses: judging throws
+    config(['billing.trial_claim_keys.current.key' => 'too-short']);
+    $seen = [];
+    DB::listen(function (QueryExecuted $query) use (&$seen, $result): void {
+        // the customer's row locked by the judge: what anyone else sees of the website at that moment
+        if (str_contains($query->sql, 'for no key update')) {
+            $seen[] = DB::connection('pgsql_admin')->table('sites')->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
+                ->where('tenants.ulid', $result->customer)->value('sites.status');
+        }
+    });
+
+    expect(fn () => spRun(spJob((string) $result->customer)))->toThrow(RuntimeException::class);
+
+    $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $result->customer)->value('id'))->sole();
+    expect($seen)->not->toBeEmpty()
+        ->and(array_unique($seen))->toBe(['provisioning'])
+        ->and($site->status)->toBe('provisioning')
+        ->and(DB::table('trial_claims')->count())->toBe(0);
+});
+
+it('pauses a website already open when judging it again fails, and lets the error through', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $job = spJob((string) $result->customer);
+    spRun($job);
+    config(['billing.trial_claim_keys.current.key' => 'too-short']);
+
+    expect(fn () => spRun($job))->toThrow(RuntimeException::class);
+
+    $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $result->customer)->value('id'))->sole();
+    expect($site->status)->toBe('paused')
+        ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->where('site_id', $site->id)->exists())->toBeTrue();
+});
+
+it('never opens again a website a refusal paused, when its run is tried again', function (): void {
+    Queue::fake();
+    $email = spEmail();
+    $result = spComplete(spProved($email));
+    DB::transaction(fn () => app(TrialClaims::class)->claim(TrialClaimKind::Email, $email, 1, true));
+    $job = spJob((string) $result->customer);
+    spRun($job);
+    // the other claim is gone: a new judgement would let the website open
+    DB::connection('pgsql_admin')->table('trial_claims')->delete();
+
+    spRun($job);
+
+    $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $result->customer)->value('id'))->sole();
+    expect($site->status)->toBe('paused')
+        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'paused']);
+    // and a retry is refused: nothing a new run can change
+    expect(app(RetrySignupWebsite::class)->handle((string) $result->customer, (int) $result->user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
+});
+
+it('lets a run that lost its address be tried again with a new one', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    // another customer's website takes the address before the job runs
+    app(ProvisionSite::class)->handle(new ProvisionSiteData(
+        tenantName: 'Khác', siteName: 'Khác', hostname: 'tanphat.platform.test', ownerEmail: 'khac@cokhi.test', ownerName: 'Khác', newTenantName: 'Khác',
+    ));
+
+    spRun(spJob($customer));
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'address']);
+
+    expect(app(RetrySignupWebsite::class)->handle($customer, (int) $result->user, SP_IP, spWebsite('tanphat2')))->toBe(RetrySignupWebsite::QUEUED);
+    $job = spJob($customer);
+    expect($job->hostname)->toBe('tanphat2.platform.test');
+    spRun($job);
+
+    $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $customer)->value('id'))->sole();
+    expect($site->status)->toBe('active')
+        ->and(spProgress($customer))->toMatchArray(['state' => SignupProgress::READY, 'hostname' => 'tanphat2.platform.test'])
+        ->and(app(SignupProgress::class)->input($customer)['slug'] ?? null)->toBe('tanphat2');
+});
+
+it('keeps the address of a website that exists: a retry never makes a second one', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    spRun(spJob($customer));
+    app(SignupProgress::class)->failed($customer, 'error');
+
+    expect(app(RetrySignupWebsite::class)->handle($customer, (int) $result->user, SP_IP, spWebsite('khac')))->toBe(RetrySignupWebsite::QUEUED)
+        ->and(spJob($customer)->hostname)->toBe('tanphat.platform.test');
+});
+
+it('recovers a customer with no website: a lost record or a run stuck ten minutes may be tried again, a fresh one may not', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    $user = (int) $result->user;
+    $retry = app(RetrySignupWebsite::class);
+    $progress = app(SignupProgress::class);
+
+    $progress->running($customer);
+    expect($retry->handle($customer, $user, SP_IP, spWebsite()))->toBe(RetrySignupWebsite::REFUSED);
+
+    $this->travel(11)->minutes();
+    expect($retry->handle($customer, $user, SP_IP, spWebsite()))->toBe(RetrySignupWebsite::QUEUED);
+
+    // the record lapsed: the input comes from the request
+    SignupStore::repository()->forget('signup:progress:'.$customer);
+    expect($retry->handle($customer, $user, SP_IP, spWebsite('tanphat3')))->toBe(RetrySignupWebsite::QUEUED)
+        ->and(spJob($customer)->hostname)->toBe('tanphat3.platform.test')
+        ->and(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::QUEUED);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 3);
+
+    // and with neither a record nor an input there is nothing to make
+    SignupStore::repository()->forget('signup:progress:'.$customer);
+    expect($retry->handle($customer, $user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
+});
+
+it('forgets a press whose transaction rolled back after it wrote its result or progress: pressing again finishes it', function (string $prefix): void {
+    Queue::fake();
+    $token = spProved();
+    $fail = true;
+    Event::listen(KeyWritten::class, function (KeyWritten $event) use (&$fail, $prefix): void {
+        if ($fail && str_starts_with($event->key, $prefix)) {
+            $fail = false;
+
+            throw new RuntimeException('store hiccup');
+        }
+    });
+
+    expect(fn () => spComplete($token))->toThrow(RuntimeException::class, 'store hiccup');
+    expect(User::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+
+    $result = spComplete($token);
+
+    expect($result->ok())->toBeTrue()
+        ->and(User::query()->count())->toBe(1)
+        ->and(Tenant::query()->where('ulid', $result->customer)->exists())->toBeTrue()
+        ->and(spProgress((string) $result->customer)['state'] ?? null)->toBe(SignupProgress::QUEUED);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+})->with(['result' => 'signup:completed:', 'progress' => 'signup:progress:']);
+
+it('holds the claim of a press for a minute at most', function (): void {
+    Queue::fake();
+    $token = spProved();
+    spComplete($token);
+    $claim = 'signup:completing:'.hash('sha256', $token);
+
+    expect(SignupStore::repository()->has($claim))->toBeTrue();
+    $this->travel(61)->seconds();
+    expect(SignupStore::repository()->has($claim))->toBeFalse();
+});
+
+it('tells a press that lost the claim the account is being made after about a second, not longer', function (): void {
+    Queue::fake();
+    $token = spProved();
+    // another press holds the claim and has no result yet
+    SignupStore::repository()->add('signup:completing:'.hash('sha256', $token), 1, 60);
+
+    $start = microtime(true);
+    $result = app(CompleteSignup::class)->handle($token, spWebsite(), SP_IP);
+    $took = microtime(true) - $start;
+
+    expect($result->refusal)->toBe(SignupCompletion::BUSY)
+        ->and($took)->toBeGreaterThanOrEqual(0.9)
+        ->and($took)->toBeLessThan(2.0)
+        ->and(User::query()->count())->toBe(0);
+});
+
+it('caps finished sign-ups per network: past the cap nothing is made, and the claim is let go', function (): void {
+    Queue::fake();
+    $first = spProved();
+    $second = spProved();
+    config(['signup.per_ip_per_hour' => 1]);
+
+    expect(spComplete($first)->ok())->toBeTrue()
+        ->and(spComplete($second, 'tanphat2')->refusal)->toBe(SignupCompletion::IP_LIMIT)
+        ->and(User::query()->count())->toBe(1);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+
+    // from another network the same sign-up goes on
+    expect(spComplete($second, 'tanphat2', '198.51.100.20')->ok())->toBeTrue();
+});
+
+it('fails the run as over_limit when the customer has no room for another website, and makes none', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $user = User::query()->findOrFail($result->user);
+    $customer = (int) Tenant::query()->where('ulid', $result->customer)->value('id');
+    // the customer's one website is already taken
+    app(ProvisionSite::class)->handle(new ProvisionSiteData(
+        tenantName: 'Nguyễn Văn An', siteName: 'Khác', hostname: 'khac.platform.test', ownerEmail: $user->email, ownerName: $user->name, tenantId: $customer,
+    ));
+
+    spRun(spJob((string) $result->customer));
+
+    expect(Site::query()->where('tenant_id', $customer)->count())->toBe(1)
+        ->and(Domain::query()->where('hostname', 'tanphat.platform.test')->exists())->toBeFalse()
+        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'over_limit']);
+});
+
+it('keeps the account when the website job cannot be queued: the run is failed and may be tried again', function (): void {
+    $token = spProved();
+    config(['queue.default' => 'nowhere']);
+
+    $result = spComplete($token);
+
+    expect($result->ok())->toBeTrue()
+        ->and(User::query()->count())->toBe(1)
+        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
 });

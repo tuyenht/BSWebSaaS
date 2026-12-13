@@ -12,9 +12,10 @@ use App\Modules\Shared\Support\Cast;
  * their new website's admin, on the website's own host (the sign-up host cannot set its cookies).
  * Mirrors the support sign-in link (Admin\Support\SupportSignIn):
  *
- *  - 32 random bytes, kept only as a hash in the sign-up store for TOKEN_SECONDS, bound to the account
- *    and the website; the sign-up host issues it only for the account and website its session made, once
- *    the website is ready (SignupWebsiteController);
+ *  - 32 random bytes, kept only as a hash in the sign-up store for TOKEN_SECONDS, bound to the account,
+ *    the website and the browser (a hash of its user agent, as the support sign-in does); the sign-up
+ *    host issues it only for the account and website its session made, once the website is ready, and
+ *    within ISSUE_MINUTES of the account being made (SignupWebsiteController);
  *  - redeemed once (an atomic add before the read, so two requests in the same millisecond have one
  *    winner), on the website it names only;
  *  - once per account, ever: the redeem claims a mark under the account's id (an atomic add, kept
@@ -31,25 +32,28 @@ final readonly class SignupHandoff
 
     public const int USED_DAYS = 30;
 
-    /** A new link for the account and website, or null when the account may not be handed off. */
-    public function issue(User $user, int $siteId): ?string
+    /** How long after the account was made the sign-up host still issues a link. */
+    public const int ISSUE_MINUTES = 30;
+
+    /** A new link for the account and website, for this browser only, or null when the account may not be handed off. */
+    public function issue(User $user, int $siteId, string $userAgent): ?string
     {
         if (! $this->allows($user)) {
             return null;
         }
 
         $token = bin2hex(random_bytes(32));
-        SignupStore::repository()->put($this->key($token), ['user' => $user->id, 'site' => $siteId], self::TOKEN_SECONDS);
+        SignupStore::repository()->put($this->key($token), ['user' => $user->id, 'site' => $siteId, 'ua' => hash('sha256', $userAgent)], self::TOKEN_SECONDS);
 
         return $token;
     }
 
     /**
-     * The account a link names — once — when it was made for website $siteId and the account may still be
-     * handed off; null otherwise. The once-per-account mark is claimed by claim(), after the caller's own
+     * The account a link names — once — when it was made for website $siteId and the browser it was issued
+     * to, and the account may still be handed off; null otherwise. The once-per-account mark is claimed by claim(), after the caller's own
      * checks.
      */
-    public function redeem(string $token, int $siteId): ?User
+    public function redeem(string $token, int $siteId, string $userAgent): ?User
     {
         if (preg_match('/\A[0-9a-f]{64}\z/', $token) !== 1) {
             return null;
@@ -61,7 +65,8 @@ final readonly class SignupHandoff
             return null;
         }
         $data = $store->pull($key);
-        if (! is_array($data) || Cast::int($data['site'] ?? null) !== $siteId) {
+        if (! is_array($data) || Cast::int($data['site'] ?? null) !== $siteId
+            || ! hash_equals(Cast::string($data['ua'] ?? null), hash('sha256', $userAgent))) {
             return null;
         }
 

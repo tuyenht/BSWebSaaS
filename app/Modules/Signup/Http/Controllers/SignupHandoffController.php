@@ -18,8 +18,11 @@ use Illuminate\Support\Facades\Auth;
  * A GET because the sign-up host sends the browser across hosts (CSP form-action 'self' forbids a
  * cross-host form post). The token leaves the address bar at once (303 to the dashboard) and the
  * Referrer-Policy keeps query strings from other hosts. Refused — the link spent, expired, made for
- * another website, the account already handed off once, or with a second factor of its own, or with no
- * role on this website — it lands on this website's sign-in page with a plain message, signed out.
+ * another website or another browser, the account already handed off once, or with a second factor of
+ * its own, or with no role on this website — it lands on this website's sign-in page with a plain
+ * message telling the customer to sign in with their password. A refusal signs nobody out: whoever this
+ * browser was signed in as stays so (signing out on a refusal would turn any link into a forced
+ * sign-out that could be sent to anyone).
  */
 final readonly class SignupHandoffController
 {
@@ -28,7 +31,7 @@ final readonly class SignupHandoffController
     public function enter(Request $request): RedirectResponse
     {
         $token = $request->query('token');
-        $user = is_string($token) && $token !== '' ? $this->handoff->redeem($token, $this->current->id()) : null;
+        $user = is_string($token) && $token !== '' ? $this->handoff->redeem($token, $this->current->id(), (string) $request->userAgent()) : null;
 
         // a member of this website (its owner role, given when the website was made), and the
         // account's one hand-off, claimed only now

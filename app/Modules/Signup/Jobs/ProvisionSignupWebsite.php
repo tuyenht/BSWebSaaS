@@ -17,12 +17,14 @@ use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -30,17 +32,24 @@ use Throwable;
  *
  * - ProvisionSite makes it for the customer (by id) with the account made at sign-up as its owner (found
  *   by its email): no password is passed and none is hashed. A re-run finishes the same website (its
- *   hostname anchors it), so a retry or a second try of this job is safe.
- * - Once ProvisionSite has committed, the trial guard judges the open website in one transaction
- *   (TrialSiteGuard::judge: the customer's row locked, the website limit, then the owner's email claim
- *   and the customer's phone beside it recorded for this website). Only a claim recorded now, or held
- *   already by this customer (a re-run), lets it stay open; any other verdict pauses it
- *   (TrialSiteGuard::pause, audited) and fails the run: trial_used when the email's trial was taken
- *   meanwhile (the code step refused a used trial, so only a race gets here), over_limit, or unchecked
- *   (no claim key, an email the claim rule refuses). Never a second trial.
+ *   hostname anchors it), so a retry or a second try of this job is safe. It never opens the website
+ *   (deferActivation): a new one is left at `provisioning`, an existing one keeps its status.
+ * - Then one transaction judges the trial and opens the website (TrialSiteGuard::judge: the customer's
+ *   row locked, the website limit, then the owner's email claim and the customer's phone beside it
+ *   recorded for this website). Only a claim recorded now, or held already by this customer (a re-run),
+ *   opens it (or keeps it open); any other verdict pauses it (TrialSiteGuard::pause, audited) and fails
+ *   the run: trial_used when the email's trial was taken meanwhile (the code step refused a used trial,
+ *   so only a race gets here), over_limit, or unchecked (no claim key, an email the claim rule refuses).
+ *   Never a second trial, and the website is never public before it is judged.
+ * - A website a refusal (or staff) closed is never opened again by a re-run: the run fails as `paused`.
+ *   A paused website opens again only the ways every paused website does (its owner signing in to it,
+ *   a paid plan).
+ * - Should the judgement throw, the transaction leaves a website not opened yet as it was; one already
+ *   open (a re-run) is paused in a transaction of its own before the error goes on, so it is never left
+ *   open unjudged.
  * - Refusals no new try can change end the run as failed with their reason (address, over_limit,
- *   account_gone); anything else is thrown and tried again (3 tries, backoff), and failed() records
- *   `error` once the tries are spent.
+ *   account_gone, paused); anything else is thrown and tried again (3 tries, backoff), and failed()
+ *   records `error` once the tries are spent.
  * - Ready: the progress names the website and its address, and the owner is mailed the guide.
  *
  * One run per customer at a time (ShouldBeUnique on the customer's ulid). Holds no request state.
@@ -97,6 +106,7 @@ final class ProvisionSignupWebsite implements ShouldBeUnique, ShouldQueue
                 ownerName: $owner->name,
                 tenantId: Cast::int($customer->id),
                 actorUserId: $owner->id,
+                deferActivation: true,
             ));
         } catch (SiteLimitReachedException) {
             $progress->failed($this->customer, 'over_limit');
@@ -109,7 +119,13 @@ final class ProvisionSignupWebsite implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $refusal = DB::transaction(fn (): ?string => $this->judgeTrial($guard, $site->id));
+        try {
+            $refusal = DB::transaction(fn (): ?string => $this->judgeAndOpen($guard, $site->id));
+        } catch (Throwable $e) {
+            $this->closeUnjudged($guard, $site->id);
+
+            throw $e;
+        }
         if ($refusal !== null) {
             $progress->failed($this->customer, $refusal);
 
@@ -126,21 +142,52 @@ final class ProvisionSignupWebsite implements ShouldBeUnique, ShouldQueue
         app(SignupProgress::class)->failed($this->customer, 'error');
     }
 
-    /** Inside the transaction: null when the website may stay open as a trial, else why it was paused. */
-    private function judgeTrial(TrialSiteGuard $guard, int $siteId): ?string
+    /**
+     * Inside the transaction: null when the website is open as a trial (opened now, or kept open), else
+     * why the run fails (the website paused, or left closed).
+     */
+    private function judgeAndOpen(TrialSiteGuard $guard, int $siteId): ?string
     {
-        $verdict = $guard->judge($siteId, 'active');
+        $status = Cast::string(DB::table('sites')->where('id', $siteId)->value('status'));
+        if ($status !== 'provisioning' && $status !== 'active') {
+            // closed by a refusal or by staff: a re-run never opens it again
+            return 'paused';
+        }
+
+        $verdict = $guard->judge($siteId, $status);
         if ($verdict !== null && $verdict['trial'] === TrialSiteGuard::OPEN && in_array($verdict['claim'], ['held', 'recorded'], true)) {
+            if ($status === 'provisioning') {
+                // judged under the customer's lock just now: only a website still waiting opens
+                if (DB::update("update sites set status = 'active' where id = ? and status = 'provisioning'", [$siteId]) !== 1) {
+                    throw new RuntimeException('The website changed while it was being opened.');
+                }
+                event(new PublicSiteChanged($siteId));
+            }
+
             return null;
         }
 
         $why = $verdict === null ? 'not_judged' : ($verdict['trial'] === TrialSiteGuard::OPEN ? (string) $verdict['claim'] : $verdict['trial']);
-        $guard->pause($siteId, $why, ['via' => 'signup']);
+        $guard->pause($siteId, $why, ['via' => 'signup'], $status);
 
         return match ($verdict['trial'] ?? null) {
             TrialSiteGuard::CLAIMED => 'trial_used',
             TrialSiteGuard::OVER_LIMIT => 'over_limit',
             default => 'unchecked',
         };
+    }
+
+    /**
+     * The judgement threw: a website already open (a re-run) is paused, in a transaction of its own, so it
+     * is never left open unjudged; one not opened yet stays as the rolled-back transaction left it. A
+     * failure here is reported, never put in place of the judgement's own error.
+     */
+    private function closeUnjudged(TrialSiteGuard $guard, int $siteId): void
+    {
+        try {
+            DB::transaction(fn (): bool => $guard->pause($siteId, 'not_judged', ['via' => 'signup']));
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 }

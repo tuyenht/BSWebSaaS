@@ -15,6 +15,7 @@ use App\Modules\Signup\Support\SignupHandoff;
 use App\Modules\Signup\Support\SignupProgress;
 use Closure;
 use Illuminate\Contracts\Session\Session;
+use Illuminate\Contracts\Validation\Validator as ValidatorContract;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,12 +32,12 @@ use Illuminate\Support\Facades\Validator;
  * - The proved sign-up is read from the session only (SignupController::VERIFIED), never from the
  *   request: a form cannot name another sign-up.
  * - Once the account is made, the session holds only the customer's ulid and the account's id
- *   (MADE). The progress, the retry and the hand-off trust that pair alone (and read the ownership
- *   again), never a customer named in the request.
+ *   (MADE), with the time it was made. The progress, the retry and the hand-off trust that pair alone
+ *   (and read the ownership again), never a customer named in the request.
  */
 final readonly class SignupWebsiteController
 {
-    /** The customer (ulid) and account (id) made in this session: array{customer: string, user: int}. */
+    /** The customer (ulid) and account (id) made in this session, and when: array{customer: string, user: int, at: int}. */
     public const string MADE = 'signup.made';
 
     /** What a retry or a refused hand-off came to, for the progress page (flashed). */
@@ -62,37 +63,16 @@ final readonly class SignupWebsiteController
                 : redirect()->route('signup.start', status: 303)->withErrors(['form' => __('signup.page.error.gone')]);
         }
 
-        $validator = Validator::make($request->all(), [
-            'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME],
-            'slug' => ['bail', 'required', 'string', 'max:64', $this->slug()],
-            'type' => ['bail', 'required', 'string', 'max:64', $this->siteType()],
-            'template' => ['nullable', 'string', 'max:64'],
-        ], [
-            'name.required' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
-            'name.string' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
-            'name.max' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
-            'slug.required' => __('admin.psites.wz_err_sub_empty'),
-            'slug.string' => __('admin.psites.wz_err_sub_chars'),
-            'slug.max' => __('admin.psites.wz_err_sub_length'),
-            'type.*' => __('signup.page.error.site_type'),
-            'template.*' => __('signup.page.error.site_type'),
-        ]);
+        $validator = $this->websiteValidator($request);
         if ($validator->fails()) {
-            $typed = array_filter($request->only(['name', 'slug', 'type', 'template']), is_string(...));
-
-            return redirect()->route('signup.start')->withInput($typed)->withErrors($validator);
+            return redirect()->route('signup.start')->withInput(self::typed($request))->withErrors($validator);
         }
 
-        $result = $this->complete->handle($token, new SignupWebsite(
-            name: Cast::string($request->input('name')),
-            slug: Cast::string($request->input('slug')),
-            siteType: Cast::string($request->input('type')),
-            template: is_string($request->input('template')) ? $request->input('template') : null,
-        ), (string) $request->ip());
+        $result = $this->complete->handle($token, self::website($request), (string) $request->ip());
 
         if ($result->ok()) {
             $session->forget(SignupController::VERIFIED);
-            $session->put(self::MADE, ['customer' => $result->customer, 'user' => $result->user]);
+            $session->put(self::MADE, ['customer' => $result->customer, 'user' => $result->user, 'at' => now()->getTimestamp()]);
 
             return redirect()->route('signup.progress', status: 303);
         }
@@ -119,16 +99,23 @@ final readonly class SignupWebsiteController
         }
 
         $record = $this->progress->get($made['customer']);
+        $input = $this->progress->input($made['customer']);
 
         return response()->json([
             'state' => $record['state'] ?? 'unknown',
             'reason' => $record['reason'] ?? null,
             'site' => $record['site'] ?? null,
             'hostname' => $record['hostname'] ?? null,
+            // what step 3 asked for: the retry form starts from it
+            'input' => $input === null ? null : array_intersect_key($input, array_flip(['name', 'slug', 'type', 'template'])),
             'notice' => $request->session()->get(self::NOTICE),
         ]);
     }
 
+    /**
+     * «Thử lại»: step 3's fields again (the page fills them from the record), checked as step 3 checks
+     * them, except that the address the customer's own run already holds is not "taken" from it.
+     */
     public function retry(Request $request): RedirectResponse
     {
         $session = $request->session();
@@ -137,15 +124,21 @@ final readonly class SignupWebsiteController
             return redirect()->route('signup.start', status: 303);
         }
 
-        $session->flash(self::NOTICE, $this->retry->handle($made['customer'], $made['user'], (string) $request->ip()));
+        $validator = $this->websiteValidator($request, $this->progress->input($made['customer'])['hostname'] ?? null);
+        if ($validator->fails()) {
+            return redirect()->route('signup.progress', status: 303)->withInput(self::typed($request))->withErrors($validator);
+        }
+
+        $session->flash(self::NOTICE, $this->retry->handle($made['customer'], $made['user'], (string) $request->ip(), self::website($request)));
 
         return redirect()->route('signup.progress', status: 303);
     }
 
     /**
      * «Mở trang quản trị»: sends the browser to its new website with a one-time sign-in link (a GET on the
-     * website's host, which the link leaves at once). Refused unless the website is ready and is the
-     * customer's, and the account is the session's own and may be handed off.
+     * website's host, which the link leaves at once), bound to this browser. Refused unless the website is
+     * ready and is the customer's, the account is the session's own and may be handed off, and it was
+     * made less than SignupHandoff::ISSUE_MINUTES ago (later, the customer signs in with their password).
      */
     public function handoff(Request $request): RedirectResponse
     {
@@ -156,12 +149,13 @@ final readonly class SignupWebsiteController
         }
 
         $record = $this->progress->get($made['customer']);
-        $customer = $this->customerOf($made);
+        $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
+        $customer = $fresh ? $this->customerOf($made) : null;
         $site = $customer === null || ($record['state'] ?? null) !== SignupProgress::READY || ! is_string($record['site'] ?? null)
             ? null
             : DB::table('sites')->where('ulid', $record['site'])->where('tenant_id', $customer)->where('status', 'active')->whereNull('deleted_at')->value('id');
         $user = $site === null ? null : User::query()->find($made['user']);
-        $token = $user instanceof User && is_string($record['hostname'] ?? null) ? $this->handoff->issue($user, Cast::int($site)) : null;
+        $token = $user instanceof User && is_string($record['hostname'] ?? null) ? $this->handoff->issue($user, Cast::int($site), (string) $request->userAgent()) : null;
         if ($token === null || ! is_string($record['hostname'] ?? null)) {
             $session->flash(self::NOTICE, 'handoff_refused');
 
@@ -173,17 +167,54 @@ final readonly class SignupWebsiteController
         return redirect()->away('https://'.$record['hostname'].'/'.$prefix.'/signup/enter?token='.$token, 303);
     }
 
-    /** @return array{customer: string, user: int}|null */
+    /** @return array{customer: string, user: int, at: int|null}|null */
     private static function made(Session $session): ?array
     {
         $made = $session->get(self::MADE);
 
         return is_array($made) && is_string($made['customer'] ?? null) && is_int($made['user'] ?? null)
-            ? ['customer' => $made['customer'], 'user' => $made['user']]
+            ? ['customer' => $made['customer'], 'user' => $made['user'], 'at' => is_int($made['at'] ?? null) ? $made['at'] : null]
             : null;
     }
 
-    /** @param  array{customer: string, user: int}  $made */
+    /** Step 3's fields, as the form sent them. */
+    private static function website(Request $request): SignupWebsite
+    {
+        return new SignupWebsite(
+            name: Cast::string($request->input('name')),
+            slug: Cast::string($request->input('slug')),
+            siteType: Cast::string($request->input('type')),
+            template: is_string($request->input('template')) ? $request->input('template') : null,
+        );
+    }
+
+    /** @return array<string> what was typed, to fill the form again */
+    private static function typed(Request $request): array
+    {
+        return array_filter($request->only(['name', 'slug', 'type', 'template']), is_string(...));
+    }
+
+    /** Step 3's checks; $own: the address the customer's run already holds, which is not "taken" from it. */
+    private function websiteValidator(Request $request, ?string $own = null): ValidatorContract
+    {
+        return Validator::make($request->all(), [
+            'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME],
+            'slug' => ['bail', 'required', 'string', 'max:64', $this->slug($own)],
+            'type' => ['bail', 'required', 'string', 'max:64', $this->siteType()],
+            'template' => ['nullable', 'string', 'max:64'],
+        ], [
+            'name.required' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
+            'name.string' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
+            'name.max' => __('signup.page.error.site_name', ['max' => self::MAX_NAME]),
+            'slug.required' => __('admin.psites.wz_err_sub_empty'),
+            'slug.string' => __('admin.psites.wz_err_sub_chars'),
+            'slug.max' => __('admin.psites.wz_err_sub_length'),
+            'type.*' => __('signup.page.error.site_type'),
+            'template.*' => __('signup.page.error.site_type'),
+        ]);
+    }
+
+    /** @param  array{customer: string, user: int, at: int|null}  $made */
     private function owns(array $made): bool
     {
         return $this->customerOf($made) !== null;
@@ -192,7 +223,7 @@ final readonly class SignupWebsiteController
     /**
      * The id of the customer the pair names, when the pair's account still owns it.
      *
-     * @param  array{customer: string, user: int}  $made
+     * @param  array{customer: string, user: int, at: int|null}  $made
      */
     private function customerOf(array $made): ?int
     {
@@ -201,11 +232,13 @@ final readonly class SignupWebsiteController
         return $id === null ? null : Cast::int($id);
     }
 
-    private function slug(): Closure
+    private function slug(?string $own): Closure
     {
-        return function (string $attribute, mixed $value, Closure $fail): void {
+        return function (string $attribute, mixed $value, Closure $fail) use ($own): void {
             $error = $this->wizard->subError(Cast::string($value));
-            if ($error !== null) {
+            $ownAddress = $error !== null && $error[0] === 'admin.psites.wz_err_sub_taken' && $own !== null
+                && SignupWebsite::hostnameOf(Cast::string($value)) === $own;
+            if ($error !== null && ! $ownAddress) {
                 $fail(__($error[0], $error[1]));
             }
         };
