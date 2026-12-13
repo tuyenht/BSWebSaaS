@@ -2,6 +2,8 @@
 
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -121,7 +123,7 @@ it('captures the request locale so the queued code mails in the user language, n
     expect($note->locale)->toBe('vi');
 });
 
-it('queues a sign-in code encrypted, so the code is never kept readable in the queue', function (Closure $note): void {
+it('queues a sign-in code or token link encrypted, so it is never kept readable in the queue', function (Closure $note): void {
     Queue::fake();
     seedTenancy();
     $user = User::factory()->create();
@@ -132,4 +134,13 @@ it('queues a sign-in code encrypted, so the code is never kept readable in the q
 })->with([
     'sign-in code' => [fn () => new EmailOtpNotification('123456', 10)],
     'sign-in email change code' => [fn () => new EmailChangeCodeNotification('123456', 10, true)],
+    'password reset link' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset-password?token=t')],
+    'member invitation link' => [fn () => new MemberInvitationNotification(
+        acceptUrl: 'https://a.test/admin/invitations/token',
+        siteName: 'Shop A',
+        inviterName: 'An',
+        roles: [['name' => 'viewer', 'system' => true]],
+        personalMessage: null,
+        expiresOn: '15/10/2026',
+    )],
 ]);
