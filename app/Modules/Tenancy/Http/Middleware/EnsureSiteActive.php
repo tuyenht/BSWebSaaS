@@ -12,19 +12,33 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * A request is rejected unless the resolved site's lifecycle status is 'active'
- * (provisioning/suspended/archived are not served: a 403 that carries which of them it is, for the
- * admin's error page). Runs after SetCurrentSite.
+ * (provisioning/suspended/archived/paused are not served: a 403 that carries which of them it is, for
+ * the admin's error page). Runs after SetCurrentSite.
+ *
+ * `site.active:paused` also lets a `paused` site through (a free trial left idle, which its owner or an
+ * admin opens again by signing in): the admin's sign-in pages, and the signed-in admin, where
+ * Admin\Http\Middleware\ResumePausedSite then reopens it for its owner or an admin or refuses everyone
+ * else with this same 403. The request then carries PAUSED, so that check costs nothing on an open site.
+ * Every other status is refused as before.
  */
 final readonly class EnsureSiteActive
 {
+    /** The request attribute set when a paused site was let through. */
+    public const string PAUSED = 'site.paused';
+
     public function __construct(private Entitlement $entitlement) {}
 
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $allow = null): Response
     {
         $status = $this->entitlement->siteStatus();
+        if ($status === 'paused' && $allow === 'paused') {
+            $request->attributes->set(self::PAUSED, true);
+
+            return $next($request);
+        }
         if ($status !== 'active') {
             throw new SiteNotActive($status ?? 'unknown');
         }

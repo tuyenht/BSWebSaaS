@@ -14,7 +14,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 final class SiteNotActive extends HttpException
 {
     /**
-     * @param  string  $siteStatus  provisioning | suspended | archived — or 'unknown' when no site is resolved
+     * @param  string  $siteStatus  provisioning | suspended | archived | paused — or 'unknown' when no site is resolved
      */
     public function __construct(public readonly string $siteStatus)
     {
