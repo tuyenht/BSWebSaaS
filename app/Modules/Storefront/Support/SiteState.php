@@ -21,6 +21,16 @@ enum SiteState: string
     case Archived = 'archived';
     case Maintenance = 'maintenance';
 
+    /**
+     * The state page for a site status, or null for one no page is drawn for (`active`, an unknown one).
+     * A free trial paused as idle (`paused`) shows the suspended page: to a visitor both are a site that
+     * is not open for now, and the words never give the reason.
+     */
+    public static function ofSiteStatus(string $status): ?self
+    {
+        return $status === 'paused' ? self::Suspended : self::tryFrom($status);
+    }
+
     public function httpStatus(): int
     {
         return $this === self::Archived ? 410 : 503;

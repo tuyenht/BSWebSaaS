@@ -364,7 +364,8 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
 
     // the same statements as any other group (LeadInboxTest's ceilings): one list read, one count
     // statement holding every group and the Trash
-    expect($cold)->toBeLessThanOrEqual(24)
+    // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+    expect($cold)->toBeLessThanOrEqual(25)
         ->and($many)->toBe($few)->toBeLessThanOrEqual(14);
 });
 

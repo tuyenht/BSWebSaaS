@@ -46,6 +46,14 @@ final readonly class TrialRules
 
     public const string ADS = 'trial.ads_after_days';
 
+    /**
+     * "On the free trial" as one SQL condition on a `sites` row named `s`: the plan it carries, else its
+     * customer's, is the free one (plans.is_free); no plan at all is no trial. isTrial() reads one website
+     * with it; the idle-trial pause (Billing) and the reopening of a paused website that left the trial
+     * filter whole batches with it, so the rule is written once. Names tables and columns only.
+     */
+    public const string ON_FREE_PLAN = 'exists (select 1 from tenants t join plans p on p.id = coalesce(s.plan_id, t.plan_id) where t.id = s.tenant_id and p.is_free)';
+
     public function __construct(
         private Entitlement $entitlement,
         private CurrentSite $current,
@@ -148,9 +156,7 @@ final readonly class TrialRules
         }
 
         return (bool) DB::scalar(
-            'select p.is_free from sites s join tenants t on t.id = s.tenant_id
-            join plans p on p.id = coalesce(s.plan_id, t.plan_id)
-            where s.id = ? and s.deleted_at is null',
+            'select '.self::ON_FREE_PLAN.' from sites s where s.id = ? and s.deleted_at is null',
             [$this->current->id()],
         );
     }

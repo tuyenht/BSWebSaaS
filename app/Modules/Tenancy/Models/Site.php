@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 
 /**
  * GLOBAL table (D6: no site_id, no RLS) — it IS the tenant key source.
@@ -20,7 +21,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $code the permanent code, first folder of the site's media keys (issued by the database on insert)
  * @property int $tenant_id
  * @property string $name
- * @property string $status
+ * @property string $status provisioning · active · suspended (by staff) · archived · paused (a free trial left idle, reopened by its owner or an admin signing in)
+ * @property Carbon|null $last_admin_seen_at when a member last opened its admin (at most one write a day, Tenancy\Support\AdminVisits)
  * @property int|null $site_type_id
  * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite, or the plan the website pays for itself (SetSitePlan); never mass assigned (RefusesMassAssignedPlan); Entitlement reads a website's features from it (NULL: its customer's)
  */
@@ -32,6 +34,13 @@ final class Site extends Model
 
     #[\Override]
     protected $guarded = [];
+
+    /** @return array<string, string> */
+    #[\Override]
+    protected function casts(): array
+    {
+        return ['last_admin_seen_at' => 'datetime'];
+    }
 
     /**
      * The code is issued once, by the database, and never changed (a trigger refuses it as well);

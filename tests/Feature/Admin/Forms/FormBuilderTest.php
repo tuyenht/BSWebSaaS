@@ -203,10 +203,11 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
     deleteAllPlans();
     expect($count)->toBeLessThanOrEqual($budget);
 })->with([
-    // 21 either way: the starting points ask once per request whether a drawing may be added, the
-    // website's own value and its plan's in one statement (measured on the dearest way above)
-    'the switch off' => [false, 21],
-    'the plans decide drawings and pictures' => [true, 21],
+    // 22 either way: the starting points ask once per request whether a drawing may be added, the
+    // website's own value and its plan's in one statement (measured on the dearest way above);
+    // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+    'the switch off' => [false, 22],
+    'the plans decide drawings and pictures' => [true, 22],
 ]);
 
 it('creates a form from a starting point, with the consent box last and a key from its name', function (): void {

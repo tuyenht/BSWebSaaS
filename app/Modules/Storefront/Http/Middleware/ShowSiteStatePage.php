@@ -19,8 +19,9 @@ use Symfony\Component\HttpFoundation\Response;
  * The lifecycle gate of the storefront's pages, in place of `site.active` (EnsureSiteActive) on
  * the page route: an active site goes on to its page; a site being set up, suspended or closed
  * answers with its state page (SiteStatePage) instead of a bare 403, and nothing of its content is
- * read. Any other status — or none — is refused as before (fail-closed). Runs after SetCurrentSite,
- * inside the site's context. Every other route of the site (admin, forms, sitemap, robots) keeps
+ * read (a free trial paused as idle shows the suspended page, SiteState::ofSiteStatus()). Any other
+ * status — or none — is refused as before (fail-closed). Runs after SetCurrentSite, inside the site's
+ * context. Every other route of the site (admin, forms, sitemap, robots) keeps
  * `site.active`.
  *
  * An active site its owner has put under maintenance (SiteMaintenance) answers with the maintenance
@@ -63,7 +64,7 @@ final readonly class ShowSiteStatePage
                 : $this->page->maintenance($request, $maintenance, $this->maintenance->zone());
         }
 
-        $state = SiteState::tryFrom((string) $status);
+        $state = SiteState::ofSiteStatus((string) $status);
         abort_if($state === null || $state === SiteState::Maintenance, 403);
 
         return $this->page->render($request, $state);
