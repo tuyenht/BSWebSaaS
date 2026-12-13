@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Rendering;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
@@ -173,9 +174,14 @@ final readonly class EntryPage
             }
         }
 
+        // A page's layout follows its kind («Loại trang»), never a freely picked one: a legal text draws
+        // the layout with a table of contents, every other page the plain one. A post keeps its own
+        // layout or variant (template_override) over its category's.
+        $template = $entry->type === 'page' ? PageKind::layoutOf($entry->page_kind) : $entry->template_override;
+
         // A page on the layout with a table of contents shows the day it took effect (and the day it
         // last changed) in its title band.
-        if ($entry->type === 'page' && $entry->template_override === TemplateCatalog::PAGE_TOC) {
+        if ($entry->type === 'page' && $template === TemplateCatalog::PAGE_TOC) {
             $extra['pageDates'] = $this->posts->dates($entry, $content->translation, $locale);
         }
 
@@ -202,7 +208,7 @@ final readonly class EntryPage
 
         $html = $this->renderer->render(
             $entry->type,
-            $entry->template_override,
+            $template,
             $content->translation->title,
             $body,
             self::entrySeo($content->translation) + ['home' => $path === '/'] + $this->pageTitleSeo($entry, $content->translation, $locale, $extra),

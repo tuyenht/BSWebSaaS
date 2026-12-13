@@ -203,6 +203,7 @@ entries(
   assigned_to NULL,                  -- người được phân công duyệt
   parent_id NULL,                    -- phân cấp (số tạp chí → bài; cây tài liệu)
   template_override NULL,            -- override template chi tiết
+  page_kind NULL,                    -- chỉ trang: «Loại trang» home|standard|about|service|contact|legal (varchar + CHECK; NULL = Trang thường). Mẫu của trang đi theo loại (legal → page-toc, còn lại → page), không đọc template_override của trang (as-built 13/12/2026)
   author_id, cover_media_id NULL,
   published_at NULL, position,
   meta JSONB                         -- field phụ theo "kiểu" (event_date, person_title…) — có kỷ luật registry
