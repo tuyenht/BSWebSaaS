@@ -274,6 +274,10 @@
       "js": 867,
       "css": 0
     },
+    "resources/js/admin-search-page.js": {
+      "js": 505,
+      "css": 0
+    },
     "resources/js/admin-guide.js": {
       "js": 8952,
       "css": 1945

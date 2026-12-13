@@ -65,6 +65,7 @@ use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
+use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
@@ -419,6 +420,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('admin.session.ping');
         // The top-bar search's quick results (JSON): any member; each group asks its own right and module.
         Route::get('/search/quick', [QuickSearchController::class, 'quick'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('admin.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any member; each group asks its own right and module.
+        Route::get('/search', SearchResults::class)->name('admin.search');
         // "Nhờ cấp quyền" on the no-permission page: any member, for a screen their roles cannot open
         // (AccessRequests reads the permission again from that screen's own route, and limits how often).
         Route::post('/access-requests', [AccessRequestController::class, 'store'])->middleware('throttle:20,1')->name('admin.access.request');
