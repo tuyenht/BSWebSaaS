@@ -4,7 +4,8 @@
     «Nhấn Enter để xem tất cả kết quả» foot when the results page exists);
     $full = true: the list of the phone's full-screen search (plain heading, 34px tiles, 52px rows).
     The rows are a listbox the field drives (aria-activedescendant): ↑ ↓ choose, Enter opens; a click
-    opens the row's address (Ctrl/⌘/middle click: a new tab). Rows are text from the server (x-text).
+    opens the row's address (Ctrl/⌘/middle click: a new tab). Rows are text from the server (x-text); the
+    tile glyphs are the layout's <symbol>s, drawn once for both lists.
 --}}
 @php
     $id = $full ? 'admin-search-full' : 'admin-search-list';
@@ -31,11 +32,7 @@
            ])>
             <span class="{{ $tile }} inline-flex shrink-0 items-center justify-center"
                   :class="{ 'bg-primary-soft text-primary-text': r.tone === 'primary', 'bg-success-soft text-success-text': r.tone === 'success', 'bg-info-soft text-info-text': r.tone === 'info' }">
-                <template x-if="r.icon === 'screen'"><x-bs-admin::icon name="ri-arrow-right-up" class="{{ $glyph }}" /></template>
-                <template x-if="r.icon === 'page'"><x-bs-admin::icon name="ri-pages" class="{{ $glyph }}" /></template>
-                <template x-if="r.icon === 'product'"><x-bs-admin::icon name="ri-shopping-bag-3" class="{{ $glyph }}" /></template>
-                <template x-if="r.icon === 'member'"><x-bs-admin::icon name="ri-team" class="{{ $glyph }}" /></template>
-                <template x-if="r.icon === 'settings'"><x-bs-admin::icon name="ri-settings-3" class="{{ $glyph }}" /></template>
+                <svg class="{{ $glyph }}" aria-hidden="true"><use :href="'#admin-search-ic-' + r.icon"></use></svg>
             </span>
             <span class="flex min-w-0 flex-col">
                 <span x-text="r.title" @class(['font-medium break-words text-text-strong', 'text-body/[1.35]' => $full, 'text-small/[1.3]' => ! $full])></span>

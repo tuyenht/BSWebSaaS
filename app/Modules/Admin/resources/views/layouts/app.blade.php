@@ -244,11 +244,19 @@
                 $searchText = ['status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
                     ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all()];
                 $searchAll = \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '';
+                // The rows' tile glyphs, drawn once for the drop-down and the phone list (<use>): each shared icon as a <symbol>.
+                $searchGlyphs = collect(['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3'])
+                    ->map(fn (string $icon, string $kind): string => (string) preg_replace(
+                        ['/^\s*<svg\b/', '/\sclass="[^"]*"/', '/<\/svg>\s*$/'],
+                        ['<symbol id="admin-search-ic-'.$kind.'"', '', '</symbol>'],
+                        \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]),
+                    ))->implode('');
             @endphp
             <div x-data="bsTopSearch" @keydown.escape="esc($event)" @bs-top-search-open.window="show()"
                  @click.outside="drop = false; active = -1"
                  data-quick="{{ route('admin.search.quick') }}" data-all="{{ $searchAll }}" data-quick-text="{{ json_encode($searchText, JSON_UNESCAPED_UNICODE) }}"
                  class="flex min-w-0 items-center max-sm:hidden sm:relative sm:flex-[0_1_440px]">
+                    <svg class="hidden" aria-hidden="true">{!! $searchGlyphs !!}</svg>
                     <span class="relative block min-w-0 flex-1">
                         <span class="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-topbar-search-placeholder">
                             <x-bs-admin::icon name="search" class="size-4" />
@@ -280,13 +288,13 @@
                                         class="inline-flex size-hit shrink-0 items-center justify-center rounded-md text-text transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text">
                                     <x-bs-admin::icon name="ri-arrow-left" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
                                 </button>
-                                <label class="flex h-hit min-w-0 flex-1 items-center gap-2 rounded border border-border-input bg-surface px-3 focus-ring-within focus-within:border-primary-text">
+                                <label class="flex h-hit min-w-0 flex-1 items-center gap-2 rounded border border-border-input bg-surface px-3 text-lead focus-ring-within focus-within:border-primary-text">
                                     <x-bs-admin::icon name="ri-search" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
                                     <input type="search" x-ref="full" aria-label="{{ __('admin.search') }}" placeholder="{{ __('admin.search_placeholder') }}"
                                            role="combobox" aria-autocomplete="list" aria-controls="admin-search-full" aria-expanded="false"
                                            :aria-expanded="status !== 'idle' ? 'true' : 'false'" :aria-activedescendant="active >= 0 ? 'admin-search-full-' + active : null"
                                            autocomplete="off" x-model="q" @input="typed()" @keydown="key($event)"
-                                           class="min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-lead text-text-strong outline-none placeholder:text-placeholder">
+                                           class="min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-text-strong placeholder:text-placeholder">
                                 </label>
                             </div>
                             <div class="flex-1 overflow-y-auto pt-1.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
