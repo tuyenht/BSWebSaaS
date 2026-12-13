@@ -84,6 +84,8 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
 use App\Modules\Signup\Http\Controllers\SignupController;
+use App\Modules\Signup\Http\Controllers\SignupHandoffController;
+use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
@@ -283,7 +285,13 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                // step 3 «Website đầu tiên», «Thử lại» and «Mở trang quản trị» (their pages come later)
+                Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
+                Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
+                Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // the progress of the website being made, for the account made in this browser only
+            Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
         });
 }
 
@@ -328,6 +336,14 @@ Route::prefix(config('admin.prefix', 'admin'))
             ->withoutMiddleware([EnforceSupportSession::class, RestrictAdminAddress::class])
             ->middleware(['site.active', 'throttle:30,1'])
             ->name('admin.support.enter');
+
+        // Sign-up hand-off: the sign-up host's one-time link lands here (a GET, like support sign-in)
+        // and signs the new owner in once. Not behind the address limit: a website made a minute ago
+        // has none its owner could have set.
+        Route::get('/signup/enter', [SignupHandoffController::class, 'enter'])
+            ->withoutMiddleware([RestrictAdminAddress::class])
+            ->middleware(['site.active', 'throttle:30,1'])
+            ->name('admin.signup.enter');
 
         // Email verification link target (signed, no auth — verification happens BEFORE the
         // email+password login is allowed to complete).

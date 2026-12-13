@@ -1,0 +1,282 @@
+<?php
+
+use App\Modules\Identity\Models\User;
+use App\Modules\Signup\Http\Controllers\SignupController;
+use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
+use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
+use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Support\SignupHost;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+
+/*
+ * The sign-up host's step-3 endpoints and the hand-off into the new website's admin. The proved sign-up
+ * is read from the browser's session only; the progress, the retry and the hand-off trust only the
+ * account and customer made in that same session. The hand-off is a one-time link, two minutes long,
+ * bound to the account and the website, used once per account ever, and never for an account with a
+ * second factor of its own; it leaves the address bar at once.
+ *
+ * The pages for these steps are drawn by a later change: here they answer with redirects and JSON.
+ */
+
+require_once __DIR__.'/SignupProvisionerHelpers.php';
+
+beforeEach(function (): void {
+    spSetUp();
+    $GLOBALS['swSession'] = null;
+});
+
+afterEach(function (): void {
+    spReset();
+});
+
+/** A request on the sign-up host that keeps its session from one request to the next, as a browser does. */
+function swSend(string $method, string $path, array $data = []): TestResponse
+{
+    $test = test();
+    // the session store is shared by the test's requests: each request reads only its browser's session
+    app('session')->driver()->flush();
+    $test->withServerVariables(['REMOTE_ADDR' => SP_IP]);
+    if (is_string($GLOBALS['swSession'])) {
+        $test->withCookie(SignupHost::SESSION_COOKIE, $GLOBALS['swSession']);
+    } else {
+        (fn () => $this->defaultCookies = [])->call($test->target);
+    }
+    $response = $method === 'GET'
+        ? $test->get('https://signup.test'.$path)
+        : $test->post('https://signup.test'.$path, $data);
+
+    $id = $response->getCookie(SignupHost::SESSION_COOKIE)?->getValue();
+    if (is_string($id) && $id !== '') {
+        $GLOBALS['swSession'] = $id;
+    }
+
+    return $response;
+}
+
+/** Writes into the browser's session from outside a request. */
+function swSessionPut(string $key, mixed $value): void
+{
+    if (! is_string($GLOBALS['swSession'])) {
+        swSend('GET', '/dang-ky')->assertOk();
+    }
+    $session = app('session')->driver();
+    $session->flush();
+    $session->setId((string) $GLOBALS['swSession']);
+    $session->start();
+    $session->put($key, $value);
+    $session->save();
+}
+
+/** A browser whose session holds a proved sign-up (step 2 done). */
+function swProved(?string $email = null): string
+{
+    $token = spProved($email);
+    swSessionPut(SignupController::VERIFIED, $token);
+
+    return $token;
+}
+
+/** @param  array<string, string>  $overrides */
+function swComplete(array $overrides = []): TestResponse
+{
+    return swSend('POST', '/dang-ky/website', $overrides + ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate']);
+}
+
+/** @return array<string, mixed> */
+function swProgress(): array
+{
+    return (array) swSend('GET', '/dang-ky/tien-do')->assertOk()->json();
+}
+
+/** «Mở trang quản trị»: the hand-off link the sign-up host sends the browser to. */
+function swHandoffUrl(): string
+{
+    $response = swSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303);
+    $url = (string) $response->headers->get('Location');
+    expect($url)->toStartWith('https://tanphat.platform.test/admin/signup/enter?token=');
+
+    return $url;
+}
+
+function swEnter(string $url): TestResponse
+{
+    $test = test();
+    (fn () => $this->defaultCookies = [])->call($test->target);
+    // a browser that never visited the website
+    app('session')->driver()->flush();
+    auth()->forgetGuards();
+
+    return $test->get($url);
+}
+
+function swUser(): User
+{
+    return User::query()->sole();
+}
+
+it('finishes step 3 from the sign-up the session proved, and reports the website ready', function (): void {
+    swProved();
+
+    swComplete()->assertStatus(303)->assertRedirect(route('signup.progress'));
+
+    $user = swUser();
+    $customer = Tenant::query()->where('owner_user_id', $user->id)->sole();
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    expect($made)->toBe(['customer' => $customer->ulid, 'user' => $user->id])
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBeNull();
+    $site = Site::query()->where('tenant_id', $customer->id)->sole();
+    expect(swProgress())->toMatchArray([
+        'state' => SignupProgress::READY, 'reason' => null, 'site' => $site->ulid, 'hostname' => 'tanphat.platform.test',
+    ]);
+});
+
+it('never takes the proved sign-up from the request: a token carried in the form makes nothing', function (): void {
+    Queue::fake();
+    $other = spProved();
+    swSend('GET', '/dang-ky')->assertOk();
+
+    swComplete(['token' => $other, SignupController::VERIFIED => $other, 'pending' => $other])
+        ->assertRedirect(route('signup.start'))
+        ->assertSessionHasErrors('form');
+
+    expect(User::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('checks the website fields before anything is made', function (array $fields, string $error): void {
+    Queue::fake();
+    swProved();
+
+    swComplete($fields)->assertRedirect(route('signup.start'))->assertSessionHasErrors($error);
+
+    expect(User::query()->count())->toBe(0)
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBeString();
+    Queue::assertNothingPushed();
+})->with([
+    'no name' => [['name' => ''], 'name'],
+    'an address with spaces' => [['slug' => 'tan phat'], 'slug'],
+    'an address too short' => [['slug' => 'ab'], 'slug'],
+    'an address kept for the platform' => [['slug' => 'www'], 'slug'],
+    'an address ending in a dash' => [['slug' => 'tanphat-'], 'slug'],
+    'an unknown kind of website' => [['type' => 'casino'], 'type'],
+]);
+
+it('shows the progress only to the browser that made the account', function (): void {
+    Queue::fake();
+    swProved();
+    swComplete()->assertStatus(303);
+    expect(swProgress()['state'])->toBe(SignupProgress::QUEUED);
+
+    // another browser
+    $GLOBALS['swSession'] = null;
+    swSend('GET', '/dang-ky/tien-do')->assertNotFound();
+
+    // a session naming a customer that is not its account's
+    swSessionPut(SignupWebsiteController::MADE, ['customer' => 'TENANT0000000000000000001', 'user' => swUser()->id]);
+    swSend('GET', '/dang-ky/tien-do')->assertNotFound();
+});
+
+it('retries a failed run from the browser that made the account, and from no other', function (): void {
+    Queue::fake();
+    swProved();
+    swComplete()->assertStatus(303);
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    app(SignupProgress::class)->failed($made['customer'], 'error');
+    $mine = $GLOBALS['swSession'];
+
+    $GLOBALS['swSession'] = null;
+    swSend('POST', '/dang-ky/thu-lai')->assertRedirect(route('signup.start'));
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+
+    $GLOBALS['swSession'] = $mine;
+    swSend('POST', '/dang-ky/thu-lai')->assertStatus(303)->assertRedirect(route('signup.progress'));
+    Queue::assertPushed(ProvisionSignupWebsite::class, 2);
+    expect(swProgress())->toMatchArray(['state' => SignupProgress::QUEUED, 'notice' => 'queued']);
+});
+
+it('signs the new owner in on the website once, by a one-time link that leaves the address bar at once', function (): void {
+    swProved();
+    swComplete();
+    $user = swUser();
+
+    $url = swHandoffUrl();
+    $response = swEnter($url)->assertStatus(303);
+
+    expect($response->headers->get('Location'))->toBe('https://tanphat.platform.test/admin')
+        ->and($response->headers->get('Location'))->not->toContain('token');
+    $this->assertAuthenticatedAs($user);
+    expect(DB::table('audit_logs')->where('action', 'auth.login.succeeded')->where('actor_id', $user->id)->exists())->toBeTrue();
+
+    // the same link again
+    swEnter($url)->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+});
+
+it('hands off once per account: a second link for the same account is refused', function (): void {
+    swProved();
+    swComplete();
+    $first = swHandoffUrl();
+    $second = swHandoffUrl();
+
+    swEnter($first)->assertStatus(303);
+    swEnter($second)->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+
+    // and the sign-up host issues no new one
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+});
+
+it('refuses a hand-off link on another website, after its two minutes, or for an account with a second factor', function (string $case): void {
+    swProved();
+    swComplete();
+    $user = swUser();
+    $url = swHandoffUrl();
+
+    match ($case) {
+        'site' => $url = str_replace('tanphat.platform.test', 'a.test', $url),
+        'expired' => $this->travel(121)->seconds(),
+        '2fa' => $user->forceFill(['two_factor_secret' => 'x', 'two_factor_confirmed_at' => now()])->save(),
+        'passkey' => DB::table('user_passkeys')->insert(spPasskeyRow($user->id)),
+    };
+
+    swEnter($url)->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+})->with(['site', 'expired', '2fa', 'passkey']);
+
+it('issues a hand-off only for the account and website made in this browser, once the website is ready', function (): void {
+    Queue::fake();
+    swProved();
+    swComplete();
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+
+    // not ready yet
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+
+    // ready, but the session names another account
+    app(SignupProgress::class)->ready($made['customer'], 'SITEA000000000000000000001', 'a.test');
+    $other = User::factory()->create();
+    swSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $other->id]);
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+
+    // its own account, but the website named is another customer's
+    swSessionPut(SignupWebsiteController::MADE, $made);
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+
+    // no session at all
+    $GLOBALS['swSession'] = null;
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.start'));
+});
+
+/** @return array<string, mixed> */
+function spPasskeyRow(int $user): array
+{
+    return [
+        'ulid' => (string) Str::ulid(), 'user_id' => $user, 'rp_id' => 'tanphat.platform.test',
+        'credential_id' => 'cred-'.$user, 'credential' => '{}', 'name' => 'Laptop', 'created_at' => now(), 'updated_at' => now(),
+    ];
+}
