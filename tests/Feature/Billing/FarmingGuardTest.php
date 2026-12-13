@@ -434,14 +434,25 @@ it('reopens a paused trial at sign-in once it is the customer\'s only open trial
     fgSite(1, ['status' => 'paused']);
     match ($other) {
         'paid' => fgSubscription(2, 'active'),
-        'pending' => fgSubscription(2),
         'paused' => fgSite(2, ['status' => 'paused']),
     };
 
     expect(app(ResumeIdleSite::class)->handle(1))->toBeTrue()
         ->and(fgStatuses()[1])->toBe('active')
         ->and(fgClaims())->toBe([['kind' => 'email', 'site' => 1, 'verified' => true]]);
-})->with(['paid', 'pending', 'paused']);
+})->with(['paid', 'paused']);
+
+it('keeps a paused trial shut at sign-in while the customer\'s other open website only waits for a payment or stopped paying', function (string $status): void {
+    fgPlan();
+    fgOwner();
+    fgSite(1, ['status' => 'paused']);
+    fgSubscription(2, $status);
+
+    // an order that is never paid must not free the trial's place: switching the order from one website
+    // to the other each time one runs out would keep both open without paying
+    expect(app(ResumeIdleSite::class)->handle(1))->toBeFalse()
+        ->and(fgStatuses())->toBe([1 => 'paused', 2 => 'active']);
+})->with(['pending', 'past_due']);
 
 it('keeps a paused trial shut at sign-in when its owner\'s trial went to another website', function (): void {
     fgPlan();
@@ -505,7 +516,7 @@ it('locks the customer before it counts the other websites at sign-in', function
 
 // ── the website limit counts trial websites only ───────────────────────────────────────────────────
 
-it('counts toward sites.max only the websites holding no plan subscription that has not ended', function (?string $status, int $counted): void {
+it('counts toward sites.max only the websites not paid up and not waiting for a first payment', function (?string $status, int $counted): void {
     if ($status !== null) {
         fgSubscription(2, $status);
     }
@@ -516,7 +527,8 @@ it('counts toward sites.max only the websites holding no plan subscription that 
     'no subscription' => [null, 2],
     'pending' => ['pending', 1],
     'active' => ['active', 1],
-    'past due' => ['past_due', 1],
+    // one that stopped paying holds its place until its plan ends: never a free slot beside it
+    'past due' => ['past_due', 2],
     'expired' => ['expired', 2],
     'cancelled' => ['cancelled', 2],
 ]);

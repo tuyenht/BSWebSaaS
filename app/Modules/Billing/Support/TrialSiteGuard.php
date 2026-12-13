@@ -32,8 +32,9 @@ use stdClass;
  *     plan (TrialRules::ON_FREE_PLAN) and pays for no plan of its own (PaidSitePlans::PAID; a first plan
  *     waiting for its payment pays for nothing, so a paused website holding one is judged too); anything
  *     else is not judged (null): a paid plan, a website staff suspended;
- *  3. the limit: the customer's other trial websites still open (SiteLimit, less the paused ones, in one
- *     query) must leave room under `sites.max` (over_limit otherwise);
+ *  3. the limit: the customer's other websites still open and not paid up (SiteLimit, less the paused
+ *     ones, in one query; one waiting for a payment or past due takes a place) must leave room under
+ *     `sites.max` (over_limit otherwise);
  *  4. the claim of the owner's email (TrialClaims), recorded in the same transaction: a verified claim made
  *     for a website of this customer lets it go on (held: the limit above holds its websites); any other
  *     verified claim, one naming no website included, refuses it (claimed); otherwise the claim is written

@@ -10,11 +10,10 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The customer-wide website limit (`sites.max`, the customer's plan) and what counts toward it: every
- * website not in the trash, whatever its status, except one holding a plan subscription that has not
- * ended (pending, active or past due, SitePlanHolder::unsubscribedSiteCount()). A website that pays for its
- * own plan, or waits for its first payment, is not one of the trial websites the limit is about; once
- * that subscription ends unpaid or stops, the website counts again (and Billing decides whether it
- * may stay open as a trial). The one rule for ProvisionSite (which holds it under the customer's row
+ * website not in the trash, whatever its status, except one paid up or waiting for its first payment
+ * (SitePlanHolder::unsubscribedSiteCount()). Such a website is not one of the trial websites the limit is
+ * about; one past due counts (it stopped paying), and once a plan ends unpaid or stops the website counts
+ * again (and Billing decides whether it may stay open as a trial). The one rule for ProvisionSite (which holds it under the customer's row
  * lock) and for every screen that shows the usage.
  *
  * Without Billing (SitePlanHolder unbound) every website not in the trash counts.

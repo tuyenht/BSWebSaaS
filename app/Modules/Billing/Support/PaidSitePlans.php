@@ -25,6 +25,19 @@ final class PaidSitePlans implements SitePlanHolder
     /** A plan subscription that has not ended: paid for, or waiting for its first payment. */
     public const array LIVE = ['pending', 'active', 'past_due'];
 
+    /**
+     * The websites `sites.max` leaves out: one paid up, or one waiting for its first payment (which ends
+     * unpaid within ExpireBilling's bound). One that stopped paying (past due, never ended today) counts.
+     */
+    public const array OUTSIDE_LIMIT = ['pending', 'active'];
+
+    /**
+     * The other websites the trial guard leaves out when it judges a website falling back or reopening:
+     * only one paid up. One waiting for a payment takes the trial's place there, or an order moved from
+     * one website to the other each time it runs out would keep both open without paying.
+     */
+    public const array OUTSIDE_TRIAL_GUARD = ['active'];
+
     public function paidSiteIds(int $customerId): array
     {
         return self::ids(DB::table('subscriptions')->where('tenant_id', $customerId)->whereNotNull('site_id'));
@@ -41,7 +54,7 @@ final class PaidSitePlans implements SitePlanHolder
             'select count(*) from "sites" s where s.tenant_id = ? and s.deleted_at is null'
             .($exceptSiteId === null ? '' : ' and s.id <> ?')
             .($openOnly ? " and s.status <> 'paused'" : '')
-            .' and not '.self::held('s', self::LIVE),
+            .' and not '.self::held('s', $openOnly ? self::OUTSIDE_TRIAL_GUARD : self::OUTSIDE_LIMIT),
             $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
         ));
     }
