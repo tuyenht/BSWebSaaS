@@ -151,7 +151,17 @@ rel_consent_post() { # rel_consent_post <body>: POST /_consent on av1 through th
 }
 # #1563: the four mails now queued encrypted, as each queued job's JSON names them ("displayName", one job per line)
 REL_MAIL_JOB_RE='"displayName":"App[\\]+Modules[\\]+Admin[\\]+Notifications[\\]+(EmailOtp|EmailChangeCode|ResetPasswordLink|MemberInvitation)Notification"'
-rel_valkey() { docker exec "${PREFIX}valkey" valkey-cli "$@"; }
+# each call is cut off after 20 s, and a queue longer than REL_QUEUE_READ_MAX is never read whole: prod Valkey also holds
+# sessions and cache, so step 0 must not stall it
+rel_valkey() { timeout 20 docker exec "${PREFIX}valkey" valkey-cli "$@"; }
+REL_QUEUE_READ_MAX=5000
+rel_queue_len_ok() { # $1 db, $2 key, $3 LLEN|ZCARD: prints «chưa kiểm …» and fails when the queue is too long or unreadable
+    local l
+    l=$(rel_valkey -n "$1" "$3" "$2" 2>/dev/null) || { echo "chưa kiểm ($3 $2 không đọc được)"; return 1; }
+    l=${l//[[:space:]]/}
+    [[ "$l" =~ ^[0-9]+$ ]] || { echo "chưa kiểm ($3 $2 = '$l')"; return 1; }
+    [ "$l" -le "$REL_QUEUE_READ_MAX" ] || { echo "chưa kiểm ($2 có $l việc, quá ${REL_QUEUE_READ_MAX} nên không đọc)"; return 1; }
+}
 rel_queued_mails() { # how many jobs of those mails wait in Valkey (ready, delayed or reserved), read-only; «chưa kiểm» on any error
     local err="$STATE/valkey-read.err" dbs db keys k t c n=0
     dbs=$(rel_valkey INFO keyspace 2>"$err") || { echo "chưa kiểm (valkey-cli INFO: $(tr '\n' ' ' < "$err"))"; return 0; }
@@ -161,8 +171,10 @@ rel_queued_mails() { # how many jobs of those mails wait in Valkey (ready, delay
             [ -n "$k" ] || continue
             t=$(rel_valkey -n "$db" TYPE "$k" 2>"$err") || { echo "chưa kiểm (TYPE $k: $(tr '\n' ' ' < "$err"))"; return 0; }
             case "${t//[[:space:]]/}" in
-                list) c=$(rel_valkey -n "$db" LRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (LRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
-                zset) c=$(rel_valkey -n "$db" ZRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (ZRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
+                list) rel_queue_len_ok "$db" "$k" LLEN || return 0
+                      c=$(rel_valkey -n "$db" LRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (LRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
+                zset) rel_queue_len_ok "$db" "$k" ZCARD || return 0
+                      c=$(rel_valkey -n "$db" ZRANGE "$k" 0 -1 2>"$err") || { echo "chưa kiểm (ZRANGE $k: $(tr '\n' ' ' < "$err"))"; return 0; } ;;
                 *) continue ;;
             esac
             n=$(( n + $(grep -cE -- "$REL_MAIL_JOB_RE" <<< "$c" || true) ))
@@ -251,9 +263,9 @@ release_smoke() {
     need_state by-status-before 0
     need_state einvoices-before 0
     for p in sites-max-id av1-noindex av1-robots av1-home-noindex av1-consent-tools av1-domain-kind av1-unpublished; do need_state "$p" 0; done
-    n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
+    n=$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
     expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
-    n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
+    n=$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
     expect "màn nội dung trả lời khách bằng chuyển sang đăng nhập" "${n}" "302"
     expect "công tắc mở đơn thanh toán vẫn chưa có" "$(q "$CHECKOUT_SWITCH_SQL")" "0"
     out=$(art billing:roll 2>&1) || die "billing:roll lỗi: ${out}"
@@ -282,7 +294,7 @@ release_smoke() {
     out=$(art route:list --name=admin.search.quick -v 2>&1) || die "route:list lỗi: ${out}"
     expect "có đường tìm nhanh của quản trị (GET|HEAD admin/search/quick)" "$(grep -cE '^ *GET\|HEAD +admin/search/quick ' <<<"$out" || true)" "1"
     expect "đường tìm nhanh đi qua bước đăng nhập (Authenticate)" "$(grep -cE 'Illuminate\\Auth\\Middleware\\Authenticate *$' <<<"$out" || true)" "1"
-    n=$(curl -s -o /dev/null -H 'Accept: application/json' -w '%{http_code} %{redirect_url}' "https://${HOST}/admin/search/quick?q=ab" || true)
+    n=$(curl -s -m 15 -o /dev/null -H 'Accept: application/json' -w '%{http_code} %{redirect_url}' "https://${HOST}/admin/search/quick?q=ab" || true)
     expect "khách gọi tìm nhanh (không phiên) nhận chuyển hướng, không có JSON" "${n%% *}" "302"
     v=${n#* }
     expect "khách gọi tìm nhanh được chuyển sang trang đăng nhập quản trị" "${v#http*://}" "${HOST}/admin/login"
@@ -292,7 +304,7 @@ release_smoke() {
     expect "có đường tìm nhanh của trang điều hành (GET|HEAD ${REL_CONSOLE}/search/quick)" "$(grep -cE "^ *GET\\|HEAD +${REL_CONSOLE_RE}/search/quick platform\\.search\\.quick " <<<"$out" || true)" "1"
     expect "đường tìm nhanh của trang điều hành đi qua bước đăng nhập (Authenticate)" "$(grep -cE 'Illuminate\\Auth\\Middleware\\Authenticate *$' <<<"$out" || true)" "1"
     expect "đường tìm nhanh của trang điều hành chỉ cho người điều hành (EnsurePlatformAccess)" "$(grep -cE 'App\\Modules\\Rbac\\Http\\Middleware\\EnsurePlatformAccess *$' <<<"$out" || true)" "1"
-    n=$(curl -s -o /dev/null -H 'Accept: application/json' -w '%{http_code} %{redirect_url}' "https://${REL_CONSOLE}/search/quick?q=ab" || true)
+    n=$(curl -s -m 15 -o /dev/null -H 'Accept: application/json' -w '%{http_code} %{redirect_url}' "https://${REL_CONSOLE}/search/quick?q=ab" || true)
     expect "khách gọi tìm nhanh trang điều hành (không phiên) nhận chuyển hướng, không có JSON" "${n%% *}" "302"
     v=${n#* }
     expect "khách gọi tìm nhanh trang điều hành được chuyển sang trang đăng nhập của nó" "${v#http*://}" "${REL_CONSOLE}/login"
