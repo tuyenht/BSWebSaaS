@@ -3,6 +3,8 @@
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
@@ -330,13 +332,24 @@ it('opens one explanation and one guide at a time across the page, as the board 
     });
 });
 
-it('sends the Page ID guide to Facebook’s current help article, not the retired Business settings page', function (): void {
+it('sends no guide to the retired Business settings page and no longer offers the Messenger chat', function (): void {
     $links = IntegrationsSettings::LINKS;
 
-    expect($links['messenger'][1])->toBe('https://www.facebook.com/help/1503421039731588')
-        ->and($links['messenger'][2])->toBe('https://www.facebook.com/help/1503421039731588')
-        ->and($links['reddit'][1])->toBe('https://business.reddithelp.com/s/article/Install-the-Reddit-Pixel-on-your-website')
+    expect($links['reddit'][1])->toBe('https://business.reddithelp.com/s/article/Install-the-Reddit-Pixel-on-your-website')
         ->and(collect($links)->flatten()->filter(fn (mixed $url): bool => str_contains((string) $url, 'business.facebook.com/settings/pages')))->toBeEmpty()
         ->and($links['gads'][1])->toBe('https://support.google.com/google-ads/answer/15107467')
-        ->and(__('admin.int.t.messenger.step2', [], 'vi'))->toContain('Chính sách quyền riêng tư và tính minh bạch');
+        ->and($links)->not->toHaveKey('messenger');
+});
+
+it('still opens the screen for a website that saved the retired Messenger chat, and offers it no more', function (): void {
+    $admin = intAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        SiteIntegration::query()->updateOrCreate(['provider' => 'messenger'], ['enabled' => true, 'public_id' => '100063789074118', 'load_strategy' => 'facade']);
+
+        $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertOk()->assertHasNoErrors()->html();
+
+        expect($html)->not->toContain('Facebook Messenger Chat')->not->toContain('100063789074118')
+            ->and(TrackingProviders::all())->not->toHaveKey('messenger');
+    });
 });
