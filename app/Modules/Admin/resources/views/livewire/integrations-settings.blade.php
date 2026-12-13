@@ -24,7 +24,7 @@
     $marks = [
         'ga4' => ['ri-google-fill', '#e37400'], 'clarity' => ['ri-cursor-fill', 'var(--color-primary-text)'],
         'meta' => ['ri-meta-fill', '#0866ff'], 'gads' => ['ri-google-fill', '#4285f4'], 'tiktok' => ['ri-tiktok-fill', 'var(--color-text-strong)'],
-        'zalo' => ['ri-chat-3-fill', '#0068ff'], 'zalo_oa' => ['ri-chat-3-fill', '#0068ff'], 'messenger' => ['ri-messenger-fill', '#0866ff'],
+        'zalo' => ['ri-chat-3-fill', '#0068ff'], 'zalo_oa' => ['ri-chat-3-fill', '#0068ff'],
         'tawk' => ['ri-customer-service-2-fill', '#03a84e'], 'gtm' => ['ri-code-box', '#4285f4'], 'webhook' => ['ri-webhook', 'var(--color-warning-text)'], 'pinterest' => ['ri-pinterest-fill', '#e60023'],
         'linkedin' => ['ri-linkedin-box-fill', '#0a66c2'], 'x_ads' => ['ri-twitter-x-fill', 'var(--color-text-strong)'], 'snapchat' => ['ri-snapchat-fill', '#c9a800'],
         'reddit' => ['ri-reddit-fill', '#ff4500'],
