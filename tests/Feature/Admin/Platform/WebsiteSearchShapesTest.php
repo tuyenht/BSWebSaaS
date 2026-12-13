@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Seeded (ids in this order): 1,200 old websites named "Web Lò Hơi …" (every tenth in the trash), 5,200
  * websites that match nothing, then 30 new ones: a third by name, a third through their customer's name,
- * a third nothing.
+ * a third nothing. Every website but A and B has one address, w{id}.example.vn.
  */
 
 beforeEach(function (): void {
@@ -152,6 +152,23 @@ it('walks the newest websites for a broad search, then reads the indexes past th
     expect(wssPages('lo hoi', 100)['ids'])->toBe($expected);
 });
 
+it('walks the newest websites for a broad search found only in their addresses', function (): void {
+    // every website but A and B has an address under example.vn and no name holding it: the gather
+    // overflows, and only the walk's address check can fill the page
+    $expected = wssExpected('example.vn');
+    expect(count($expected))->toBeGreaterThan(6000);
+
+    $first = wssPages('example.vn', 5, 6);
+    expect($first['ids'])->toBe(array_slice($expected, 0, 30))
+        ->and(array_map(wssShape(...), $first['statements'][0]))->toBe(['gather', 'walk']);
+    foreach (array_slice($first['statements'], 1) as $statements) {
+        expect(array_map(wssShape(...), $statements))->toBe(['other', 'gather', 'walk']);
+    }
+
+    // every page, to the end (the last ones gathered once fewer than GATHER are left past the anchor)
+    expect(wssPages('example.vn', 100)['ids'])->toBe($expected);
+});
+
 it('counts up to the cap from the gathered candidates, exactly below it', function (string $search, int $expected): void {
     expect(min(count(wssExpected($search)), 101))->toBe($expected);
     $sent = [];
@@ -165,6 +182,8 @@ it('counts up to the cap from the gathered candidates, exactly below it', functi
     'broad: capped' => ['lo hoi', 101],
     'website names' => ['nha may', 10],
     'customer name' => ['lo hoi viet', 10],
+    'broad address with a dot: capped' => ['example.vn', 101],
+    'one address with a dot' => ['w6400.example', 1],
     'nothing' => ['khong co gi', 0],
 ]);
 

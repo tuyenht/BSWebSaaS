@@ -295,6 +295,32 @@ it('plans the console\'s website lookup on the name, customer and address indexe
     }
 });
 
+it('plans the console\'s gathering statement for an address on the address index, as the lookup sends it', function (): void {
+    // 2,000 analysed addresses on website A, so the planner weighs the address index against the others
+    // as it would at scale, not against a table of two rows
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement(<<<'SQL'
+        insert into domains (site_id, hostname, kind, is_primary, created_at, updated_at)
+        select 1, 'ix-plan-' || g || '.example.vn', 'custom', false, now(), now() from generate_series(1, 2000) g
+        SQL);
+    // vacuum as autovacuum would: new rows wait in the GIN index's pending list, which the planner prices as a full read
+    $admin->statement('vacuum analyze domains');
+    $sent = null;
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        if ($sent === null && str_starts_with($query->sql, 'with g as materialized')) {
+            $sent = ['sql' => $query->sql, 'bindings' => $query->connection->prepareBindings($query->bindings)];
+        }
+    });
+
+    // a text only an address holds: the whole statement, its domains cross join lateral included, as sent
+    $page = app(SiteDirectory::class)->matches('b.test', 5);
+
+    expect($sent)->not->toBeNull('The website lookup sent no gathering statement.')
+        ->and(array_map(fn (Site $site): string => $site->name, $page['rows']))->toBe(['B'])
+        ->and($sent['sql'])->toContain('from domains cross join lateral')
+        ->and(auditPlannedIndexes($sent['sql'], $sent['bindings']))->toContain('domains_hostname_lower_trgm_index');
+});
+
 it('plans the search for people on the trigram indexes, without a change to its SQL', function (): void {
     ['sql' => $sql, 'bindings' => $bindings] = auditPageQuery(['q' => 'Nguyễn']);
 
