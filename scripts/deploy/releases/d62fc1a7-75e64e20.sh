@@ -33,7 +33,8 @@
 #   - printed only: customers over or at their website limit under the new count (and over under the old count),
 #     and customers with more than one website waiting for a first payment;
 #   - a stop: pending first plans whose website the new code would pause, not send back to the trial, when the
-#     plan expires or its order is cancelled. Every pending plan expires within 28 days, so this counts them all.
+#     plan expires or its order is cancelled: a superset at this moment only (a claim written later, or the
+#     28 days between now and the expiry, can change it); the real guarantee is RUNNING_SUBS_SQL = 0 (no pending row).
 #   The billing gates (no running, past-due or pending subscription, no live checkout, no paid-waiting invoice,
 #   checkout switch off) mean the new rules have no row to act on at the deploy.
 # Smoke also: release 62's standing checks (the 2134 facts, the trial idle pause switch and dry run, sign-up off,
@@ -292,6 +293,8 @@ release_smoke() {
     # ProvisionSite read (SiteLimit::counted(), ::max(): SELECTs). One fresh artisan process (the code on disk), in a
     # READ ONLY transaction that is rolled back. Prints: Billing's count bound (1), rows, customers, the rows' counts
     out=$(art tinker --execute='use App\Modules\Admin\Support\Customers\CustomerDirectory as D; use App\Modules\Tenancy\Entitlement\SiteLimit as L; use App\Modules\Shared\Contracts\SitePlanHolder as H; use Illuminate\Support\Facades\DB; DB::beginTransaction(); try { DB::statement("set transaction read only"); $p = app(D::class)->page("", "", [], 10, "", ""); $l = app(L::class); $c = 0; foreach ($p["rows"] as $t) { $c += $l->counted((int) $t->id); $l->max((int) $t->id); } echo "ok ", (int) app()->bound(H::class), " ", count($p["rows"]), " ", $p["counts"]["groups"]["all"], " ", $c; } finally { DB::rollBack(); }' 2>&1 | tail -1 || true)
+    # printed before the check so that a stop here shows what tinker said (a step-8 stop cannot be rerun with an edited file)
+    note "tinker (danh sách khách hàng): $(tail -3 <<<"$out" | tr '\n' ' ')"
     expect "danh sách khách hàng của trang điều hành và số website tính vào giới hạn của từng khách đọc được (chỉ đọc)" "$(grep -cE '^ok 1 ([0-9]|10) [0-9]+ [0-9]+ *$' <<<"$out" || true)" "1"
     note "trang đầu danh sách khách hàng: ${out#ok 1 } (dòng, tổng khách, tổng website tính vào giới hạn của các dòng)"
     note "chưa kiểm: trang điều hành → Khách hàng → một khách (thẻ website «N / giới hạn»), hộp đổi gói và «Tạo website» cần phiên đăng nhập; anh mở sau khi lên, số website không tính website đã trả tiền hoặc đang chờ trả lần đầu"
