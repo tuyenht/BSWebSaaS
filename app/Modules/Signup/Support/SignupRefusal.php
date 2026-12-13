@@ -28,7 +28,7 @@ enum SignupRefusal: string
     /** Five wrong codes: no code is checked or sent for 15 minutes. */
     case Locked = 'locked';
 
-    /** No live code: it was never sent, was used, or is older than 10 minutes. */
+    /** No live code: it was never sent, was used, is older than 10 minutes, or had its five checks. */
     case Expired = 'expired';
 
     /** Not the code that was sent. */
