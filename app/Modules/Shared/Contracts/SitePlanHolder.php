@@ -6,9 +6,9 @@ namespace App\Modules\Shared\Contracts;
 
 /**
  * Which websites of a customer pay for a plan of their own now: a plan subscription active or past due
- * (one waiting for its first payment does not count, paidSiteIds()); and how many hold none that has not
- * ended (unsubscribedSiteCount(): the websites the customer's `sites.max` counts, Tenancy\Entitlement\SiteLimit;
- * one paid up or waiting for its first payment is left out, one past due counts). Such a website carries the plan it pays for in
+ * (one waiting for its first payment does not count, paidSiteIds()); and how many count toward the
+ * customer's `sites.max` (unsubscribedSiteCount(), Tenancy\Entitlement\SiteLimit: one paid up or waiting
+ * for its first payment is left out, one past due counts). Such a website carries the plan it pays for in
  * `sites.plan_id`, written by Tenancy\Actions\SetSitePlan, and a staff change of the customer's plan
  * (Tenancy\Actions\ChangeCustomerPlan) leaves it there.
  *

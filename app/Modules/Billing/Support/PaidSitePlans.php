@@ -10,9 +10,10 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The websites of a customer with a plan subscription active or past due (PAID), and how many hold none
- * that has not ended (LIVE: pending, active or past due) (SitePlanHolder). held() is the one SQL form of
- * both rules, which TrialSiteGuard reads too. Read without a lock in the caller's transaction: the
+ * The websites of a customer with a plan subscription active or past due (PAID), and how many count
+ * toward its limit (all but those paid up or waiting for a first payment, OUTSIDE_LIMIT; the trial guard
+ * leaves out only those paid up, OUTSIDE_TRIAL_GUARD) (SitePlanHolder). held() is the one SQL form of
+ * these rules, which TrialSiteGuard reads too. Read without a lock in the caller's transaction: the
  * customer's plan change holds the customer row, and the payment that starts a website's plan puts the
  * plan on the website through SetSitePlan, which waits for that row, so whichever commits last writes the
  * website's plan last.
@@ -60,8 +61,8 @@ final class PaidSitePlans implements SitePlanHolder
     }
 
     /**
-     * Whether the website of the `sites` row named $site holds a plan subscription in $statuses (PAID or
-     * LIVE), as SQL; read through the subscriptions' website index.
+     * Whether the website of the `sites` row named $site holds a plan subscription in $statuses (one of
+     * the lists above), as SQL; read through the subscriptions' website index.
      *
      * @param  list<string>  $statuses
      */

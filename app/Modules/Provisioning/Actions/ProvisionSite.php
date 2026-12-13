@@ -67,8 +67,8 @@ use Spatie\Permission\PermissionRegistrar;
  * console's «Tạo website» sets): the website is then made and the trail records who, the limit and the
  * count, in the same transaction. What counts is Tenancy\Entitlement\SiteLimit's: every website not
  * soft-deleted, whatever its status (suspended, archived, paused, and one left at `provisioning` by a
- * run that failed midway), except one holding a plan subscription that has not ended (paying for its
- * own plan, or waiting for its first payment). Re-running for a website that already exists (same
+ * run that failed midway), except one paid up or waiting for its first payment (one past due
+ * counts). Re-running for a website that already exists (same
  * hostname) creates nothing and is never refused, which is also how a failed run is finished.
  *
  * Which customer: an existing website always stays with its own (HostnameOwnedByAnotherTenantException

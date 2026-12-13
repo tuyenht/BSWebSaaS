@@ -23,8 +23,8 @@ use Illuminate\Support\Str;
 
 /*
  * Free-site farming (customer sign-up, F2 + G):
- *  - the website limit (`sites.max`) counts only the websites holding no plan subscription that has not
- *    ended (pending, active, past due), wherever it is read;
+ *  - the website limit (`sites.max`) counts every website but one paid up or waiting for its first
+ *    payment (one past due counts), wherever it is read;
  *  - a website whose first plan was never paid falls back onto the free trial only while the customer has
  *    room for it (its other open trial websites under `sites.max`) and its owner's trial claim is free or
  *    already its own; otherwise it is paused (audited) — never a second trial. The claim is recorded then,

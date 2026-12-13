@@ -115,8 +115,8 @@ final class SiteWizard
 
     /**
      * A chosen customer's websites against what its plan allows, counted as ProvisionSite counts them
-     * (SiteLimit: every website not soft-deleted, whatever its status, except one holding a plan
-     * subscription that has not ended).
+     * (SiteLimit: every website not soft-deleted, whatever its status, except one paid up or waiting
+     * for its first payment).
      *
      * @return array{count: int, max: int}
      */
