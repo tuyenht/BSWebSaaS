@@ -115,3 +115,15 @@ it('draws the foot\'s ↵ glyph from the shared icon set', function (): void {
 
     expect($svg)->toContain('fill="currentColor"')->toContain('M19.0001 13.9999L19.0002 5');
 });
+
+it('draws each row kind\'s tile glyph once as a symbol, so no list row is left with a blank tile', function (): void {
+    $html = quickSearchPage($this);
+
+    foreach (['screen', 'page', 'product', 'member', 'settings'] as $kind) {
+        preg_match_all('#<symbol id="admin-search-ic-'.$kind.'"[^>]*>(.*?)</symbol>#s', $html, $found);
+        expect($found[1])->toHaveCount(1, "one symbol for {$kind}")
+            ->and($found[1][0])->toContain('<path')
+            ->and($found[1][0])->not->toContain('<svg');
+    }
+    expect($html)->toContain(':href="\'#admin-search-ic-\' + r.icon"');
+});
