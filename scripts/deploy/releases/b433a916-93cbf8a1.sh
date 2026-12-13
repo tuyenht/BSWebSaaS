@@ -89,7 +89,7 @@ BUILD_MARKERS=("resources/js/signup.js [data-su-digit]" "resources/css/signup.cs
 ONEOFFS_PRE=()
 ONEOFFS=()
 
-# the console host (tenancy.platform_host on prod; every release since the console went live curls its /login)
+# the console host (tenancy.platform_host on prod; earlier release files curl its /login and expect 200)
 REL_CONSOLE=website.baoson.net
 REL_CONSOLE_RE='website\.baoson\.net'
 
