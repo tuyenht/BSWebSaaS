@@ -122,12 +122,6 @@ function seedTenancy(): void
 }
 
 /**
- * Removes every plan with the sales items made for it (a plan's item holds the plan, RESTRICT): the
- * items' prices, texts, grants and components go with them. Websites come off their plan first
- * (sites.plan_id holds the plan, RESTRICT), as customers do (tenants.plan_id, SET NULL). Written on
- * the privileged connection.
- */
-/**
  * Website B handed to a second customer (T2) with invoice details at the self gateway, for a test that
  * needs two websites waiting for their first plan's payment at once: one customer has one such website at
  * a time (OpenCheckout's pending_site_exists).
@@ -145,6 +139,12 @@ function siteBToSecondCustomer(): void
     ]);
 }
 
+/**
+ * Removes every plan with the sales items made for it (a plan's item holds the plan, RESTRICT): the
+ * items' prices, texts, grants and components go with them. Websites come off their plan first
+ * (sites.plan_id holds the plan, RESTRICT), as customers do (tenants.plan_id, SET NULL). Written on
+ * the privileged connection.
+ */
 function deleteAllPlans(): void
 {
     $admin = DB::connection('pgsql_admin');

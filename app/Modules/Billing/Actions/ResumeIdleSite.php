@@ -19,9 +19,11 @@ use Illuminate\Support\Facades\DB;
  *
  * A paused trial website opens again only as TrialSiteGuard allows (the customer's row locked first, then
  * the limit and the owner's trial claim, the claim recorded for it when free): while another trial website
- * of the customer is open, or the owner's trial went to another website, it stays paused (false), so
- * signing in never undoes the pause of a website whose first plan expired unpaid. A paused website that
- * is no trial (a paid plan, or a first plan waiting for its payment) opens as before.
+ * of the customer is open, or the owner's trial went to another customer's website, it stays paused
+ * (false), so signing in never undoes the pause of a website that fell back onto the trial. A first plan
+ * waiting for its payment pays for nothing, so a paused website holding one is judged the same: an order
+ * left unpaid never reopens it. A paused website that is no trial (a plan it pays for, a customer plan
+ * that is not free) opens as before.
  *
  * Returns whether the website is open now: true also when another request opened it first.
  */

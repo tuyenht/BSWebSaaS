@@ -496,7 +496,8 @@ final readonly class OpenCheckout
      * A customer has at most one website waiting for its first plan to be paid: a website waiting for
      * payment does not count toward the customer's website limit (Tenancy\Entitlement\SiteLimit), so
      * without this cap every new free website could be moved out of the limit by an order never paid,
-     * and fall back onto the free trial when it expires (ExpireBilling then pauses it instead). The
+     * and fall back onto the free trial when it expires (ExpireBilling then pauses it instead, and expires it
+     * after ExpireBilling::PENDING_MAX_DAYS days however often it is ordered again). The
      * check runs under a lock of the customer's own (a transaction-scoped advisory lock), so two
      * websites of one customer opened at the same moment cannot both pass it; a website in the trash
      * still waiting for payment counts too (restored, it would be a second one).

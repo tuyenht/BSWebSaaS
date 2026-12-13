@@ -121,14 +121,20 @@ final class TrialClaims
     }
 
     /**
-     * Whether $value has a verified claim made for website $siteId itself, under any live key and
-     * normalisation: that website's trial is the one the claim allows, never a second one.
+     * Whether $value has a verified claim made for a website of customer $customerId (in the trash or not),
+     * under any live key and normalisation: the trial that claim allowed is this customer's, whose websites
+     * its own website limit (`sites.max`) holds, so another of them is not a second trial by the claim.
+     *
+     * The contract for whoever writes a claim (the sign-up): claim() is given the id of the trial website
+     * the claim is made for, in the transaction that makes that website, never null. A claim with no
+     * website (written without one, or its website row deleted: SET NULL) is nobody's here: it refuses a
+     * trial to every customer, as another customer's claim does (TrialSiteGuard: claimed).
      */
-    public function heldBy(TrialClaimKind $kind, string $value, int $siteId): bool
+    public function heldBy(TrialClaimKind $kind, string $value, int $customerId): bool
     {
         $forms = $this->forms($kind, $value);
 
-        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']), $siteId);
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']), $customerId);
     }
 
     /**
@@ -223,14 +229,14 @@ final class TrialClaims
 
     /**
      * @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex)
-     * @param  int|null  $siteId  only a claim made for that website
+     * @param  int|null  $customerId  only a claim made for a website of that customer
      */
-    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $siteId = null): bool
+    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $customerId = null): bool
     {
         return TrialClaim::query()
             ->where('kind', $kind->value)
             ->where('verified', true)
-            ->when($siteId !== null, static fn (Builder $q): Builder => $q->where('site_id', $siteId))
+            ->when($customerId !== null, static fn (Builder $q): Builder => $q->whereIn('site_id', DB::table('sites')->select('id')->where('tenant_id', $customerId)))
             ->where(static function (Builder $any) use ($pairs): void {
                 foreach ($pairs as [$version, $digest]) {
                     $any->orWhere(static fn (Builder $one): Builder => $one

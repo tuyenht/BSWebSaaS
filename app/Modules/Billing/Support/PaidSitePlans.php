@@ -10,14 +10,21 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The websites of a customer with a plan subscription active or past due, or (subscribedSiteIds) pending,
- * active or past due (SitePlanHolder). Read without a
- * lock in the caller's transaction: the customer's plan change holds the customer row, and the payment
- * that starts a website's plan puts the plan on the website through SetSitePlan, which waits for that
- * row, so whichever commits last writes the website's plan last.
+ * The websites of a customer with a plan subscription active or past due (PAID), and how many hold none
+ * that has not ended (LIVE: pending, active or past due) (SitePlanHolder). held() is the one SQL form of
+ * both rules, which TrialSiteGuard reads too. Read without a lock in the caller's transaction: the
+ * customer's plan change holds the customer row, and the payment that starts a website's plan puts the
+ * plan on the website through SetSitePlan, which waits for that row, so whichever commits last writes the
+ * website's plan last.
  */
 final class PaidSitePlans implements SitePlanHolder
 {
+    /** A plan the website pays for now. */
+    public const array PAID = ['active', 'past_due'];
+
+    /** A plan subscription that has not ended: paid for, or waiting for its first payment. */
+    public const array LIVE = ['pending', 'active', 'past_due'];
+
     public function paidSiteIds(int $customerId): array
     {
         return self::ids(DB::table('subscriptions')->where('tenant_id', $customerId)->whereNotNull('site_id'));
@@ -28,20 +35,36 @@ final class PaidSitePlans implements SitePlanHolder
         return self::ids(DB::table('subscriptions')->whereBetween('site_id', [$fromSiteId, $toSiteId]));
     }
 
-    public function subscribedSiteIds(int $customerId): array
+    public function unsubscribedSiteCount(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int
     {
-        return self::ids(DB::table('subscriptions')->where('tenant_id', $customerId)->whereNotNull('site_id'), ['pending', 'active', 'past_due']);
+        return Cast::int(DB::scalar(
+            'select count(*) from "sites" s where s.tenant_id = ? and s.deleted_at is null'
+            .($exceptSiteId === null ? '' : ' and s.id <> ?')
+            .($openOnly ? " and s.status <> 'paused'" : '')
+            .' and not '.self::held('s', self::LIVE),
+            $exceptSiteId === null ? [$customerId] : [$customerId, $exceptSiteId],
+        ));
     }
 
     /**
+     * Whether the website of the `sites` row named $site holds a plan subscription in $statuses (PAID or
+     * LIVE), as SQL; read through the subscriptions' website index.
+     *
      * @param  list<string>  $statuses
-     * @return list<int> the websites of $subscriptions' plan subscriptions in $statuses, ascending
      */
-    private static function ids(Builder $subscriptions, array $statuses = ['active', 'past_due']): array
+    public static function held(string $site, array $statuses): string
+    {
+        $in = implode(', ', array_map(static fn (string $status): string => "'".$status."'", array_intersect($statuses, self::LIVE)));
+
+        return "exists (select 1 from subscriptions x where x.site_id = {$site}.id and x.kind = 'plan' and x.status in ({$in}))";
+    }
+
+    /** @return list<int> the websites of $subscriptions' plan subscriptions paid for now, ascending */
+    private static function ids(Builder $subscriptions): array
     {
         return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $subscriptions
             ->where('kind', 'plan')
-            ->whereIn('status', $statuses)
+            ->whereIn('status', self::PAID)
             ->orderBy('site_id')
             ->distinct()
             ->pluck('site_id')

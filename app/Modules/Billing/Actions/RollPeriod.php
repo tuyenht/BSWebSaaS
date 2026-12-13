@@ -9,6 +9,7 @@ use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Billing\Support\SiteComposition;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetSitePlan;
@@ -33,7 +34,10 @@ use Throwable;
  *    for none of its own carries, the trial for a customer on it), its data kept: what the plan gave it is
  *    taken away (SiteComposition). Back on the trial, the website is held to its limits (TrialRules): no
  *    new page, post or product past the caps, no upload past its room, hidden from search engines;
- *    what it already holds beyond them is kept, not hidden.
+ *    what it already holds beyond them is kept, not hidden. It is a trial again only as
+ *    TrialSiteGuard::fallBack() allows (the customer's other open trial websites under `sites.max`, the
+ *    owner's trial claim free or the customer's), paused otherwise, in the same transaction; what was
+ *    judged goes in the audit line (trial, claim).
  *  - Its next period paid (a renewal order paid for the period from this current_period_end, on the item,
  *    cycle and set the subscription still waits for): the period moves on by its cycle, kept on the day of
  *    the month it started on (nextEnd()); a change waiting for the next period (next_item_id, next_cycle,
@@ -76,6 +80,7 @@ final readonly class RollPeriod
         private SiteComposition $composition,
         private Tenancy $tenancy,
         private BillingGateway $gateway,
+        private TrialSiteGuard $guard,
     ) {}
 
     /**
@@ -317,14 +322,18 @@ final readonly class RollPeriod
         // the sets checked now, not at the commit
         DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
-        $locks->site($siteId);
-        $this->plans->backToCustomer($siteId, self::END_REASON);
         $stopped = clone $subscription;
         $stopped->status = 'cancelled';
-        $this->composition->applyInTenancy($locks, $stopped);
+        // back on the customer's plan without what the plan gave; on the free trial only as TrialSiteGuard
+        // allows, paused otherwise: one paid period never buys a second trial
+        $trial = $this->guard->fallBack($locks, $siteId, ['subscription' => Cast::string($subscription->ulid)], function () use ($locks, $siteId, $stopped): void {
+            $this->plans->backToCustomer($siteId, self::END_REASON);
+            $this->composition->applyInTenancy($locks, $stopped);
+        });
 
         Catalog::audit(null, 'billing.subscription.ended', [
             'subscription' => Cast::string($subscription->ulid), 'site' => $siteId, 'checkouts_cancelled' => $dropped, 'sets_retired' => $retired,
+            'trial' => $trial['trial'] ?? null, 'claim' => $trial['claim'] ?? null,
         ]);
 
         return $dropped;

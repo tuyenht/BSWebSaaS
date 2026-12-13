@@ -39,15 +39,19 @@ use Throwable;
  *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
  *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
  *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
- *    still paid while its subscription is pending). In the same transaction its checkouts still waiting (open past their time, or
- *    expired) are cancelled, which releases the prices they held, and the custom plan's set it held is
- *    retired. The website stays on the plan it had, its data untouched. When that is the free plan it is a
- *    trial again only under TrialSiteGuard (judged in the same transaction, the customer's row locked
- *    after the subscription, as a payment's SetSitePlan takes them): while the customer's other open trial
- *    websites leave room under `sites.max` and its owner's trial claim is free (then recorded for it) or
- *    its own; otherwise it is paused (billing.site.paused_unpaid), never a second trial. What was judged
- *    goes in the expiry's audit line (trial, claim). A transfer that comes later still waits for staff (a
- *    transfer item).
+ *    still paid while its subscription is pending). Whatever its checkouts, one made PENDING_MAX_DAYS days
+ *    ago or more expires too: ordering again points the same subscription at a new checkout, and a website
+ *    waiting for its first payment is not counted toward the customer's website limit (SiteLimit), so
+ *    without this bound an order renewed every few days would keep it out of the limit for good. In the
+ *    same transaction its checkouts still waiting (open, past their time or not, or expired) are
+ *    cancelled, which releases the prices they held, and the custom plan's set it held is retired. The
+ *    website stays on the plan it had, its data untouched. When that is the free plan it is a trial again
+ *    only under TrialSiteGuard::fallBack() (in the same transaction, the customer's row locked after the
+ *    subscription and the counters, as a payment's SetSitePlan takes them): while the customer's other open
+ *    trial websites leave room under `sites.max` and its owner's trial claim is free (then recorded for it)
+ *    or the customer's; otherwise it is paused (billing.site.paused_unpaid), never a second trial. What was
+ *    judged goes in the expiry's audit line (trial, claim). A transfer that comes later still waits for
+ *    staff (a transfer item), a transfer for a checkout cut short by the bound included.
  *
  * A row that fails is reported and named to the caller, and the pass goes on with the next one (each
  * method's $failed). Each change writes one Audit line naming `system`; the gateway is told of each
@@ -57,6 +61,13 @@ final readonly class ExpireBilling
 {
     /** How many days a website's first plan waits to be paid before it expires. */
     public const int PENDING_DAYS = 7;
+
+    /**
+     * How many days a website's first plan may wait for its payment at most, however often it is ordered
+     * again: twice one order's whole life (OpenCheckout::OPEN_DAYS to pay + LATE_DAYS for a late transfer),
+     * so a customer may order again once with all its days, and no website stays out of the limit longer.
+     */
+    public const int PENDING_MAX_DAYS = 2 * (OpenCheckout::OPEN_DAYS + self::LATE_DAYS);
 
     /**
      * How many days after a checkout's time to pay ended a late transfer may still reach it before the
@@ -186,16 +197,10 @@ final readonly class ExpireBilling
                         [$id],
                     );
                     // the website falls back onto the plan it had: a trial only while the customer has room for
-                    // one and its owner's trial is free or its own, else it is paused (TrialSiteGuard)
-                    $trial = null;
-                    if ($sub->kind === 'plan' && $sub->site_id !== null) {
-                        $siteId = Cast::int($sub->site_id);
-                        $locks->site($siteId);
-                        $trial = $guard->judge($siteId, 'active');
-                        if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
-                            $guard->pause($siteId, $trial['trial'], ['subscription' => Cast::string($sub->ulid)]);
-                        }
-                    }
+                    // one and its owner's trial is free or the customer's, else it is paused (TrialSiteGuard)
+                    $trial = $sub->kind === 'plan' && $sub->site_id !== null
+                        ? $guard->fallBack($locks, Cast::int($sub->site_id), ['subscription' => Cast::string($sub->ulid)])
+                        : null;
                     Catalog::audit(null, 'billing.subscription.expired', [
                         'subscription' => Cast::string($sub->ulid), 'site' => $sub->site_id === null ? null : Cast::int($sub->site_id),
                         'checkouts_cancelled' => $ulids, 'sets_retired' => $retired,
@@ -302,13 +307,16 @@ final readonly class ExpireBilling
 
     /**
      * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose time to pay ended less
-     * than LATE_DAYS days ago, or has not ended ($q reads `subscriptions as s`).
+     * than LATE_DAYS days ago, or has not ended; or pending for PENDING_MAX_DAYS days or more, whatever its
+     * checkouts ($q reads `subscriptions as s`).
      */
     private static function stale(Builder $q): void
     {
         $q->where('s.status', 'pending')
             ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_DAYS])
-            ->whereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
-                ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at > now() - make_interval(days => ?)', [self::LATE_DAYS]));
+            ->where(static fn (Builder $due) => $due
+                ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_MAX_DAYS])
+                ->orWhereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
+                    ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at > now() - make_interval(days => ?)', [self::LATE_DAYS])));
     }
 }

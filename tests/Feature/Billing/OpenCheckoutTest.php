@@ -2,6 +2,7 @@
 
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
@@ -23,6 +24,7 @@ use App\Modules\Shared\Billing\CheckoutRequest;
 use App\Modules\Shared\Billing\CheckoutSession;
 use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
+use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -485,6 +487,76 @@ it('checks for another website waiting for payment under the customer\'s own loc
         ->and($at('"site_id" <> ?'))->toBeGreaterThan($at('pg_advisory_xact_lock'))
         ->and($at('insert into subscriptions'))->toBeGreaterThan($at('pg_advisory_xact_lock'));
 });
+
+/*
+ * A website that leaves its first plan's order unpaid lands back on the free trial only under
+ * TrialSiteGuard, whichever way that order ends: staff cancelling it, the gateway refusing it, or it
+ * expiring — and it expires once the subscription is ExpireBilling::PENDING_MAX_DAYS old, however often
+ * it was ordered again. Customer T1 on the free plan (one trial website), its owner set; website B open
+ * as the trial unless it pays.
+ */
+function ocTrialCustomer(bool $bPays = false): void
+{
+    $plan = Plan::query()->create(['key' => 'oc-trial', 'name' => 'Dùng thử', 'is_active' => true, 'sort_order' => 1, 'is_free' => true]);
+    $owner = User::factory()->create();
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $plan->id, 'owner_user_id' => $owner->id]);
+    if ($bPays) {
+        ocRunning('plan.biz', 2);
+    }
+}
+
+/** @return array<int, string> website id => status */
+function ocSiteStatuses(): array
+{
+    return DB::connection('pgsql_admin')->table('sites')->orderBy('id')->pluck('status', 'id')->all();
+}
+
+it('pauses a website whose first plan staff cancel while the customer\'s trial website is open, and keeps it open when there is room', function (bool $room): void {
+    $staff = ocStaff();
+    ocTrialCustomer(bPays: $room);
+    $opened = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(app(CancelCheckout::class)->handle($staff, $opened->ulid))->toBeTrue()
+        ->and(DB::table('subscriptions')->where('site_id', 1)->value('status'))->toBe('cancelled')
+        ->and(ocSiteStatuses())->toBe([1 => $room ? 'active' : 'paused', 2 => 'active'])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->value('meta'), true))
+        ->toMatchArray(['subscription_cancelled' => true, 'trial' => $room ? 'open' : 'over_limit'])
+        ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->where('site_id', 1)->count())->toBe($room ? 0 : 1);
+})->with(['no room' => false, 'room' => true]);
+
+it('pauses a website whose first plan\'s order the gateway refused while the customer\'s trial website is open', function (): void {
+    $staff = ocStaff();
+    ocTrialCustomer();
+    ocGateway('self', new CheckoutRefused(CheckoutRefused::TRANSFER_ACCOUNT_MISSING));
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::TRANSFER_ACCOUNT_MISSING)
+        ->and(DB::table('subscriptions')->value('status'))->toBe('cancelled')
+        ->and(ocSiteStatuses())->toBe([1 => 'paused', 2 => 'active']);
+});
+
+it('expires a first plan ordered again and again once it is PENDING_MAX_DAYS old, so a website never stays out of the limit', function (bool $over): void {
+    $days = ExpireBilling::PENDING_MAX_DAYS - ($over ? 0 : 1);
+    $staff = ocStaff();
+    $gateway = ocGateway();
+    ocTrialCustomer();
+    [$subscription] = ocExpiredFirstPlan();
+    // made $days days ago, as time passing would leave it (its start is guarded: privileged role, guards off)
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($subscription, $days): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update('update subscriptions set created_at = now() - make_interval(days => ?) where id = ?', [$days, $subscription]);
+    });
+
+    // ordered again: the same pending plan, its expired order replaced by a new one, open for days yet
+    $again = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(DB::table('billing_checkouts')->where('ulid', $again->ulid)->value('subscription_id'))->toBe($subscription)
+        ->and(app(ExpireBilling::class)->pendingSubscriptions())->toBe($over ? 1 : 0)
+        ->and(DB::table('subscriptions')->where('id', $subscription)->value('status'))->toBe($over ? 'expired' : 'pending')
+        ->and(DB::table('billing_checkouts')->where('ulid', $again->ulid)->value('status'))->toBe($over ? 'cancelled' : 'open')
+        ->and(ocSiteStatuses())->toBe([1 => $over ? 'paused' : 'active', 2 => 'active'])
+        ->and(in_array($again->ulid, $gateway->cancelled, true))->toBe($over);
+})->with(['a day short of the bound' => false, 'at the bound' => true]);
 
 it('lets a member with billing.manage open a checkout for the website only while the platform switch is on', function (): void {
     $owner = blockLibraryUser(1, 'owner');

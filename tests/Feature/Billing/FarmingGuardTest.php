@@ -107,6 +107,16 @@ function fgSubscription(int $site, string $status = 'pending'): int
     ]);
 }
 
+/** Website B handed to a second customer (T2), with no plan of its own: a claim made for it is another customer's. */
+function fgSiteBElsewhere(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $customer = (int) $admin->table('tenants')->insertGetId([
+        'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('sites')->where('id', 2)->update(['tenant_id' => $customer]);
+}
+
 function fgSite(int $site, array $values): void
 {
     DB::connection('pgsql_admin')->table('sites')->where('id', $site)->update($values);
@@ -177,10 +187,10 @@ it('pauses an unpaid website instead of a second trial when the customer already
     Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $e): bool => $e->siteId === 1);
 });
 
-it('pauses an unpaid website whose owner\'s trial went to another website', function (): void {
+it('pauses an unpaid website whose owner\'s trial went to another customer\'s website', function (): void {
     fgPlan();
     fgOwner('an.nguyen+shop@gmail.com');
-    fgSubscription(2, 'active');
+    fgSiteBElsewhere();
     expect(fgClaim('annguyen@gmail.com', 2))->toBeTrue();                          // the same person, as normalised
     fgSubscription(1);
 
@@ -189,6 +199,43 @@ it('pauses an unpaid website whose owner\'s trial went to another website', func
     expect(fgStatuses())->toBe([1 => 'paused', 2 => 'active'])
         ->and(fgAudit('billing.site.paused_unpaid'))->toMatchArray(['reason' => 'claimed'])
         ->and(fgClaims())->toBe([['kind' => 'email', 'site' => 2, 'verified' => true]]);
+});
+
+/*
+ * The claim's contract with whoever writes it (the sign-up): a claim is written with the id of the trial
+ * website it was made for, in the transaction that makes that website; a claim of one customer's website
+ * (in the trash or not) is that customer's, and its other websites are held to the limit alone. A claim
+ * with no website (site_id NULL: never written so; its website row deleted) cannot be told apart from
+ * another customer's and refuses the trial.
+ */
+it('lets the claim of another website of the same customer go on, in the trash too: the limit alone holds', function (bool $trashed): void {
+    fgPlan();
+    fgOwner();
+    fgSubscription(2, 'active');
+    fgClaim('an@example.com', 2);
+    if ($trashed) {
+        fgSite(2, ['deleted_at' => now()]);
+    }
+    fgSubscription(1);
+
+    fgExpire();
+
+    expect(fgStatuses()[1])->toBe('active')
+        ->and(fgClaims())->toBe([['kind' => 'email', 'site' => 2, 'verified' => true]])
+        ->and(fgAudit('billing.subscription.expired'))->toMatchArray(['trial' => 'open', 'claim' => 'held']);
+})->with(['kept' => false, 'in the trash' => true]);
+
+it('refuses the trial for a claim that names no website, as for another customer\'s', function (): void {
+    fgPlan();
+    fgOwner();
+    fgSubscription(2, 'active');
+    fgClaim('an@example.com', null);
+    fgSubscription(1);
+
+    fgExpire();
+
+    expect(fgStatuses()[1])->toBe('paused')
+        ->and(fgAudit('billing.site.paused_unpaid'))->toMatchArray(['reason' => 'claimed']);
 });
 
 it('keeps open a website that holds its owner\'s claim itself, writing nothing more', function (): void {
@@ -303,7 +350,7 @@ it('without a claim key, falls back on the limit alone while no claim is stored,
         ->and(fgAudit('billing.site.paused_unpaid'))->toMatchArray(['reason' => 'unchecked']);
 });
 
-it('writes an unverified owner\'s claim unverified, but still pauses for a verified claim of the same email elsewhere', function (): void {
+it('writes an unverified owner\'s claim unverified, but still pauses for a verified claim of the same email at another customer', function (): void {
     fgPlan();
     fgOwner('an@example.com', verified: false);
     fgSubscription(2, 'active');
@@ -313,7 +360,8 @@ it('writes an unverified owner\'s claim unverified, but still pauses for a verif
     expect(fgStatuses()[1])->toBe('active')
         ->and(fgClaims())->toBe([['kind' => 'email', 'site' => 1, 'verified' => false]]);
 
-    // the same email proven for website B since: website A's next lapse is a second trial
+    // the same email proven since for a website of another customer: website A's next lapse is a second trial
+    fgSiteBElsewhere();
     fgClaim('an@example.com', 2);
     fgSubscription(1);
 
@@ -343,7 +391,7 @@ it('changes nothing on a second pass', function (): void {
         ->and(AuditLog::query()->where('action', 'billing.site.paused_unpaid')->count())->toBe(1);
 });
 
-it('locks the customer before it reads the plan, counts the other websites or claims', function (): void {
+it('locks the customer (FOR NO KEY UPDATE) before it reads the plan, counts the other websites or claims', function (): void {
     fgPlan();
     fgOwner();
     fgSubscription(2, 'active');
@@ -357,8 +405,8 @@ it('locks the customer before it reads the plan, counts the other websites or cl
     fgExpire();
 
     $at = fn (Closure $matches): int|false => collect($queries)->search(fn (string $sql): bool => $matches($sql));
-    $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for update'));
-    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from sites'));
+    $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for no key update'));
+    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from "sites"'));
     $claim = $at(fn (string $sql): bool => str_contains($sql, 'insert into trial_claims'));
     $expire = $at(fn (string $sql): bool => str_starts_with($sql, "update subscriptions set status = 'expired'"));
 
@@ -399,25 +447,39 @@ it('keeps a paused trial shut at sign-in when its owner\'s trial went to another
     fgPlan();
     fgOwner();
     fgSite(1, ['status' => 'paused']);
-    fgSubscription(2, 'active');
+    fgSiteBElsewhere();
     fgClaim('an@example.com', 2);
 
     expect(app(ResumeIdleSite::class)->handle(1))->toBeFalse()
         ->and(fgStatuses()[1])->toBe('paused');
 });
 
-it('reopens at sign-in a paused website off the free plan, or one waiting for its first payment, as before', function (string $case): void {
-    $case === 'paid plan' ? fgPlan(false) : fgPlan();
+it('reopens at sign-in a paused website off the free plan, or paying for its own plan, as before', function (string $case): void {
+    $case === 'paid customer plan' ? fgPlan(false) : fgPlan();
     fgOwner();
     fgSite(1, ['status' => 'paused']);
-    if ($case === 'pending') {
-        fgSubscription(1);
+    if ($case !== 'paid customer plan') {
+        fgSubscription(1, $case);
     }
 
     expect(app(ResumeIdleSite::class)->handle(1))->toBeTrue()
         ->and(fgStatuses()[1])->toBe('active')
         ->and(fgClaims())->toBe([]);
-})->with(['paid plan', 'pending']);
+})->with(['paid customer plan', 'active', 'past_due']);
+
+it('judges at sign-in a paused trial waiting for its first payment: an unpaid order never reopens it', function (bool $room): void {
+    fgPlan();
+    fgOwner();
+    fgSite(1, ['status' => 'paused']);
+    fgSubscription(1);
+    if ($room) {
+        fgSubscription(2, 'active');
+    }
+
+    expect(app(ResumeIdleSite::class)->handle(1))->toBe($room)
+        ->and(fgStatuses()[1])->toBe($room ? 'active' : 'paused')
+        ->and(fgClaims())->toBe($room ? [['kind' => 'email', 'site' => 1, 'verified' => true]] : []);
+})->with(['another trial open' => false, 'room' => true]);
 
 it('locks the customer before it counts the other websites at sign-in', function (): void {
     fgPlan();
@@ -432,8 +494,8 @@ it('locks the customer before it counts the other websites at sign-in', function
     app(ResumeIdleSite::class)->handle(1);
 
     $at = fn (Closure $matches): int|false => collect($queries)->search(fn (string $sql): bool => $matches($sql));
-    $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for update'));
-    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from sites'));
+    $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for no key update'));
+    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from "sites"'));
     $reopen = $at(fn (string $sql): bool => str_starts_with($sql, "update sites set status = 'active'"));
 
     expect($lock)->toBeInt()
@@ -458,6 +520,17 @@ it('counts toward sites.max only the websites holding no plan subscription that 
     'expired' => ['expired', 2],
     'cancelled' => ['cancelled', 2],
 ]);
+
+it('counts the websites toward sites.max in one query, without reading the subscribed ones first', function (): void {
+    fgSubscription(2, 'pending');
+    $queries = 0;
+    DB::listen(function () use (&$queries): void {
+        $queries++;
+    });
+
+    expect(app(SiteLimit::class)->counted(1))->toBe(1)
+        ->and($queries)->toBe(1);
+});
 
 it('lets a customer whose other website pays or waits for payment provision a new one, and refuses once that plan expired', function (): void {
     fgSite(2, ['deleted_at' => now()]);
