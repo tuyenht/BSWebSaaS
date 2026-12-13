@@ -51,7 +51,7 @@ it('goes out through the platform outbox with the code in the subject and the bo
     $signups = app(PendingSignups::class);
     $token = $signups->start('Nguyễn Văn An', 'an.nguyen@cokhitanphat.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
 
-    expect($signups->sendCode((string) $token))->toBeNull();
+    expect($signups->sendCode((string) $token, '203.0.113.7'))->toBeNull();
 
     $messages = $this->signupTransport->messages();
     expect($messages)->toHaveCount(1);
@@ -79,7 +79,7 @@ it('fails, and the failure is audited, when the platform has no outbox: never se
     $token = $signups->start('An', 'an@example.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
 
     // the sync queue runs the job at once: its final failure surfaces here
-    expect(fn () => $signups->sendCode((string) $token))->toThrow(RuntimeException::class);
+    expect(fn () => $signups->sendCode((string) $token, '203.0.113.7'))->toThrow(RuntimeException::class);
 
     expect($this->signupTransport->messages())->toHaveCount(0);
     $audits = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'signup.code.send_failed')->get();
@@ -92,7 +92,7 @@ it('queues the code encrypted, so it is never kept readable in the queue', funct
     $signups = app(PendingSignups::class);
     $token = $signups->start('An', 'an@example.vn', null, 'mot cau de nho', null, null, 'v1', false, '203.0.113.7');
 
-    expect($signups->sendCode((string) $token))->toBeNull();
+    expect($signups->sendCode((string) $token, '203.0.113.7'))->toBeNull();
 
     Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof SignupCodeNotification
         && $job->shouldBeEncrypted === true);

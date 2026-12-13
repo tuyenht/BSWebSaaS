@@ -148,6 +148,14 @@
       "js": 655,
       "css": 0
     },
+    "resources/css/signup.css": {
+      "js": 0,
+      "css": 2090
+    },
+    "resources/js/signup.js": {
+      "js": 985,
+      "css": 0
+    },
     "resources/js/sf-lead-form.js": {
       "js": 233,
       "css": 0

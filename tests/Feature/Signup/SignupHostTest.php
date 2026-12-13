@@ -35,10 +35,10 @@ it('answers not found with no cookie at all while sign-up is switched off', func
     expect(signupCookies($response->baseResponse))->toBe([]);
 })->with(['the sign-up page' => ['/dang-ky'], 'the home page' => ['/'], 'a tenant admin page' => ['/admin/login']]);
 
-it('serves the sign-up placeholder once sign-up is switched on', function (): void {
+it('serves the sign-up page once sign-up is switched on', function (): void {
     config(['signup.enabled' => true]);
 
-    $this->get('https://signup.test/dang-ky')->assertNoContent();
+    $this->get('https://signup.test/dang-ky')->assertOk()->assertSee(__('signup.page.account.title'));
 });
 
 it('serves nothing but the sign-up routes on its host, even when open', function (string $path): void {
@@ -47,10 +47,18 @@ it('serves nothing but the sign-up routes on its host, even when open', function
     $this->get('https://signup.test'.$path)->assertNotFound();
 })->with(['the home page' => ['/'], 'a tenant admin page' => ['/admin/login'], 'a storefront path' => ['/tin-tuc']]);
 
+it('serves no Livewire endpoint on its host: the sign-up pages are plain forms', function (): void {
+    config(['signup.enabled' => true]);
+    $update = app('router')->getRoutes()->getByName('livewire.update');
+
+    expect($update)->not->toBeNull();
+    $this->post('https://signup.test/'.ltrim((string) $update?->uri(), '/'), ['components' => []])->assertNotFound();
+});
+
 it('reads no table at all on the sign-up host (no tenant context)', function (): void {
     config(['signup.enabled' => true]);
 
-    $queries = countQueries(fn () => $this->get('https://signup.test/dang-ky')->assertNoContent());
+    $queries = countQueries(fn () => $this->get('https://signup.test/dang-ky')->assertOk());
 
     expect($queries)->toBe(0);
 });
@@ -82,7 +90,7 @@ it('reads the session back from its __Host- cookie on the next request', functio
 it('puts the ordinary cookie names back for the next request on another host (one worker serves both)', function (): void {
     config(['signup.enabled' => true]);
     $sessionCookie = (string) config('session.cookie');
-    $this->get('https://signup.test/dang-ky')->assertNoContent();
+    $this->get('https://signup.test/dang-ky')->assertOk();
 
     expect(app('session')->driver()->getName())->toBe($sessionCookie)
         ->and(config('session.secure'))->not->toBeTrue();
