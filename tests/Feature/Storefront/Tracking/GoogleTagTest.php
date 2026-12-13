@@ -90,6 +90,16 @@ it('prints no tag and keeps the strict policy when no Google tool is switched on
         ->and($response->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBeFalse();
 });
 
+it('prints nothing for a saved Messenger chat, a tool the website no longer offers', function (): void {
+    gtOn(1, 'messenger', '100063789074118', 'facade');
+
+    $response = gtGet($this, 'http://a.test/')->assertOk();
+    $html = (string) $response->getContent();
+
+    expect($html)->not->toContain('100063789074118')->not->toContain('data-sf-gtag')->not->toContain('connect.facebook.net')
+        ->and(gtCsp($response))->toBe(StorefrontCsp::header());
+});
+
 it('prints nothing for a tool that is switched off, or one the page does not print yet', function (): void {
     gtOn(1, 'ga4', 'G-AAAA1111', enabled: false);
     gtOn(1, 'meta', '123456789012345');

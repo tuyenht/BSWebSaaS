@@ -64,7 +64,7 @@ it('offers a click-to-load choice only for heavy widgets and campaign-only visit
     expect(TrackingProviders::strategies('zalo_oa'))->toBe(['facade', 'idle', 'now'])
         ->and(TrackingProviders::strategies('ga4'))->toBe(['idle', 'now'])
         ->and(TrackingProviders::strategies('nope'))->toBe([])
-        ->and(TrackingProviders::recommendedStrategy('messenger'))->toBe('facade')
+        ->and(TrackingProviders::recommendedStrategy('tawk'))->toBe('facade')
         ->and(TrackingProviders::recommendedStrategy('nope'))->toBeNull()
         ->and(TrackingProviders::scopable('zalo'))->toBeTrue()
         ->and(TrackingProviders::scopable('meta'))->toBeFalse()      // sent from the server too
