@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  * Search ignores diacritics and case (VietnameseFold) over the website's name (the trigram index on
  * sites.name) and its customer's name (the trigram index on tenants.name); a six-character text is
  * also tried as the website's code (unique), and a text with a dot as part of its addresses (the
- * domains of a website are few, and no address index serves a search inside a name).
+ * trigram index on lower(domains.hostname), 2135_01_01_000000).
  */
 final class SiteDirectory
 {
@@ -46,6 +46,27 @@ final class SiteDirectory
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
+
+    /**
+     * How many candidate rows the console's search gathers from the indexes before it treats the search
+     * as broad (matches()). Each costs a check of the folded name (15-20 µs), so at most about 20 ms.
+     */
+    private const int GATHER = 1000;
+
+    /**
+     * How many of the newest live websites a broad search walks, at most, for one page (matches()). A
+     * search reaches the walk only after it overflowed GATHER, so at 100,000 websites about one in a
+     * hundred matches and the window holds some twenty; when the matches all sit among old websites the
+     * walk is wasted, at about 35 µs a website, before the full read (measured with 100,000 websites:
+     * 72 ms for a window of 2,000, 165 ms for 5,000).
+     */
+    private const int WALK = 2000;
+
+    /** Candidate rows per website counted, at most, before a count gives up on them (matchCountUpTo()). */
+    private const int COUNT_SPREAD = 4;
+
+    /** The address shown under a website's name (shownHost): its main name, else its first. */
+    private const string SHOWN_HOST = '(select domains.hostname from domains where domains.site_id = sites.id order by domains.is_primary desc, domains.id asc limit 1)';
 
     /** What a page row needs from `sites`. */
     private const array PICKED = ['sites.id', 'sites.ulid', 'sites.tenant_id', 'sites.site_type_id', 'sites.name', 'sites.status', 'sites.created_at'];
@@ -111,8 +132,14 @@ final class SiteDirectory
     /**
      * The websites matching $search for the console's search, in the list's order (newest first, on the
      * identity key), after the website $after (a ulid; one that is no website continues nothing), each
-     * with the address shown under its name (shownHost: its main name, else its first): one statement,
-     * the matches found as the list finds them. Only a search an index serves (looksUp()); nothing else.
+     * with the address shown under its name (shownHost: its main name, else its first). Only a search an
+     * index serves (looksUp()); nothing else. The same websites as filtered() finds, read so the cost does
+     * not grow with the number of matches:
+     * - one statement gathers at most GATHER candidates from the indexes (candidates()) and, when that is
+     *   all of them, cuts the page from those (the usual, narrow search);
+     * - a broader one walks the newest websites on the primary key and stops at the page's end (walked());
+     *   with that many matches the page is near the top;
+     * - and only when the walk's window holds too few, the indexes are read in full (indexed()).
      *
      * @param  positive-int  $per
      * @return array{rows: list<Site>, older: string|null}
@@ -129,24 +156,21 @@ final class SiteDirectory
             if ($anchor === null) {
                 return ['rows' => [], 'older' => null];
             }
+            $anchor = Cast::int($anchor);
         }
-        $rows = $this->filtered($search)
-            ->when($anchor !== null, fn (Builder $w) => $w->where('sites.id', '<', Cast::int($anchor)))
-            ->select(['sites.id', 'sites.ulid', 'sites.name', 'sites.status'])
-            ->addSelect(['shown_host' => DB::table('domains')->select('hostname')->whereColumn('domains.site_id', 'sites.id')
-                ->orderByDesc('is_primary')->orderBy('id')->limit(1)])
-            ->orderBy('sites.id', 'desc')
-            ->limit($per + 1)
-            ->get();
-        $shown = array_values($rows->take($per)->all());
+        $rows = $this->gathered($search, $anchor, $per) ?? $this->walked($search, $anchor, $per) ?? $this->indexed($search, $anchor, $per);
+        $shown = array_slice($rows, 0, $per);
         $last = $shown === [] ? null : $shown[array_key_last($shown)];
 
-        return ['rows' => $shown, 'older' => $rows->count() > $per && $last !== null ? $last->ulid : null];
+        return ['rows' => $shown, 'older' => count($rows) > $per && $last !== null ? $last->ulid : null];
     }
 
     /**
      * How many websites match $search, counted up to $cap + 1 at most (the console search's «100+»); 0 for
-     * a search no index serves (looksUp()).
+     * a search no index serves (looksUp()). The candidates are gathered up to COUNT_SPREAD × ($cap + 1)
+     * rows, a website once per lookup that finds it: when they are all, or already more than $cap websites,
+     * the count is read from them; only a search finding the same few websites many times over counts on
+     * filtered() in full.
      *
      * @param  positive-int  $cap
      */
@@ -155,9 +179,149 @@ final class SiteDirectory
         if (! self::looksUp($search)) {
             return 0;
         }
+        $bound = self::COUNT_SPREAD * ($cap + 1);
+        [$union, $bindings] = $this->candidates($search, null);
+        $row = (array) DB::selectOne("with g as materialized (select id from ({$union}) u limit ?) select count(*) as gathered, count(distinct id) as n from g", [...$bindings, $bound + 1]);
+        $n = Cast::int($row['n'] ?? 0);
+        if (Cast::int($row['gathered'] ?? 0) <= $bound || $n > $cap) {
+            return min($n, $cap + 1);
+        }
         $matches = $this->filtered($search)->toBase()->select('sites.id')->limit($cap + 1);
 
         return Cast::int(DB::query()->fromSub($matches, 'm')->count());
+    }
+
+    /**
+     * The page of the narrow search: at most GATHER candidate rows from the indexes, and the page cut
+     * from them, in one statement; null when there are more (the page could lie beyond them).
+     *
+     * @param  positive-int  $per
+     * @return list<Site>|null
+     */
+    private function gathered(string $search, ?int $anchor, int $per): ?array
+    {
+        [$union, $bindings] = $this->candidates($search, $anchor);
+        $found = DB::select('with g as materialized (select id from ('.$union.') u limit ?) '
+            .'select c.gathered, p.* from (select count(*) as gathered from g) c left join lateral ('
+            .'select sites.id, sites.ulid, sites.name, sites.status, '.self::SHOWN_HOST.' as shown_host from sites '
+            .'where sites.id in (select id from g) order by sites.id desc limit ?) p on c.gathered <= ?',
+            [...$bindings, self::GATHER + 1, $per + 1, self::GATHER]);
+        $rows = array_map(static fn (mixed $row): array => (array) $row, $found);
+        if (Cast::int($rows[0]['gathered'] ?? 0) > self::GATHER) {
+            return null;
+        }
+
+        return self::hydrated(array_filter($rows, static fn (array $row): bool => ($row['id'] ?? null) !== null));
+    }
+
+    /**
+     * The page of a broad search: the newest WALK live websites after the anchor, on the primary key,
+     * each checked against every lookup (the cheap ones first) until the page is full; null when the
+     * window holds fewer matches than a page. The customer and address checks are scalar subqueries on
+     * purpose: an EXISTS here lets the planner fold the whole tenants or domains table into a hash first
+     * (measured: 1 s over 50,000 customers), where a per-website check stops with the page.
+     *
+     * @param  positive-int  $per
+     * @return list<Site>|null
+     */
+    private function walked(string $search, ?int $anchor, int $per): ?array
+    {
+        $needle = self::needle($search);
+        $like = VietnameseFold::like($needle);
+        $tests = [];
+        $bindings = $anchor === null ? [] : [$anchor];
+        if (self::codeShaped($needle)) {
+            $tests[] = 'w.code = ?';
+            $bindings[] = $needle;
+        }
+        $tests[] = VietnameseFold::sql('w.name').' LIKE ?';
+        $bindings[] = $like;
+        if (str_contains($needle, '.')) {
+            $tests[] = 'coalesce((select true from domains where domains.site_id = w.id and lower(domains.hostname::text) LIKE ? limit 1), false)';
+            $bindings[] = $like;
+        }
+        $tests[] = 'coalesce((select '.VietnameseFold::sql('tenants.name').' LIKE ? from tenants where tenants.id = w.tenant_id), false)';
+        $bindings[] = $like;
+
+        $found = DB::select('select sites.id, sites.ulid, sites.name, sites.status, '.self::SHOWN_HOST.' as shown_host from ('
+            .'select w.id, w.ulid, w.name, w.status from (select id, ulid, name, status, code, tenant_id from sites '
+            .'where deleted_at is null'.($anchor === null ? '' : ' and id < ?').' order by id desc limit '.self::WALK.') w '
+            .'where '.implode(' or ', $tests).' order by w.id desc limit ?) sites order by sites.id desc',
+            [...$bindings, $per + 1]);
+
+        return count($found) > $per ? self::hydrated(array_map(static fn (mixed $row): array => (array) $row, $found)) : null;
+    }
+
+    /**
+     * The page read on the indexes in full (filtered()), for a search too broad to gather and too thin
+     * for the walk's window.
+     *
+     * @param  positive-int  $per
+     * @return list<Site>
+     */
+    private function indexed(string $search, ?int $anchor, int $per): array
+    {
+        return array_values($this->filtered($search)
+            ->when($anchor !== null, fn (Builder $w) => $w->where('sites.id', '<', Cast::int($anchor)))
+            ->select(['sites.id', 'sites.ulid', 'sites.name', 'sites.status'])
+            ->addSelect(['shown_host' => DB::table('domains')->select('hostname')->whereColumn('domains.site_id', 'sites.id')
+                ->orderByDesc('is_primary')->orderBy('id')->limit(1)])
+            ->orderBy('sites.id', 'desc')
+            ->limit($per + 1)
+            ->get()->all());
+    }
+
+    /**
+     * The live websites (after the anchor) each lookup of filtered() finds, as one UNION ALL whose parts
+     * each read their own index and hand over rows as they find them, so a LIMIT on it stops the reading
+     * (a website comes once per lookup that finds it). The customer's and the address's lookups join
+     * their website as a LATERAL part kept apart (OFFSET 0), so Postgres never builds a hash of all
+     * websites or all matched customers first.
+     *
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private function candidates(string $search, ?int $anchor): array
+    {
+        $needle = self::needle($search);
+        $like = VietnameseFold::like($needle);
+        $after = $anchor === null ? '' : ' and sites.id < ?';
+        $at = $anchor === null ? [] : [$anchor];
+
+        $parts = ['select sites.id from sites where sites.deleted_at is null'.$after.' and '.VietnameseFold::sql('sites.name').' LIKE ?'];
+        $bindings = [...$at, $like];
+        $parts[] = 'select s.id from tenants cross join lateral (select sites.id from sites where sites.tenant_id = tenants.id'
+            .' and sites.deleted_at is null'.$after.' offset 0) s where '.VietnameseFold::sql('tenants.name').' LIKE ?';
+        $bindings = [...$bindings, ...$at, $like];
+        if (self::codeShaped($needle)) {
+            $parts[] = 'select sites.id from sites where sites.deleted_at is null'.$after.' and sites.code = ?';
+            $bindings = [...$bindings, ...$at, $needle];
+        }
+        if (str_contains($needle, '.')) {
+            $parts[] = 'select s.id from domains cross join lateral (select sites.id from sites where sites.id = domains.site_id'
+                .' and sites.deleted_at is null'.$after.' offset 0) s where lower(domains.hostname::text) LIKE ?';
+            $bindings = [...$bindings, ...$at, $like];
+        }
+
+        return [implode(' union all ', $parts), $bindings];
+    }
+
+    /** A folded search that may be a website's code: six letters or digits. */
+    private static function codeShaped(string $needle): bool
+    {
+        return preg_match('/^[0-9a-z]{6}$/', $needle) === 1;
+    }
+
+    /**
+     * The rows read as websites, with only the page's columns (never the gathering's count).
+     *
+     * @param  array<array-key, array<array-key, mixed>>  $rows  id, ulid, name, status, shown_host
+     * @return list<Site>
+     */
+    private static function hydrated(array $rows): array
+    {
+        $columns = array_flip(['id', 'ulid', 'name', 'status', 'shown_host']);
+
+        return array_values(Site::hydrate(array_map(static fn (array $row): array => array_intersect_key($row, $columns), array_values($rows)))->all());
     }
 
     /**
@@ -303,7 +467,7 @@ final class SiteDirectory
         $matching = Site::query()->withTrashed()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like])
             ->union(Site::query()->withTrashed()->select('id')->whereIn('tenant_id',
                 Tenant::query()->withTrashed()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like])));
-        if (preg_match('/^[0-9a-z]{6}$/', $needle) === 1) {
+        if (self::codeShaped($needle)) {
             $matching->union(Site::query()->withTrashed()->select('id')->where('code', $needle));
         }
         if (str_contains($needle, '.')) {

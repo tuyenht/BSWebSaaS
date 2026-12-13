@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SitesIndex;
 use App\Modules\Admin\Support\Customers\CustomerDirectory;
+use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -24,7 +25,8 @@ use Livewire\Livewire;
  * earlier test (TRUNCATE keeps them) would otherwise sway the choice between indexes. A screen
  * query rewritten so it no longer matches its index (the support predicate above all, which a
  * partial index matches only word for word) fails here. The people and website search is
- * planned the same way against the trigram indexes on users and sites.
+ * planned the same way against the trigram indexes on users and sites, and the console's website
+ * lookup against those on sites, tenants and domains.
  */
 
 beforeEach(function (): void {
@@ -255,6 +257,42 @@ it('plans the customer search on the customer and owner indexes', function (): v
         ->toContain('tenants_owner_user_id_index');
 
     $admin->statement("delete from users where email like 'ix-plan-%'"); // the customers go with the next seedTenancy()
+});
+
+it('defines the address search index on the expression the website search writes', function (): void {
+    $row = DB::selectOne('select pg_get_indexdef(indexrelid) as def, indisvalid as valid from pg_index where indexrelid = to_regclass(?)', ['domains_hostname_lower_trgm_index']);
+
+    expect($row)->not->toBeNull('domains_hostname_lower_trgm_index is missing')
+        ->and($row->valid)->toBeTrue()
+        ->and($row->def)->toBe('CREATE INDEX domains_hostname_lower_trgm_index ON public.domains USING gin (lower((hostname)::text) gin_trgm_ops)');
+});
+
+it('plans the console\'s website lookup on the name, customer and address indexes', function (): void {
+    $sent = null;
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        if ($sent === null && str_starts_with($query->sql, 'with g as materialized')) {
+            $sent = ['sql' => $query->sql, 'bindings' => $query->connection->prepareBindings($query->bindings)];
+        }
+    });
+
+    // a text with a dot: the website's name, its customer's name and its addresses, each its own lookup
+    app(SiteDirectory::class)->matches('An Vinh.vn', 5);
+
+    expect($sent)->not->toBeNull('The website lookup sent no gathering statement.');
+
+    // each lookup as the statement writes it; with a handful of rows the planner would rather read a whole
+    // small index for the rest of a part (the live-websites one), so each condition is planned on its own;
+    // the address lookup reads a column outside the (site_id, hostname) index, or that index alone answers it
+    $like = $sent['bindings'][0];
+    $lookups = [
+        'sites_name_fold_trgm_index' => 'select sites.id from sites where '.VietnameseFold::sql('sites.name').' LIKE ?',
+        'tenants_name_fold_trgm_index' => 'select tenants.id from tenants where '.VietnameseFold::sql('tenants.name').' LIKE ?',
+        'domains_hostname_lower_trgm_index' => 'select domains.id, domains.site_id from domains where lower(domains.hostname::text) LIKE ?',
+    ];
+    foreach ($lookups as $index => $lookup) {
+        expect($sent['sql'])->toContain(substr($lookup, strpos($lookup, ' where ') + 7))
+            ->and(auditPlannedIndexes($lookup, [$like]))->toBe([$index]);
+    }
 });
 
 it('plans the search for people on the trigram indexes, without a change to its SQL', function (): void {
