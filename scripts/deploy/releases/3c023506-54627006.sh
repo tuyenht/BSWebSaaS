@@ -136,9 +136,16 @@ rel_queued_mails() { # how many jobs of those mails wait in Valkey (ready, delay
 }
 # #1560: the guest login page's app.js (a guest page: no session, nothing written)
 REL_UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-rel_get() { curl -s --compressed -m 15 -A "$REL_UA" "$@"; }
+rel_get() { curl -s --compressed -m 15 --retry 2 --retry-delay 3 -A "$REL_UA" "$@"; }
 
 release_before() { # read-only, step 0, old code serving
+    # the smoke expects both switches still off: read them here too, so a switch turned on since release 60 stops
+    # the run before anything changes instead of at step 8 with the new code live
+    local sw
+    sw=$(art config:show trial.idle_pause_enabled 2>&1) || die "config:show lỗi: ${sw}"
+    expect "tạm dừng website dùng thử bỏ không đang tắt trước khi lên" "$(grep -cE 'trial\.idle_pause_enabled[ .]+false' <<<"$sw" || true)" "1"
+    sw=$(art config:show signup.enabled 2>&1) || die "config:show lỗi: ${sw}"
+    expect "đăng ký khách hàng đang tắt trước khi lên" "$(grep -cE 'signup\.enabled[ .]+false' <<<"$sw" || true)" "1"
     expect "công tắc mở đơn thanh toán chưa có (đang tắt)" "$(q "$CHECKOUT_SWITCH_SQL")" "0"
     expect "thuê bao đang chạy, quá hạn hoặc chờ trả" "$(q "$RUNNING_SUBS_SQL")" "0"
     expect "đơn đang mở hoặc đã hết hạn" "$(q "$LIVE_CHECKOUTS_SQL")" "0"
