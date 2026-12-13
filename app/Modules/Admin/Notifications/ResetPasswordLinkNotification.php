@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -22,8 +23,10 @@ use Throwable;
  * host for the link. Worker plumbing mirrors EmailOtpNotification: WithinSite isolation +
  * the platform's outbox re-applied (never the website's own: the link resets the account on every
  * website) + bounded retries + audited final failure.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): the link carries a one-time token, never kept readable in Valkey.
  */
-final class ResetPasswordLinkNotification extends Notification implements ShouldQueue
+final class ResetPasswordLinkNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;

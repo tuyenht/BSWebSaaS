@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Shared\Contracts\PausedSiteReopener;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
@@ -24,6 +26,11 @@ use Illuminate\Support\Facades\DB;
  * website as it is now (ulid and name), in the same transaction, and tells the storefront the website's
  * public pages may show something else (PublicSiteChanged, after the commit; never for a website in the
  * trash). Staying on the same plan changes nothing and records nothing.
+ *
+ * The free trial's idle pause follows the plan in the same write: a website that comes onto the free plan
+ * starts its idle days then (sites.last_admin_seen_at = now), and a website paused as an idle trial that
+ * leaves it opens again (PausedSiteReopener, audited). A payment that waited for the website row while the
+ * nightly pause held it therefore never leaves a paid website paused.
  *
  * Who may do it, and the reason (at most 500 characters: tenant_history.reason), are the caller's. Runs
  * in the caller's transaction when there is one (its own otherwise); it reads no Billing table.
@@ -60,7 +67,7 @@ final readonly class SetSitePlan
         // the customer before the website, as a change of the customer's plan takes them
         $customer = Tenant::query()->withTrashed()->whereKey($tenantId)->sharedLock()->firstOrFail(['id', 'plan_id']);
         $site = Site::query()->withTrashed()->whereKey($siteId)->where('tenant_id', $tenantId)->lockForUpdate()
-            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id', 'plan_id', 'deleted_at']);
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id', 'plan_id', 'status', 'deleted_at']);
 
         $was = $site->plan_id;
         $to = $plan($customer);
@@ -68,7 +75,21 @@ final readonly class SetSitePlan
             return $was;
         }
 
-        Site::query()->withTrashed()->whereKey($siteId)->toBase()->update(['plan_id' => $to]);
+        // the free trial, before and after (the website's plan, else its customer's): a website that has
+        // just come onto it starts its idle days now, so one that stopped paying is not paused the next night
+        $free = Plan::query()->whereIn('id', array_filter([$was ?? $customer->plan_id, $to ?? $customer->plan_id]))->pluck('is_free', 'id');
+        // a customer without a plan gives no id: never a null array key (deprecated on PHP 8.5)
+        $isFree = static fn (?int $id): bool => $id !== null && (bool) $free->get($id, false);
+        $onTrial = $isFree($to ?? $customer->plan_id);
+        $wasOnTrial = $isFree($was ?? $customer->plan_id);
+
+        Site::query()->withTrashed()->whereKey($siteId)->toBase()
+            ->update(['plan_id' => $to] + ($onTrial && ! $wasOnTrial ? ['last_admin_seen_at' => now()] : []));
+
+        // only a free trial is ever paused: a paused website now off it opens again, audited, same transaction
+        if (! $onTrial && $site->status === 'paused' && app()->bound(PausedSiteReopener::class)) {
+            app(PausedSiteReopener::class)->reopenSite($siteId);
+        }
         TenantHistory::query()->create([
             'tenant_id' => $tenantId,
             'kind' => TenantHistory::KIND_PLAN_CHANGED,

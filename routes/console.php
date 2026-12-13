@@ -103,6 +103,11 @@ Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverl
 // ended less than 7 days ago, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
+// Pause the free-trial websites no member has opened in their admin for trial.idle_pause_days days (each
+// pause audited); their owner or an admin signing in opens them again. Once a day is enough: the
+// threshold is in days.
+Schedule::command('billing:pause-idle-trials')->dailyAt('02:40')->timezone('UTC')->withoutOverlapping(60);
+
 // Open the renewal order of every active plan whose period ends within 7 days (not while checkout is
 // switched off: the command says so and opens nothing), then roll every plan whose period has ended:
 // renewed when paid, ended when set to stop, past due otherwise (it runs whether checkout is on or not).

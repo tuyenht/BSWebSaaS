@@ -22,6 +22,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pipeline\Pipeline;
@@ -116,6 +118,12 @@ final readonly class OAuthController
         // host does not require membership, so being signed in is not enough.
         if ($purpose === 'email' && ! Gate::allows('settings.manage')) {
             abort(403);
+        }
+        // The sign-in pages stay open on a free trial paused as idle (site.active:paused), so its owner or
+        // an admin can sign in and reopen it; changing its sender is not signing in: refused like every
+        // other admin page of a paused website.
+        if ($purpose === 'email' && $request->attributes->get(EnsureSiteActive::PAUSED) === true) {
+            throw new SiteNotActive('paused');
         }
 
         // start runs on the tenant host (tenant context resolved) — its OAuth app lives there.

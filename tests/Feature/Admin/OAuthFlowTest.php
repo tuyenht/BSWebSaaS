@@ -230,6 +230,16 @@ it('refuses an email-sender connect from an account that is not a member of this
         ->assertForbidden();
 });
 
+it('refuses an email-sender connect on a website paused as an idle trial, whose sign-in pages stay open', function (): void {
+    configureEmailOAuth(1);
+    $manager = oauthMember(1, ['settings.manage']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused']);
+
+    $this->actingAs($manager)->get('http://a.test/admin/oauth/google/start?purpose=email')
+        ->assertForbidden();
+    expect(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('status'))->toBe('paused');
+});
+
 it('sends a settings manager to the provider to connect the site sender', function (): void {
     configureEmailOAuth(1);
     $manager = oauthMember(1, ['settings.manage']);

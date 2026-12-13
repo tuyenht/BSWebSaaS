@@ -15,8 +15,10 @@ use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
@@ -81,6 +83,8 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\SignupController;
+use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -220,6 +224,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
+        Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
@@ -265,18 +271,27 @@ Route::domain((string) config('tenancy.platform_host'))
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
 //    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
 //    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
-//    the host __Host- session and XSRF cookies. No page yet: the placeholder answers 204 when open. ──
+//    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
+//    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
 if (($signupHost = SignupHost::host()) !== null) {
     Route::domain($signupHost)
-        ->middleware('web')
+        ->middleware(['web', SetLocale::class])
         ->group(function (): void {
-            Route::get('/dang-ky', fn () => response()->noContent())->name('signup.start');
+            Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
+            Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
+                Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
+                Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
+                Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+            });
         });
 }
 
-// ── Tenant admin — login (guest, tenant context) ──────────────────────────────
+// ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
+//    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
+//    The invitation and support links stay closed on it (their own site.active). ──────────────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', SetLocale::class])
+    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
@@ -290,7 +305,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // decides the road (join · sign in · create the account). The token is 64 random chars.
         Route::get('/invitations/{token}', AcceptInvitation::class)
             ->where('token', '[A-Za-z0-9]{64}')
-            ->middleware('throttle:30,1')
+            ->middleware(['site.active', 'throttle:30,1'])
             ->name('admin.invitations.accept');
 
         // OAuth2 redirect endpoints (social login + email-sender connect). Guest-reachable
@@ -311,7 +326,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // check that ends a support session: an earlier, finished one must not stop a new one.
         Route::get('/support/enter', [SupportSignInController::class, 'enter'])
             ->withoutMiddleware([EnforceSupportSession::class, RestrictAdminAddress::class])
-            ->middleware('throttle:30,1')
+            ->middleware(['site.active', 'throttle:30,1'])
             ->name('admin.support.enter');
 
         // Email verification link target (signed, no auth — verification happens BEFORE the
@@ -343,9 +358,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         })->name('admin.locale');
     });
 
-// ── Tenant admin plane — protected (auth + tenant context + site membership) ───
+// ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as
+//    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
+//    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active', 'auth', 'auth.session', 'tenant.member', SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").
