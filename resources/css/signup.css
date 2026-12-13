@@ -1,0 +1,477 @@
+/*
+ * signup.css — the customer sign-up pages (steps 1–2 of the owner's board «Đăng ký và tạo website
+ * đầu tiên», canvas c-dang-ky-tao-website). Ported 1:1 from the board's own rules (.pg, .card,
+ * .in, .otp …), under an su- prefix; the board's phone frames (.ph, 390 px) are the narrow rules at
+ * the end. Loaded by these pages only. Self-hosted Inter (fonts.css): the host's content policy
+ * allows fonts from itself only.
+ */
+@import './fonts.css';
+
+.su {
+    /* The platform's admin brand (AdminBrandColor, printed as :root tokens by the layout):
+       ink for text, rings and borders, solid for fills under white text. */
+    --p: var(--color-primary-text);
+    --pf: var(--color-primary);
+    --strong: #0f172a;
+    --text: #334155;
+    --muted: #5b6880;
+    --border: #dde3ee;
+    --bi: #8a94a6;
+    --bad: #b42318;
+    --ok: #047857;
+
+    margin: 0;
+    min-height: 100vh;
+    background: #f5f7fb;
+    color: var(--text);
+    font-family: "Inter", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+}
+
+.su *,
+.su *::before,
+.su *::after {
+    box-sizing: border-box;
+}
+
+.su :focus-visible {
+    outline: 3px solid var(--p);
+    outline-offset: 2px;
+}
+
+.su [hidden] {
+    display: none !important;
+}
+
+/* header */
+.su-hd {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 64px;
+    padding: 0 24px;
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+}
+
+.su-lg {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    background: var(--pf);
+    color: #fff;
+    font-weight: 800;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+}
+
+.su-hd b {
+    color: var(--strong);
+}
+
+.su-hd__r {
+    margin-left: auto;
+    font-size: 15px;
+    color: var(--muted);
+}
+
+.su-hd__r a {
+    color: var(--p);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+/* page and card */
+.su-main {
+    display: flex;
+    gap: 24px;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 28px 24px 40px;
+    flex-wrap: wrap;
+}
+
+.su-card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 26px;
+    width: 560px;
+    max-width: 100%;
+}
+
+.su-h {
+    margin: 0 0 4px;
+    font-size: 22px;
+    color: var(--strong);
+    line-height: 1.35;
+}
+
+.su-ld {
+    margin: 0 0 16px;
+    color: var(--muted);
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+
+/* step bar */
+.su-stp {
+    display: flex;
+    gap: 6px;
+    margin: 0 0 18px;
+    padding: 0;
+    list-style: none;
+    flex-wrap: wrap;
+}
+
+.su-stp li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #eef1f6;
+}
+
+.su-stp li.on {
+    background: var(--pf);
+    color: #fff;
+}
+
+.su-stp li.dn {
+    background: #e3f3ec;
+    color: var(--ok);
+}
+
+.su-stp .su-ic {
+    width: 14px;
+    height: 14px;
+}
+
+/* fields */
+.su-fl {
+    display: block;
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--strong);
+    margin: 14px 0 6px;
+}
+
+.su-fl em {
+    font-style: normal;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.su-in {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 0 0 14px;
+    border: 1.5px solid var(--bi);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--strong);
+}
+
+.su-in:focus-within {
+    outline: 3px solid var(--p);
+    outline-offset: 2px;
+}
+
+.su-in.bad {
+    border-color: var(--bad);
+}
+
+.su-in input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 14px 0 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+}
+
+.su-in input:focus,
+.su-in input:focus-visible {
+    outline: none;
+}
+
+.su-in input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+}
+
+.su-sx {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.su-hint {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 5px 0 0;
+}
+
+.su-err {
+    display: flex;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--bad);
+    margin: 6px 0 0;
+    line-height: 1.45;
+}
+
+.su-okm {
+    display: flex;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--ok);
+    margin: 0 0 12px;
+}
+
+.su-ic {
+    flex: none;
+    margin-top: 1px;
+}
+
+/* ticks */
+.su-ck {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin-top: 14px;
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 44px;
+}
+
+.su-ck input {
+    flex: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin: 1px 0 0;
+    border: 2px solid var(--bi);
+    border-radius: 5px;
+    background: #fff;
+    cursor: pointer;
+}
+
+.su-ck input:checked {
+    border-color: var(--pf);
+    background: var(--pf) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 12.75 6 6 9-13.5'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+
+.su-ck input[aria-invalid="true"] {
+    border-color: var(--bad);
+}
+
+.su-ck a,
+.su-lk {
+    color: var(--p);
+    font-weight: 600;
+}
+
+/* buttons */
+.su-go {
+    margin-top: 16px;
+}
+
+.su-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 48px;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 600;
+    font-size: 16px;
+    padding: 0 18px;
+    border: 1.5px solid var(--p);
+    cursor: pointer;
+}
+
+.su-btn--f {
+    background: var(--pf);
+    color: #fff;
+}
+
+.su-btn--dis,
+.su-btn[aria-disabled="true"] {
+    background: #c7d0de;
+    border-color: #c7d0de;
+    color: #3b4658;
+    cursor: not-allowed;
+}
+
+.su-btn[aria-busy="true"] {
+    opacity: .8;
+    cursor: progress;
+}
+
+/* alerts */
+.su-al {
+    display: flex;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+}
+
+.su-al--bad {
+    background: #fef3f2;
+    border: 1px solid #f4c7c2;
+    color: #7a271a;
+}
+
+.su-al--inf {
+    background: #eef3fb;
+    border: 1px solid #c9d8f0;
+    color: #1f3b66;
+}
+
+.su-al a,
+.su-al .su-lk {
+    color: inherit;
+    font-weight: 700;
+}
+
+/* button that reads as a link («Gửi lại mã», «Đổi email») */
+button.su-lk {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* the six code boxes */
+.su-otp {
+    display: flex;
+    gap: 10px;
+    margin: 8px 0 4px;
+}
+
+.su-otp input {
+    flex: 0 1 52px;
+    min-width: 0;
+    height: 60px;
+    border: 1.5px solid var(--bi);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--strong);
+    font: inherit;
+    font-size: 26px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.su-otp.bad input {
+    border-color: var(--bad);
+}
+
+/* resend and change email */
+.su-lnks {
+    display: flex;
+    gap: 6px 18px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    font-size: 15px;
+}
+
+.su-lnks form {
+    display: contents;
+}
+
+.su-lnks .su-lk {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.su-lnks span {
+    color: var(--muted);
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.su-ts:empty {
+    display: none;
+}
+
+.su-ts {
+    margin-top: 14px;
+}
+
+/* the board's phone frames (390 px) */
+@media (max-width: 480px) {
+    .su-hd {
+        padding: 0 24px;
+    }
+
+    .su-hd__t {
+        display: none;
+    }
+
+    .su-main {
+        padding: 16px 12px 28px;
+    }
+
+    .su-card {
+        padding: 18px 16px;
+    }
+
+    .su-otp {
+        gap: 10px;
+    }
+
+    .su-otp input {
+        flex: 0 1 44px;
+        min-width: 0;
+        height: 54px;
+    }
+}
+
+/* below 372 px six 44 px boxes with 10 px gaps no longer fit: the gap narrows to 6 px so the boxes stay 44 px wide down to 352 px, and below that they share the width instead of scrolling */
+@media (max-width: 371px) {
+    .su-otp {
+        gap: 6px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .su * {
+        transition: none !important;
+        animation: none !important;
+    }
+}

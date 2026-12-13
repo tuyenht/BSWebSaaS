@@ -34,8 +34,11 @@ final class TurnstileVerifier
      *                                          captured as spam, recoverable). Login passes true so a Cloudflare outage doesn't lock EVERY admin
      *                                          out — the token was present, only verification was impossible, and password + 2FA + rate-limit
      *                                          still gate. A missing/invalid token always fails, regardless of this flag.
+     * @param  string|null  $hostname  When given, the token must have been solved on that host (the
+     *                                 `hostname` Cloudflare reports): one site key serves several hosts,
+     *                                 and a token solved on another of them is refused here.
      */
-    public function verify(?string $token, ?string $ip = null, bool $failOpenOnTransportError = false): bool
+    public function verify(?string $token, ?string $ip = null, bool $failOpenOnTransportError = false, ?string $hostname = null): bool
     {
         $secret = Cast::string(config('services.turnstile.secret_key'));
 
@@ -69,6 +72,11 @@ final class TurnstileVerifier
             return $failOpenOnTransportError;
         }
 
-        return $response->json('success') === true;
+        if ($response->json('success') !== true) {
+            return false;
+        }
+        $solvedOn = $response->json('hostname');
+
+        return $hostname === null || (is_string($solvedOn) && strcasecmp($solvedOn, $hostname) === 0);
     }
 }

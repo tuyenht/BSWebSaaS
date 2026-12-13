@@ -12,9 +12,21 @@
 | throttles. It must be shared by every worker and must not evict entries early; blank = the
 | default cache store.
 |
-| per_ip_per_hour — how many sign-ups one network address may start in an hour. The other limits
-| (code life, resend wait, mails per day, wrong codes before the lock) are fixed in code
+| per_ip_per_hour — how many sign-ups one network address may start in an hour.
+| mails_per_ip_per_hour — how many codes may be mailed for requests from one network address in an
+| hour (first codes and resends together). The other limits (code life, resend wait, mails per
+| day, wrong codes before the lock, checks per code) are fixed in code
 | (App\Modules\Signup\Support\PendingSignups): they are the signed rules of the sign-up board.
+|
+| posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
+| minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
+|
+| terms_version — the version of the terms of service and the privacy policy a new customer
+| accepts with the tick on step 1 (kept on the account with the time it was accepted). Change it
+| whenever the published texts change.
+|
+| sign_in_url, password_reset_url — where «Đăng nhập» and «lấy lại mật khẩu» on the sign-up pages
+| lead. Blank = the words are shown without a link.
 */
 
 return [
@@ -24,5 +36,15 @@ return [
     'store' => env('SIGNUP_CACHE_STORE') ?: null,
 
     'per_ip_per_hour' => (int) env('SIGNUP_PER_IP_PER_HOUR', 10),
+
+    'mails_per_ip_per_hour' => (int) env('SIGNUP_MAILS_PER_IP_PER_HOUR', 20),
+
+    'posts_per_ip_per_minute' => (int) env('SIGNUP_POSTS_PER_IP_PER_MINUTE', 20),
+
+    'terms_version' => env('SIGNUP_TERMS_VERSION', '1'),
+
+    'sign_in_url' => env('SIGNUP_SIGN_IN_URL') ?: null,
+
+    'password_reset_url' => env('SIGNUP_PASSWORD_RESET_URL') ?: null,
 
 ];

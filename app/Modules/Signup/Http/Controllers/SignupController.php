@@ -1,0 +1,534 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Signup\Http\Controllers;
+
+use App\Modules\Admin\Theme\AdminBrandColor;
+use App\Modules\Billing\Support\TrialClaimKind;
+use App\Modules\Billing\Support\TrialClaims;
+use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Support\DisposableEmail;
+use App\Modules\Signup\Support\PendingSignup;
+use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupRefusal;
+use App\Modules\Signup\Support\SignupTurnstile;
+use App\Modules\Tenancy\Support\ContactPhone;
+use App\Modules\Tenancy\Support\EmailAddress;
+use Closure;
+use Illuminate\Contracts\Session\Session;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Throwable;
+
+/**
+ * The customer sign-up pages on the sign-up host: step 1 «Tạo tài khoản» and step 2 «Xác minh
+ * email» of the owner's sign-up board, drawn on the server (plain forms, post → redirect → get), so
+ * they work under the host's strict content policy and with no script at all.
+ *
+ * The only state kept in the session is the opaque token of the sign-up waiting for its code
+ * (PendingSignups holds the rest, in the shared cache), and, once its code is proved, the token of
+ * the proved sign-up. Nothing is written to the database here: the account is made from a proved
+ * sign-up by the step that follows (not built yet), which also refuses an address that got an
+ * account in the meantime.
+ *
+ * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
+ * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
+ * the owner of the mailbox — learns it, at step 2.
+ *
+ * Every step that mails a code (step 1 and «Gửi lại mã») passes the bot check first, failing closed
+ * (SignupTurnstile), and is counted per network address (PendingSignups); every form post is also
+ * throttled per network address (ThrottleSignupPosts) before any of that runs.
+ *
+ * Pressing «Tiếp tục» twice, or going Back and sending the form again, within the resend wait goes on
+ * with the sign-up whose code was mailed (the first form's details are kept, and step 2 says so),
+ * because the second press mails no code. The forms of step 2 carry the sign-up they were drawn for,
+ * so a page left open in another tab cannot check, resend or drop a newer sign-up of the session.
+ */
+final readonly class SignupController
+{
+    /** The sign-up waiting for its code (a PendingSignups token). */
+    public const string TOKEN = 'signup.token';
+
+    /** A sign-up whose code was proved: the step that makes the account starts from it. */
+    public const string VERIFIED = 'signup.verified';
+
+    private const string TRIAL_USED = 'signup.trial_used';
+
+    private const string EMAIL_TAKEN = 'signup.email_taken';
+
+    private const string SENT = 'signup.sent';
+
+    /** Step 1 sent again within the resend wait: the sign-up whose code was mailed goes on. */
+    private const string KEPT = 'signup.kept';
+
+    /** The sign-up (its token) that was started without a code: the person had one less than a minute ago. */
+    private const string UNSENT = 'signup.unsent';
+
+    /** The field on step 2's forms naming the sign-up they were drawn for (formKey()). */
+    public const string FORM_KEY = 'pending';
+
+    private const int MAX_NAME = 100;
+
+    private const int MIN_PASSWORD = 10;
+
+    private const int MAX_PASSWORD = 200;
+
+    public function __construct(
+        private PendingSignups $signups,
+        private SignupTurnstile $turnstile,
+        private DisposableEmail $disposable,
+        private TrialClaims $claims,
+    ) {}
+
+    public function show(Request $request): View
+    {
+        $session = $request->session();
+
+        $verified = $session->get(self::VERIFIED);
+        $proved = is_string($verified) ? $this->signups->find($verified) : null;
+        if ($proved !== null) {
+            return $this->page('verify', ['masked' => self::mask($proved->email), 'proved' => true]);
+        }
+
+        $trialUsed = $session->get(self::TRIAL_USED);
+        if (is_string($trialUsed)) {
+            return $this->page('verify', ['masked' => $trialUsed, 'trialUsed' => true]);
+        }
+
+        $token = $this->current($session);
+        $pending = is_string($token) ? $this->signups->find($token) : null;
+        if (is_string($token) && $pending !== null) {
+            $locked = $this->signups->lockedFor($token);
+
+            return $this->page('verify', [
+                'masked' => self::mask($pending->email),
+                'resendIn' => $this->signups->resendIn($token),
+                'lockedMinutes' => (int) ceil($locked / 60),
+                'triesLeft' => $this->signups->triesLeft($token),
+                'sent' => $session->get(self::SENT) === true,
+                'kept' => $session->get(self::KEPT) === true,
+                'unsent' => $session->get(self::UNSENT) === $token,
+                'formKey' => self::formKey($token),
+            ]);
+        }
+
+        $gone = $token !== null;
+        if ($gone) {
+            $session->forget(self::TOKEN);
+        }
+
+        return $this->page('account', [
+            'gone' => $gone,
+            'emailTaken' => $session->get(self::EMAIL_TAKEN) === true,
+        ]);
+    }
+
+    public function start(Request $request): RedirectResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'name' => ['bail', 'required', 'string', 'max:'.self::MAX_NAME, $this->name()],
+            'email' => ['bail', 'required', 'string', 'max:254', $this->email()],
+            'phone' => ['bail', 'required', 'string', 'max:40', $this->phone()],
+            'password' => ['bail', 'required', 'string', 'min:'.self::MIN_PASSWORD, 'max:'.self::MAX_PASSWORD],
+            'terms' => ['accepted'],
+        ], [
+            'name.required' => __('signup.page.error.name'),
+            'name.max' => __('signup.page.error.name_long', ['max' => self::MAX_NAME]),
+            'email.required' => __('signup.page.error.email'),
+            'email.max' => __('signup.page.error.email'),
+            'phone.required' => __('signup.page.error.phone'),
+            'phone.max' => __('signup.page.error.phone'),
+            'password.required' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
+            'password.min' => __('signup.page.error.password', ['min' => self::MIN_PASSWORD]),
+            'password.max' => __('signup.page.error.password_long', ['max' => self::MAX_PASSWORD]),
+            'terms.accepted' => __('signup.page.error.terms'),
+        ]);
+        if ($validator->fails()) {
+            return self::backToForm($request)->withErrors($validator);
+        }
+
+        $ip = (string) $request->ip();
+        // a network over its hourly caps is told so before Cloudflare is asked anything
+        if (! $this->signups->ipMayStart($ip) || ! $this->signups->ipMayMail($ip)) {
+            return self::backToForm($request)->withErrors(['form' => __('signup.page.error.ip_limit')]);
+        }
+        if (! $this->turnstile->passes(self::text($request, 'cf-turnstile-response'), $ip)) {
+            return self::backToForm($request)->withErrors(['form' => __('signup.page.error.bot')]);
+        }
+
+        $session = $request->session();
+        $token = $this->signups->start(
+            name: self::text($request, 'name'),
+            email: self::text($request, 'email'),
+            phone: self::text($request, 'phone'),
+            password: self::text($request, 'password'),
+            plan: null,
+            cycle: null,
+            termsVersion: Cast::string(config('signup.terms_version')),
+            marketingOptIn: $request->boolean('marketing'),
+            ip: $ip,
+            session: $session->getId(),
+        );
+        if ($token instanceof SignupRefusal) {
+            return self::backToForm($request)->withErrors(match ($token) {
+                SignupRefusal::InvalidEmail => ['email' => __('signup.page.error.email')],
+                SignupRefusal::InvalidPhone => ['phone' => __('signup.page.error.phone')],
+                default => ['form' => __('signup.page.error.ip_limit')],
+            });
+        }
+
+        $refusal = $this->signups->sendCode($token, $ip);
+        $this->drop($session);
+
+        // No code went out because this person had one less than a minute ago. When this session
+        // started that sign-up (a second press, Back and send again, another tab), it goes on, so the
+        // code in the mail works; its details are the first form's, and step 2 says so.
+        $kept = $refusal === SignupRefusal::ResendTooSoon ? $this->signups->sibling($token, $session->getId()) : null;
+        if ($kept !== null) {
+            $this->signups->forget($token);
+            $session->put(self::TOKEN, $kept);
+            $session->flash(self::KEPT, true);
+
+            return redirect()->route('signup.start');
+        }
+
+        $session->put(self::TOKEN, $token);
+        if ($refusal === SignupRefusal::ResendTooSoon) {
+            // started elsewhere: step 2 says no code was sent yet and when «Gửi lại mã» opens
+            $session->put(self::UNSENT, $token);
+        }
+
+        return $this->afterSend($refusal, $session, resend: false);
+    }
+
+    public function verify(Request $request): RedirectResponse
+    {
+        $session = $request->session();
+        $token = $session->get(self::TOKEN);
+        if (! is_string($token)) {
+            return $this->gone($session);
+        }
+        if (! self::drawnFor($request, $token)) {
+            return $this->stale();
+        }
+
+        $digits = self::digits($request->input('code'));
+        $back = redirect()->route('signup.start');
+        // fewer than six digits is not a guess: it costs none of the five tries
+        if (strlen($digits) !== 6) {
+            return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.code_short')]);
+        }
+
+        $result = $this->signups->verify($token, $digits);
+        // a second press of «Xác minh» that raced the first one, which proved the code: same answer
+        if ($result === SignupRefusal::Expired) {
+            $result = $this->signups->proved($token) ?? $result;
+        }
+
+        if ($result instanceof SignupRefusal) {
+            return match ($result) {
+                SignupRefusal::Unknown => $this->gone($session),
+                SignupRefusal::Locked => $back,
+                SignupRefusal::WrongCode => $back->withInput(['code' => $digits])->withErrors([
+                    'code' => __('signup.page.error.code_wrong', ['count' => $this->signups->triesLeft($token)]),
+                ]),
+                default => $back->withErrors(['code' => __('signup.page.error.code_unusable')]),
+            };
+        }
+
+        // Where the proved sign-up goes is read before the session moves on. When a read fails (the
+        // database, or the trial-claim key), the session still holds the sign-up and its proof is kept
+        // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
+        try {
+            $taken = User::query()->where('email', $result->email)->exists();
+            $trialUsed = ! $taken && $this->claims->isClaimed(TrialClaimKind::Email, $result->email);
+        } catch (Throwable $e) {
+            report($e);
+
+            return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.check_failed')])->with('su_soft_error', true);
+        }
+
+        // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
+        // session that started on this page with someone else's id cannot carry the proved sign-up on.
+        $session->forget([self::TOKEN, self::UNSENT]);
+        $session->regenerate(true);
+
+        if ($taken) {
+            $this->signups->forget($token);
+            $session->flash(self::EMAIL_TAKEN, true);
+
+            return $back->withInput(self::formValues($result));
+        }
+
+        if ($trialUsed) {
+            $this->signups->forget($token);
+            $session->flash(self::TRIAL_USED, self::mask($result->email));
+
+            return $back;
+        }
+
+        $session->put(self::VERIFIED, $token);
+
+        return $back;
+    }
+
+    public function resend(Request $request): RedirectResponse
+    {
+        $session = $request->session();
+        $token = $session->get(self::TOKEN);
+        if (! is_string($token) || $this->signups->find($token) === null) {
+            return $this->gone($session);
+        }
+        if (! self::drawnFor($request, $token)) {
+            return $this->stale();
+        }
+
+        $ip = (string) $request->ip();
+        if (! $this->signups->ipMayMail($ip)) {
+            return redirect()->route('signup.start')->withErrors(['form' => __('signup.page.error.ip_limit')]);
+        }
+        if (! $this->turnstile->passes(self::text($request, 'cf-turnstile-response'), $ip)) {
+            return redirect()->route('signup.start')->withErrors(['form' => __('signup.page.error.bot_resend')]);
+        }
+
+        return $this->afterSend($this->signups->sendCode($token, $ip), $session, resend: true);
+    }
+
+    /** «Đổi email»: drops the sign-up waiting for its code and goes back to step 1, filled in again. */
+    public function changeEmail(Request $request): RedirectResponse
+    {
+        $session = $request->session();
+        $token = $session->get(self::TOKEN);
+        if (is_string($token) && ! self::drawnFor($request, $token)) {
+            return $this->stale();
+        }
+        $pending = is_string($token) ? $this->signups->find($token) : null;
+        if (is_string($token)) {
+            $this->signups->forget($token);
+        }
+        $session->forget([self::TOKEN, self::UNSENT]);
+
+        $back = redirect()->route('signup.start', status: 303);
+
+        return $pending === null ? $back : $back->withInput(self::formValues($pending));
+    }
+
+    /** Where a request that mailed a code (or was refused one) goes: step 2, saying what happened. */
+    private function afterSend(?SignupRefusal $refusal, Session $session, bool $resend): RedirectResponse
+    {
+        $back = redirect()->route('signup.start');
+
+        return match ($refusal) {
+            // step 2 itself says a code went out; only a new one is said again
+            null => $resend ? tap($back, function () use ($session): void {
+                $session->forget(self::UNSENT);
+                $session->flash(self::SENT, true);
+            }) : $back,
+            // the wait shows on the page (resend timer, lock), and the code sent before still works
+            SignupRefusal::ResendTooSoon, SignupRefusal::Locked => $back,
+            SignupRefusal::DailyMailCap => $back->withErrors(['form' => __('signup.page.error.mail_cap')]),
+            SignupRefusal::IpLimit => $back->withErrors(['form' => __('signup.page.error.ip_limit')]),
+            default => $this->gone($session),
+        };
+    }
+
+    /**
+     * The sign-up waiting for its code is gone (finished, or its hour ran out): start again. A sign-up
+     * already proved in this session stays as it is: a step-2 form sent again after the proof (Back,
+     * a second press) lands on it, not on step 1.
+     *
+     * A session with no sign-up at all is most often the late second press of «Xác minh», sent with
+     * the session id the first press replaced. This answer leaves the browser's session cookie alone
+     * (GuardSignupHost sends none back on a post that kept its id), so the page it leads to is read
+     * with the newer cookie: the proved sign-up, or this message when there really is none.
+     */
+    private function gone(Session $session): RedirectResponse
+    {
+        $back = redirect()->route('signup.start', status: 303);
+        $verified = $session->get(self::VERIFIED);
+        if (is_string($verified) && $this->signups->find($verified) !== null) {
+            $session->forget([self::TOKEN, self::UNSENT]);
+
+            return $back;
+        }
+        $this->drop($session);
+
+        return $back->withErrors(['form' => __('signup.page.error.gone')]);
+    }
+
+    /**
+     * Step 1 drawn again with what was typed (never the password). Only text is kept: a field sent as
+     * a list (name[]=…) is refused by the rules and must not reach the page, where it cannot be drawn.
+     */
+    private static function backToForm(Request $request): RedirectResponse
+    {
+        $typed = array_filter($request->only(['name', 'email', 'phone', 'terms', 'marketing']), is_string(...));
+
+        return redirect()->route('signup.start')->withInput($typed);
+    }
+
+    /** A step-2 form drawn for another sign-up than the session's (a tab left open): drawn again, untouched. */
+    private function stale(): RedirectResponse
+    {
+        return redirect()->route('signup.start')->withErrors(['form' => __('signup.page.error.stale')]);
+    }
+
+    private function drop(Session $session): void
+    {
+        $session->forget([self::TOKEN, self::VERIFIED, self::UNSENT]);
+    }
+
+    /**
+     * The session's sign-up waiting for its code, or, when that one has no code out, the sign-up of
+     * the same person from this session that holds the mailed code (two presses of «Tiếp tục» whose
+     * answers came back in the other order).
+     */
+    private function current(Session $session): ?string
+    {
+        $token = $session->get(self::TOKEN);
+        if (! is_string($token)) {
+            return null;
+        }
+        $kept = $this->signups->sibling($token, $session->getId());
+        if ($kept === null) {
+            return $token;
+        }
+        $this->signups->forget($token);
+        $session->put(self::TOKEN, $kept);
+        $session->forget(self::UNSENT);
+
+        return $kept;
+    }
+
+    /** What step 2's forms carry to name their sign-up: a short hash of its token, never the token. */
+    public static function formKey(string $token): string
+    {
+        return substr(hash('sha256', 'signup-form|'.$token), 0, 20);
+    }
+
+    private static function drawnFor(Request $request, string $token): bool
+    {
+        return hash_equals(self::formKey($token), self::text($request, self::FORM_KEY));
+    }
+
+    /**
+     * @param  'account'|'verify'  $step
+     * @param  array<string, mixed>  $values
+     */
+    private function page(string $step, array $values): View
+    {
+        return view($step === 'account' ? 'signup::account' : 'signup::verify', $values + [
+            'brand' => Cast::string(config('admin.brand.name')),
+            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
+            'signInUrl' => self::url('signup.sign_in_url'),
+            'resetUrl' => self::url('signup.password_reset_url'),
+            'termsUrl' => self::url('oauth.legal.terms_url'),
+            'privacyUrl' => self::url('oauth.legal.privacy_url'),
+        ]);
+    }
+
+    private function email(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            $typed = Cast::string($value);
+            if (EmailAddress::normalize($typed) === null) {
+                $fail(__('signup.page.error.email'));
+            } elseif ($this->disposable->matches($typed)) {
+                $fail(__('signup.page.error.disposable'));
+            }
+        };
+    }
+
+    /**
+     * A person's name: words of letters (any script, with their accents), each may end in a dot, with
+     * spaces between them, and inside a word an apostrophe (' ’ ‘), a hyphen or en dash (- –) or a
+     * middle dot (· ・, as in Chinese and Japanese renderings of foreign names). No digits, markup,
+     * control or invisible characters, and nothing shaped like a web or email address ("an.vn",
+     * "a@b"), which mail apps turn into links.
+     */
+    private function name(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            // A word starts with a letter and its last letter may carry marks (Vietnamese typed as base
+            // letters and marks ends in one: "Ha\u{0300}"); a mark is never a word on its own.
+            $letter = '\p{L}\p{M}*';
+            $word = $letter.'(?:[\p{L}\p{M}\'\x{2019}\x{2018}\x{2013}\x{00B7}\x{30FB}-]*'.$letter.')?\.?';
+            // Hangul fillers, the variation selectors FE00–FE0F, the combining grapheme joiner, the Khmer
+            // inherent vowels and the Braille blank print as nothing. The Mongolian vowel separator
+            // (180E, a space to the pattern) and the ideographic variation selectors (E0100–E01EF) are
+            // real spelling, in traditional Mongolian and in Japanese names, and stay allowed.
+            $blank = '/[\x{115F}\x{1160}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{034F}\x{17B4}\x{17B5}\x{2800}]/u';
+            $name = Cast::string($value);
+            if (preg_match($blank, $name) === 1 || preg_match('/\A'.$word.'(?:\h+'.$word.')*\z/u', $name) !== 1) {
+                $fail(__('signup.page.error.name_chars'));
+            }
+        };
+    }
+
+    private function phone(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (ContactPhone::normalize(Cast::string($value)) === null) {
+                $fail(__('signup.page.error.phone'));
+            }
+        };
+    }
+
+    /** @return array{name: string, email: string, phone: string, marketing: bool} */
+    private static function formValues(PendingSignup $signup): array
+    {
+        return [
+            'name' => $signup->name,
+            'email' => $signup->email,
+            'phone' => $signup->phone === null ? '' : ContactPhone::display($signup->phone),
+            'marketing' => $signup->marketingOptIn,
+        ];
+    }
+
+    /**
+     * The address as step 2 shows it: the first two characters of the name part (one when it is that
+     * short), then «•••», then the domain — "an•••@cokhitanphat.vn".
+     */
+    public static function mask(string $email): string
+    {
+        $at = strrpos($email, '@');
+        if ($at === false) {
+            return '•••';
+        }
+        $local = substr($email, 0, $at);
+        $keep = mb_strlen($local) > 2 ? 2 : 1;
+
+        return mb_substr($local, 0, $keep).'•••'.substr($email, $at);
+    }
+
+    /** The six boxes, or one pasted value: their digits, at most 6 of them (the store checks the rest). */
+    private static function digits(mixed $code): string
+    {
+        $parts = is_array($code) ? $code : [$code];
+        $text = '';
+        foreach (array_slice($parts, 0, 6) as $part) {
+            $text .= is_string($part) ? $part : '';
+        }
+
+        return substr((string) preg_replace('/\D/', '', $text), 0, 6);
+    }
+
+    private static function text(Request $request, string $key): string
+    {
+        $value = $request->input($key);
+
+        return is_string($value) ? $value : '';
+    }
+
+    private static function url(string $key): ?string
+    {
+        $url = config($key);
+
+        return is_string($url) && $url !== '' ? $url : null;
+    }
+}

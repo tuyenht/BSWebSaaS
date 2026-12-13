@@ -37,7 +37,7 @@ it('refuses on a staging server with no keys too: only a developer machine or th
 });
 
 it('passes a token Cloudflare accepts and refuses one it rejects or that is missing', function (): void {
-    Http::fake(['*' => Http::sequence()->push(['success' => true])->push(['success' => false])]);
+    Http::fake(['*' => Http::sequence()->push(['success' => true, 'hostname' => 'signup.test'])->push(['success' => false])]);
     $check = app(SignupTurnstile::class);
 
     expect($check->active())->toBeTrue()
@@ -58,3 +58,14 @@ it('refuses when Cloudflare answers with a server error, even one claiming succe
 
     expect(app(SignupTurnstile::class)->passes('token'))->toBeFalse();
 });
+
+it('refuses a token solved on another host than the sign-up host, or with no host reported', function (array $answer, bool $passes): void {
+    Http::fake(['*' => Http::response($answer)]);
+
+    expect(app(SignupTurnstile::class)->passes('token', '203.0.113.7'))->toBe($passes);
+})->with([
+    'the sign-up host' => [['success' => true, 'hostname' => 'signup.test'], true],
+    'the sign-up host in capitals' => [['success' => true, 'hostname' => 'SIGNUP.test'], true],
+    'a website sharing the site key' => [['success' => true, 'hostname' => 'shop.example.vn'], false],
+    'no host reported' => [['success' => true], false],
+]);

@@ -36,6 +36,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *
  * Laravel names the XSRF cookie itself, so the one it sets is renamed on the way out. Its value is
  * only ever read back from the X-XSRF-TOKEN header, which does not depend on the cookie's name.
+ *
+ * A form post sets the session and XSRF cookies only when it gave the session a new id (a proved
+ * code) or the browser sent none. Otherwise the browser already holds that id, and sending it back
+ * could only undo a newer one: the late second press of «Xác minh» still carries the id the first
+ * press replaced, and setting it again would move the browser off its proved session. Leaving a
+ * cookie out never gives a browser an id it does not already have.
  */
 final readonly class GuardSignupHost
 {
@@ -67,9 +73,29 @@ final readonly class GuardSignupHost
             config($config);
         }
 
+        if (! $request->isMethodSafe() && $this->keptId($request, $store)) {
+            $this->dropSessionCookies($response);
+        }
         $this->renameXsrfCookie($response);
 
         return $response;
+    }
+
+    /** Whether the request came with the session id it leaves with (read once the session middleware decrypted it). */
+    private function keptId(Request $request, Session $store): bool
+    {
+        $sent = $request->cookies->get(SignupHost::SESSION_COOKIE);
+
+        return is_string($sent) && $sent !== '' && $sent === $store->getId();
+    }
+
+    private function dropSessionCookies(Response $response): void
+    {
+        foreach ($response->headers->getCookies() as $cookie) {
+            if (in_array($cookie->getName(), [SignupHost::SESSION_COOKIE, 'XSRF-TOKEN'], true)) {
+                $response->headers->removeCookie($cookie->getName(), $cookie->getPath(), $cookie->getDomain());
+            }
+        }
     }
 
     /** The application's own "not found" page, as an abort(404) would have drawn it. */

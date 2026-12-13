@@ -11,6 +11,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -26,8 +27,10 @@ use Throwable;
  * inside the request: a queue worker has no request host to build the link's absolute URL, and no
  * site context to read names from. Worker plumbing mirrors ResetPasswordLinkNotification:
  * WithinSite isolation + re-applied tenant mailer + bounded retries + audited final failure.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): the link carries a one-time token, never kept readable in Valkey.
  */
-final class MemberInvitationNotification extends Notification implements ShouldQueue
+final class MemberInvitationNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;
