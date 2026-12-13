@@ -406,7 +406,7 @@ it('locks the customer (FOR NO KEY UPDATE) before it reads the plan, counts the 
 
     $at = fn (Closure $matches): int|false => collect($queries)->search(fn (string $sql): bool => $matches($sql));
     $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for no key update'));
-    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from "sites"'));
+    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from sites'));
     $claim = $at(fn (string $sql): bool => str_contains($sql, 'insert into trial_claims'));
     $expire = $at(fn (string $sql): bool => str_starts_with($sql, "update subscriptions set status = 'expired'"));
 
@@ -495,7 +495,7 @@ it('locks the customer before it counts the other websites at sign-in', function
 
     $at = fn (Closure $matches): int|false => collect($queries)->search(fn (string $sql): bool => $matches($sql));
     $lock = $at(fn (string $sql): bool => str_contains($sql, 'from tenants') && str_contains($sql, 'for no key update'));
-    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from "sites"'));
+    $count = $at(fn (string $sql): bool => str_contains($sql, 'count(*)') && str_contains($sql, 'from sites'));
     $reopen = $at(fn (string $sql): bool => str_starts_with($sql, "update sites set status = 'active'"));
 
     expect($lock)->toBeInt()
