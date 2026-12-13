@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
@@ -7,7 +8,9 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Jobs\WithinSite;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 
 /*
  * Batch 2a — tenant auth mail is queued (ShouldQueue) so login/verify/reset never block on SMTP.
@@ -117,3 +120,16 @@ it('captures the request locale so the queued code mails in the user language, n
     // Carried on the notification → the worker re-applies it around toMail() (Laravel localized send).
     expect($note->locale)->toBe('vi');
 });
+
+it('queues a sign-in code encrypted, so the code is never kept readable in the queue', function (Closure $note): void {
+    Queue::fake();
+    seedTenancy();
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, fn () => $user->notify($note()->forCurrentSite()));
+
+    Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->shouldBeEncrypted === true);
+})->with([
+    'sign-in code' => [fn () => new EmailOtpNotification('123456', 10)],
+    'sign-in email change code' => [fn () => new EmailChangeCodeNotification('123456', 10, true)],
+]);

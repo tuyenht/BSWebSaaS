@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Notifications;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -19,8 +20,10 @@ use Throwable;
  * queued mail cannot follow the account to another address. Queued and retried like the sign-in
  * code (EmailOtpNotification); a final failure goes on record. Through the platform's outbox only:
  * the code changes the sign-in email of the account every website shares.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): the code is never kept readable in Valkey.
  */
-final class EmailChangeCodeNotification extends Notification implements ShouldQueue
+final class EmailChangeCodeNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;
