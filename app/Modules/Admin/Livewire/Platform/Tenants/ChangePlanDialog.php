@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
@@ -176,7 +177,8 @@ final class ChangePlanDialog extends Component
                 $values = $preview->values([$current?->id, $chosen->id]);
                 $data['diff'] = $preview->diff($values[$current === null ? '' : $current->id], $values[$chosen->id]);
                 $this->usage ??= $preview->usage($liveSites);
-                $data['overages'] = $preview->overages($liveSites->count(), $this->usage, $values[$chosen->id]);
+                // the websites counted toward sites.max, as ProvisionSite counts them (SiteLimit)
+                $data['overages'] = $preview->overages(app(SiteLimit::class)->counted($tenant->id), $this->usage, $values[$chosen->id]);
             }
         }
 

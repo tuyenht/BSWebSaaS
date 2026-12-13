@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -35,7 +36,7 @@ use Illuminate\Support\Facades\DB;
  * value or its default; a limit the customer's websites add up (FeatureRegistry `pooled`: the AI words)
  * is the customer's pool as Entitlement reads it for this website, read in the same statement. Usage is
  * counted where the database already knows it, as the board names it: the customer's websites
- * (`sites.max`, every website not deleted, as ProvisionSite counts them), the website's own domain
+ * (`sites.max`, as ProvisionSite counts them: SiteLimit), the website's own domain
  * names (a name and its www. spelling count once, as AttachDomain does), switched-on languages, the
  * media library's stored size, the content types with approval switched on, and the roles the website
  * made itself. Any other feature has no usage figure (null).
@@ -97,7 +98,7 @@ final readonly class SiteFeatureRows
         $hosts = $site->domains()->where('kind', 'custom')->pluck('hostname')->all();
 
         $used = [
-            'sites.max' => Site::query()->where('tenant_id', $site->tenant_id)->count(),
+            'sites.max' => app(SiteLimit::class)->counted(Cast::int($site->tenant_id)),
             'custom_domains.max' => count(array_unique(array_map(fn (mixed $host): string => DomainName::pairKey(Cast::string($host)), $hosts))),
             'locales.max' => Cast::int($read->locales ?? null),
             'media.storage_mb' => (int) round(max(0, $bytes) / self::MB),

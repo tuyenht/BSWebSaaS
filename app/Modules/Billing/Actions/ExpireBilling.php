@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CheckoutCancellation;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
 use Closure;
@@ -40,8 +41,13 @@ use Throwable;
  *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
  *    still paid while its subscription is pending). In the same transaction its checkouts still waiting (open past their time, or
  *    expired) are cancelled, which releases the prices they held, and the custom plan's set it held is
- *    retired. The website stays on the plan it had (the trial), its data untouched. A transfer that comes
- *    later still waits for staff (a transfer item).
+ *    retired. The website stays on the plan it had, its data untouched. When that is the free plan it is a
+ *    trial again only under TrialSiteGuard (judged in the same transaction, the customer's row locked
+ *    after the subscription, as a payment's SetSitePlan takes them): while the customer's other open trial
+ *    websites leave room under `sites.max` and its owner's trial claim is free (then recorded for it) or
+ *    its own; otherwise it is paused (billing.site.paused_unpaid), never a second trial. What was judged
+ *    goes in the expiry's audit line (trial, claim). A transfer that comes later still waits for staff (a
+ *    transfer item).
  *
  * A row that fails is reported and named to the caller, and the pass goes on with the next one (each
  * method's $failed). Each change writes one Audit line naming `system`; the gateway is told of each
@@ -61,7 +67,7 @@ final readonly class ExpireBilling
     /** How many rows are read at a time. */
     public const int PAGE = 200;
 
-    public function __construct(private BillingGateway $gateway) {}
+    public function __construct(private BillingGateway $gateway, private TrialSiteGuard $guard) {}
 
     /**
      * @param  (Closure(string, int, Throwable): void)|null  $failed  told of a row that failed (what, id, why) once it is
@@ -155,12 +161,13 @@ final readonly class ExpireBilling
     {
         $after = 0;
         $expired = 0;
+        $guard = $this->guard;
         do {
             $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('subscriptions as s')
                 ->where('s.id', '>', $after)->tap(self::stale(...))->orderBy('s.id')->limit($page)->pluck('s.id')->all());
             foreach ($ids as $id) {
                 $after = $id;
-                $cancelled = self::row($failed, 'subscription', $id, static fn (): ?array => BillingLocks::run(static function (BillingLocks $locks) use ($id): ?array {
+                $cancelled = self::row($failed, 'subscription', $id, static fn (): ?array => BillingLocks::run(static function (BillingLocks $locks) use ($id, $guard): ?array {
                     $sub = $locks->subscription($id);
                     if ($sub === null || ! DB::table('subscriptions as s')->where('s.id', $id)->tap(self::stale(...))->exists()) {
                         return null;
@@ -178,9 +185,21 @@ final readonly class ExpireBilling
                         "update subscription_item_sets set state = 'retired', updated_at = now() where subscription_id = ? and state <> 'retired'",
                         [$id],
                     );
+                    // the website falls back onto the plan it had: a trial only while the customer has room for
+                    // one and its owner's trial is free or its own, else it is paused (TrialSiteGuard)
+                    $trial = null;
+                    if ($sub->kind === 'plan' && $sub->site_id !== null) {
+                        $siteId = Cast::int($sub->site_id);
+                        $locks->site($siteId);
+                        $trial = $guard->judge($siteId, 'active');
+                        if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
+                            $guard->pause($siteId, $trial['trial'], ['subscription' => Cast::string($sub->ulid)]);
+                        }
+                    }
                     Catalog::audit(null, 'billing.subscription.expired', [
                         'subscription' => Cast::string($sub->ulid), 'site' => $sub->site_id === null ? null : Cast::int($sub->site_id),
                         'checkouts_cancelled' => $ulids, 'sets_retired' => $retired,
+                        'trial' => $trial['trial'] ?? null, 'claim' => $trial['claim'] ?? null,
                     ]);
                     // the sets checked now, not at the commit
                     DB::statement('SET CONSTRAINTS ALL IMMEDIATE');

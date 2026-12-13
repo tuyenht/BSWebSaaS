@@ -121,6 +121,32 @@ final class TrialClaims
     }
 
     /**
+     * Whether $value has a verified claim made for website $siteId itself, under any live key and
+     * normalisation: that website's trial is the one the claim allows, never a second one.
+     */
+    public function heldBy(TrialClaimKind $kind, string $value, int $siteId): bool
+    {
+        $forms = $this->forms($kind, $value);
+
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']), $siteId);
+    }
+
+    /**
+     * Whether a current key is set at all (TRIAL_CLAIM_KEY). Unset, nothing can be claimed or looked up;
+     * set, a key that would be refused still throws where it is used.
+     */
+    public function configured(): bool
+    {
+        return Cast::string(Cast::arr(Cast::arr(config('billing.trial_claim_keys'))['current'] ?? null)['key'] ?? null) !== '';
+    }
+
+    /** Whether any verified claim is stored, under whatever key: with no key set, those cannot be looked up. */
+    public function anyVerified(): bool
+    {
+        return TrialClaim::query()->where('verified', true)->exists();
+    }
+
+    /**
      * The claims stored per key version, and which versions are live (checked as claim() checks
      * them: a key that would be refused, or that is not the key its version was first used with,
      * throws here too). Read-only: a live version not used yet is listed as unchecked, not recorded.
@@ -195,12 +221,16 @@ final class TrialClaims
         return $pairs;
     }
 
-    /** @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex) */
-    private function verifiedUnder(TrialClaimKind $kind, array $pairs): bool
+    /**
+     * @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex)
+     * @param  int|null  $siteId  only a claim made for that website
+     */
+    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $siteId = null): bool
     {
         return TrialClaim::query()
             ->where('kind', $kind->value)
             ->where('verified', true)
+            ->when($siteId !== null, static fn (Builder $q): Builder => $q->where('site_id', $siteId))
             ->where(static function (Builder $any) use ($pairs): void {
                 foreach ($pairs as [$version, $digest]) {
                     $any->orWhere(static fn (Builder $one): Builder => $one

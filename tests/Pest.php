@@ -127,6 +127,24 @@ function seedTenancy(): void
  * (sites.plan_id holds the plan, RESTRICT), as customers do (tenants.plan_id, SET NULL). Written on
  * the privileged connection.
  */
+/**
+ * Website B handed to a second customer (T2) with invoice details at the self gateway, for a test that
+ * needs two websites waiting for their first plan's payment at once: one customer has one such website at
+ * a time (OpenCheckout's pending_site_exists).
+ */
+function siteBToSecondCustomer(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $customer = (int) $admin->table('tenants')->insertGetId([
+        'ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('sites')->where('id', 2)->update(['tenant_id' => $customer]);
+    DB::table('billing_accounts')->insert([
+        'tenant_id' => $customer, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000002', 'buyer_kind' => 'person',
+        'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@anvinh.test',
+    ]);
+}
+
 function deleteAllPlans(): void
 {
     $admin = DB::connection('pgsql_admin');

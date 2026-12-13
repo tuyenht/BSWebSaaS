@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Support\Facades\DB;
 
@@ -16,15 +17,27 @@ use Illuminate\Support\Facades\DB;
  * (PublicSiteChanged). Who may open it (the owner or an admin, never a support session) is the
  * caller's check (Admin\Http\Middleware\ResumePausedSite).
  *
+ * A paused trial website opens again only as TrialSiteGuard allows (the customer's row locked first, then
+ * the limit and the owner's trial claim, the claim recorded for it when free): while another trial website
+ * of the customer is open, or the owner's trial went to another website, it stays paused (false), so
+ * signing in never undoes the pause of a website whose first plan expired unpaid. A paused website that
+ * is no trial (a paid plan, or a first plan waiting for its payment) opens as before.
+ *
  * Returns whether the website is open now: true also when another request opened it first.
  */
 final readonly class ResumeIdleSite
 {
     public const string AUDIT = 'billing.site.resumed';
 
+    public function __construct(private TrialSiteGuard $guard) {}
+
     public function handle(int $siteId): bool
     {
         return DB::transaction(function () use ($siteId): bool {
+            $trial = $this->guard->judge($siteId, 'paused');
+            if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
+                return false;
+            }
             $resumed = DB::update(
                 "update sites set status = 'active', last_admin_seen_at = now() where id = ? and status = 'paused' and deleted_at is null",
                 [$siteId],

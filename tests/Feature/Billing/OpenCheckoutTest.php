@@ -26,6 +26,7 @@ use App\Modules\Shared\Contracts\BillingGateway;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -426,6 +427,63 @@ it('refuses a new plan for a website that pays for one already: that is a plan c
     expect(ocRefusal(fn () => app(OpenCheckout::class)->plan(ocStaff(), 'SITEA000000000000000000001', 'plan.ind', 'monthly', OC_RETURN)))
         ->toBe(CheckoutRefused::ALREADY_SUBSCRIBED)
         ->and(ocCounts()['checkouts'])->toBe(0);
+});
+
+it('refuses a first plan for a second website while another website of the customer waits for its first payment', function (): void {
+    $staff = ocStaff();
+    app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEB000000000000000000001', 'plan.ind', 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::PENDING_SITE_EXISTS)
+        ->and(ocRefusal(fn () => app(OpenCheckout::class)->composition($staff, 'SITEB000000000000000000001', OC_CUSTOM, null, 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::PENDING_SITE_EXISTS)
+        ->and(ocCounts())->toBe(['checkouts' => 1, 'subscriptions' => 1, 'lines' => 1, 'open' => 1]);
+});
+
+it('counts a website in the trash still waiting for its first payment as the customer\'s one', function (): void {
+    $staff = ocStaff();
+    app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['deleted_at' => now()]);
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEB000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::PENDING_SITE_EXISTS);
+});
+
+it('opens a first plan for another website once the one waiting is paid, cancelled or expired, and lets the waiting one change its order', function (string $then): void {
+    $staff = ocStaff();
+    if ($then === 'expired') {
+        [$subscription] = ocExpiredFirstPlan();
+        DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'expired']);
+    } elseif ($then === 'paid') {
+        ocRunning();
+    } elseif ($then === 'cancelled') {
+        $first = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+        app(CancelCheckout::class)->handle($staff, $first->ulid);
+    } else {
+        // the website waiting changes its own order (its expired checkout replaced): the same website, not a second one
+        ocExpiredFirstPlan();
+        expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'monthly', OC_RETURN)))->toBeNull();
+
+        return;
+    }
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEB000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)))->toBeNull()
+        ->and(DB::table('subscriptions')->where('site_id', 2)->value('status'))->toBe('pending');
+})->with(['paid', 'cancelled', 'expired', 'the same website']);
+
+it('checks for another website waiting for payment under the customer\'s own lock, before it writes the new pending plan', function (): void {
+    /** @var list<string> $queries */
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+
+    app(OpenCheckout::class)->plan(ocStaff(), 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    $at = fn (string $start): int|false => collect($queries)->search(fn (string $sql): bool => str_contains($sql, $start));
+    expect($at('pg_advisory_xact_lock'))->toBeInt()
+        ->and($at('"site_id" <> ?'))->toBeGreaterThan($at('pg_advisory_xact_lock'))
+        ->and($at('insert into subscriptions'))->toBeGreaterThan($at('pg_advisory_xact_lock'));
 });
 
 it('lets a member with billing.manage open a checkout for the website only while the platform switch is on', function (): void {
@@ -1057,6 +1115,7 @@ it('counts each feature of a custom plan and the custom plan once per subscripti
     expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.lp' => 0, 'plan.custom' => 1]);
     ocCountersInStep();
 
+    siteBToSecondCustomer();                                                        // one customer, one website waiting for payment
     app(OpenCheckout::class)->composition($staff, 'SITEB000000000000000000001', OC_CUSTOM, null, 'monthly', OC_RETURN);
     expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 2, 'feature.news' => 2, 'feature.svc' => 2, 'feature.lp' => 0, 'plan.custom' => 2]);
     ocCountersInStep();

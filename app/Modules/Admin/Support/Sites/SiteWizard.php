@@ -10,7 +10,7 @@ use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\HostnameRegistry;
-use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
@@ -38,7 +38,7 @@ final class SiteWizard
     /** The longest customer name (as site:provision takes it: tenants.name). */
     public const int NAME_MAX = 255;
 
-    public function __construct(private CustomerDirectory $customers, private Entitlement $entitlement) {}
+    public function __construct(private CustomerDirectory $customers, private SiteLimit $siteLimit) {}
 
     /** The platform base a new website's temporary address ends in. */
     public static function base(): string
@@ -115,15 +115,16 @@ final class SiteWizard
 
     /**
      * A chosen customer's websites against what its plan allows, counted as ProvisionSite counts them
-     * (every website not soft-deleted, whatever its status).
+     * (SiteLimit: every website not soft-deleted, whatever its status, except one holding a plan
+     * subscription that has not ended).
      *
      * @return array{count: int, max: int}
      */
     public function usage(Tenant $customer): array
     {
         return [
-            'count' => Site::query()->where('tenant_id', $customer->id)->count(),
-            'max' => (int) $this->entitlement->tenantFeatureValue($customer->id, 'sites.max'),
+            'count' => $this->siteLimit->counted($customer->id),
+            'max' => $this->siteLimit->max($customer->id),
         ];
     }
 

@@ -29,7 +29,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
-use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
@@ -65,9 +65,10 @@ use Spatie\Permission\PermissionRegistrar;
  * a NEW website past the customer's plan limit is refused (SiteLimitReachedException), unless a
  * staff member who was shown the limit goes ahead (`allowOverLimit` with `actorUserId`, which only the
  * console's «Tạo website» sets): the website is then made and the trail records who, the limit and the
- * count, in the same transaction. Every
- * website not soft-deleted counts, whatever its status — suspended, archived, and one left at
- * `provisioning` by a run that failed midway. Re-running for a website that already exists (same
+ * count, in the same transaction. What counts is Tenancy\Entitlement\SiteLimit's: every website not
+ * soft-deleted, whatever its status (suspended, archived, paused, and one left at `provisioning` by a
+ * run that failed midway), except one holding a plan subscription that has not ended (paying for its
+ * own plan, or waiting for its first payment). Re-running for a website that already exists (same
  * hostname) creates nothing and is never refused, which is also how a failed run is finished.
  *
  * Which customer: an existing website always stays with its own (HostnameOwnedByAnotherTenantException
@@ -92,7 +93,7 @@ final readonly class ProvisionSite
         private RouteSync $routes,
         private TaxonomyPaths $paths,
         private SiteResolver $sites,
-        private Entitlement $entitlement,
+        private SiteLimit $siteLimit,
         private FindTenant $find,
     ) {}
 
@@ -154,8 +155,8 @@ final readonly class ProvisionSite
                     return [$site, $tenant];
                 }
 
-                $count = Site::query()->where('tenant_id', $tenant->id)->count();
-                $limit = (int) $this->entitlement->tenantFeatureValue($tenant->id, 'sites.max');
+                $count = $this->siteLimit->counted($tenant->id);
+                $limit = $this->siteLimit->max($tenant->id);
 
                 // staff past the limit: only with a person to name in the trail
                 $overLimit = $count >= $limit;
