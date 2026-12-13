@@ -26,7 +26,7 @@ use Illuminate\Support\Number;
  * Entitlement resolves for a website with no override of its own).
  *
  * Usage is counted where the database already knows it:
- * - websites: the customer's live websites against `sites.max`;
+ * - websites: the customer's websites counted toward `sites.max` (Tenancy\Entitlement\SiteLimit);
  * - per live website, own domains (a name and its www. spelling count once, as AttachDomain does)
  *   against `custom_domains.max`, and switched-on languages against `locales.max` plus the
  *   languages bought for that website and given to it (`locales.extra`, `locales.gift`, which stay
@@ -142,7 +142,7 @@ final readonly class PlanChangePreview
      * Where the customer already uses more than $to gives, one plain sentence each. No query: the
      * websites' usage comes from usage().
      *
-     * @param  int  $sites  how many live websites the customer has
+     * @param  int  $sites  how many of the customer's websites count toward sites.max (SiteLimit::counted())
      * @param  list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int, locales_gift: int}>  $usage
      * @param  array<string, bool|int>  $to
      * @return list<string>

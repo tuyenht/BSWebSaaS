@@ -31,7 +31,9 @@ use Throwable;
  * Stopping cancels, in the same transaction, the plan's renewal orders still waiting (open, or expired and
  * payable late): they price a period that will not come, and only cancelling releases the prices they
  * hold. Refused once the next period is paid (renewal_paid). Nothing else moves now: the website keeps its
- * plan and what it gives until the period ends, and a plan change paid now still applies. Going on again
+ * plan and what it gives until the period ends, and a plan change paid now still applies. The period roll
+ * that ends it (RollPeriod) puts the website back on its customer's plan, a trial only as TrialSiteGuard
+ * allows. Going on again
  * opens nothing: the next renewal pass does. One Audit line per change; asking for what is set already
  * writes nothing.
  *

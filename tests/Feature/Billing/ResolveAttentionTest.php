@@ -76,14 +76,14 @@ function ratPlan(User $staff, string $site = 'SITEA000000000000000000001'): Open
 }
 
 /**
- * A cancelled order of website A with one transfer item per [reference => amount] (the order's own amount
- * when null): «paid_cancelled» and the money waiting for staff.
+ * A cancelled order (website A's plan, or $opened) with one transfer item per [reference => amount] (the
+ * order's own amount when null): «paid_cancelled» and the money waiting for staff.
  *
  * @param  array<string, int|null>  $transfers
  */
-function ratCancelledWith(User $staff, array $transfers): OpenedCheckout
+function ratCancelledWith(User $staff, array $transfers, ?OpenedCheckout $opened = null): OpenedCheckout
 {
-    $opened = ratPlan($staff);
+    $opened ??= ratPlan($staff);
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
     foreach ($transfers as $ref => $vnd) {
         expect(app(ConfirmPayment::class)->handle($staff, $opened->ulid, $vnd ?? $opened->amountVnd, $ref, now())->result)->toBe(ConfirmedPayment::RECORDED);
@@ -253,7 +253,9 @@ it('moves the only transfer of a cancelled order to a new order of the same cust
 it('moves a transfer to an order older than the one it waits on, locking the two orders in ascending id: the older first', function (): void {
     $staff = ratStaff();
     $target = ratPlan($staff, 'SITEB000000000000000000001');
-    $old = ratCancelledWith($staff, ['FTNEWER' => $target->amountVnd]);
+    // an order of services: website B already waits for its first plan, and one customer has one such website at a time
+    $old = ratCancelledWith($staff, ['FTNEWER' => $target->amountVnd],
+        app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, 'https://a.test/admin/thanh-toan'));
     $ids = DB::table('billing_checkouts')->whereIn('ulid', [$target->ulid, $old->ulid])->pluck('id', 'ulid');
     expect($ids[$old->ulid])->toBeGreaterThan($ids[$target->ulid]);
     $locked = [];
@@ -304,9 +306,9 @@ it('refuses a move that cannot pay the order chosen, in plain words, and leaves 
     $staff = ratStaff();
     $old = ratCancelledWith($staff, ['FTSMALL' => 10_000, 'FTA' => null]);
     $resolve = app(ResolveAttentionItem::class);
-    $new = ratPlan($staff);
     $paid = ratPlan($staff, 'SITEB000000000000000000001');
     app(ConfirmPayment::class)->handle($staff, $paid->ulid, $paid->amountVnd, 'FTPAID', now());
+    $new = ratPlan($staff);
 
     expect(ratRefusal(fn () => $resolve->move($staff, ratItem('FTA'), $old->ulid, now()))?->reason)->toBe(CheckoutRefused::MOVE_SAME_ORDER)
         ->and(ratRefusal(fn () => $resolve->move($staff, ratItem('FTSMALL'), $new->ulid, now()))?->reason)->toBe(CheckoutRefused::UNDERPAID)
@@ -427,8 +429,8 @@ it('resolves an over-payment as refunded, once, with who and when and the excess
 
 it('refuses an order with nothing waiting, or a cancelled order whose transfers still wait; settles one whose transfers were all resolved', function (): void {
     $staff = ratStaff();
-    $plain = ratPlan($staff, 'SITEB000000000000000000001');
     $old = ratCancelledWith($staff, ['FTA' => null]);
+    $plain = ratPlan($staff, 'SITEB000000000000000000001');
 
     expect(ratRefusal(fn () => app(ResolveAttention::class)->handle($staff, $plain->ulid))?->reason)->toBe(CheckoutRefused::NOTHING_TO_RESOLVE)
         ->and(ratRefusal(fn () => app(ResolveAttention::class)->handle($staff, $old->ulid))?->reason)->toBe(CheckoutRefused::TRANSFERS_WAITING)

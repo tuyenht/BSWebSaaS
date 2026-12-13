@@ -23,7 +23,10 @@ use stdClass;
  * A website's first plan is bought by its checkout alone: when the checkout of a `new` subscription is
  * cancelled and no other checkout of that subscription waits for payment, the pending subscription is
  * cancelled with it, so it holds no price and does not count as the website's plan; the custom plan's set
- * it held is retired with it.
+ * it held is retired with it. The website, no longer waiting for a payment, counts toward its customer's
+ * limit again and is a free trial again only as TrialSiteGuard::fallBack() allows (paused otherwise), in
+ * the same transaction; what was judged goes in the audit line (trial, claim). The website's stage is then
+ * taken: nothing billing is locked after such a cancellation.
  *
  * A custom plan's upgrade or add-on waits on its checkout as a staged set: cancelling that checkout retires
  * the set in the same transaction, so it never takes effect and holds nobody on its features (the database
@@ -90,17 +93,23 @@ final class CheckoutCancellation
         $endsSubscription = $subscription !== null && $checkout->purpose === 'new' && $subscription->status === 'pending'
             && ! DB::table('billing_checkouts')->where('subscription_id', Cast::int($subscription->id))
                 ->whereIn('status', ['open', 'expired'])->exists();
+        $trial = null;
         if ($endsSubscription) {
             DB::update("update subscriptions set status = 'cancelled', updated_at = now() where id = ?", [Cast::int($subscription->id)]);
             $retired += DB::update(
                 "update subscription_item_sets set state = 'retired', updated_at = now() where subscription_id = ? and state <> 'retired'",
                 [Cast::int($subscription->id)],
             );
+            // the website keeps the plan it had: back on the free trial only as TrialSiteGuard allows
+            if (($subscription->kind ?? 'plan') === 'plan' && $subscription->site_id !== null) {
+                $trial = app(TrialSiteGuard::class)->fallBack($locks, Cast::int($subscription->site_id), ['subscription' => Cast::string($subscription->ulid)]);
+            }
         }
 
         Catalog::audit($actor, $auditAction, [
             'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'amount_vnd' => Cast::int($checkout->amount_vnd),
             'was' => Cast::string($checkout->status), 'subscription_cancelled' => $endsSubscription, 'sets_retired' => $retired,
+            ...($endsSubscription ? ['trial' => $trial['trial'] ?? null, 'claim' => $trial['claim'] ?? null] : []),
         ]);
     }
 }

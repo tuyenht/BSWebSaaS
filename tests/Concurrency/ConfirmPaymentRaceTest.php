@@ -209,6 +209,7 @@ it('records another transfer confirmed at the same moment on an order paid meanw
 it('refuses a transfer confirmed on two orders at the same moment on the second, naming the first', function (): void {
     $staff = cprStaff();
     $first = cprOpen($staff, 'SITEA000000000000000000001');
+    siteBToSecondCustomer();                                                        // one customer, one website waiting for payment
     $second = cprOpen($staff, 'SITEB000000000000000000001');
 
     $race = cprRace($staff, $first, 'FT777', $second, 'ft777');

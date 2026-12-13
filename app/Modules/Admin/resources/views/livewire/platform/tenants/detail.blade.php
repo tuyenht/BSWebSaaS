@@ -9,8 +9,7 @@
     $joined = $siteTime->forDisplay($tenant->created_at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
     $planLabel = $plan === null ? __('admin.customers_no_plan') : $plan->name;
     $siteStatus = fn (string $s): string => in_array($s, ['active', 'suspended'], true) ? __('admin.customers_status_'.$s) : __('admin.customers_site_status_'.$s);
-    // every website counts toward sites.max, as ProvisionSite counts them
-    $liveCount = $sites->count();
+    $liveCount = $sitesCounted;
     $sitesMax = (int) ($values['sites.max'] ?? 0);
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';

@@ -65,7 +65,7 @@ final class AuditCatalog
             'tenancy.plan.upgrade_invitation_changed', 'provisioning.plan.upgrade_invitation_changed',
             'tenancy.site.feature_overridden', 'provisioning.site.feature_overridden',
             'tenancy.site.feature_override_cleared', 'provisioning.site.feature_override_cleared',
-            'provisioning.site.locale_changed', 'provisioning.site.ai_unpaused', 'billing.site.paused_idle', 'billing.site.resumed', 'billing.site.reopened_paid',
+            'provisioning.site.locale_changed', 'provisioning.site.ai_unpaused', 'billing.site.paused_idle', 'billing.site.paused_unpaid', 'billing.site.resumed', 'billing.site.reopened_paid',
         ],
         'new_site' => ['provisioning.site.provisioned', 'provisioning.site.limit_overridden', 'provisioning.site.owner_invite_failed'],
         'support' => ['support.session.issued', 'support.session.entered', 'support.session.ended', 'support.session.notice_failed'],

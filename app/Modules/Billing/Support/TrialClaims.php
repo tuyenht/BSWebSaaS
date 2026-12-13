@@ -121,6 +121,38 @@ final class TrialClaims
     }
 
     /**
+     * Whether $value has a verified claim made for a website of customer $customerId (in the trash or not),
+     * under any live key and normalisation: the trial that claim allowed is this customer's, whose websites
+     * its own website limit (`sites.max`) holds, so another of them is not a second trial by the claim.
+     *
+     * The contract for whoever writes a claim (the sign-up): claim() is given the id of the trial website
+     * the claim is made for, in the transaction that makes that website, never null. A claim with no
+     * website (written without one, or its website row deleted: SET NULL) is nobody's here: it refuses a
+     * trial to every customer, as another customer's claim does (TrialSiteGuard: claimed).
+     */
+    public function heldBy(TrialClaimKind $kind, string $value, int $customerId): bool
+    {
+        $forms = $this->forms($kind, $value);
+
+        return $this->verifiedUnder($kind, self::digests($kind, $forms, $this->keys(record: true)['keys']), $customerId);
+    }
+
+    /**
+     * Whether a current key is set at all (TRIAL_CLAIM_KEY). Unset, nothing can be claimed or looked up;
+     * set, a key that would be refused still throws where it is used.
+     */
+    public function configured(): bool
+    {
+        return Cast::string(Cast::arr(Cast::arr(config('billing.trial_claim_keys'))['current'] ?? null)['key'] ?? null) !== '';
+    }
+
+    /** Whether any verified claim is stored, under whatever key: with no key set, those cannot be looked up. */
+    public function anyVerified(): bool
+    {
+        return TrialClaim::query()->where('verified', true)->exists();
+    }
+
+    /**
      * The claims stored per key version, and which versions are live (checked as claim() checks
      * them: a key that would be refused, or that is not the key its version was first used with,
      * throws here too). Read-only: a live version not used yet is listed as unchecked, not recorded.
@@ -195,12 +227,16 @@ final class TrialClaims
         return $pairs;
     }
 
-    /** @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex) */
-    private function verifiedUnder(TrialClaimKind $kind, array $pairs): bool
+    /**
+     * @param  list<array{0: int, 1: string}>  $pairs  (key version, HMAC as hex)
+     * @param  int|null  $customerId  only a claim made for a website of that customer
+     */
+    private function verifiedUnder(TrialClaimKind $kind, array $pairs, ?int $customerId = null): bool
     {
         return TrialClaim::query()
             ->where('kind', $kind->value)
             ->where('verified', true)
+            ->when($customerId !== null, static fn (Builder $q): Builder => $q->whereIn('site_id', DB::table('sites')->select('id')->where('tenant_id', $customerId)))
             ->where(static function (Builder $any) use ($pairs): void {
                 foreach ($pairs as [$version, $digest]) {
                     $any->orWhere(static fn (Builder $one): Builder => $one

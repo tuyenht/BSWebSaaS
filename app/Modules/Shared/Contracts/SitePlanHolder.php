@@ -6,7 +6,9 @@ namespace App\Modules\Shared\Contracts;
 
 /**
  * Which websites of a customer pay for a plan of their own now: a plan subscription active or past due
- * (one waiting for its first payment does not count). Such a website carries the plan it pays for in
+ * (one waiting for its first payment does not count, paidSiteIds()); and how many count toward the
+ * customer's `sites.max` (unsubscribedSiteCount(), Tenancy\Entitlement\SiteLimit: one paid up or waiting
+ * for its first payment is left out, one past due counts). Such a website carries the plan it pays for in
  * `sites.plan_id`, written by Tenancy\Actions\SetSitePlan, and a staff change of the customer's plan
  * (Tenancy\Actions\ChangeCustomerPlan) leaves it there.
  *
@@ -29,4 +31,12 @@ interface SitePlanHolder
      * @return list<int>
      */
     public function paidSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
+
+    /**
+     * How many of the customer's websites not in the trash count toward its limit; one query. A website
+     * paid up, or waiting for its first payment, is left out; one past due counts. $exceptSiteId: that
+     * website left out; $openOnly: the trial guard's count, so the paused websites are left out too and
+     * only a website paid up is, of those holding a plan (one waiting for a payment counts there).
+     */
+    public function unsubscribedSiteCount(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int;
 }

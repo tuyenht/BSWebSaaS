@@ -28,6 +28,9 @@ use PgSql\Connection;
  *   raw 23505.
  * - The same when the other session wrote an ACTIVE plan for the website: the website pays for a plan
  *   now, so the refusal says so (already_subscribed), not that a checkout waits.
+ * - First plans for two websites of one customer: the other session has taken the customer's lock and
+ *   written website B's pending plan, not committed yet; ours waits on that lock, then sees it and is
+ *   refused in plain words (pending_site_exists): a customer has one website waiting for payment.
  * - Two checkouts for a website whose pending plan exists: the other session holds that subscription FOR
  *   UPDATE and writes its checkout; ours waits on the subscription, then sees the checkout and is refused
  *   (open_exists).
@@ -346,6 +349,39 @@ it('refuses in plain words a plan for a website another session has just made pa
 
     expect($errors)->toBe([])
         ->and($refusal)->toBe(CheckoutRefused::ALREADY_SUBSCRIBED)
+        ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+it('refuses in plain words a first plan for a website while another session opens one for another website of the customer', function (): void {
+    $staff = corStaff();
+    $subUlid = (string) Str::ulid();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $price = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $lock = OpenCheckout::PENDING_LOCK.'1';
+    $rival = corSession();
+
+    try {
+        // as OpenCheckout does for website B: the customer's lock, then its pending plan, not committed yet
+        corRivalWrites($rival, <<<SQL
+            SELECT pg_advisory_xact_lock(hashtextextended('{$lock}', 0));
+            INSERT INTO subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status)
+            VALUES ('{$subUlid}', 1, 2, {$item}, 'plan', 1, 'monthly', {$price}, 'pending')
+            SQL);
+
+        $refusal = null;
+        try {
+            app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+        } catch (CheckoutRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(CheckoutRefused::PENDING_SITE_EXISTS)
         ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
         ->and(DB::table('billing_checkouts')->count())->toBe(0);
 });

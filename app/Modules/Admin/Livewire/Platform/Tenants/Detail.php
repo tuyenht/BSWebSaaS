@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Support\ContactPhone;
@@ -98,6 +99,8 @@ final class Detail extends Component
             'plan' => $plan,
             'values' => $values,
             'sites' => $sites,
+            // the websites counted toward sites.max, as ProvisionSite counts them (SiteLimit)
+            'sitesCounted' => app(SiteLimit::class)->counted($tenant->id),
             'history' => $history['rows'],
             'historyOlder' => $history['more'] ? $history['oldest'] : null,
             'historyCut' => $history['cut'],
