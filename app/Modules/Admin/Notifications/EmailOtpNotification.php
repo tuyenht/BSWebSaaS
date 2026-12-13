@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Notifications;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -20,8 +21,10 @@ use Throwable;
  * Because delivery is deferred to a worker (Horizon runs tries=1), a transient SMTP/worker blip
  * would otherwise silently lose a login code. So retry a few times with short backoffs (which finish
  * well inside the code's TTL), and audit a final failure so an undelivered code is visible.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): the code is never kept readable in Valkey.
  */
-final class EmailOtpNotification extends Notification implements ShouldQueue
+final class EmailOtpNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;
