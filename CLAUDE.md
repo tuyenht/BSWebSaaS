@@ -39,7 +39,7 @@ Many fresh majors → AI often suggests wrong syntax: follow the pinned version'
    - Octane `RequestReceived`/`RequestTerminated` hooks clear the current-site singleton; never keep request state in singletons/static properties — use `scoped()` bindings;
    - a concurrency test interleaving sites A/B through one worker pool → no leakage; PgBouncer transaction mode + prepared statements (D14). The real-pool hammer and D14 run locally only (`.claude/rules/tenancy-octane.md`);
    - the app runs as `app_user` (NOSUPERUSER/NOBYPASSRLS) — a superuser/owner bypasses RLS even with FORCE; migrations run as the privileged `pgsql_admin`; policies fail closed + `FORCE ROW LEVEL SECURITY`.
-3. **No cross-tenant exposure.** Search goes through **tenant tokens** (signed key embedding site_id), never app-side filtering alone.
+3. **No cross-tenant exposure.** Meilisearch (storefront only, when shipped) goes through **tenant tokens** (signed key embedding site_id), never app-side filtering alone; admin search always, and storefront search until Meilisearch ships, read the per-site word tables under RLS (ADR-23).
 4. **Never expose raw `bigint` ids** in URLs/APIs → **slug** (content) / **code** (order) / **content-hash key** (media, ADR-17 `{slug}-{SHA-256[:12]}`, anti-enumeration).
 5. **Safe uploads:** MIME whitelist + dangerous-extension blocklist (`.php .phar .phtml`…) + **magic-byte sniffing** (never trust extension/header) + **SVG sanitizing** + stored on R2 outside the web root.
 6. **Passwords = Argon2id** + a global pepper (never derived from the email). Audit through the Audit service (best-effort).
