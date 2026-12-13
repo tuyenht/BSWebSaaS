@@ -347,9 +347,14 @@ it('still opens the screen for a website that saved the retired Messenger chat, 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'messenger'], ['enabled' => true, 'public_id' => '100063789074118', 'load_strategy' => 'facade']);
 
-        $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertOk()->assertHasNoErrors()->html();
+        $screen = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertOk()->assertHasNoErrors();
 
-        expect($html)->not->toContain('Facebook Messenger Chat')->not->toContain('100063789074118')
+        expect($screen->html())->not->toContain('Facebook Messenger Chat')->not->toContain('100063789074118')
             ->and(TrackingProviders::all())->not->toHaveKey('messenger');
+
+        // saving the screen neither trips over the leftover row nor rewrites it
+        $screen->call('save')->assertHasNoErrors();
+        $row = SiteIntegration::query()->where('provider', 'messenger')->sole();
+        expect($row->enabled)->toBeTrue()->and($row->public_id)->toBe('100063789074118');
     });
 });
