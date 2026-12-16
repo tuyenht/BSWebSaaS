@@ -18,6 +18,10 @@
 // draws no failure state, so the page simply stays as it was.
 // `node --test tests/js/admin-nav-loading.test.mjs`.
 
+// The side menu's hover warm-up wraps the window's fetch first (it is imported, so it runs before this
+// module), so a page it serves passes through watchFetch() below like any Livewire page request.
+import './admin-nav-warm.js';
+
 export const VEIL_MS = 400;
 export const SLOW_MS = 8000;
 export const NAME_MAX = 80;
