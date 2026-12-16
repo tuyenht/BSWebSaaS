@@ -586,6 +586,10 @@ final class Editor extends Component
     #[Locked]
     public bool $pageHome = false;
 
+    /** This page is the Home page in any written language (the list and the approval diff read it so): «Loại trang» is «Trang chủ» only. */
+    #[Locked]
+    public bool $kindHome = false;
+
     /**
      * «Hẹn giờ đăng» of a scheduled entry (board 07): when it goes live, in the website's clock (a
      * datetime-local value). Client-set; judged when the field is left (updatedScheduleAt) and again by
@@ -3088,7 +3092,7 @@ final class Editor extends Component
         $preset = $this->ulid === null ? $this->parentLoaded : null;
         $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
-            'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
+            'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
     }
 
@@ -3714,7 +3718,7 @@ final class Editor extends Component
 
     /**
      * A pick in «Loại trang», judged as it arrives (kindRules): one of the kinds, on a page, «Trang chủ»
-     * only on the Home page. A refused pick is put back and the reason stays under the field. The kind
+     * only on the Home page (and nothing else there). A refused pick is put back and the reason stays under the field. The kind
      * is shared by every language, so it is picked in the website's default language only. The save
      * judges it again and writes it with the page.
      */
@@ -3747,33 +3751,38 @@ final class Editor extends Component
 
     /**
      * «Loại trang» as the rules judge it: one of the kinds (or none: a form that did not read it), on a
-     * page only, «Trang chủ» only on the website's Home page (the page at its root address) or on a page
-     * that already has it.
+     * page only, «Trang chủ» only on the website's Home page (the page at its root address, in any language)
+     * or on a page that already has it, and nothing but «Trang chủ» there.
      *
      * @return list<mixed>
      */
     private function kindRules(): array
     {
         return ['nullable', 'string', Rule::enum(PageKind::class), function (string $attribute, mixed $value, Closure $fail): void {
-            if ($this->type !== 'page' || ($value === PageKind::Home->value && ! $this->pageHome && $this->pageKindLoaded !== PageKind::Home->value)) {
+            $onHome = $this->kindHome || $this->pageKindLoaded === PageKind::Home->value;
+            // «Trang chủ» only on the Home page, and nothing else there (leaving it is picking another page as the Home page)
+            // a Home page that already stores another kind keeps it until saved as «Trang chủ» (the one move offered)
+            $refused = $value !== null && $value !== '' && ($onHome ? $value !== PageKind::Home->value && $value !== $this->pageKindLoaded : $value === PageKind::Home->value);
+            if ($this->type !== 'page' || $refused) {
                 $fail(Cast::string(__('entries.ed.kind_invalid')));
             }
         }];
     }
 
     /**
-     * The kinds the picker lists, in the board's order: «Trang chủ» only on the Home page or on a page
-     * that has it already (making another page the Home page moves addresses: not done from here).
+     * The kinds the picker lists, in the board's order: only «Trang chủ» on the Home page or on a page that
+     * has it already, every other kind elsewhere (leaving Home is picking another page as the Home page,
+     * which moves addresses: not done from here).
      *
      * @return list<string>
      */
     private function kindChoices(): array
     {
-        $home = $this->pageHome || $this->pageKindLoaded === PageKind::Home->value;
+        $home = $this->kindHome || $this->pageKindLoaded === PageKind::Home->value;
 
         return array_values(array_map(
             static fn (PageKind $kind): string => $kind->value,
-            array_filter(PageKindNames::ORDER, static fn (PageKind $kind): bool => $home || $kind !== PageKind::Home),
+            array_filter(PageKindNames::ORDER, static fn (PageKind $kind): bool => $home === ($kind === PageKind::Home)),
         ));
     }
 
@@ -3786,7 +3795,7 @@ final class Editor extends Component
     /** A stored kind as the field shows it (its value). */
     private function kindShown(?PageKind $kind): string
     {
-        return ($kind ?? ($this->pageHome ? PageKind::Home : PageKind::Standard))->value;
+        return ($kind ?? ($this->kindHome ? PageKind::Home : PageKind::Standard))->value;
     }
 
     /** Whether this save changes the page's kind: a kind read and picked anew. */
@@ -3803,7 +3812,7 @@ final class Editor extends Component
     {
         $picked = PageKind::tryFrom($this->pageKind);
 
-        return $picked === PageKind::Home && $this->pageHome ? null : PageKind::stored($picked);
+        return $picked === PageKind::Home && $this->kindHome ? null : PageKind::stored($picked);
     }
 
     /** After a save that went through: the kind picked is the one the next save compares against. */
@@ -3859,6 +3868,8 @@ final class Editor extends Component
             // a language not written yet has no slug to tell: asked once, so its link stays the root
             default => HomePages::is($entry),
         };
+        // the kind reads the Home page in any language, as the list does: what frameRights asked is reused, else one query
+        $this->kindHome = $this->mayTrash || $entry->status === EntryStatus::Published->value ? $this->homePage : ($this->pageHome || HomePages::is($entry));
         $parent = $entry->parent_id === null ? null : Entry::withTrashed()->whereKey($entry->parent_id)->first(['id', 'site_id', 'ulid', 'type']);
         $this->parentUlid = $parent?->ulid;
         $this->parentLoaded = $parent?->ulid;

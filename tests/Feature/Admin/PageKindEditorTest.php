@@ -113,7 +113,39 @@ it('reads a plain Home page as «Trang chủ» and offers it there only', functi
             ->assertSet('pageHome', true)
             ->assertSet('pageKind', 'home')
             ->assertSeeHtml('data-kind="home"')
-            ->assertSeeInOrder(['Trang chủ', 'Mẫu: Trang chủ', 'Trang thường']);
+            ->assertSeeInOrder(['Trang chủ', 'Mẫu: Trang chủ'])
+            // leaving Home is «chọn trang khác làm trang chủ», not a kind pick
+            ->assertDontSeeHtml('data-kind="standard"')->assertDontSeeHtml('data-kind="about"')->assertDontSeeHtml('data-kind="legal"');
+    });
+});
+
+it('refuses any kind but «Trang chủ» on the Home page, a crafted request too, and saves nothing', function (string $value): void {
+    $user = kindEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user, $value): void {
+        $home = kindEdPage(null, 'home');
+        Livewire::actingAs($user)->test(Editor::class, ['ulid' => $home->ulid])
+            ->set('pageKind', $value)
+            ->assertHasErrors(['pageKind'])
+            ->assertSet('pageKind', 'home')
+            ->call('save')
+            ->assertHasNoErrors();
+        expect($home->fresh()->page_kind)->toBeNull();
+    });
+})->with(['a plain page' => ['standard'], 'Giới thiệu' => ['about']]);
+
+it('reads a page that is the Home page in another language only as «Trang chủ», for a member who may not delete it too', function (): void {
+    $user = kindEdMember(['entries.view', 'entries.edit.any']);
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        SiteLocaleRow::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $page = kindEdPage(null, 'gioi-thieu-cong-ty');
+        $page->translations()->create(['locale' => 'en', 'title' => 'Home', 'slug' => 'home', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('pageHome', false)
+            ->assertSet('kindHome', true)
+            ->assertSet('pageKind', 'home')
+            ->assertSeeHtml('data-kind="home"')->assertDontSeeHtml('data-kind="standard"');
     });
 });
 
@@ -502,9 +534,10 @@ it('stores no kind on the Home page when «Trang chủ» is picked again, and th
         $home = kindEdPage(null, 'home');
         $other = kindEdPage(null, 'trang-khac');
 
+        // a Home page that stores another kind (saved before the Home page was held to «Trang chủ») opens with it and can go back
+        $home->forceFill(['page_kind' => PageKind::About])->save();
         $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $home->ulid])
-            ->set('pageKind', 'about')->call('save')->assertHasNoErrors();
-        expect($home->fresh()->page_kind)->toBe(PageKind::About);
+            ->assertSet('pageKind', 'about')->assertHasNoErrors();
         $editor->set('pageKind', 'home')->call('save')->assertHasNoErrors()->assertSet('pageKind', 'home');
         expect($home->fresh()->page_kind)->toBeNull();
 
