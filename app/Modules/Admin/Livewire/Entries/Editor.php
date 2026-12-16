@@ -3795,10 +3795,15 @@ final class Editor extends Component
         return $this->type === 'page' && $this->pageKindLoaded !== '' && $this->pageKind !== '' && $this->pageKind !== $this->pageKindLoaded;
     }
 
-    /** The kind picked, as it is stored (a plain page as none). */
+    /**
+     * The kind picked, as it is stored: a plain page as none, and the Home page's own kind as none too
+     * (kindShown reads none there as «Trang chủ»), so each state has one stored form.
+     */
     private function kindPicked(): ?PageKind
     {
-        return PageKind::stored(PageKind::tryFrom($this->pageKind));
+        $picked = PageKind::tryFrom($this->pageKind);
+
+        return $picked === PageKind::Home && $this->pageHome ? null : PageKind::stored($picked);
     }
 
     /** After a save that went through: the kind picked is the one the next save compares against. */

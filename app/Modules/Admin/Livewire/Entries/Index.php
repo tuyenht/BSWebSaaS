@@ -4125,15 +4125,19 @@ final class Index extends Component
      */
     private function templateFacet(EloquentCollection $base): array
     {
+        $page = $this->entryType === 'page';
         $byTemplate = [];
         foreach ($base as $entry) {
-            $template = PageKindNames::of($entry->page_kind)->value;
+            $template = $page ? PageKindNames::shown($entry)->value : ($entry->template_override ?? self::TEMPLATE_NONE);
             if (! isset($byTemplate[$template])) {
-                $byTemplate[$template] = ['value' => $template, 'label' => PageKindNames::templateOfValue($template), 'count' => 0, 'active' => in_array($template, $this->templateF, true)];
+                $label = $page ? PageKindNames::templateOfValue($template) : ($template === self::TEMPLATE_NONE ? __('entries.template_default') : $template);
+                $byTemplate[$template] = ['value' => $template, 'label' => (string) $label, 'count' => 0, 'active' => in_array($template, $this->templateF, true)];
             }
             $byTemplate[$template]['count']++;
         }
-        uksort($byTemplate, fn (string $a, string $b): int => self::kindRank($a) <=> self::kindRank($b));
+        if ($page) {
+            uksort($byTemplate, fn (string $a, string $b): int => self::kindRank($a) <=> self::kindRank($b));
+        }
 
         return array_values($byTemplate);
     }
@@ -4176,7 +4180,9 @@ final class Index extends Component
             }
         }
 
-        if ($this->templateF !== [] && ! in_array(PageKindNames::of($entry->page_kind)->value, $this->templateF, true)) {
+        // a page's «Mẫu trang» is its kind; a post's is its template
+        $template = $this->entryType === 'page' ? PageKindNames::shown($entry)->value : ($entry->template_override ?? self::TEMPLATE_NONE);
+        if ($this->templateF !== [] && ! in_array($template, $this->templateF, true)) {
             return false;
         }
 

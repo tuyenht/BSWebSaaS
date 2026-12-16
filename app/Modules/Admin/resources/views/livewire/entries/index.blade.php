@@ -580,7 +580,7 @@
                                         :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)])" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
-                                        <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template($entry->page_kind)]) }}</span>
+                                        <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
                                     @endif
                                     {{-- as in the design, views are named only once there are some --}}
                                     @if ($isLive && $entry->view_count > 0)

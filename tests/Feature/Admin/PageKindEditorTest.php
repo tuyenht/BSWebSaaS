@@ -478,6 +478,7 @@ it('opens a page band led text from ?builder=1 as its layout, with the builder\'
             ->assertSet('prose', true)->assertSet('builderOpen', false);
 
         $open = Livewire::withQueryParams(['builder' => '1'])->actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('changes', 0)
             ->assertSet('builderOpen', true)
             ->assertSet('prose', false)
             ->assertSet('proseHead', null)
@@ -494,3 +495,78 @@ function kindEdListed(mixed $component): array
         ->map(fn (array $row): string => (string) $row['entry']->translations->firstWhere('locale', 'vi')?->title)
         ->all();
 }
+
+it('stores no kind on the Home page when «Trang chủ» is picked again, and the list names it «Trang chủ»', function (): void {
+    $user = kindEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $home = kindEdPage(null, 'home');
+        $other = kindEdPage(null, 'trang-khac');
+
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $home->ulid])
+            ->set('pageKind', 'about')->call('save')->assertHasNoErrors();
+        expect($home->fresh()->page_kind)->toBe(PageKind::About);
+        $editor->set('pageKind', 'home')->call('save')->assertHasNoErrors()->assertSet('pageKind', 'home');
+        expect($home->fresh()->page_kind)->toBeNull();
+
+        // the list reads the Home page as «Trang chủ» (no stored kind), a plain page as «Mặc định»
+        $list = Livewire::actingAs($user)->test(Index::class)->assertSee('Mẫu: Trang chủ')->assertSee('Mẫu: Mặc định');
+        $list->set('templateF', ['home']);
+        expect(kindEdListed($list))->toBe(['T home']);
+        $list->set('templateF', ['standard']);
+        expect(kindEdListed($list))->toBe(['T trang-khac']);
+
+        // a Home page that still stores 'home' reads the same
+        $home->forceFill(['page_kind' => PageKind::Home])->save();
+        $list = Livewire::actingAs($user)->test(Index::class)->set('templateF', ['home']);
+        expect(kindEdListed($list))->toBe(['T home']);
+
+        // and the database path names the Home page the same way
+        $filter = fn (array $kinds): EntryListFilter => new EntryListFilter('page', 'all', null, '', [], [], $kinds, [], ['vi'], 'vi', null, null);
+        $home->forceFill(['page_kind' => null])->save();
+        $query = fn (array $kinds): EntryListQuery => new EntryListQuery($filter($kinds), 1, static fn () => null);
+        expect($query(['home'])->filtered()->pluck('entries.id')->all())->toBe([$home->id])
+            ->and($query(['standard'])->filtered()->pluck('entries.id')->all())->toBe([$other->id])
+            ->and($query([])->templateValues())->toEqualCanonicalizing(['home', 'standard'])
+            ->and($query([])->facets(false)['template'])->toEqualCanonicalizing(['home' => 1, 'standard' => 1]);
+    });
+});
+
+it('shows no «Loại trang» row in an approval when the Home page\'s kind is picked back to «Trang chủ»', function (): void {
+    $publisher = kindEdMember();
+    $writer = kindEdMember(['entries.view', 'entries.edit.any'], 'kind-writer');
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $home = kindEdPage(null, 'home');
+        app(PublishEntry::class)->handle($home->fresh(), 'vi', $publisher);
+
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $home->ulid])
+            ->set('pageKind', 'about')->set('pageKind', 'home')
+            ->set('title', 'Trang chủ mới')
+            ->call('save')->assertHasNoErrors();
+        $live = $home->fresh();
+        $change = EntryDraft::query()->where('entry_id', $home->id)->firstOrFail();
+        $diff = app(PendingChangeDiff::class)->between($live, $change, $live->translations()->get()->keyBy('locale'), null, fn (array $ids): array => [], ['vi'], MediaRefs::rows([]));
+        expect(collect($diff['rows'])->firstWhere('label', __('entries.rev.f_kind')))->toBeNull();
+
+        // a change that holds the stored form of an older save reads the same
+        $content = $change->content;
+        $content['shared']['page_kind'] = 'home';
+        $change->forceFill(['content' => $content])->save();
+        $diff = app(PendingChangeDiff::class)->between($live, $change->fresh(), $live->translations()->get()->keyBy('locale'), null, fn (array $ids): array => [], ['vi'], MediaRefs::rows([]));
+        expect(collect($diff['rows'])->firstWhere('label', __('entries.rev.f_kind')))->toBeNull();
+    });
+});
+
+it('keeps a post list\'s «Mẫu trang» link filtering by template, not by kind', function (): void {
+    $user = kindEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $first = kindEdPost();
+        $wide = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => [], 'template_override' => 'hero']);
+        $wide->assignCategories([Taxonomy::query()->where('vocabulary', 'post_cat')->firstOrFail()->id]);
+        $wide->translations()->create(['locale' => 'vi', 'title' => 'Bài rộng', 'slug' => 'bai-rong', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        $list = Livewire::actingAs($user)->withQueryParams(['tpl' => ['hero']])->test(Index::class, ['section' => 'posts']);
+        expect(kindEdListed($list))->toBe(['Bài rộng']);
+        $list = Livewire::actingAs($user)->withQueryParams(['tpl' => [EntryListFilter::TEMPLATE_NONE]])->test(Index::class, ['section' => 'posts']);
+        expect(kindEdListed($list))->toBe(['Máy phay mới']);
+    });
+});

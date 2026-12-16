@@ -119,8 +119,10 @@ final readonly class PendingChangeDiff
         }
         // «Loại trang»: a page's kind (its layout follows it), when the change holds one; a plain page as none
         if ($entry->type === 'page' && array_key_exists('page_kind', $shared)) {
-            $kind = PageKind::stored(is_string($shared['page_kind']) ? PageKind::tryFrom($shared['page_kind']) : null);
-            $liveKind = PageKind::stored($entry->page_kind);
+            // each side as the page shows it: the Home page stores no kind, so none reads «Trang chủ» there
+            $none = PageKindNames::isHome($entry) ? PageKind::Home : PageKind::Standard;
+            $kind = (is_string($shared['page_kind']) ? PageKind::tryFrom($shared['page_kind']) : null) ?? $none;
+            $liveKind = $entry->page_kind ?? $none;
             if ($kind !== $liveKind) {
                 $rows[] = ['code' => null, 'label' => Cast::string(__('entries.rev.f_kind')), 'now' => PageKindNames::label($kind), 'seen' => PageKindNames::label($liveKind)];
             }

@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Cms\Enums\PageKind;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HomePages;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -22,6 +26,32 @@ final class PageKindNames
     public static function of(?PageKind $kind): PageKind
     {
         return $kind ?? PageKind::Standard;
+    }
+
+    /**
+     * The kind a page shows: the one stored, else «Trang chủ» on the website's Home page and «Trang thường»
+     * on any other. The Home page stores no kind (so it has one stored form, as a plain page has), and a
+     * page that still stores 'home' reads the same.
+     */
+    public static function shown(Entry $entry): PageKind
+    {
+        return $entry->page_kind ?? (self::isHome($entry) ? PageKind::Home : PageKind::Standard);
+    }
+
+    /**
+     * Whether the page is the Home page, from the translations the row already carries (no query), else
+     * asked once (HomePages).
+     */
+    public static function isHome(Entry $entry): bool
+    {
+        if ($entry->type !== 'page') {
+            return false;
+        }
+        if ($entry->relationLoaded('translations')) {
+            return $entry->translations->contains(static fn (EntryTranslation $t): bool => in_array($t->slug, [PathBuilder::HOME_SLUG, ''], true));
+        }
+
+        return HomePages::is($entry);
     }
 
     /** The kind's name («Giới thiệu»). */
