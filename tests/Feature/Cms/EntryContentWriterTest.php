@@ -48,6 +48,7 @@ it('reads the snapshot shape the revision recorder writes, unchanged', function 
             'author_name' => null,
             'cover_alt' => null,
             'focus_keyword' => null,
+            'page_kind' => null, // a plain page
         ]);
     });
 });
@@ -72,6 +73,8 @@ it('reads content that cannot be written today as null', function (array $change
     'image words holding markup' => [['cover_alt' => 'Ảnh <b>xưởng</b>']],
     'a focus keyword longer than its column' => [['focus_keyword' => str_repeat('a', 121)]],
     'a focus keyword that is not text' => [['focus_keyword' => 5]],
+    'a page kind that does not exist' => [['page_kind' => 'shop']],
+    'a page kind that is not text' => [['page_kind' => 5]],
     'a focus keyword holding markup' => [['focus_keyword' => 'gia công <b>CNC</b>']],
 ]);
 
