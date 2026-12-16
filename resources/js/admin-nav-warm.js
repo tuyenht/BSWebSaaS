@@ -1,4 +1,5 @@
-// The side menu's pages load while the pointer rests on a link (or the link holds keyboard focus), so a
+// The side menu's pages load while the pointer rests on a link (or the link holds keyboard focus, or a
+// finger touches it), so a
 // click often finds its page already here. Links marked data-nav-warm (the side menus and the logo links,
 // never the entry of the page being shown) are fetched after WARM_DELAY_MS, exactly as Livewire asks for a
 // page (same address, X-Livewire-Navigate). When Livewire's own request for that page comes (on the press,
@@ -189,6 +190,15 @@ export function onHover(e, enter) {
     }
 }
 
+// a finger on a marked link: a touch screen has no hover (the mouse events it sends come only after the
+// finger lifts, just before the click), so the page is asked for at once, while the finger is still down
+export function onTouch(e) {
+    const link = e.target.closest?.('a[href][data-nav-warm]');
+    if (link) {
+        warm(link);
+    }
+}
+
 // a form sent the classic way (not through fetch) is a write too
 export function onSubmit(e) {
     if (! isRead(e.submitter?.getAttribute('formmethod') ?? e.target.getAttribute('method'))) {
@@ -201,5 +211,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     for (const [type, enter] of [['mouseover', true], ['focusin', true], ['mouseout', false], ['focusout', false]]) {
         document.addEventListener(type, (e) => onHover(e, enter), true);
     }
+    document.addEventListener('touchstart', onTouch, { capture: true, passive: true });
     document.addEventListener('submit', onSubmit, true);
 }
