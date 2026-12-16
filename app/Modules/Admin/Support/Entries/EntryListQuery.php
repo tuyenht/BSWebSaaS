@@ -2,7 +2,9 @@
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use Closure;
@@ -32,8 +34,18 @@ final class EntryListQuery
     /** Counts stop past this many rows ("hơn 10.000"); numbered pages reach this far into a list. */
     public const int CAP = 10_000;
 
+    /**
+     * The kind a page shows, as SQL (one binding: the website's Home page ids as a bigint array, homeKindBinding()):
+     * the one stored, else «home» on the Home page (a page with the home slug in some language; it stores no
+     * kind) and «standard» on any other.
+     */
+    private const string KIND_SQL = "coalesce(entries.page_kind, case when entries.id = any(?::bigint[]) then 'home' else 'standard' end)";
+
+    /** @var list<int>|null the ids of the website's Home pages, once read (see homeKindBinding()) */
+    private ?array $homeIds = null;
+
     /** What a row of the list reads (no meta, no body). */
-    public const array COLUMNS = ['id', 'ulid', 'site_id', 'type', 'status', 'parent_id', 'template_override', 'author_id',
+    public const array COLUMNS = ['id', 'ulid', 'site_id', 'type', 'status', 'parent_id', 'template_override', 'page_kind', 'author_id',
         'published_at', 'expires_at', 'position', 'created_at', 'updated_at', 'deleted_at', 'view_count', 'workflow_state', 'scheduled_by'];
 
     /**
@@ -61,6 +73,22 @@ final class EntryListQuery
         private readonly Closure $select,
     ) {
         $this->type = $filter->type === 'post' ? 'post' : 'page';
+    }
+
+    /**
+     * The binding of KIND_SQL: the website's Home page ids (an entry with the home slug, or an empty one,
+     * in some enabled language: the locale bound lets the index (site_id, locale, (slug::text)) seek, as the slug is compared as text), read once per list query.
+     */
+    private function homeKindBinding(): string
+    {
+        if ($this->homeIds === null) {
+            $this->homeIds = [];
+            foreach (DB::select('select entry_id from entry_translations where site_id = ? and locale = any(?::text[]) and slug::text in (\''.PathBuilder::HOME_SLUG."', '')", [$this->siteId, self::pgArray($this->filter->locales)]) as $row) {
+                $this->homeIds[] = Cast::int(((array) $row)['entry_id']);
+            }
+        }
+
+        return self::pgArray($this->homeIds);
     }
 
     /**
@@ -217,7 +245,11 @@ final class EntryListQuery
             }
         }
 
-        if ($f->templates !== []) {
+        // «Mẫu trang» of a page list: the page's kind (its layout follows it), a plain page stored as none
+        if ($f->templates !== [] && $this->type === 'page') {
+            $kinds = array_values(array_filter($f->templates, static fn (string $value): bool => PageKind::tryFrom($value) !== null));
+            $query->whereRaw(self::KIND_SQL.' = any(?::text[])', [$this->homeKindBinding(), self::pgArray($kinds)]);
+        } elseif ($f->templates !== []) {
             $named = array_values(array_diff($f->templates, [EntryListFilter::TEMPLATE_NONE]));
             $none = in_array(EntryListFilter::TEMPLATE_NONE, $f->templates, true);
             $query->where(function (Builder $template) use ($named, $none): void {
@@ -704,6 +736,10 @@ final class EntryListQuery
         $rows->columns = null;
         $rows->bindings['select'] = [];
         $rows->select(['entries.author_id', 'entries.template_override']);
+        // a page list's «Mẫu trang» counts the kinds (a plain page stored as none)
+        if ($this->type === 'page') {
+            $rows->selectRaw(self::KIND_SQL.' as kind', [$this->homeKindBinding()]);
+        }
         if ($multilingual) {
             $rows->selectRaw('array(select lt.locale from entry_translations lt where lt.site_id = ? and lt.entry_id = entries.id) as locs', [$this->siteId]);
         }
@@ -715,7 +751,9 @@ final class EntryListQuery
         $n = count($this->filter->locales);
         $parts = ["select 'n'::text as k, null::text as v, count(*) as c from w",
             "select 'author', author_id::text, count(*) from w group by author_id",
-            "select 'template', template_override, count(*) from w group by template_override"];
+            $this->type === 'page'
+                ? "select 'template', kind, count(*) from w group by kind"
+                : "select 'template', template_override, count(*) from w group by template_override"];
         $bindings = [];
         if ($multilingual) {
             $marks = implode(', ', array_fill(0, $n, '?'));
@@ -827,7 +865,7 @@ final class EntryListQuery
 
     /**
      * The template values the type uses here (live, or in the Trash on the Trash tab); null is
-     * TEMPLATE_NONE.
+     * TEMPLATE_NONE. A page list's are the kinds its pages have (a plain page stored as none: 'standard').
      *
      * @return list<string>
      */
@@ -836,9 +874,10 @@ final class EntryListQuery
         $deleted = $this->filter->tab === 'trash' ? 'is not null' : 'is null';
         $out = [];
         $own = $this->filter->tab === 'trash' && $this->filter->trashOwner !== null;
-        $sql = "select distinct e.template_override as v from entries e where e.site_id = ? and e.type = '{$this->type}' and e.deleted_at {$deleted}"
-            .($own ? ' and e.author_id = ?' : '').' order by 1 nulls first';
-        foreach (DB::select($sql, [$this->siteId, ...($own ? [$this->filter->trashOwner] : [])]) as $row) {
+        $page = $this->type === 'page';
+        $sql = 'select distinct '.($page ? self::KIND_SQL : 'entries.template_override')." as v from entries where entries.site_id = ? and entries.type = '{$this->type}' and entries.deleted_at {$deleted}"
+            .($own ? ' and entries.author_id = ?' : '').' order by 1 nulls first';
+        foreach (DB::select($sql, [...($page ? [$this->homeKindBinding()] : []), $this->siteId, ...($own ? [$this->filter->trashOwner] : [])]) as $row) {
             $value = ((array) $row)['v'] ?? null;
             $out[] = is_string($value) ? $value : EntryListFilter::TEMPLATE_NONE;
         }

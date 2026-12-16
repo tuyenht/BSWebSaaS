@@ -35,8 +35,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  */
 final readonly class EntryDraftApplier
 {
-    /** The shared fields a revision snapshot carries (the category is written separately). */
-    private const array SNAPSHOT_SHARED = ['template_override', 'cover_media_id', 'meta'];
+    /** The shared fields a revision snapshot carries (the category is written separately; a page's kind only when the change holds one). */
+    private const array SNAPSHOT_SHARED = ['template_override', 'cover_media_id', 'meta', 'page_kind'];
 
     public function __construct(
         private EntryContentWriter $writer,
@@ -52,7 +52,7 @@ final readonly class EntryDraftApplier
      * content that is leaving the website): such a language, or such a category, is skipped and
      * reported, so taking content offline never fails on it.
      *
-     * `all_locales` is true when a field every language shares (template, cover, meta, category)
+     * `all_locales` is true when a field every language shares (template, cover, meta, a page's kind, category)
      * changed — the caller then records every language's revision.
      *
      * $actor is the person whose decision puts the change in: a new primary category must lie

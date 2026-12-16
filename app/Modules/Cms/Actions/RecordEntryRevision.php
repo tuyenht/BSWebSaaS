@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Actions;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
@@ -19,7 +20,8 @@ use Illuminate\Support\Facades\DB;
  *
  * What a snapshot holds: the locale's title, slug, body, excerpt, SEO fields, OG image and author
  * name (the byline readers see, free text; a snapshot from before it existed has no such key), plus
- * the entry's shared template_override, cover_media_id and meta. NOT status / workflow_state /
+ * the entry's shared template_override, cover_media_id and meta, and a page's kind (page_kind, null for
+ * a plain page; a post's snapshot has no such key, nor has one taken before pages had a kind). NOT status / workflow_state /
  * published_at (restoring content is not a change of status), categories (a category can move
  * the entry into another section and so under another approval workflow — that stays the job of
  * the category write path), author or position. `v` is the snapshot format, so a reader can tell
@@ -82,7 +84,7 @@ final readonly class RecordEntryRevision
     /**
      * The content of one locale as it stands now.
      *
-     * @return array{v: int, title: string, slug: string, body: array<array-key, mixed>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name: string|null, cover_alt: string|null, focus_keyword: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>}
+     * @return array{v: int, title: string, slug: string, body: array<array-key, mixed>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name: string|null, cover_alt: string|null, focus_keyword: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
      */
     public static function snapshot(Entry $entry, EntryTranslation $translation): array
     {
@@ -104,7 +106,7 @@ final readonly class RecordEntryRevision
             'template_override' => self::stringOrNull($entry->getAttribute('template_override')),
             'cover_media_id' => self::intOrNull($entry->getAttribute('cover_media_id')),
             'meta' => is_array($meta) ? $meta : [],
-        ];
+        ] + ($entry->type === 'page' ? ['page_kind' => PageKind::stored($entry->page_kind)?->value] : []);
     }
 
     private static function stringOrNull(mixed $value): ?string
