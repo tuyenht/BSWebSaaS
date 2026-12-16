@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetPrimaryDomain;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Models\Domain;
@@ -45,6 +46,9 @@ use Throwable;
  *    domain; announced for the trail (DomainMadePrimary). For the spelling that runs, the site's
  *    managers hear once, in one notice, that HTTPS is on — and that the name became the primary when
  *    it did (DomainNeedsAttention `secured` / `secured_primary`).
+ *  - When the request ends `failed` (the last try found no certificate, or broke), the managers hear
+ *    once, for the spelling that runs, that HTTPS could not be turned on (`https_failed`): only the
+ *    try that settled the row tells.
  *
  * `domains` is a GLOBAL table (D6): the outcome is written with no tenant context; the primary switch
  * runs inside the site's.
@@ -71,8 +75,15 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
 
     public int $timeout = 90;
 
+    /**
+     * Seconds the job's hold outlives the time after which a `pending` row with no job in flight is
+     * taken as having lost it (UnsecuredDomains::STALE_AFTER_SECONDS): a job still waiting in a busy
+     * queue then still holds its name, and no second job is queued for it.
+     */
+    public const int UNIQUE_MARGIN_SECONDS = 7200;
+
     /** Seconds the name stays held for this job; the hold ends as soon as the job ends. */
-    public int $uniqueFor = self::SETTLES_WITHIN;
+    public int $uniqueFor = UnsecuredDomains::STALE_AFTER_SECONDS + self::UNIQUE_MARGIN_SECONDS;
 
     public function __construct(public int $siteId, public string $host) {}
 
@@ -143,6 +154,10 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         if ($problem !== null) {
             $this->holdName();
 
+            if ($settled > 0) {
+                $this->tellFailed();
+            }
+
             return;
         }
 
@@ -166,7 +181,24 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
 
         if ($settled > 0) {
             app(SiteResolver::class)->forget($this->host);
+            $this->tellFailed();
         }
+    }
+
+    /** HTTPS could not be turned on: the managers hear it once, for the spelling that runs. */
+    private function tellFailed(): void
+    {
+        if ($this->runs()) {
+            event(new DomainNeedsAttention($this->siteId, 'https_failed', [$this->host]));
+        }
+    }
+
+    /** The row is the spelling visitors use (not the one that only redirects). */
+    private function runs(): bool
+    {
+        $row = Domain::query()->where('site_id', $this->siteId)->where('hostname', $this->host)->first(['is_redirect']);
+
+        return $row !== null && ! $row->is_redirect;
     }
 
     /** Hold the name until HOLD_SECONDS after this job's first try. */
@@ -189,7 +221,7 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
      */
     private function secured(Tenancy $tenancy): void
     {
-        $row = Domain::query()->where('site_id', $this->siteId)->where('hostname', $this->host)->first(['is_redirect']);
+        $runs = $this->runs();
         $primary = null;
 
         try {
@@ -203,7 +235,7 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
             event(new DomainMadePrimary($this->siteId, $primary->hostname));
         }
 
-        if ($row !== null && ! $row->is_redirect) {
+        if ($runs) {
             event(new DomainNeedsAttention($this->siteId, $primary !== null ? 'secured_primary' : 'secured', [$this->host]));
         }
     }

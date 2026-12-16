@@ -102,7 +102,7 @@
                     $g->state === 'verified' => [__('admin.domains_msg_verified'), null, 'info', null],
                     $g->state === 'issuing' => [__('admin.domains_msg_issuing'), null, 'info', null],
                     $g->state === 'https_err' => [__('admin.domains_https_err_'.$err), $retry ? __('admin.domains_https_err_ratelimit', ['minutes' => $retryMinutes]) : null, 'danger', __('admin.domains_https_err_'.$err.'_adv')],
-                    $g->state === 'failing' => [__('admin.domains_msg_failing', ['date' => $g->until?->format('d/m/Y')]), $g->primary ? __('admin.domains_msg_failing_primary') : null, 'danger', null],
+                    $g->state === 'failing' => [__('admin.domains_msg_failing'.($g->failingWhy !== null ? '_'.$g->failingWhy : ''), ['date' => $g->until?->format('d/m/Y'), 'name' => $name]), $g->primary ? __('admin.domains_msg_failing_primary') : null, 'danger', null],
                     $g->state === 'expiring' => [__('admin.domains_msg_expiring', ['n' => $g->daysLeft, 'date' => $g->until?->format('d/m/Y')]), __('admin.domains_msg_expiring_fix'), 'danger', null],
                     $g->state === 'lost' => [__('admin.domains_msg_lost'), null, 'danger', null],
                     $g->primary => [__('admin.domains_msg_active_primary', ['host' => $display($g->runs)]), null, 'ok', null],

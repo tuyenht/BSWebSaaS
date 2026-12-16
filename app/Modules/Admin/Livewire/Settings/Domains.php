@@ -320,7 +320,7 @@ final class Domains extends Component
 
                 // Said now, with the real wait; the screen also reads it from the limiter and the
                 // hold, so it survives a reload.
-                $this->flash(__('admin.domains_https_err_ratelimit', ['minutes' => SiteDomains::httpsWaitMinutes($group->runs)]), 'error');
+                $this->flash(__('admin.domains_https_err_ratelimit', ['minutes' => max(1, SiteDomains::httpsWaitMinutes($group->runs))]), 'error');
 
                 return;
             }

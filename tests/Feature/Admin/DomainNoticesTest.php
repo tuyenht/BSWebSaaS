@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Illuminate\Notifications\ChannelManager;
+use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -217,7 +218,75 @@ it('reads every notice in plain words', function (string $variant): void {
     expect($notice->summary())->toContain('shop.example, www.shop.example')
         ->and($notice->summary())->not->toContain('notifications.')
         ->and($notice->summary())->not->toContain(':until');
-})->with(['failing', 'expiring', 'lost', 'recovered', 'wait_expired', 'taken_over', 'secured', 'secured_primary']);
+})->with(['failing', 'failing_unknown', 'failing_lame', 'expiring', 'lost', 'recovered', 'wait_expired', 'taken_over', 'secured', 'secured_primary', 'https_failed']);
+
+it('writes every mail in plain words', function (string $variant): void {
+    $owner = domainManager(1, 'owner');
+    $notice = new DomainNoticeNotification($variant, ['shop.example', 'www.shop.example'], '01/01/2027');
+    $notice->tenantSiteId = 1;
+    $mail = app(Tenancy::class)->enter(1, fn () => $notice->toMail($owner));
+    $text = implode(' ', [$mail->subject, ...$mail->introLines]);
+
+    expect($notice->via($owner))->toContain('mail')
+        ->and($text)->toContain('shop.example, www.shop.example')
+        ->and($text)->not->toContain('notifications.')
+        ->and($text)->not->toContain(':until');
+})->with(DomainNoticeNotification::MAILED);
+
+it('tells them by bell and mail to look at the DNS service when the name servers stop answering, or no longer serve the name', function (): void {
+    $owner = domainManager(1, 'owner');
+    noticeLivePair($this->dns);
+    $this->dns->unknown = ['shop.example', 'www.shop.example'];
+
+    app(DomainHealth::class)->sweep();
+    app(DomainHealth::class)->sweep();
+
+    expect(noticesTo($owner))->toBe([]);
+
+    app(DomainHealth::class)->sweep();   // the third look in a row without an answer
+
+    $this->dns->unknown = [];
+    $this->dns->lame = ['shop.example', 'www.shop.example'];
+    DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->update(['failing_since' => null, 'failure_reason' => null]);
+    app(DomainHealth::class)->sweep();
+
+    $both = ['shop.example', 'www.shop.example'];
+    $channels = [SiteDatabaseChannel::class, 'mail'];
+
+    expect(noticesTo($owner))->toBe([
+        ['variant' => 'failing_unknown', 'hostnames' => $both, 'channels' => $channels],
+        ['variant' => 'failing_lame', 'hostnames' => $both, 'channels' => $channels],
+    ]);
+});
+
+it('rings the bell without mail, once, when the secure connection could not be turned on', function (): void {
+    $owner = domainManager(1, 'owner');
+    $elsewhere = domainManager(2, 'owner');
+    noticeLivePair($this->dns);
+    DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->update(['ssl_status' => 'pending']);
+    app()->instance(DomainProvisioner::class, new class implements DomainProvisioner
+    {
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            return 'certificate_not_issued';
+        }
+    });
+    $lastTry = function (string $host): IssueDomainCertificate {
+        $job = (new IssueDomainCertificate(1, $host))->withFakeQueueInteractions();
+        assert($job->job instanceof FakeJob);
+        $job->job->attempts = 5;
+
+        return $job;
+    };
+
+    app()->call([$lastTry('shop.example'), 'handle']);
+    app()->call([$lastTry('www.shop.example'), 'handle']);   // the spelling that only redirects
+    app()->call([$lastTry('shop.example'), 'handle']);       // already settled: nothing new
+
+    expect(noticesTo($owner))->toBe([['variant' => 'https_failed', 'hostnames' => ['shop.example'], 'channels' => [SiteDatabaseChannel::class]]])
+        ->and(noticesTo($elsewhere))->toBe([]);
+});
 
 it('writes the bell entry in plain words on the site it concerns', function (): void {
     Notification::swap(new ChannelManager(app()));   // really send: queue is sync in tests

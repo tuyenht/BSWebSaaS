@@ -44,13 +44,14 @@ use RuntimeException;
  * the names requested, for the caller's trail. A name that is not verified never gets one.
  *
  * A site that loses the name is announced (DomainNeedsAttention 'taken_over') once the change
- * commits; so is a check that starts or ends a live domain's failing streak ('failing' /
- * 'recovered'), since the daily sweep will then see nothing new.
+ * commits; so is a check that starts or ends a live domain's failing streak ('failing' or its
+ * variant for the reason / 'recovered'), since the daily sweep will then see nothing new.
  *
  * When DNS gives no answer (`dns_unknown`: a server silent, or the check's time spent) nothing is
  * concluded: the name is not verified and its row keeps its state — no streak starts or ends. A
  * waiting name records the time of the look; a live name's `checked_at` stays the time of its last
- * definite answer (DomainHealth counts silence from it). The caller says DNS could not be asked.
+ * definite answer (DomainHealth counts the looks without an answer since it). The caller says DNS
+ * could not be asked.
  *
  * Returns the outcome instead of throwing for DNS states — those are ordinary, the caller shows
  * them. Who may manage a site's domains is the caller's check. The DNS lookups (probe) come first,
@@ -173,22 +174,21 @@ final readonly class CheckDomain
     /** The news the daily sweep would have given, had nobody checked first: one notice per change. */
     private function announceStreaks(int $siteId, DomainCheck $check, string $host, string $twin): void
     {
-        /** @var array<'started'|'ended', list<string>> $changed */
+        // A streak that starts is told with what to fix for its reason (DomainHealth::failingNotice).
+        /** @var array<'failing'|'failing_lame'|'failing_unknown'|'recovered', list<string>> $changed */
         $changed = [];
-        if ($check->streak !== null) {
-            $changed[$check->streak][] = $host;
-        }
-        $twinStreak = $check->twin !== null ? $check->twin->streak : null;
-        if ($twinStreak !== null) {
-            $changed[$twinStreak][] = $twin;
+        foreach ([[$check, $host], [$check->twin, $twin]] as [$result, $hostname]) {
+            if ($result !== null && $result->streak !== null) {
+                $changed[$result->streak === 'started' ? DomainHealth::failingNotice($result->status) : 'recovered'][] = $hostname;
+            }
         }
 
-        foreach ($changed as $streak => $hostnames) {
+        foreach ($changed as $variant => $hostnames) {
             event(new DomainNeedsAttention(
                 $siteId,
-                $streak === 'started' ? 'failing' : 'recovered',
+                $variant,
                 $hostnames,
-                $streak === 'started' ? CarbonImmutable::now()->addDays(DomainHealth::LOST_AFTER_DAYS) : null,
+                $variant !== 'recovered' ? CarbonImmutable::now()->addDays(DomainHealth::LOST_AFTER_DAYS) : null,
             ));
         }
     }
@@ -274,7 +274,7 @@ final readonly class CheckDomain
 
             // DNS gave no answer: never verified on it, and the row's state stays as it was (no
             // streak starts or ends). A waiting name records the look; a live one keeps the time of
-            // its last definite answer, from which the daily sweep counts how long DNS stays silent.
+            // its last definite answer, since which the daily sweep counts its looks without an answer.
             if ($pointing === 'dns_unknown') {
                 if (! $changed && $mine->verified_at === null) {
                     $mine->forceFill(['checked_at' => now()])->save();

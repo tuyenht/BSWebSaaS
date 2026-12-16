@@ -26,6 +26,9 @@ use Throwable;
  *
  * Each is requested through EnableHttps::automatically, the request a verification makes, so the
  * certificate authority's limits hold here too; a request that must wait is left for a later run.
+ * One run handles at most PER_RUN names, oldest rows first (a name asked for counts, and so does
+ * each spelling it requested), so a backlog — the first run after this came in, a queue that was
+ * down — reaches the certificate authority a little at a time; the rest wait for the next runs.
  * A failing name is left alone (it does not point here), and so is a `failed` one: after a failure
  * it is the owner's «Thử lại». Only sites that are served (status active), as for the waiting names.
  * The every-minute run looks only at the names attached in the last hour.
@@ -36,6 +39,9 @@ use Throwable;
 final readonly class UnsecuredDomains
 {
     public const int CHUNK = 100;
+
+    /** The most names one run requests a certificate for. */
+    public const int PER_RUN = 25;
 
     /** A `pending` row this old, with no job in flight, lost its job: the retry window and a margin. */
     public const int STALE_AFTER_SECONDS = IssueDomainCertificate::SETTLES_WITHIN + 900;
@@ -54,9 +60,15 @@ final readonly class UnsecuredDomains
         $since = $recent ? CarbonImmutable::now()->subMinutes(WaitingDomains::RECENT_MINUTES) : null;
         $requested = [];
         $seen = [];
+        $handled = 0;
 
-        $this->unsecured($since)->chunkById(self::CHUNK, function (Collection $chunk) use (&$requested, &$seen): void {
+        $this->unsecured($since)->chunkById(self::CHUNK, function (Collection $chunk) use (&$requested, &$seen, &$handled): bool {
             foreach ($chunk as $row) {
+                // One request may cover both spellings of a name: stop while two more still fit.
+                if ($handled > self::PER_RUN - 2) {
+                    return false;
+                }
+
                 $key = $row->site_id.'|'.DomainName::pairKey($row->hostname);
 
                 // Both spellings are requested together. A spelling whose job is still running does
@@ -70,6 +82,7 @@ final readonly class UnsecuredDomains
                 }
 
                 $seen[$key] = true;
+                $handled++;
 
                 try {
                     $names = $this->tenancy->enter($row->site_id, fn (): array => $this->https->automatically($row->hostname));
@@ -81,8 +94,11 @@ final readonly class UnsecuredDomains
 
                 if ($names !== []) {
                     $requested[] = ['site_id' => $row->site_id, 'https' => $names];
+                    $handled += count($names) - 1;
                 }
             }
+
+            return true;
         });
 
         return $requested;

@@ -13,7 +13,10 @@ use App\Modules\Shared\Support\Cast;
  * visitors would still land on the other server.
  *
  * When DNS gives no answer for the domain or for the target (DnsLookup's "unknown"), nothing can be
- * said either way: `dns_unknown`, which callers never take as pointing, nor as failing.
+ * said either way: `dns_unknown`, which callers never take as pointing, nor as failing. When the
+ * domain's name servers reply and none of them serves the name (DnsLookup's false), its DNS service
+ * is gone or turned off: `dns_lame`, a definite answer like `not_pointing`, kept apart so the owner
+ * is told to look at the DNS service rather than at the records.
  */
 final readonly class Pointing
 {
@@ -24,13 +27,13 @@ final readonly class Pointing
     {
         $target = $this->dns->addresses(Cast::string(config('tenancy.custom_domains.target')));
 
-        return $target !== null && $target !== [];
+        return is_array($target) && $target !== [];
     }
 
     /**
      * Null when the domain points at the platform, else why not.
      *
-     * @return 'not_pointing'|'points_elsewhere'|'dns_unknown'|null
+     * @return 'not_pointing'|'points_elsewhere'|'dns_lame'|'dns_unknown'|null
      */
     public function problem(string $host): ?string
     {
@@ -40,6 +43,10 @@ final readonly class Pointing
             return 'dns_unknown';
         }
 
+        if ($addresses === false) {
+            return 'dns_lame';
+        }
+
         if ($addresses === []) {
             return 'not_pointing';
         }
@@ -47,7 +54,7 @@ final readonly class Pointing
         $target = $this->dns->addresses(Cast::string(config('tenancy.custom_domains.target')));
 
         // Without the target's own addresses every domain would look as if it pointed elsewhere.
-        if ($target === null || $target === []) {
+        if (! is_array($target) || $target === []) {
             return 'dns_unknown';
         }
 

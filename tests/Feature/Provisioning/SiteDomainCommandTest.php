@@ -178,6 +178,19 @@ it('says when the domain\'s DNS gave no answer, and changes nothing', function (
     Queue::assertNothingPushed();
 });
 
+it('says when the domain\'s name servers answer without serving it, never that it needs a proof', function (): void {
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'attach', 'domain' => 'shop.example'])->assertSuccessful();
+    $this->dns->lame = ['shop.example'];
+
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'check', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('dns_lame — its name servers answer, but none of them serves this domain: check its DNS service.')
+        ->doesntExpectOutputToContain('needs_proof')
+        ->assertSuccessful();
+
+    expect(DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->value('verified_at'))->toBeNull();
+    Queue::assertNothingPushed();
+});
+
 it('fails for a host that is not a site', function (): void {
     $this->artisan('site:domain', ['host' => 'nobody.example'])->assertFailed();
 });

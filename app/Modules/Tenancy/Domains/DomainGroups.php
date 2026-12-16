@@ -102,6 +102,7 @@ final readonly class DomainGroups
             altVerified: $alt?->verified_at !== null,
             altHttps: $alt?->verified_at !== null && $alt->ssl_status === 'active',
             altClaim: $alt !== null && self::contested($alt, $heldElsewhere),
+            failingWhy: $state === 'failing' ? self::failingWhy($runs->failure_reason) : null,
         );
     }
 
@@ -175,6 +176,16 @@ final readonly class DomainGroups
         return $row->updated_at !== null
             && $row->updated_at->lt(CarbonImmutable::now()->subSeconds(UnsecuredDomains::STALE_AFTER_SECONDS))
             && ! IssueDomainCertificate::inFlight($row->site_id, $row->hostname);
+    }
+
+    /** Why a live name fails, when it is its DNS service rather than its records. */
+    private static function failingWhy(?string $reason): ?string
+    {
+        return match ($reason) {
+            'dns_unknown' => 'unknown',
+            'dns_lame' => 'lame',
+            default => null,
+        };
     }
 
     /** What the certificate step's failure means for the owner; a reason it does not name reads as not pointed. */

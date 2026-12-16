@@ -11,9 +11,10 @@ use Tests\Fixtures\FakeDnsServers;
 /*
  * The custom-domain checks read DNS from each domain's own name servers, never a resolver's cache:
  * the walk from the zone above the registered name down referrals and aliases, taking only
- * authoritative answers. An answer with nothing in it is an empty list, and so is a zone whose
- * servers all replied without one being in charge (lame, refusing, failing); a silent server or
- * the time running out is "unknown" (null), which no caller takes as pointing nor as failing.
+ * authoritative answers. An answer with nothing in it is an empty list; a zone whose servers all
+ * replied without one being in charge (lame, refusing, failing) is false for the addresses and an
+ * empty list for TXT; a silent server or the time running out is "unknown" (null), which no caller
+ * takes as pointing nor as failing.
  */
 
 const VN_TLD = '45.1.0.1';
@@ -145,14 +146,14 @@ it('answers nothing past the step limit of aliases', function (): void {
     expect(adnsLookup($dns)->addresses('h0.congty.vn'))->toBe([]);
 });
 
-it('rejects an answer without the authoritative flag: a lame server serves nothing', function (): void {
+it('rejects an answer without the authoritative flag: a lame server serves nothing, told apart from no records', function (): void {
     // A caching resolver (or a lame server) answering with recursion data: not the zone's word.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
         ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1']])
         ->answer('45.2.0.1', 'congty.vn', 'A', new DnsReply(false, answers: [new DnsRecord('congty.vn', 'A', PLATFORM)]));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([]);
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeFalse();
 });
 
 it('rejects a referral that does not lead below the zone already reached: a lame server serves nothing', function (): void {
@@ -162,11 +163,11 @@ it('rejects a referral that does not lead below the zone already reached: a lame
         ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1']])
         ->answer('45.2.0.1', 'congty.vn', 'A', FakeDnsServers::referral('vn', ['ns.evil.vn' => ['45.66.0.66']]));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeFalse()
         ->and(adnsAskedServers($dns))->not->toContain('45.66.0.66');
 });
 
-it('takes every server refusing, failing or answering without authority as a definite failure', function (int $rcode): void {
+it('takes every server refusing, failing or answering without authority as a definite failure: lame addresses, no TXT', function (int $rcode): void {
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
         ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1'], 'ns2.congty.vn' => ['45.2.0.2']])
@@ -175,7 +176,7 @@ it('takes every server refusing, failing or answering without authority as a def
         ->answer('45.2.0.1', '_site-verification.congty.vn', 'TXT', new DnsReply(true, rcode: $rcode))
         ->answer('45.2.0.2', '_site-verification.congty.vn', 'TXT', new DnsReply(false));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeFalse()
         ->and(adnsLookup($dns)->txt('_site-verification.congty.vn'))->toBe([]);
 })->with(['SERVFAIL' => 2, 'NOTIMP' => 4, 'REFUSED' => 5, 'NOTAUTH' => 9]);
 
@@ -245,7 +246,7 @@ it('fails the whole name, never "pointing", when the other address family gets o
         ->answer('45.2.0.1', 'congty.vn', 'A', FakeDnsServers::aa([['congty.vn', 'A', PLATFORM]]))
         ->answer('45.2.0.1', 'congty.vn', 'AAAA', new DnsReply(false));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([]);
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeFalse();
 });
 
 it('returns both families, each address once and in one spelling', function (): void {

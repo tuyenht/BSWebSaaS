@@ -14,10 +14,12 @@ use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Dom\HTMLDocument;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
@@ -946,4 +948,44 @@ it('states the real wait after a certificate job ended in failure, on the page a
 
     expect(dsRow('tencongty.vn')?->ssl_status)->toBe('failed');
     Queue::assertNothingPushed();
+});
+
+it('never states a wait of 0 minutes when the hold ends while the retry is refused', function (): void {
+    $this->freezeTime();
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    Cache::put('domain-https:hold:tencongty.vn', now()->getTimestamp() + 30, 30);
+    $screen = dsScreen(dsMember(1, 'owner'));
+
+    // The hold is read once to refuse the retry and once more to say how long is left: it ends in between.
+    $reads = 0;
+    Event::listen(CacheHit::class, function (CacheHit $e) use (&$reads): void {
+        if ($e->key === 'domain-https:hold:tencongty.vn' && ++$reads === 2) {
+            $this->travel(60)->seconds();
+        }
+    });
+
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertSet('toast', 'Vừa thử nhiều lần — hãy thử lại sau 1 phút.');
+
+    expect($reads)->toBeGreaterThanOrEqual(2);
+    Queue::assertNothingPushed();
+});
+
+// ── What the screen says while a live name fails ────────────────────────────────────────────
+
+it('says what to look at for the reason a live name fails', function (string $reason, string $says): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active', 'failing_since' => now()->subDays(3), 'failure_reason' => $reason]);
+
+    dsScreen(dsMember(1, 'owner'))->assertSee($says);
+})->with([
+    'its name servers stopped answering' => ['dns_unknown', 'Máy chủ tên miền của tencongty.vn không trả lời mấy ngày nay. Kiểm tra dịch vụ DNS ở nơi quản lý tên miền (có thể đã hết hạn hoặc bị tắt).'],
+    'its name servers no longer serve it' => ['dns_lame', 'Máy chủ tên miền của tencongty.vn vẫn trả lời nhưng không còn phục vụ tên miền này.'],
+    'it points elsewhere' => ['points_elsewhere', 'Tên miền đang trỏ tới nơi khác, không còn về website.'],
+    'it points nowhere' => ['not_pointing', 'Tên miền đang trỏ tới nơi khác, không còn về website.'],
+]);
+
+it('never tells a name whose records point elsewhere to look at its DNS service', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active', 'failing_since' => now()->subDays(3), 'failure_reason' => 'points_elsewhere']);
+
+    dsScreen(dsMember(1, 'owner'))->assertDontSee('Kiểm tra dịch vụ DNS');
 });

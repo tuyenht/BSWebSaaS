@@ -176,6 +176,7 @@ final class SiteDomainCommand extends Command
             $this->warn($domain.': '.match ($check->status) {
                 'not_pointing' => 'not_pointing — the domain does not resolve to anything yet.',
                 'points_elsewhere' => 'points_elsewhere — the domain resolves, but not to this platform.',
+                'dns_lame' => 'dns_lame — its name servers answer, but none of them serves this domain: check its DNS service.',
                 'dns_unknown' => 'dns_unknown — its name servers gave no answer in time; nothing changed, check again later.',
                 default => "needs_proof — another site also claims this domain. Publish a TXT record: {$check->txtName} = {$check->txtValue}",
             });

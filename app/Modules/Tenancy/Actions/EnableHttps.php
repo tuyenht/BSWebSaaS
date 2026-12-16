@@ -14,6 +14,7 @@ use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
 
 /**
  * Turn HTTPS on for one of the current site's own domains (design.md §28). It follows verification
@@ -176,18 +177,28 @@ final readonly class EnableHttps
 
         $job = (new IssueDomainCertificate($siteId, $host))->afterCommit();
 
-        if (! (new UniqueLock($this->cache))->acquire($job)) {
+        $hold = new UniqueLock($this->cache);
+
+        if (! $hold->acquire($job)) {
             return 'busy';
         }
 
-        RateLimiter::hit(self::limiterKey($host), self::RETRY_AFTER_SECONDS);
+        // Anything that breaks before the job is handed to the queue gives the hold back: otherwise
+        // the name would wait out the whole hold with no job behind it.
+        try {
+            RateLimiter::hit(self::limiterKey($host), self::RETRY_AFTER_SECONDS);
 
-        $domain->forceFill(['ssl_status' => 'pending', 'failure_reason' => null])->save();
+            $domain->forceFill(['ssl_status' => 'pending', 'failure_reason' => null])->save();
 
-        // The certificate gate reads the resolver: it must see HTTPS on before the job asks.
-        $this->sites->forget($host);
+            // The certificate gate reads the resolver: it must see HTTPS on before the job asks.
+            $this->sites->forget($host);
 
-        Bus::dispatch($job);
+            Bus::dispatch($job);
+        } catch (Throwable $e) {
+            $hold->release($job);
+
+            throw $e;
+        }
 
         return 'requested';
     }

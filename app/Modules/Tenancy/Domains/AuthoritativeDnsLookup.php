@@ -18,11 +18,11 @@ use Closure;
  * an answer. Name servers are asked over IPv4 only: a domain whose servers have IPv6 addresses only
  * gets no answer.
  *
- * Two outcomes are kept apart (DnsLookup): a definite answer — a list, empty when the name has
- * nothing there, when its aliases loop or run past the step limit, or when every server of its
- * zone replied and none is in charge of it (lame, refusing, failing) — and no answer at all (every
- * server silent or one of them silent, the time spent): null, "unknown". There is no fallback to a
- * caching resolver.
+ * Three outcomes are kept apart (DnsLookup): a definite answer — a list, empty when the name has
+ * nothing there or when its aliases loop or run past the step limit; for addresses(), false when
+ * every server of its zone replied and none is in charge of it (lame, refusing, failing; txt() reads
+ * that as an empty list) — and no answer at all (every server silent or one of them silent, the
+ * time spent): null, "unknown". There is no fallback to a caching resolver.
  *
  * One lookup object may serve a whole run over many names: it keeps what it learned about name
  * servers, but only what it learned for sure — a failure is never kept, so one timeout never
@@ -80,7 +80,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
     }
 
     #[\Override]
-    public function addresses(string $host): ?array
+    public function addresses(string $host): array|false|null
     {
         if (! $this->begin()) {
             return null;
@@ -99,7 +99,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
         }
 
         if ($v4 === false || $v6 === false) {
-            return [];
+            return false;
         }
 
         $addresses = [];
