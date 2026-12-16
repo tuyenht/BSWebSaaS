@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
@@ -306,3 +308,29 @@ function spPasskeyRow(int $user): array
         'credential_id' => 'cred-'.$user, 'credential' => '{}', 'name' => 'Laptop', 'created_at' => now(), 'updated_at' => now(),
     ];
 }
+
+it('says an address another customer took meanwhile is taken, when the run is tried again with it', function (): void {
+    Queue::fake();
+    swProved();
+    swComplete()->assertStatus(303);
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    app(ProvisionSite::class)->handle(new ProvisionSiteData(
+        tenantName: 'Công ty khác', siteName: 'Tân Phát khác', hostname: 'tanphat.platform.test', ownerEmail: 'khac@example.test', ownerName: 'Người khác',
+    ));
+    app(SignupProgress::class)->failed($made['customer'], 'address');
+
+    swSend('POST', '/dang-ky/thu-lai', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'])
+        ->assertRedirect(route('signup.progress'))->assertSessionHasErrors('slug');
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('issues no hand-off from a session that does not say when the account was made', function (): void {
+    swProved();
+    swComplete();
+    expect(swProgress()['state'])->toBe(SignupProgress::READY);
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    swSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $made['user']]);
+
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+    expect(swProgress()['notice'])->toBe('handoff_refused');
+});

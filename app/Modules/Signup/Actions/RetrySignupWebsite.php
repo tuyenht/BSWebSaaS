@@ -66,6 +66,18 @@ final readonly class RetrySignupWebsite
         }
     }
 
+    /** Whether $hostname is the address of a website $customer holds (any status). */
+    public function holds(string $customer, string $hostname): bool
+    {
+        return DB::table('domains')
+            ->join('sites', 'sites.id', '=', 'domains.site_id')
+            ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
+            ->where('domains.hostname', $hostname)
+            ->where('tenants.ulid', $customer)
+            ->whereNull('sites.deleted_at')
+            ->exists();
+    }
+
     private function retry(string $customer, int $userId, string $ip, ?SignupWebsite $website): string
     {
         $customerId = DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')->value('id');
@@ -82,10 +94,13 @@ final readonly class RetrySignupWebsite
             }
             $input = $kept;
         } else {
-            if ($record !== null && $record['state'] !== SignupProgress::FAILED && ! $this->progress->stale($customer)) {
+            $stale = $this->progress->stale($customer);
+            if ($record !== null && $record['state'] !== SignupProgress::FAILED && ! $stale) {
                 return self::REFUSED;
             }
-            $input = $website?->input($userId, app()->getLocale()) ?? $kept;
+            // a run only thought lost may still be waiting in the queue: the new one makes the same
+            // website, never a second one on another address
+            $input = $stale && $kept !== null ? $kept : ($website?->input($userId, app()->getLocale()) ?? $kept);
             if ($input === null) {
                 return self::REFUSED;
             }

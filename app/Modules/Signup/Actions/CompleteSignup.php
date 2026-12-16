@@ -63,6 +63,14 @@ final readonly class CompleteSignup
         $store = SignupStore::repository();
 
         $done = SignupCompletion::fromArray($store->get($this->resultKey($key)));
+        if ($done !== null && $done->ok() && ! $store->has($this->claimKey($key))
+            && ! DB::table('tenants')->where('ulid', $done->customer)->exists()) {
+            // written just before a commit that never came (the process was killed): nothing was made.
+            // Checked only once the claim has lapsed: a press still committing holds it, and is never undone.
+            $store->forget($this->resultKey($key));
+            $this->progress->forget((string) $done->customer);
+            $done = null;
+        }
         if ($done !== null) {
             return $done;
         }

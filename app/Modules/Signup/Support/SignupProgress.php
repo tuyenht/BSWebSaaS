@@ -53,8 +53,12 @@ final readonly class SignupProgress
         $this->write($customer, ['state' => self::QUEUED, 'reason' => null, 'site' => null, 'hostname' => $input['hostname'], 'input' => $input]);
     }
 
+    /** A run that starts after another one ended ready leaves it ready (it ends ready again, or failed below). */
     public function running(string $customer): void
     {
+        if ($this->isReady($customer)) {
+            return;
+        }
         $this->write($customer, ['state' => self::RUNNING, 'reason' => null]);
     }
 
@@ -63,8 +67,12 @@ final readonly class SignupProgress
         $this->write($customer, ['state' => self::READY, 'reason' => null, 'site' => $site, 'hostname' => $hostname]);
     }
 
+    /** A website reported ready stays so: a second run of the same sign-up failing after it changes nothing. */
     public function failed(string $customer, string $reason): void
     {
+        if ($this->isReady($customer)) {
+            return;
+        }
         $this->write($customer, ['state' => self::FAILED, 'reason' => $reason]);
     }
 
@@ -131,6 +139,11 @@ final readonly class SignupProgress
     {
         $record = $this->get($customer) ?? ['state' => self::QUEUED, 'reason' => null, 'site' => null, 'hostname' => null, 'input' => []];
         SignupStore::repository()->put($this->key($customer), array_replace($record, $changes, ['at' => now()->getTimestamp()]), now()->addHours(self::HOURS));
+    }
+
+    private function isReady(string $customer): bool
+    {
+        return ($this->get($customer)['state'] ?? null) === self::READY;
     }
 
     private function key(string $customer): string

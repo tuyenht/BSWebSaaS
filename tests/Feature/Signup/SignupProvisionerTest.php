@@ -278,13 +278,17 @@ it('reports queued, running, ready and failed', function (): void {
         $seen ??= spProgress($customer)['state'] ?? null;
     });
     $job = spJob($customer);
+    // a run that failed every try
+    $job->failed(new RuntimeException('down'));
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
+
     spRun($job);
     expect($seen)->toBe(SignupProgress::RUNNING)
         ->and(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::READY);
 
-    // a run that failed every try
-    $job->failed(new RuntimeException('down'));
-    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
+    // its tries spent after the website opened (the guide mail could not be sent): it is still ready
+    $job->failed(new RuntimeException('mail down'));
+    expect(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::READY);
 });
 
 it('retries only a failed run, for its own account, a few times per account and per network', function (): void {
@@ -300,7 +304,7 @@ it('retries only a failed run, for its own account, a few times per account and 
 
     // the website exists: only a reason a new run may get past is tried again
     spRun(spJob($customer));
-    $progress->failed($customer, 'error');
+    spFailedAfterRun($customer, 'error');
     // someone else's account
     expect($retry->handle($customer, $user + 1, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
     expect($retry->handle($customer, $user, SP_IP))->toBe(RetrySignupWebsite::QUEUED)
@@ -424,7 +428,7 @@ it('keeps the address of a website that exists: a retry never makes a second one
     $result = spComplete(spProved());
     $customer = (string) $result->customer;
     spRun(spJob($customer));
-    app(SignupProgress::class)->failed($customer, 'error');
+    spFailedAfterRun($customer, 'error');
 
     expect(app(RetrySignupWebsite::class)->handle($customer, (int) $result->user, SP_IP, spWebsite('khac')))->toBe(RetrySignupWebsite::QUEUED)
         ->and(spJob($customer)->hostname)->toBe('tanphat.platform.test');
@@ -442,7 +446,9 @@ it('recovers a customer with no website: a lost record or a run stuck ten minute
     expect($retry->handle($customer, $user, SP_IP, spWebsite()))->toBe(RetrySignupWebsite::REFUSED);
 
     $this->travel(11)->minutes();
-    expect($retry->handle($customer, $user, SP_IP, spWebsite()))->toBe(RetrySignupWebsite::QUEUED);
+    // a run only thought lost may still be in the queue: the retry keeps its address, not a new one typed
+    expect($retry->handle($customer, $user, SP_IP, spWebsite('khac')))->toBe(RetrySignupWebsite::QUEUED)
+        ->and(spJob($customer)->hostname)->toBe('tanphat.platform.test');
 
     // the record lapsed: the input comes from the request
     SignupStore::repository()->forget('signup:progress:'.$customer);
@@ -549,4 +555,40 @@ it('keeps the account when the website job cannot be queued: the run is failed a
     expect($result->ok())->toBeTrue()
         ->and(User::query()->count())->toBe(1)
         ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
+});
+
+it('keeps a website reported ready when another run of the same sign-up starts or fails after it', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    spRun(spJob($customer));
+    expect(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::READY);
+
+    // a second run for another address: the customer has no room for it
+    spRun(new ProvisionSignupWebsite($customer, (int) $result->user, 'Khác', 'khac.platform.test'));
+
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::READY, 'hostname' => 'tanphat.platform.test'])
+        ->and(Domain::query()->where('hostname', 'khac.platform.test')->exists())->toBeFalse();
+});
+
+it('forgets a result kept for a customer that was never committed, once its claim has lapsed: pressing again finishes the sign-up', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $key = hash('sha256', $token);
+    $ghost = SignupCompletion::made((string) Str::ulid(), 999_999_999);
+    // the process was killed after it wrote its result, before its commit
+    SignupStore::repository()->put('signup:completed:'.$key, $ghost->toArray(), now()->addHours(24));
+    SignupStore::repository()->put('signup:completing:'.$key, 1, 60);
+
+    // while the claim stands the press may still be committing: its result is left alone
+    expect(spComplete($token)->customer)->toBe($ghost->customer);
+
+    $this->travel(61)->seconds();
+    $result = spComplete($token);
+
+    expect($result->ok())->toBeTrue()
+        ->and($result->customer)->not->toBe($ghost->customer)
+        ->and(Tenant::query()->where('ulid', $result->customer)->exists())->toBeTrue()
+        ->and(User::query()->count())->toBe(1);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });

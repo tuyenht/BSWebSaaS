@@ -13,6 +13,7 @@ use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
+use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
@@ -127,4 +128,17 @@ function spProgress(string $customer): ?array
     $record = app(SignupProgress::class)->get($customer);
 
     return $record === null ? null : array_intersect_key($record, array_flip(['state', 'reason', 'site', 'hostname']));
+}
+
+/**
+ * The record of a run that made its website and then failed (a judgement that threw on every try, say):
+ * written as such, since SignupProgress never turns a ready record into a failed one.
+ */
+function spFailedAfterRun(string $customer, string $reason): void
+{
+    $record = app(SignupProgress::class)->get($customer);
+    expect($record)->not->toBeNull();
+    SignupStore::repository()->put('signup:progress:'.$customer, array_replace((array) $record, [
+        'state' => SignupProgress::FAILED, 'reason' => $reason, 'at' => now()->getTimestamp(),
+    ]), now()->addHours(24));
 }

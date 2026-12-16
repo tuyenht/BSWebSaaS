@@ -124,7 +124,11 @@ final readonly class SignupWebsiteController
             return redirect()->route('signup.start', status: 303);
         }
 
-        $validator = $this->websiteValidator($request, $this->progress->input($made['customer'])['hostname'] ?? null);
+        // the address the run kept is the customer's own only while a website of theirs holds it: one
+        // another customer took meanwhile is "taken" again, so the form says so
+        $kept = $this->progress->input($made['customer'])['hostname'] ?? null;
+        $own = $kept !== null && $this->retry->holds($made['customer'], $kept) ? $kept : null;
+        $validator = $this->websiteValidator($request, $own);
         if ($validator->fails()) {
             return redirect()->route('signup.progress', status: 303)->withInput(self::typed($request))->withErrors($validator);
         }
