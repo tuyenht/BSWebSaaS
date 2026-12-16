@@ -114,7 +114,7 @@
                x-effect="$el.inert = mobile && ! open">
             {{-- Brand (from config — white-label safe) --}}
             <div class="flex h-(--topbar-height) shrink-0 items-center px-4">
-                <a href="{{ route('platform.tenants.index') }}" wire:navigate.hover data-nav-title="{{ __('admin.platform_tenants') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
+                <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
                     <x-bs-admin::brand-logo />
                 </a>
             </div>
@@ -130,7 +130,7 @@
                     <ul @if ($section->label !== null) aria-labelledby="platform-nav-{{ $section->key }}" @endif>
                         @foreach ($section->items as $item)
                             <li>
-                                <a href="{{ $item->url }}" wire:navigate{{ $item->active ? '' : '.hover' }} @if ($item->active) aria-current="page" @endif
+                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="page" @endif
                                    @class([
                                        'sidebar-link flex min-h-control w-full items-center gap-3 px-5 py-2 text-body font-medium transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                        $currentRow => $item->active,
@@ -174,7 +174,7 @@
                 </button>
             @endif
             {{-- The 28px mark gets a 44px hit area through a transparent extension; the bar keeps its layout. --}}
-            <a href="{{ route('platform.tenants.index') }}" wire:navigate.hover data-nav-title="{{ __('admin.platform_tenants') }}" @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
+            <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
                 {{-- Brand mark stays literal brand: an identity mark, fixed across every scheme. --}}
                 <x-bs-admin::brand-logo context="topbar" />
             </a>

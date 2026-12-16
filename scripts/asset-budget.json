@@ -97,7 +97,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 27371,
+      "js": 28330,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -195,7 +195,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 34877,
+      "js": 36525,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {

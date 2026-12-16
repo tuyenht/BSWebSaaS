@@ -83,7 +83,7 @@
 
         {{-- Brand (from config — white-label safe) --}}
         <div class="flex h-[var(--spacing-header)] shrink-0 items-center px-4">
-            <a href="{{ route('admin.dashboard') }}" wire:navigate.hover data-nav-title="{{ __('admin.dashboard') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
                 <x-bs-admin::brand-logo />
             </a>
         </div>
@@ -173,7 +173,7 @@
                                 <ul x-show="openGroup === '{{ $item->key }}'" @if ($item->key !== $activeGroup) x-cloak @endif class="mt-1 space-y-0.5 ps-4">
                                     @foreach ($item->children as $child)
                                         <li>
-                                            <a href="{{ $child->url }}" wire:navigate{{ $child->active ? '' : '.hover' }} @if ($child->active) aria-current="page" @endif
+                                            <a href="{{ $child->url }}" wire:navigate @unless ($child->active) data-nav-warm @endunless @if ($child->active) aria-current="page" @endif
                                                @class([
                                                    'flex min-h-control items-center gap-2.5 px-3 py-2 text-small transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                                    $currentRow => $child->active,
@@ -186,7 +186,7 @@
                                 </ul>
                             </div>
                         @else
-                            <a href="{{ $item->url }}" wire:navigate{{ $item->active ? '' : '.hover' }} aria-label="{{ $item->label }}" @if ($item->active) aria-current="page" @endif
+                            <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless aria-label="{{ $item->label }}" @if ($item->active) aria-current="page" @endif
                                @class([
                                    'group flex min-h-control w-full items-center gap-3 px-3 py-2.5 text-body font-medium transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                    $currentRow => $item->active,
@@ -233,7 +233,7 @@
 
             {{-- Below 1024px the menu button is followed by the brand mark (the sidebar holds it from 1024px). --}}
             {{-- Owner rule (04/12/2026): the logo keeps its look on hover — no background or colour change; keyboard focus keeps its ring. --}}
-            <a href="{{ route('admin.dashboard') }}" wire:navigate.hover data-nav-title="{{ __('admin.dashboard') }}" aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
                class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
