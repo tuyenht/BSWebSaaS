@@ -68,18 +68,24 @@ final readonly class CompleteSignup
             // written just before a commit that never came (the process was killed), or by a press whose
             // transaction is still open past its claim: only the lock that press holds tells them apart
             $customer = (string) $done->customer;
-            $state = DB::transaction(fn (): string => match (true) {
-                ! $this->lockPress($key, wait: false) => 'busy',
+            $state = DB::transaction(function () use ($key, $customer, $store): string {
+                if (! $this->lockPress($key, wait: false)) {
+                    return 'busy';
+                }
                 // committed between the first look and the lock: the kept result stands
-                DB::table('tenants')->where('ulid', $customer)->exists() => 'made',
-                default => 'gone',
+                if (DB::table('tenants')->where('ulid', $customer)->exists()) {
+                    return 'made';
+                }
+                // forgotten while the lock is held: never after another press has put its own result
+                $store->forget($this->resultKey($key));
+                $this->progress->forget($customer);
+
+                return 'gone';
             });
             if ($state === 'busy') {
                 return SignupCompletion::refused(SignupCompletion::BUSY);
             }
             if ($state === 'gone') {
-                $store->forget($this->resultKey($key));
-                $this->progress->forget($customer);
                 $done = null;
             }
         }

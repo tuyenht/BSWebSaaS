@@ -24,6 +24,7 @@ use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -389,6 +390,38 @@ it('pauses a website already open when judging it again fails, and lets the erro
         ->and(app(RetrySignupWebsite::class)->handle((string) $result->customer, (int) $result->user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
 });
 
+it('lets the error through when the store fails while a website closed after a failed judgement is recorded', function (): void {
+    Queue::fake();
+    Exceptions::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    $job = spJob($customer);
+    spRun($job);
+    config(['billing.trial_claim_keys.current.key' => 'too-short']);
+    Event::listen(KeyWritten::class, function (KeyWritten $event) use ($customer): void {
+        if ($event->key === 'signup:progress:'.$customer && is_array($event->value) && ($event->value['reason'] ?? null) === 'paused') {
+            throw new LogicException('store down');
+        }
+    });
+
+    expect(fn () => spRun($job))->toThrow(RuntimeException::class);
+
+    Exceptions::assertReported(fn (LogicException $e): bool => $e->getMessage() === 'store down');
+    expect(Site::query()->where('tenant_id', Tenant::query()->where('ulid', $customer)->value('id'))->value('status'))->toBe('paused');
+});
+
+it('turns a retryable failure into an error once its tries are spent', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    $job = spJob($customer);
+    spFailedAfterRun($customer, 'address');
+
+    $job->failed(new RuntimeException('down'));
+
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
+});
+
 it('never opens again a website a refusal paused, when its run is tried again', function (): void {
     Queue::fake();
     $email = spEmail();
@@ -613,6 +646,29 @@ it('keeps a committed result once its claim has lapsed: a later press answers it
         ->and($again->customer)->toBe($first->customer)
         ->and(User::query()->count())->toBe(1)
         ->and(spProgress((string) $first->customer)['state'] ?? null)->toBe(SignupProgress::QUEUED);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('answers a kept result whose customer was committed just before the lock was taken', function (): void {
+    Queue::fake();
+    $made = spComplete(spProved());
+    $token = spProved();
+    $key = hash('sha256', $token);
+    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user);
+    SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
+    // the press that kept the result commits its customer between the first look and the lock
+    DB::listen(function (QueryExecuted $query) use ($made, $kept): void {
+        if (str_contains($query->sql, 'pg_try_advisory_xact_lock')) {
+            DB::connection('pgsql_admin')->table('tenants')->where('ulid', $made->customer)->update(['ulid' => $kept->customer]);
+        }
+    });
+
+    $again = spComplete($token);
+
+    expect($again->ok())->toBeTrue()
+        ->and($again->customer)->toBe($kept->customer)
+        ->and(SignupStore::repository()->get('signup:completed:'.$key))->toBe($kept->toArray())
+        ->and(User::query()->count())->toBe(1);
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });
 
