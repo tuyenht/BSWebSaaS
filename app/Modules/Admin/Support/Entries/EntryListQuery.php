@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
@@ -33,7 +34,7 @@ final class EntryListQuery
     public const int CAP = 10_000;
 
     /** What a row of the list reads (no meta, no body). */
-    public const array COLUMNS = ['id', 'ulid', 'site_id', 'type', 'status', 'parent_id', 'template_override', 'author_id',
+    public const array COLUMNS = ['id', 'ulid', 'site_id', 'type', 'status', 'parent_id', 'template_override', 'page_kind', 'author_id',
         'published_at', 'expires_at', 'position', 'created_at', 'updated_at', 'deleted_at', 'view_count', 'workflow_state', 'scheduled_by'];
 
     /**
@@ -217,7 +218,21 @@ final class EntryListQuery
             }
         }
 
-        if ($f->templates !== []) {
+        // «Mẫu trang» of a page list: the page's kind (its layout follows it), a plain page stored as none
+        if ($f->templates !== [] && $this->type === 'page') {
+            $kinds = array_values(array_filter($f->templates, static fn (string $value): bool => PageKind::tryFrom($value) !== null));
+            $named = array_values(array_diff($kinds, [PageKind::Standard->value]));
+            $plain = in_array(PageKind::Standard->value, $kinds, true);
+            $query->where(function (Builder $kind) use ($named, $plain): void {
+                $kind->whereRaw('false');
+                if ($named !== []) {
+                    $kind->orWhereIn('entries.page_kind', $named);
+                }
+                if ($plain) {
+                    $kind->orWhereNull('entries.page_kind')->orWhere('entries.page_kind', PageKind::Standard->value);
+                }
+            });
+        } elseif ($f->templates !== []) {
             $named = array_values(array_diff($f->templates, [EntryListFilter::TEMPLATE_NONE]));
             $none = in_array(EntryListFilter::TEMPLATE_NONE, $f->templates, true);
             $query->where(function (Builder $template) use ($named, $none): void {
@@ -704,6 +719,10 @@ final class EntryListQuery
         $rows->columns = null;
         $rows->bindings['select'] = [];
         $rows->select(['entries.author_id', 'entries.template_override']);
+        // a page list's «Mẫu trang» counts the kinds (a plain page stored as none)
+        if ($this->type === 'page') {
+            $rows->selectRaw("coalesce(entries.page_kind, 'standard') as kind");
+        }
         if ($multilingual) {
             $rows->selectRaw('array(select lt.locale from entry_translations lt where lt.site_id = ? and lt.entry_id = entries.id) as locs', [$this->siteId]);
         }
@@ -715,7 +734,9 @@ final class EntryListQuery
         $n = count($this->filter->locales);
         $parts = ["select 'n'::text as k, null::text as v, count(*) as c from w",
             "select 'author', author_id::text, count(*) from w group by author_id",
-            "select 'template', template_override, count(*) from w group by template_override"];
+            $this->type === 'page'
+                ? "select 'template', kind, count(*) from w group by kind"
+                : "select 'template', template_override, count(*) from w group by template_override"];
         $bindings = [];
         if ($multilingual) {
             $marks = implode(', ', array_fill(0, $n, '?'));
@@ -827,7 +848,7 @@ final class EntryListQuery
 
     /**
      * The template values the type uses here (live, or in the Trash on the Trash tab); null is
-     * TEMPLATE_NONE.
+     * TEMPLATE_NONE. A page list's are the kinds its pages have (a plain page stored as none: 'standard').
      *
      * @return list<string>
      */
@@ -836,7 +857,8 @@ final class EntryListQuery
         $deleted = $this->filter->tab === 'trash' ? 'is not null' : 'is null';
         $out = [];
         $own = $this->filter->tab === 'trash' && $this->filter->trashOwner !== null;
-        $sql = "select distinct e.template_override as v from entries e where e.site_id = ? and e.type = '{$this->type}' and e.deleted_at {$deleted}"
+        $column = $this->type === 'page' ? "coalesce(e.page_kind, 'standard')" : 'e.template_override';
+        $sql = "select distinct {$column} as v from entries e where e.site_id = ? and e.type = '{$this->type}' and e.deleted_at {$deleted}"
             .($own ? ' and e.author_id = ?' : '').' order by 1 nulls first';
         foreach (DB::select($sql, [$this->siteId, ...($own ? [$this->filter->trashOwner] : [])]) as $row) {
             $value = ((array) $row)['v'] ?? null;

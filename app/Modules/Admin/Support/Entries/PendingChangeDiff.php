@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -114,6 +115,14 @@ final readonly class PendingChangeDiff
             if ($day !== $liveDay) {
                 $rows[] = ['code' => null, 'label' => Cast::string(__('entries.ed.pd_label', ['doc' => Cast::string(__('entries.ed.doc_post'))])),
                     'now' => self::dayName($day), 'seen' => self::dayName($liveDay)];
+            }
+        }
+        // «Loại trang»: a page's kind (its layout follows it), when the change holds one; a plain page as none
+        if ($entry->type === 'page' && array_key_exists('page_kind', $shared)) {
+            $kind = PageKind::stored(is_string($shared['page_kind']) ? PageKind::tryFrom($shared['page_kind']) : null);
+            $liveKind = PageKind::stored($entry->page_kind);
+            if ($kind !== $liveKind) {
+                $rows[] = ['code' => null, 'label' => Cast::string(__('entries.rev.f_kind')), 'now' => PageKindNames::label($kind), 'seen' => PageKindNames::label($liveKind)];
             }
         }
         $primary = $shared['primary_category_id'] ?? null;

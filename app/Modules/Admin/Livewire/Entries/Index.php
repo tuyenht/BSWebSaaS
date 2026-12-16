@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
+use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
@@ -26,6 +27,7 @@ use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
@@ -67,6 +69,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
@@ -2794,6 +2797,17 @@ final class Index extends Component
         $this->langF = array_values(array_unique(array_filter($this->langF, 'is_string')));
         $this->creatorF = array_values(array_unique(array_filter($this->creatorF, 'is_string')));
         $this->templateF = array_values(array_unique(array_filter($this->templateF, 'is_string')));
+        if ($this->entryType === 'page') {
+            // a page's «Mẫu trang» is its kind: a link kept from before reads its old values as the kinds they were
+            $this->templateF = array_values(array_unique(array_filter(array_map(
+                static fn (string $value): ?string => match ($value) {
+                    self::TEMPLATE_NONE => PageKind::Standard->value,
+                    TemplateCatalog::PAGE_TOC => PageKind::Legal->value,
+                    default => PageKind::tryFrom($value)?->value,
+                },
+                $this->templateF,
+            ))));
+        }
         $this->catF = $this->entryType === 'post' ? array_values(array_unique(array_filter($this->catF, 'is_string'))) : [];
         if ($this->entryType !== 'post') {
             $this->when = $this->from = $this->to = ''; // Thời gian is a post filter (pages have no publish date to pick by)
@@ -3672,7 +3686,7 @@ final class Index extends Component
             foreach ($exact ? array_keys($tally['template']) : $list->templateValues() as $value) {
                 $templates[] = ['value' => (string) $value, 'count' => $tally['template'][$value] ?? 0];
             }
-            usort($templates, fn (array $a, array $b): int => [$a['value'] !== self::TEMPLATE_NONE, $a['value']] <=> [$b['value'] !== self::TEMPLATE_NONE, $b['value']]);
+            usort($templates, fn (array $a, array $b): int => self::kindRank($a['value']) <=> self::kindRank($b['value']));
         }
 
         return [
@@ -3999,7 +4013,9 @@ final class Index extends Component
      */
     private function templateOptions(?array $counted, bool $exact = true): array
     {
-        $label = fn (string $value): string => $value === self::TEMPLATE_NONE ? __('entries.template_default') : $value;
+        $label = fn (string $value): string => $this->entryType === 'page'
+            ? PageKindNames::templateOfValue($value)
+            : ($value === self::TEMPLATE_NONE ? __('entries.template_default') : $value);
         if ($counted === null) {
             return array_map(fn (string $value): array => ['value' => $value, 'label' => $label($value), 'active' => true], $this->templateF);
         }
@@ -4101,7 +4117,8 @@ final class Index extends Component
     }
 
     /**
-     * Template facet: distinct template_override values (null → the "Mặc định" bucket) + counts.
+     * «Mẫu trang» facet of a page list: the kinds its pages have (a plain page stored as none: «Mặc định»),
+     * named by the layout each gives, in the board's order, with counts.
      *
      * @param  EloquentCollection<int, Entry>  $base
      * @return list<array{value: string, label: string, count: int, active: bool}>
@@ -4110,15 +4127,23 @@ final class Index extends Component
     {
         $byTemplate = [];
         foreach ($base as $entry) {
-            $template = $entry->template_override ?? self::TEMPLATE_NONE;
+            $template = PageKindNames::of($entry->page_kind)->value;
             if (! isset($byTemplate[$template])) {
-                $label = $template === self::TEMPLATE_NONE ? __('entries.template_default') : $template;
-                $byTemplate[$template] = ['value' => $template, 'label' => (string) $label, 'count' => 0, 'active' => in_array($template, $this->templateF, true)];
+                $byTemplate[$template] = ['value' => $template, 'label' => PageKindNames::templateOfValue($template), 'count' => 0, 'active' => in_array($template, $this->templateF, true)];
             }
             $byTemplate[$template]['count']++;
         }
+        uksort($byTemplate, fn (string $a, string $b): int => self::kindRank($a) <=> self::kindRank($b));
 
         return array_values($byTemplate);
+    }
+
+    /** A kind's place in «Loại trang»'s order (board 07), for the «Mẫu trang» filter. */
+    private static function kindRank(string $value): int
+    {
+        $at = array_search(PageKind::tryFrom($value), PageKindNames::ORDER, true);
+
+        return is_int($at) ? $at : count(PageKindNames::ORDER);
     }
 
     /**
@@ -4151,7 +4176,7 @@ final class Index extends Component
             }
         }
 
-        if ($this->templateF !== [] && ! in_array($entry->template_override ?? self::TEMPLATE_NONE, $this->templateF, true)) {
+        if ($this->templateF !== [] && ! in_array(PageKindNames::of($entry->page_kind)->value, $this->templateF, true)) {
             return false;
         }
 
