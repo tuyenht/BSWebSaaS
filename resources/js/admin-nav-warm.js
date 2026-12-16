@@ -141,9 +141,11 @@ export function installWarm(win) {
     const xhr = win.XMLHttpRequest.prototype;
     const { open, send } = xhr;
     xhr.open = function (method) {
+        // open() first: one that throws (a bad method or address) leaves a write on its way still counted
+        const opened = open.apply(this, arguments);
         this.bsEnd?.();
         this.bsWrite = ! isRead(method);
-        return open.apply(this, arguments);
+        return opened;
     };
     xhr.send = function () {
         if (! this.bsWrite) {

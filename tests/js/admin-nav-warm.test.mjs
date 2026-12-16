@@ -37,6 +37,9 @@ window.fetch = network;
 const xhrs = [];
 class FakeXHR extends window.EventTarget {
     open(method, url) {
+        if (method === 'bad method') {
+            throw new window.DOMException('bad method', 'SyntaxError');
+        }
         this.url = url;
     }
     send() {
@@ -467,4 +470,17 @@ test('a failed answer Livewire took does not drop the newer one kept for the sam
     assert.equal(await livewire('/admin/content?section=posts'), newer, 'the newer answer is still kept');
     assert.equal(calls.length, 3);
     assert.equal(newer.body.cancelled, 0);
+});
+
+test('an open() that throws leaves an XHR write on its way still counted', () => {
+    const xhr = new window.XMLHttpRequest();
+    xhr.open('post', '/admin/media/upload');
+    xhr.send();
+    assert.throws(() => xhr.open('bad method', '/x'), { name: 'SyntaxError' });
+    hover($('list'));
+    assert.equal(calls.length, 0, 'the write is still on its way: no warm-up');
+    leave($('list'));
+    xhr.dispatchEvent(new window.Event('loadend'));
+    hover($('list'));
+    assert.equal(calls.length, 1, 'the write ended: the hover warms');
 });
