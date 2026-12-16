@@ -423,3 +423,41 @@ it('reads a cut-short reply as truncated', function (): void {
 
     expect($decoded?->truncated)->toBeTrue();
 });
+
+it('asks at most four of the servers a referral names, and at most two glue addresses of each', function (): void {
+    // A hostile zone names six servers with three addresses each; none of them answers.
+    $ns = [];
+    foreach (range(1, 6) as $n) {
+        $ns["ns{$n}.congty.vn"] = ["45.2.{$n}.1", "45.2.{$n}.2", "45.2.{$n}.3"];
+    }
+    $dns = (new FakeDnsServers)->zone('vn', VN_TLD)->delegate(VN_TLD, 'congty.vn', $ns);
+
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
+        ->and(array_values(array_diff(adnsAskedServers($dns), [VN_TLD])))->toBe([
+            '45.2.1.1', '45.2.1.2', '45.2.2.1', '45.2.2.2', '45.2.3.1', '45.2.3.2', '45.2.4.1', '45.2.4.2',
+        ]);
+});
+
+it('asks at most two of the addresses found for a server that came without glue', function (): void {
+    // The referral names servers in another zone, each with five addresses; none of them answers.
+    $ns = [];
+    $dns = (new FakeDnsServers)->zone('vn', VN_TLD)->zone('com', COM_TLD)
+        ->delegate(COM_TLD, 'hostile.com', ['ns.hostile.com' => ['45.4.0.1']]);
+    foreach (range(1, 6) as $n) {
+        $ns["ns{$n}.hostile.com"] = [];
+        $dns->answer('45.4.0.1', "ns{$n}.hostile.com", 'A', FakeDnsServers::aa(array_map(
+            fn (int $a): array => ["ns{$n}.hostile.com", 'A', "45.5.{$n}.{$a}"],
+            range(1, 5),
+        )));
+    }
+    $dns->delegate(VN_TLD, 'congty.vn', $ns);
+
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull();
+
+    $asked = array_values(array_map(
+        fn (array $q): string => $q['server'],
+        array_filter($dns->asked, fn (array $q): bool => $q['name'] === 'congty.vn' && $q['server'] !== VN_TLD),
+    ));
+
+    expect($asked)->toBe(['45.5.1.1', '45.5.1.2', '45.5.2.1', '45.5.2.2', '45.5.3.1', '45.5.3.2', '45.5.4.1', '45.5.4.2']);
+});

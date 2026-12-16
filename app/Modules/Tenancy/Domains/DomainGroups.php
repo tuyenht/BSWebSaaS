@@ -188,7 +188,11 @@ final readonly class DomainGroups
         };
     }
 
-    /** What the certificate step's failure means for the owner; a reason it does not name reads as not pointed. */
+    /**
+     * What the certificate step's failure means for the owner. Only a look that found the name not
+     * pointing reads as not pointed: the certificate authority refusing a name just verified
+     * (`certificate_not_issued`), or a reason this does not name, reads as not issued this time.
+     */
     private static function httpsError(Domain $row): string
     {
         if ($row->ssl_status === 'pending') {
@@ -196,10 +200,11 @@ final readonly class DomainGroups
         }
 
         return match ($row->failure_reason) {
+            'not_pointing' => 'notpointed',
             'points_elsewhere' => 'elsewhere',
             'proxy' => 'proxy',
             'caa' => 'caa',
-            default => 'notpointed',
+            default => 'notissued',
         };
     }
 }

@@ -28,6 +28,12 @@ use Closure;
  * servers, but only what it learned for sure — a failure is never kept, so one timeout never
  * spoils the names asked after it.
  *
+ * Servers a zone names are its owner's to choose, so one step asks at most MAX_SERVERS of the name
+ * servers a referral names, and at most MAX_ADDRESSES_PER_SERVER addresses of each (glue, or found
+ * through the walk): a hostile zone cannot make the platform send questions to many addresses of its
+ * choosing. The servers of the zone above the registered name come from the system's resolver and
+ * are not the domain's to choose: they are not capped.
+ *
  * Time: every addresses()/txt() call has CALL_BUDGET seconds, the system resolver's step included,
  * and never more than the DnsDeadline in force leaves (a domain check shares one between all its
  * lookups).
@@ -36,6 +42,12 @@ final class AuthoritativeDnsLookup implements DnsLookup
 {
     /** Referrals plus aliases followed for one name. */
     public const int MAX_STEPS = 8;
+
+    /** Name servers asked, at most, of those one referral names. */
+    public const int MAX_SERVERS = 4;
+
+    /** Addresses asked, at most, of one name server named by a referral. */
+    public const int MAX_ADDRESSES_PER_SERVER = 2;
 
     /** Seconds one question may wait for its reply. */
     public const float QUERY_TIMEOUT = 2.0;
@@ -316,7 +328,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
                 $found = $this->serverAddresses[$server['host']] ?? $this->resolve($server['host'], 'A', $depth + 1);
                 $silent = $silent || $found === null;
-                $ips = is_array($found) ? $found : [];
+                $ips = is_array($found) ? array_slice($found, 0, self::MAX_ADDRESSES_PER_SERVER) : [];
 
                 // Only addresses found are kept: a failure is tried again for the next name.
                 if ($ips !== []) {
@@ -380,7 +392,8 @@ final class AuthoritativeDnsLookup implements DnsLookup
      * The zone cut a non-authoritative reply delegates to, and its servers — only when the cut is
      * below $zone (progress, never sideways or up) and holds $name. Glue addresses are taken only
      * for server names inside $zone, the part the replying server is in charge of; the rest are
-     * looked up through the walk.
+     * looked up through the walk. At most MAX_SERVERS servers, the first named, with at most
+     * MAX_ADDRESSES_PER_SERVER glue addresses each.
      *
      * @return array{string, list<array{host: string, ips: list<string>}>}|null
      */
@@ -394,7 +407,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
                 continue;
             }
 
-            if ($cut !== null && $record->name !== $cut) {
+            if (($cut !== null && $record->name !== $cut) || (! isset($hosts[$record->value]) && count($hosts) >= self::MAX_SERVERS)) {
                 continue;
             }
 
@@ -407,7 +420,8 @@ final class AuthoritativeDnsLookup implements DnsLookup
         }
 
         foreach ($reply->additional as $record) {
-            if ($record->type === 'A' && isset($hosts[$record->name]) && self::within($record->name, $zone)) {
+            if ($record->type === 'A' && isset($hosts[$record->name]) && self::within($record->name, $zone)
+                && count($hosts[$record->name]) < self::MAX_ADDRESSES_PER_SERVER) {
                 $hosts[$record->name][] = $record->value;
             }
         }

@@ -400,6 +400,14 @@ it('keeps showing the certificate on its way when the step is pressed again whil
     Queue::assertPushed(IssueDomainCertificate::class, 2);   // one per spelling, none added
 });
 
+it('says the certificate was not issued this time, never that a name just verified does not point here', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+
+    dsScreen(dsMember(1, 'owner'))
+        ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
+        ->assertDontSee('Tên miền chưa trỏ về hệ thống nên chưa bật được');
+});
+
 it('asks the certificate step to wait five minutes after a failed try, also after a reload', function (): void {
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'points_elsewhere']);
 
@@ -937,7 +945,7 @@ it('keeps an old request on its way while its job is still queued or running', f
 it('states the real wait after a certificate job ended in failure, on the page and on the retry', function (): void {
     $this->freezeTime();
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
-    // The job's first try was 20 minutes ago: the name is held for the 40 minutes left of that hour.
+    // The job's last try was 20 minutes ago: the name is held for the 40 minutes left of that hour.
     Cache::put('domain-https:hold:tencongty.vn', now()->getTimestamp() + 40 * 60, 40 * 60);
 
     dsScreen(dsMember(1, 'owner'))->assertSee('Thử lại sau 40 phút');

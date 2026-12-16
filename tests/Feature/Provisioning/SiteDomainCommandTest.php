@@ -138,10 +138,18 @@ it('requests HTTPS when the check verifies the domain, keeps `https` as the retr
     RateLimiter::hit('domain-https:shop.example', 300);
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('too_many_attempts')
+        ->expectsOutputToContain('try again in 5 minutes.')
+        ->assertFailed();
+
+    // …states the real wait while a failed job holds the name, as the screen does…
+    RateLimiter::clear('domain-https:shop.example');
+    Cache::put('domain-https:hold:shop.example', now()->getTimestamp() + 40 * 60, 40 * 60);
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('try again in 40 minutes.')
         ->assertFailed();
 
     // …and after a failed certificate asks again.
-    RateLimiter::clear('domain-https:shop.example');
+    Cache::forget('domain-https:hold:shop.example');
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('HTTPS requested')
         ->assertSuccessful();

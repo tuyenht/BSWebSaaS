@@ -2738,6 +2738,8 @@
     "admin.domains_msg_issuing": "Thường dưới 2 phút. Bạn có thể rời trang — xong sẽ báo qua chuông.",
     "admin.domains_https_err_notpointed": "Tên miền chưa trỏ về hệ thống nên chưa bật được. Kiểm tra lại bảng trỏ: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.",
     "admin.domains_https_err_notpointed_adv": "Nơi cấp chứng chỉ không thấy dòng DNS trỏ về địa chỉ đích.",
+    "admin.domains_https_err_notissued": "Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.",
+    "admin.domains_https_err_notissued_adv": "Nếu dùng Cloudflare: chuyển dòng này sang “DNS only” (đám mây xám). Nếu có bản ghi CAA: thêm letsencrypt.org hoặc xóa CAA.",
     "admin.domains_https_err_elsewhere": "Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.",
     "admin.domains_https_err_elsewhere_adv": "Còn bản ghi A hoặc AAAA cũ trỏ tới máy chủ khác — xóa các dòng đó.",
     "admin.domains_https_err_proxy": "Tên miền đang đi qua một lớp trung gian nên chưa bật được. Khi tên miền trỏ thẳng về hệ thống, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.",

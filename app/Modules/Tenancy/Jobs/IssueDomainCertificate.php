@@ -35,12 +35,14 @@ use Throwable;
  *  - One job per site and name at a time (unique for the whole retry window): EnableHttps takes the
  *    job's hold itself before it marks the row `pending`, so a request the hold refuses never leaves
  *    a `pending` row without a job; inFlight() tells whether the hold is taken.
- *  - The certificate authority's limit is per name over an hour, across jobs: a job that ends
- *    without a certificate after trying holds the name until HOLD_SECONDS after its first try
- *    (heldUntil); EnableHttps asks for nothing new before then. The first try's time is a cache note
- *    written then; when the note is lost, the latest moment the first try can have been is used (the
- *    waits between the tries are minimums), so the hold is never shorter than it must be. A missing
- *    hold never blocks.
+ *  - The certificate authority's limit is per name over a rolling hour, across jobs. The rule: a
+ *    job that made a try that failed holds the name until HOLD_SECONDS (an hour) after its LAST try
+ *    (heldUntil, written as it ends: failed, got its certificate after failed tries, or found its
+ *    row gone); EnableHttps asks for nothing new before then. That keeps every rolling hour at 5
+ *    failed tries or fewer however late a busy queue runs the tries: one job makes at most 5, and
+ *    the next job's first try comes at least an hour after the previous job's last one, so no hour
+ *    holds failed tries of both. (An hour from the first try would not: tries the queue ran late
+ *    can leave four of them inside the next job's first hour.) A missing hold never blocks.
  *  - When this job turns a certificate on (`pending` → `active`, never a name already on),
  *    SetPrimaryDomain::overPlatformSubdomain decides whether it becomes the site's primary — only
  *    the spelling that runs, only while the site goes by its platform subdomain and has no other own
@@ -68,7 +70,7 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
      */
     public const int SETTLES_WITHIN = 3600;
 
-    /** Seconds from a failed job's first try during which nothing new is asked for the name. */
+    /** Seconds from a failed job's last try during which nothing new is asked for the name. */
     public const int HOLD_SECONDS = 3600;
 
     /** The first try and one per wait. */
@@ -123,12 +125,8 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
 
     public function handle(DomainProvisioner $provisioner, SiteResolver $sites, Tenancy $tenancy): void
     {
-        if ($this->attempts() <= 1) {
-            self::quietly(fn () => Cache::put($this->firstTryKey(), now()->getTimestamp(), self::HOLD_SECONDS));
-        }
-
         // Removed, taken over or already settled since the request: nothing to do. The tries made
-        // so far still count against the name.
+        // so far still count against the name (held from now, later than the last of them).
         if (! $this->waiting()->exists()) {
             if ($this->attempts() > 1) {
                 $this->holdName();
@@ -162,7 +160,11 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        self::quietly(fn () => Cache::forget($this->firstTryKey()));
+        // The tries that failed before this one still count against the name.
+        if ($this->attempts() > 1) {
+            $this->holdName();
+        }
+
         app(HttpsRetries::class)->forget($this->siteId, $this->host);
 
         // Only the try that turned the certificate on (the row was still waiting for it).
@@ -207,17 +209,13 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         return $row !== null && ! $row->is_redirect;
     }
 
-    /** Hold the name until HOLD_SECONDS after this job's first try. */
+    /** Hold the name until HOLD_SECONDS after this job's last try, which is now or earlier. */
     private function holdName(): void
     {
-        $now = now()->getTimestamp();
-        $latestFirst = $now - array_sum(array_slice(self::BACKOFF, 0, max(0, $this->attempts() - 1)));
-        $noted = self::quietly(fn (): mixed => Cache::pull($this->firstTryKey()));
-        $first = is_numeric($noted) ? min(Cast::int($noted), $latestFirst) : $latestFirst;
-        $until = $first + self::HOLD_SECONDS;
+        $until = now()->getTimestamp() + self::HOLD_SECONDS;
 
-        if ($until > $now && $until > (self::heldUntil($this->host) ?? 0)) {
-            self::quietly(fn () => Cache::put(self::holdKey($this->host), $until, $until - $now));
+        if ($until > (self::heldUntil($this->host) ?? 0)) {
+            self::quietly(fn () => Cache::put(self::holdKey($this->host), $until, self::HOLD_SECONDS));
         }
     }
 
@@ -244,11 +242,6 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         if ($runs) {
             event(new DomainNeedsAttention($this->siteId, $primary !== null ? 'secured_primary' : 'secured', [$this->host]));
         }
-    }
-
-    private function firstTryKey(): string
-    {
-        return 'domain-https:first-try:'.$this->siteId.':'.$this->host;
     }
 
     private static function holdKey(string $host): string

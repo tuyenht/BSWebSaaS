@@ -30,7 +30,9 @@ use Throwable;
  *    once its last try found no certificate;
  *  - the certificate authority allows 5 failures per name an hour: one attempt per name every
  *    5 minutes, and none at all while a failed job's hold on the name lasts (an hour from that
- *    job's first try, IssueDomainCertificate::heldUntil) — waitSeconds() says how long is left;
+ *    job's last try, IssueDomainCertificate::heldUntil) — waitSeconds() says how long is left;
+ *  - a spelling that is failing (it stopped pointing here) is never requested by the automatic
+ *    path, nor along with its twin;
  *  - one certificate job per site and name at a time: the job's hold is taken here, before the row
  *    is marked `pending`. While it is taken nothing is requested again — by hand that answers
  *    `in_progress` — so a `pending` row always has its job, or had one that is gone;
@@ -50,9 +52,10 @@ final readonly class EnableHttps
     ) {}
 
     /**
-     * The name's other spelling (with or without `www.`) gets HTTPS too once it is verified: it
-     * needs a certificate to redirect `https://` visitors. It follows quietly — a twin that is not
-     * pointed yet, or asked moments ago, never fails the request for the name itself.
+     * The name's other spelling (with or without `www.`) gets HTTPS too once it is verified and
+     * not failing: it needs a certificate to redirect `https://` visitors. It follows quietly — a
+     * twin that is not pointed yet, has stopped pointing here, or was asked moments ago, never fails
+     * the request for the name itself.
      *
      * @return list<string> the names whose certificate was requested now — empty when HTTPS was
      *                      already on for both spellings
@@ -76,7 +79,7 @@ final readonly class EnableHttps
 
         $twin = Domain::query()
             ->where('site_id', $siteId)->where('hostname', DomainName::sibling($host))->where('kind', 'custom')
-            ->whereNotNull('verified_at')
+            ->whereNotNull('verified_at')->whereNull('failing_since')
             ->lockForUpdate()->first();
 
         $requested = [];
@@ -104,10 +107,11 @@ final readonly class EnableHttps
 
     /**
      * HTTPS for a verified name, with no step of the owner's: every VERIFIED spelling of the pair
-     * whose certificate is neither on (`active`) nor on its way (its job in flight) is requested,
-     * exactly as handle() requests it. Nothing here throws for the name's state — a spelling not
-     * verified is never asked for (the certificate gate would refuse it anyway, and the certificate
-     * authority would count a failure), and one asked for moments ago, or held, keeps waiting.
+     * that is not failing and whose certificate is neither on (`active`) nor on its way (its job in
+     * flight) is requested, exactly as handle() requests it. Nothing here throws for the name's
+     * state — a spelling not verified, or failing (it no longer points here), is never asked for,
+     * not even through its healthy twin (the certificate authority would count a failure), and one
+     * asked for moments ago, or held, keeps waiting.
      *
      * @return list<string> the names whose certificate was requested now, the running spelling first
      *
@@ -120,7 +124,7 @@ final readonly class EnableHttps
 
         $rows = Domain::query()
             ->where('site_id', $siteId)->where('kind', 'custom')->whereIn('hostname', [$host, DomainName::sibling($host)])
-            ->whereNotNull('verified_at')
+            ->whereNotNull('verified_at')->whereNull('failing_since')
             ->orderBy('is_redirect')->orderBy('id')
             ->lockForUpdate()->get();
 

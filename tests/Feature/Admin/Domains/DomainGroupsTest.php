@@ -129,8 +129,9 @@ it('names the HTTPS problem the certificate step left behind', function (?string
 
     expect(dgGroups()['tencongty.vn']->httpsError)->toBe($code);
 })->with([
-    [null, 'notpointed'],
-    ['certificate_not_issued', 'notpointed'],
+    // The certificate authority refusing a name just verified is no proof the name stopped pointing.
+    [null, 'notissued'],
+    ['certificate_not_issued', 'notissued'],
     ['not_pointing', 'notpointed'],
     ['points_elsewhere', 'elsewhere'],
 ]);

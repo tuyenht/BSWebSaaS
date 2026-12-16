@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Console;
 
+use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\AttachDomain;
@@ -105,7 +106,7 @@ final class SiteDomainCommand extends Command
                     default => null,
                 };
             } catch (DomainChangeRejectedException $e) {
-                $this->error(self::rejection($e));
+                $this->error(self::rejection($e, $domain));
 
                 return self::FAILURE;
             }
@@ -116,7 +117,8 @@ final class SiteDomainCommand extends Command
         });
     }
 
-    private static function rejection(DomainChangeRejectedException $e): string
+    /** @param  string|null  $domain  the name the action was for, as typed */
+    private static function rejection(DomainChangeRejectedException $e, ?string $domain = null): string
     {
         return match ($e->reason) {
             'invalid' => 'invalid — that is not a domain name.',
@@ -127,10 +129,22 @@ final class SiteDomainCommand extends Command
             'not_verified' => 'not_verified — the domain does not point here yet; run check first.',
             'redirect_only' => 'redirect_only — this spelling only redirects; run it first (action run), or promote the spelling that runs.',
             'https_not_on' => 'https_not_on — turn HTTPS on for the domain first, and wait until it is active.',
-            'too_many_attempts' => 'too_many_attempts — HTTPS was requested moments ago; try again in 5 minutes.',
+            // The real wait, as the screen states it: the spacing or a failed request's hold on the name.
+            'too_many_attempts' => 'too_many_attempts — HTTPS was requested moments ago, or failed within the last hour; try again in '
+                .self::waitMinutes($domain).' minutes.',
             'in_progress' => 'in_progress — the certificate is still being requested; list the domains again in a few minutes.',
             default => "{$e->reason} — the site has no such domain.",
         };
+    }
+
+    /** Minutes before HTTPS on $domain may be asked for again, never 0 (the screen's own count). */
+    private static function waitMinutes(?string $domain): int
+    {
+        try {
+            return max(1, $domain !== null ? SiteDomains::httpsWaitMinutes(DomainName::parse($domain)) : 0);
+        } catch (DomainChangeRejectedException) {
+            return 1;
+        }
     }
 
     private function attach(int $siteId, string $domain): void

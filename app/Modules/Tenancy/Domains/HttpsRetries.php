@@ -22,8 +22,12 @@ use Throwable;
  *  - spacing: FIRST_AFTER_SECONDS since the failure before the first automatic retry, then
  *    NEXT_AFTER_SECONDS since the last automatic retry before each one after;
  *  - a fresh DNS look, within CheckDomain::DNS_BUDGET_SECONDS, finds every failed spelling pointing
- *    here (Pointing: every address is the target's, so a name behind a proxy does not). No answer,
- *    or any other answer, and the name waits for a later run.
+ *    here (Pointing: every address is the target's, so a name behind a proxy does not). Any other
+ *    answer, and the name waits for a later run. No answer at all, and the pair is not looked at
+ *    again for UNKNOWN_BACKOFF_SECONDS (a cache mark), so a name whose servers stay silent does
+ *    not spend every run's time; a lost mark only means one more look;
+ *  - a spelling that is failing (it stopped pointing here) is no part of the pair's retry: it is
+ *    never requested (EnableHttps::automatically), so it is neither looked at nor waited for.
  *
  * The automatic retries of a pair (both spellings together, one request covers both) are counted
  * in a cache mark: how many, and when the last one went out, kept MARK_DAYS after it. Without the
@@ -42,6 +46,9 @@ final readonly class HttpsRetries
 
     /** Days the count of automatic retries is kept after the last one. */
     public const int MARK_DAYS = 30;
+
+    /** Seconds a pair whose fresh look got no DNS answer is not looked at again. */
+    public const int UNKNOWN_BACKOFF_SECONDS = 6 * 3600;
 
     public function __construct(
         private Pointing $pointing,
@@ -63,7 +70,7 @@ final readonly class HttpsRetries
         $failed = Domain::query()
             ->where('site_id', $row->site_id)->where('kind', 'custom')
             ->whereIn('hostname', [$row->hostname, DomainName::sibling($row->hostname)])
-            ->whereNotNull('verified_at')->where('ssl_status', 'failed')
+            ->whereNotNull('verified_at')->whereNull('failing_since')->where('ssl_status', 'failed')
             ->get(['hostname'])->map(fn (Domain $domain): string => $domain->hostname)->all();
 
         foreach ($failed as $host) {
@@ -72,15 +79,27 @@ final readonly class HttpsRetries
             }
         }
 
-        return $this->deadline->within(CheckDomain::DNS_BUDGET_SECONDS, function () use ($failed): bool {
+        if ($this->backingOff($row->site_id, $row->hostname)) {
+            return false;
+        }
+
+        $problem = $this->deadline->within(CheckDomain::DNS_BUDGET_SECONDS, function () use ($failed): ?string {
             foreach ($failed as $host) {
-                if ($this->pointing->problem($host) !== null) {
-                    return false;
+                $problem = $this->pointing->problem($host);
+
+                if ($problem !== null) {
+                    return $problem;
                 }
             }
 
-            return true;
+            return null;
         });
+
+        if ($problem === 'dns_unknown') {
+            $this->backOff($row->site_id, $row->hostname);
+        }
+
+        return $problem === null;
     }
 
     /** An automatic retry of the pair went out now. */
@@ -130,5 +149,31 @@ final readonly class HttpsRetries
     private static function key(int $siteId, string $host): string
     {
         return 'domain-https:auto-retry:'.$siteId.':'.DomainName::pairKey($host);
+    }
+
+    /** The pair's last look got no DNS answer, less than UNKNOWN_BACKOFF_SECONDS ago. */
+    private function backingOff(int $siteId, string $host): bool
+    {
+        try {
+            return Cache::has(self::unknownKey($siteId, $host));
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    private function backOff(int $siteId, string $host): void
+    {
+        try {
+            Cache::put(self::unknownKey($siteId, $host), true, self::UNKNOWN_BACKOFF_SECONDS);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private static function unknownKey(int $siteId, string $host): string
+    {
+        return 'domain-https:auto-retry-unknown:'.$siteId.':'.DomainName::pairKey($host);
     }
 }

@@ -8,6 +8,7 @@ use App\Modules\Tenancy\Actions\SetPrimaryDomain;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
+use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\HttpsRetries;
 use App\Modules\Tenancy\Domains\UnsecuredDomains;
@@ -17,6 +18,7 @@ use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Models\Domain;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Cache\Events\CacheMissed;
@@ -725,9 +727,9 @@ it('tells the site once when the last try of the certificate job broke', functio
     Event::assertDispatched(DomainNeedsAttention::class, fn (DomainNeedsAttention $e): bool => $e->siteId === 2 && $e->variant === 'https_failed' && $e->hostnames === ['other.example']);
 });
 
-// ── A failed certificate holds the name for the hour of its first try ───────────────────────
+// ── A failed certificate holds the name for the hour after its last try ─────────────────────
 
-it('holds a name whose job failed until an hour after that job\'s first try, for the HTTPS step and the automatic request', function (): void {
+it('holds a name whose job failed until an hour after that job\'s last try, however late the queue ran its tries', function (): void {
     $this->freezeTime();
     liveDomain(1, 'shop.example', $this->dns);
     httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
@@ -740,34 +742,57 @@ it('holds a name whose job failed until an hour after that job\'s first try, for
     RateLimiter::clear('domain-https:shop.example');
     releaseCertificateHold(1, 'shop.example');
 
+    // Tries 2 to 5 may all lie in the last 20 minutes: an hour from the first try would let a new
+    // job's 5 tries join them inside one hour.
     expect(httpsRow('shop.example')->ssl_status)->toBe('failed')
-        ->and(EnableHttps::waitSeconds('shop.example'))->toBe(20 * 60)
+        ->and(EnableHttps::waitSeconds('shop.example'))->toBe(3600)
         ->and(httpsReason(fn () => httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('too_many_attempts')
         ->and(httpsOnSite(1, fn () => app(EnableHttps::class)->automatically('shop.example')))->toBe([])
         ->and(httpsRow('shop.example')->ssl_status)->toBe('failed');
 
-    $this->travel(20)->minutes();
+    $this->travel(59)->minutes();
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(60)
+        ->and(httpsReason(fn () => httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('too_many_attempts');
+
+    $this->travel(1)->minutes();
 
     expect(EnableHttps::waitSeconds('shop.example'))->toBe(0)
         ->and(httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example']);
     Queue::assertPushed(IssueDomainCertificate::class, 2);
 });
 
-it('holds the name for an hour from the latest its first try could have been when that try left no note', function (): void {
+it('holds the name for an hour from the last try of a job that failed, broke or got its certificate after failing', function (): void {
     $this->freezeTime();
     liveDomain(1, 'shop.example', $this->dns);
     httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
     provisioner('certificate_not_issued');
 
-    app()->call([certificateJob(5), 'handle']);   // tries 1–4 took at least 2+5+10+20 minutes
+    app()->call([certificateJob(5), 'handle']);
 
-    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600 - 2220);
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
 
     // A job that broke on its single try holds the name for the full hour.
     Cache::flush();
     (new IssueDomainCertificate(1, 'shop.example'))->failed(new RuntimeException('timed out'));
 
     expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
+
+    // A certificate on the third try: the two failed tries before it still count.
+    Cache::flush();
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'pending']);
+    provisioner(null);
+    app()->call([certificateJob(3), 'handle']);
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('active')
+        ->and(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
+
+    // On the first try: nothing failed, nothing held.
+    Cache::flush();
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'pending']);
+    app()->call([certificateJob(1), 'handle']);
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(0);
 });
 
 it('lets the request through when the hold cannot be read', function (): void {
@@ -992,6 +1017,106 @@ it('counts only the names it requested toward the most of one run, the oldest fi
     expect($names(app(UnsecuredDomains::class)->request()))->toBe(array_map(fn (int $n): string => sprintf('n%02d.example', $n), range(1, 24)))
         ->and($names(app(UnsecuredDomains::class)->request()))->toBe(array_map(fn (int $n): string => sprintf('n%02d.example', $n), range(25, 30)));
     Queue::assertPushed(IssueDomainCertificate::class, 30);
+});
+
+// ── A failing spelling is never requested ──────────────────────────────────────────────────
+
+it('never requests a failing spelling through its healthy twin, by hand, automatically or on the sweep', function (string $path): void {
+    $this->dns->pointHere('www.shop.example');
+    liveDomain(1, 'shop.example', $this->dns);   // both spellings verified
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['shop.example', 'www.shop.example'])->update(['ssl_status' => null]);
+    // The other spelling stopped pointing here: the daily look marked it failing.
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'www.shop.example')
+        ->update(['failing_since' => now(), 'failure_reason' => 'points_elsewhere']);
+    releaseCertificateHold(1, 'www.shop.example');
+    RateLimiter::clear('domain-https:www.shop.example');
+
+    $requested = match ($path) {
+        'by hand' => httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example')),
+        'automatically' => httpsOnSite(1, fn () => app(EnableHttps::class)->automatically('shop.example')),
+        'sweep' => array_merge(...array_column(app(UnsecuredDomains::class)->request(), 'https')),
+    };
+
+    expect($requested)->toBe(['shop.example'])
+        ->and(httpsRow('www.shop.example')->ssl_status)->toBeNull();
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
+})->with(['by hand', 'automatically', 'sweep']);
+
+it('retries a failed name whose twin is failing without waiting on the twin or looking it up', function (): void {
+    $this->freezeTime();
+    $this->dns->pointHere('www.shop.example');
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsFailedNow(1, 'shop.example', 'www.shop.example');
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'www.shop.example')
+        ->update(['failing_since' => now(), 'failure_reason' => 'points_elsewhere']);
+    $this->dns->addresses['www.shop.example'] = ['198.51.100.7'];
+    $this->travel(7)->hours();
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['shop.example']]])
+        ->and(httpsRow('www.shop.example')->ssl_status)->toBe('failed');
+});
+
+// ── The sweep keeps to its time ─────────────────────────────────────────────────────────────
+
+it('stops taking new names once its time budget is spent, and the next run starts where it stopped', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    liveDomain(2, 'old.example', $this->dns);
+    httpsFailedNow(1, 'shop.example');
+    httpsFailedNow(2, 'old.example');
+    $this->travel(7)->hours();
+    // Each look at a customer name takes five minutes, past the run's budget.
+    app()->instance(DnsLookup::class, new class($this->dns) implements DnsLookup
+    {
+        public function __construct(private FakeDns $dns) {}
+
+        public function addresses(string $host): array|false|null
+        {
+            if (str_ends_with($host, '.example')) {
+                Carbon::setTestNow(now()->addMinutes(5));
+            }
+
+            return $this->dns->addresses($host);
+        }
+
+        public function txt(string $host): ?array
+        {
+            return $this->dns->txt($host);
+        }
+    });
+
+    expect(UnsecuredDomains::BUDGET_SECONDS)->toBeLessThan(300)
+        ->and(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['shop.example']]])
+        ->and(httpsRow('old.example')->ssl_status)->toBe('failed')
+        ->and(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 2, 'https' => ['old.example']]]);
+});
+
+it('looks at a failed name whose DNS gave no answer again only after 6 hours, not on every run', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsFailedNow(1, 'shop.example');
+    $this->dns->unknown[] = 'shop.example';
+    $this->travel(7)->hours();
+
+    $lookups = $this->dns->lookups;
+    expect(app(UnsecuredDomains::class)->request())->toBe([])
+        ->and($this->dns->lookups)->toBeGreaterThan($lookups);
+
+    // Answers now, but the next runs within 6 hours ask nothing.
+    $this->dns->unknown = [];
+    $lookups = $this->dns->lookups;
+
+    foreach ([15, 60, 4 * 60] as $minutes) {
+        $this->travel($minutes)->minutes();
+        expect(app(UnsecuredDomains::class)->request())->toBe([]);
+    }
+
+    expect($this->dns->lookups)->toBe($lookups);
+
+    $this->travel(46)->minutes();   // 6 hours after the look that got no answer
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['shop.example']]]);
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
 });
 
 // ── Primary ─────────────────────────────────────────────────────────────────────────────────
