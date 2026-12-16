@@ -50,7 +50,9 @@
 # shellcheck shell=bash disable=SC2034
 OLD=2e864016492f00b1310a990ba8458e99fae0cff9
 TARGET=36c9d55707aa88aef5a9cb4dd75fe6a862d6f91c
-HOST=av1.baoson.net
+# An Vinh's primary domain since 16/12: av1.baoson.net now answers 301 to it (ServeOnPrimaryDomain), so pages and
+# the av1-* checks below go through this host; the SQL reads the website by ${HOST} too
+HOST=ckanvinh.vn
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
 # Classes that need a human look and are in this range (the engine stops if this differs from what it finds).
@@ -144,16 +146,16 @@ rel_route_mw() {
 # own override first, else its plan (the website's, else its customer's), else the registry default (true)
 FALSY_JSONB="('false', '0', '\"\"', '\"0\"', 'null', '[]', '{}')"
 INDEXABLE_OF_SITE="coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'seo.indexable'), (select pf.value from plan_features pf where pf.plan_id = coalesce(s.plan_id, t.plan_id) and pf.feature_key = 'seo.indexable'))"
-AV1_NOINDEX_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id join domains d on d.site_id = s.id where d.hostname = 'av1.baoson.net' and s.deleted_at is null and ${INDEXABLE_OF_SITE} in ${FALSY_JSONB}"
+AV1_NOINDEX_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id join domains d on d.site_id = s.id where d.hostname = '${HOST}' and s.deleted_at is null and ${INDEXABLE_OF_SITE} in ${FALSY_JSONB}"
 
 # #1553: the tools that make av1 print the banner, as ConsentBanner decides (ConsentNotices::tools(): enabled,
 # a public id the tool's pattern accepts, a consent group; TrackingProviders), and the tracking setting stored
 # as an object or list whose consent_mode is not off (`messenger` is no tool since d62fc1a7)
-AV1_CONSENT_SQL="select count(*) from site_integrations i join domains d on d.site_id = i.site_id where d.hostname = 'av1.baoson.net' and i.enabled and i.public_id is not null and char_length(i.public_id) between 1 and 2048 and case i.provider when 'ga4' then i.public_id ~* '^G-[A-Z0-9]{6,}$' when 'clarity' then i.public_id ~* '^[a-z0-9]{6,}$' when 'meta' then i.public_id ~ '^[0-9]{10,20}$' when 'gads' then i.public_id ~* '^AW-[0-9]{6,}$' when 'tiktok' then i.public_id ~ '^C[A-Z0-9]{10,}$' when 'zalo' then i.public_id ~ '^[0-9]{8,}$' when 'gtm' then i.public_id ~* '^GTM-[A-Z0-9]{5,}$' when 'pinterest' then i.public_id ~ '^[0-9]{6,}$' when 'linkedin' then i.public_id ~ '^[0-9]{4,}$' when 'x_ads' then i.public_id ~* '^[a-z0-9]{5,}$' when 'snapchat' then i.public_id ~* '^[a-z0-9-]{8,}$' when 'reddit' then i.public_id ~* '^[at]2_[a-z0-9]+$' else false end and exists (select 1 from site_settings ss where ss.site_id = i.site_id and ss.group_name = 'tracking' and ss.key = 'config' and jsonb_typeof(ss.value) in ('object', 'array') and coalesce(ss.value->>'consent_mode', '') <> 'off')"
+AV1_CONSENT_SQL="select count(*) from site_integrations i join domains d on d.site_id = i.site_id where d.hostname = '${HOST}' and i.enabled and i.public_id is not null and char_length(i.public_id) between 1 and 2048 and case i.provider when 'ga4' then i.public_id ~* '^G-[A-Z0-9]{6,}$' when 'clarity' then i.public_id ~* '^[a-z0-9]{6,}$' when 'meta' then i.public_id ~ '^[0-9]{10,20}$' when 'gads' then i.public_id ~* '^AW-[0-9]{6,}$' when 'tiktok' then i.public_id ~ '^C[A-Z0-9]{10,}$' when 'zalo' then i.public_id ~ '^[0-9]{8,}$' when 'gtm' then i.public_id ~* '^GTM-[A-Z0-9]{5,}$' when 'pinterest' then i.public_id ~ '^[0-9]{6,}$' when 'linkedin' then i.public_id ~ '^[0-9]{4,}$' when 'x_ads' then i.public_id ~* '^[a-z0-9]{5,}$' when 'snapchat' then i.public_id ~* '^[a-z0-9-]{8,}$' when 'reddit' then i.public_id ~* '^[at]2_[a-z0-9]+$' else false end and exists (select 1 from site_settings ss where ss.site_id = i.site_id and ss.group_name = 'tracking' and ss.key = 'config' and jsonb_typeof(ss.value) in ('object', 'array') and coalesce(ss.value->>'consent_mode', '') <> 'off')"
 # #1559: the kind of av1's domain as SiteResolver reads it (a verified row; `subdomain` = a platform subdomain)
-AV1_KIND_SQL="select coalesce((select kind from domains where hostname = 'av1.baoson.net' and verified_at is not null), 'none')"
+AV1_KIND_SQL="select coalesce((select kind from domains where hostname = '${HOST}' and verified_at is not null), 'none')"
 # #1549: av1 addresses (default language) of pages and posts that exist but are not published
-AV1_UNPUBLISHED_SQL="select r.path from routes r join entries e on e.id = r.entry_id join site_locales l on l.site_id = r.site_id and l.locale = r.locale and l.is_default join domains d on d.site_id = r.site_id where d.hostname = 'av1.baoson.net' and e.status in ('draft', 'pending', 'archived') and e.deleted_at is null order by r.id limit 5"
+AV1_UNPUBLISHED_SQL="select r.path from routes r join entries e on e.id = r.entry_id join site_locales l on l.site_id = r.site_id and l.locale = r.locale and l.is_default join domains d on d.site_id = r.site_id where d.hostname = '${HOST}' and e.status in ('draft', 'pending', 'archived') and e.deleted_at is null order by r.id limit 5"
 
 rel_count() { # rel_count <text> <string>: how many times the string occurs (not lines)
     { grep -oF -- "$2" <<< "$1" || true; } | grep -c . || true
@@ -259,9 +261,9 @@ release_before() { # read-only, step 0, old code serving
     note "công cụ av1 đã bật mà phải hỏi đồng ý (thanh cookie có khi > 0): $n"
     # #1559: a platform subdomain gets `s` in the banner's config
     s=$(q "$AV1_KIND_SQL")
-    [[ "$s" =~ ^(subdomain|custom)$ ]] || die "loại tên miền av1.baoson.net (đã xác minh) không ra subdomain hay custom: '$s'"
+    [[ "$s" =~ ^(subdomain|custom)$ ]] || die "loại tên miền ${HOST} (đã xác minh) không ra subdomain hay custom: '$s'"
     printf '%s\n' "$s" > "$STATE/av1-domain-kind"
-    note "loại tên miền av1.baoson.net: $s (subdomain = cấu hình thanh cookie có s = 1)"
+    note "loại tên miền ${HOST}: $s (subdomain = cấu hình thanh cookie có s = 1)"
     # #1563: a job of these mails, plain or encrypted, runs on either code (CallQueuedHandler reads `O:` as is, decrypts any other)
     note "việc gửi thư mã đăng nhập, mã đổi email, liên kết đặt lại mật khẩu, lời mời thành viên đang chờ trong hàng đợi (chỉ báo; vẫn chạy sau khi lên): $(rel_queued_mails)"
     # #1549: an av1 address that exists but is not published, 404 now for a guest
@@ -421,13 +423,20 @@ release_smoke() {
         expect "nút «Tùy chọn» của thanh" "$(rel_count "$h" 'data-sf-consent-do="options"')" "1"
         expect "nút «Đồng ý tất cả» (thanh và hộp thoại)" "$(rel_count "$h" 'data-sf-consent-do="accept">')" "2"
         expect "chân trang có «Cài đặt cookie»" "$(rel_count "$h" 'data-sf-consent-open')" "1"
-        # #1555 + #1559: the dialog's config as consent.blade.php encodes it: l, v, p, g, no `c` (av1.baoson.net is
-        # not `www.` + a domain of av1's own), and `s` = 1 exactly when av1's domain is a platform subdomain
-        sx=
+        # #1555 + #1559: the dialog's config as consent.blade.php encodes it: l, v, p, g; `c`
+        # (ConsentBanner::cleanup(), a list: empty unless the host starts with `www.` and is no platform subdomain; on a `www.`
+        # host only when the name without it is a verified domain of the same website, which this file does not
+        # read), so for a ${HOST} without `www.` no `c`; and `s` = 1 exactly when ${HOST} is a platform subdomain
+        sx= cx= cl=", không có c"
         [ "$(cat "$STATE/av1-domain-kind")" != subdomain ] || sx=',&quot;s&quot;:1'
+        if [[ "$HOST" == www.* ]]; then
+            cx='(,&quot;c&quot;:\[&quot;[a-z0-9.-]+&quot;\])?'
+            cl=", c chưa kiểm"
+            note "chưa kiểm: có c hay không trong cấu hình thanh cookie (${HOST} bắt đầu bằng www.: c có khi ${HOST#www.} là tên miền đã xác minh của cùng website)"
+        fi
         v=$(grep -oE 'data-sf-consent="[^"]*"' <<<"$h" || true)
         expect "hộp thoại có đúng một cấu hình data-sf-consent" "$(grep -c . <<<"$v" || true)" "1"
-        expect "cấu hình có l, v, p = /_consent, g, không có c${sx:+, có s = 1}" "$(grep -cE '^data-sf-consent="\{&quot;l&quot;:&quot;[a-z]{2,3}(-[A-Za-z0-9]{2,8})?&quot;,&quot;v&quot;:&quot;[A-Za-z0-9._-]{1,64}&quot;,&quot;p&quot;:&quot;/_consent&quot;,&quot;g&quot;:\[[^]]*\]'"${sx}"'\}"$' <<<"$v" || true)" "1"
+        expect "cấu hình có l, v, p = /_consent, g${cl}${sx:+, có s = 1}" "$(grep -cE '^data-sf-consent="\{&quot;l&quot;:&quot;[a-z]{2,3}(-[A-Za-z0-9]{2,8})?&quot;,&quot;v&quot;:&quot;[A-Za-z0-9._-]{1,64}&quot;,&quot;p&quot;:&quot;/_consent&quot;,&quot;g&quot;:\[[^]]*\]'"${cx}${sx}"'\}"$' <<<"$v" || true)" "1"
         note "chữ trên các nút: $(grep -oE 'data-sf-consent-do="(reject|options|accept)"[^>]*>[^<]*<' <<<"$h" | sed -E 's/.*>([^<]*)<$/«\1»/' | paste -sd' ' - || true)"
         note "POST /_consent 204 không chạy ở đây: một lần gọi thật sẽ ghi một dòng đồng ý giả vào dữ liệu thật của av1"
     else
