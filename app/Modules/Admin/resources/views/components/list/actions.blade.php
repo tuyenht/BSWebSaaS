@@ -53,7 +53,7 @@
                 lock(on) { const de = document.documentElement.style; if (on) { this.was = de.overflow; de.overflow = 'hidden' } else { de.overflow = this.was } this.sheet = on },
                 close(back) { this.open = false; this.sheet && this.lock(false); if (back) { this.$refs.more.focus() } },
                 destroy() { this.sheet && this.lock(false) } }"
-            x-on:click.outside="open = false; sheet && lock(false)" x-on:keydown.escape.prevent.stop="close(true)"
+            x-on:click.outside="open = false; sheet && lock(false)" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))"
             x-on:resize.window="sheet && $refs.menu && getComputedStyle($refs.menu).getPropertyValue('--list-sheet').trim() !== '1' && lock(false)">
             <x-bs-admin::button :size="$head ? 'md' : 'sm'" :variant="$head ? 'outline' : 'ghost'" :color="$head ? 'neutral' : 'primary'" icon x-ref="more" data-guide="{{ $head ? 'more' : 'row-more' }}"
                 aria-label="{{ $label ?? __('admin.list.more_for', ['name' => $name]) }}" title="{{ $label ?? __('admin.list.more') }}"
