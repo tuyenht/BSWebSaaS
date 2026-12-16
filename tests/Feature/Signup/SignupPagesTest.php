@@ -212,8 +212,8 @@ it('runs step 1 and step 2: one code mailed, proved, and the proved sign-up kept
         ->and($proved?->marketingOptIn)->toBeTrue()
         ->and(User::query()->where('email', $email)->exists())->toBeFalse();
 
-    // where these steps end for now: the card, with no code form left
-    expect(suPage()->getContent())->toContain(__('signup.page.verify.title'))->not->toContain('name="code[]"');
+    // the proved sign-up goes on to step 3, with no code form left
+    expect(suPage()->getContent())->toContain(__('signup.page.website.title'))->not->toContain('name="code[]"');
 });
 
 it('answers an email that already has an account exactly as a new one, and says so only to whoever proves the code', function (): void {
@@ -313,9 +313,13 @@ it('keeps a proved code when a read after it fails, so «Xác minh» again finis
 
     Exceptions::assertReported(RuntimeException::class);
     $session = app('session')->driver();
+    // the session id was renewed before the reads, and the old one destroyed: a proved code is
+    // finished by any six digits, so it must not stay under an id someone else may hold
+    $failed = $GLOBALS['suSession'];
     expect($session->get(SignupController::TOKEN))->toBe($token)
         ->and($session->has(SignupController::VERIFIED))->toBeFalse()
-        ->and($GLOBALS['suSession'])->toBe($before)
+        ->and($failed)->not->toBe($before)
+        ->and($session->getHandler()->read($before))->toBe('')
         ->and(app(PendingSignups::class)->proved($token)?->email)->toBe($email);
     $page = suPage();
     expect(suText($page))->toContain(__('signup.page.error.check_failed'))
@@ -326,7 +330,32 @@ it('keeps a proved code when a read after it fails, so «Xác minh» again finis
     config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
     suVerify($code)->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
-        ->and($GLOBALS['suSession'])->not->toBe($before);
+        ->and($GLOBALS['suSession'])->not->toBe($failed);
+});
+
+it('keeps a proved code when «Gửi lại mã» is pressed after a read failed: no code is mailed, and «Xác minh» still finishes it', function (): void {
+    Exceptions::fake();
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = (string) suToken();
+
+    config(['billing.trial_claim_keys.current.key' => '']);
+    suVerify($code)->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    $this->travel(61)->seconds();
+
+    suSend('POST', '/dang-ky/gui-lai-ma', suKey())->assertRedirect('https://signup.test/dang-ky')
+        ->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+    $page = suPage();
+    expect(suText($page))->toContain(__('signup.page.error.check_failed'))
+        ->and($page->getContent())->not->toContain('su-otp bad')
+        ->and(suToken())->toBe($token)
+        ->and(app(PendingSignups::class)->proved($token)?->email)->toBe($email);
+
+    config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
+    suVerify($code)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
 });
 
 it('counts Gmail dots and plus addresses as one person: one trial, and the same code limits', function (): void {
@@ -473,10 +502,11 @@ it('answers not found on every sign-up address while sign-up is switched off', f
     Notification::assertNothingSent();
 })->with([
     ['GET', '/dang-ky'], ['POST', '/dang-ky'], ['POST', '/dang-ky/xac-minh'], ['POST', '/dang-ky/gui-lai-ma'], ['POST', '/dang-ky/doi-email'],
+    ['POST', '/dang-ky/website'], ['POST', '/dang-ky/thu-lai'], ['POST', '/dang-ky/vao-quan-tri'], ['GET', '/dang-ky/tien-do'], ['GET', '/dang-ky/kiem-dia-chi?slug=tanphat'],
 ]);
 
 it('serves the sign-up routes on the sign-up host only', function (): void {
-    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email'] as $name) {
+    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email', 'signup.website', 'signup.retry', 'signup.handoff', 'signup.progress', 'signup.address'] as $name) {
         expect(app('router')->getRoutes()->getByName($name)?->getDomain())->toBe('signup.test');
     }
     $status = $this->post('https://'.config('tenancy.platform_host').'/dang-ky', ['email' => 'an@example.vn'])->getStatusCode();
@@ -662,9 +692,9 @@ it('keeps the browser on its proved session when a second press of «Xác minh»
     expect($names)->toBe([]);
     $GLOBALS['suSession'] = $late->getCookie(SignupHost::SESSION_COOKIE)?->getValue() ?? $new;
 
-    // the page, read with the cookie the browser kept: the proved sign-up, no message
+    // the page, read with the cookie the browser kept: the proved sign-up (step 3), no message
     $page = suPage();
-    expect($page->getContent())->toContain(__('signup.page.verify.title'))->not->toContain('name="code[]"')
+    expect($page->getContent())->toContain(__('signup.page.website.title'))->not->toContain('name="code[]"')
         ->and(suText($page))->not->toContain(__('signup.page.error.gone'))
         ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
 
