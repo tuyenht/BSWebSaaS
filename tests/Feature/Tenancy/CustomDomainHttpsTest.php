@@ -687,6 +687,31 @@ it('tells the site once when the secure connection could not be turned on, on th
     Event::assertDispatched(DomainNeedsAttention::class, fn (DomainNeedsAttention $e): bool => $e->siteId === 1 && $e->variant === 'https_failed' && $e->hostnames === ['shop.example']);
 });
 
+it('stays quiet when an automatic retry fails again', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    app(HttpsRetries::class)->retried(1, 'shop.example');
+    provisioner('certificate_not_issued');
+    Event::fake([DomainNeedsAttention::class]);
+
+    app()->call([certificateJob(5), 'handle']);
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('failed');
+    Event::assertNotDispatched(DomainNeedsAttention::class);
+});
+
+it('starts the retry count again once HTTPS is on', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    app(HttpsRetries::class)->retried(1, 'shop.example');
+    provisioner(null);
+
+    app()->call([certificateJob(1), 'handle']);
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('active')
+        ->and(app(HttpsRetries::class)->mark(1, 'shop.example')['count'])->toBe(0);
+});
+
 it('tells the site once when the last try of the certificate job broke', function (): void {
     liveDomain(2, 'other.example', $this->dns);
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'other.example')->update(['ssl_status' => 'pending']);

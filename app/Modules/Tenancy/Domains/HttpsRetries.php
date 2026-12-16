@@ -95,6 +95,16 @@ final readonly class HttpsRetries
         }
     }
 
+    /** HTTPS came on: the next failure of the pair starts again from the first spacing, and is told. */
+    public function forget(int $siteId, string $host): void
+    {
+        try {
+            Cache::forget(self::key($siteId, $host));
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
     /**
      * How many automatic retries the pair had, and when the last one went out (null: none known).
      * A mark the cache lost, or cannot read, counts as none.

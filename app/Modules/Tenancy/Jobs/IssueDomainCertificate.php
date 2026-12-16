@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetPrimaryDomain;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\HttpsRetries;
 use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
@@ -162,6 +163,7 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         }
 
         self::quietly(fn () => Cache::forget($this->firstTryKey()));
+        app(HttpsRetries::class)->forget($this->siteId, $this->host);
 
         // Only the try that turned the certificate on (the row was still waiting for it).
         if ($settled > 0) {
@@ -185,10 +187,14 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         }
     }
 
-    /** HTTPS could not be turned on: the managers hear it once, for the spelling that runs. */
+    /**
+     * HTTPS could not be turned on: the managers hear it once, for the spelling that runs. A failure
+     * of an automatic retry stays quiet (the screen still shows it), so a name that keeps failing does
+     * not ring the bell every day.
+     */
     private function tellFailed(): void
     {
-        if ($this->runs()) {
+        if ($this->runs() && app(HttpsRetries::class)->mark($this->siteId, $this->host)['count'] === 0) {
             event(new DomainNeedsAttention($this->siteId, 'https_failed', [$this->host]));
         }
     }
