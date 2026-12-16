@@ -16,6 +16,7 @@
     x-on:focusout="tip = false; sticky = false"
     x-on:click="tip = true; sticky = true"
     x-on:click.outside="tip = false; sticky = false"
+    x-on:bs-nav-start.window="tip = false; sticky = false"
     x-on:keydown.escape="if (tip) { tip = false; sticky = false; $event.stopPropagation() }">
     {{ $slot }}
     <span class="list-lkp" x-show="tip" x-cloak aria-hidden="true"><x-bs-admin::icon name="ri-lock" class="size-4 shrink-0" /><span>{{ $why }}</span></span>

@@ -98,7 +98,7 @@
                 @endphp
                 <span class="list-lsw" x-show="{{ $show }}"
                     x-data="{ open: false, close(back) { this.open = false; if (back) { this.$refs.sum.focus() } } }"
-                    x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)">
+                    x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))">
                     <button type="button" class="list-lsum" data-ok="{{ $missing === [] ? '1' : '0' }}" x-ref="sum"
                         title="{{ $sumTip }}" aria-label="{{ __('entries.lc_sum_aria', ['title' => $name, 'sum' => $sum]) }}"
                         aria-haspopup="menu" aria-expanded="false" x-bind:aria-expanded="open.toString()"
@@ -138,7 +138,7 @@
                 </span>
             @else
                 <span class="list-lcg" x-bind:data-off="({{ $show }}) ? null : ''"
-                    @if ($anyLocked) x-data="{ pop: null }" x-on:click.outside="pop = null" x-on:keydown.tab="pop = null"
+                    @if ($anyLocked) x-data="{ pop: null }" x-on:click.outside="pop = null" x-on:keydown.tab="pop = null" x-on:bs-nav-start.window="pop = null"
                         x-on:keydown.escape.stop="if (pop) { const c = pop; pop = null; $refs['lc_' + c].focus() }" @endif>
                     @foreach ($locales as $lc)
                         @php
