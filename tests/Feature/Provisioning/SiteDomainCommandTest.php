@@ -3,6 +3,7 @@
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -125,14 +126,22 @@ it('requests HTTPS when the check verifies the domain, keeps `https` as the retr
         ->assertSuccessful();
     Queue::assertPushed(IssueDomainCertificate::class, 1);
 
-    // The retry by hand waits out the five minutes like any request…
+    // The retry by hand says the request is still running while its job is queued…
+    RateLimiter::clear('domain-https:shop.example');
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('in_progress — the certificate is still being requested')
+        ->assertFailed();
+
+    // …waits out the five minutes like any request once that job is over…
+    Cache::lock(UniqueLock::getKey(new IssueDomainCertificate(1, 'shop.example')))->forceRelease();
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    RateLimiter::hit('domain-https:shop.example', 300);
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('too_many_attempts')
         ->assertFailed();
 
     // …and after a failed certificate asks again.
     RateLimiter::clear('domain-https:shop.example');
-    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('HTTPS requested')
         ->assertSuccessful();
@@ -153,6 +162,20 @@ it('requests HTTPS when the check verifies the domain, keeps `https` as the retr
             'tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.https_requested', 'tenancy.domain.https_requested',
             'tenancy.domain.primary_changed',
         ]);
+});
+
+it('says when the domain\'s DNS gave no answer, and changes nothing', function (): void {
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'attach', 'domain' => 'shop.example'])->assertSuccessful();
+    $this->dns->pointHere('shop.example');
+    $this->dns->unknown = ['shop.example'];
+
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'check', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('dns_unknown — its name servers gave no answer in time; nothing changed, check again later.')
+        ->assertSuccessful();
+
+    expect(DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->value('verified_at'))->toBeNull()
+        ->and(auditedDomainActions(1))->toBe(['tenancy.domain.attached']);
+    Queue::assertNothingPushed();
 });
 
 it('fails for a host that is not a site', function (): void {

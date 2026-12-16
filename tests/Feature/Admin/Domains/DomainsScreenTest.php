@@ -12,6 +12,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Dom\HTMLDocument;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -380,6 +381,21 @@ it('turns HTTPS on, looks again while the certificate is on its way, and says wh
     dsIn(1, fn () => $screen->call('$refresh'))
         ->assertSet('toast', 'Đã bật kết nối bảo mật cho tencongty.vn — địa chỉ bắt đầu bằng https:// và có ổ khóa.')
         ->assertDontSeeHtml('wire:poll.5s');
+});
+
+it('keeps showing the certificate on its way when the step is pressed again while it is being issued', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'));
+    RateLimiter::clear('domain-https:tencongty.vn');   // past the five minutes: only the job in flight holds it back
+
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertHasNoErrors()
+        ->assertNotSet('toastTone', 'error')
+        ->assertSee('Đang bật kết nối bảo mật')
+        ->assertDontSee('Vừa thử nhiều lần');
+
+    Queue::assertPushed(IssueDomainCertificate::class, 2);   // one per spelling, none added
 });
 
 it('asks the certificate step to wait five minutes after a failed try, also after a reload', function (): void {

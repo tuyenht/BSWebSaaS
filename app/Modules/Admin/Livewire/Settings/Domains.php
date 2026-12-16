@@ -307,6 +307,13 @@ final class Domains extends Component
             try {
                 $this->change(fn (SiteDomains $d) => $d->enableHttps($this->user(), $group->runs, $this->site()));
             } catch (DomainChangeRejectedException $e) {
+                // Still being issued: the screen goes on showing the certificate on its way.
+                if ($e->getMessage() === 'in_progress') {
+                    $this->seen[$group->name] = 'issuing';
+
+                    return;
+                }
+
                 if ($e->getMessage() !== 'too_many_attempts') {
                     throw $e;
                 }

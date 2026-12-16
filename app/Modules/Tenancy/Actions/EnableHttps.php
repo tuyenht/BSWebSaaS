@@ -24,6 +24,9 @@ use Illuminate\Support\Facades\RateLimiter;
  *    certificate — and a queued job makes the first HTTPS request and records `active`, or `failed`
  *    once its last try found no certificate;
  *  - one attempt per domain every 5 minutes: the certificate authority allows 5 failures an hour;
+ *  - one certificate job per name at a time: while a request is `pending` and its job is queued or
+ *    running (IssueDomainCertificate::inFlight), nothing is requested again — by hand that answers
+ *    `in_progress`. A `pending` row whose job is gone may be requested again;
  *  - a domain whose HTTPS is already on is left alone;
  *  - both spellings of a name (with and without `www.`) get HTTPS from one request.
  *
@@ -46,7 +49,7 @@ final readonly class EnableHttps
      * @return list<string> the names whose certificate was requested now — empty when HTTPS was
      *                      already on for both spellings
      *
-     * @throws DomainChangeRejectedException invalid · not_found · not_verified · too_many_attempts
+     * @throws DomainChangeRejectedException invalid · not_found · not_verified · in_progress · too_many_attempts
      */
     public function handle(string $input): array
     {
@@ -71,6 +74,10 @@ final readonly class EnableHttps
         $requested = [];
 
         if ($domain->ssl_status !== 'active') {
+            if (self::inProgress($siteId, $domain)) {
+                throw new DomainChangeRejectedException('in_progress');
+            }
+
             if (! $this->request($siteId, $domain)) {
                 throw new DomainChangeRejectedException('too_many_attempts');
             }
@@ -78,7 +85,7 @@ final readonly class EnableHttps
             $requested[] = $domain->hostname;
         }
 
-        if ($twin !== null && $twin->ssl_status !== 'active' && $this->request($siteId, $twin)) {
+        if ($twin !== null && $twin->ssl_status !== 'active' && ! self::inProgress($siteId, $twin) && $this->request($siteId, $twin)) {
             $requested[] = $twin->hostname;
         }
 
@@ -87,8 +94,8 @@ final readonly class EnableHttps
 
     /**
      * HTTPS for a name that just went live, with no step of the owner's: every VERIFIED spelling of
-     * the pair whose certificate is neither on (`active`) nor on its way (`pending`) is requested,
-     * exactly as handle() requests it. Nothing here throws for the name's state — a spelling not
+     * the pair whose certificate is neither on (`active`) nor on its way (`pending` with its job in
+     * flight) is requested, exactly as handle() requests it. Nothing here throws for the name's state — a spelling not
      * verified is never asked for (the certificate gate would refuse it anyway, and the certificate
      * authority would count a failure), and one asked for moments ago keeps its earlier request.
      *
@@ -110,12 +117,18 @@ final readonly class EnableHttps
         $requested = [];
 
         foreach ($rows as $row) {
-            if (! in_array($row->ssl_status, ['active', 'pending'], true) && $this->request($siteId, $row)) {
+            if ($row->ssl_status !== 'active' && ! self::inProgress($siteId, $row) && $this->request($siteId, $row)) {
                 $requested[] = $row->hostname;
             }
         }
 
         return $requested;
+    }
+
+    /** The certificate is on its way: requested, and its job still queued or running. */
+    private static function inProgress(int $siteId, Domain $domain): bool
+    {
+        return $domain->ssl_status === 'pending' && IssueDomainCertificate::inFlight($siteId, $domain->hostname);
     }
 
     /** The certificate was asked for this name moments ago: the next try must wait (a cache read, no query). */

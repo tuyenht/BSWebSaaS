@@ -10,9 +10,12 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Models\Domain;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
@@ -21,29 +24,59 @@ use Throwable;
  * with a reason the screens translate — and nothing else changes: a failure never touches the
  * site, which keeps answering on its other domains.
  *
- *  - A probe that finds no certificate yet is tried again after 30 s, 1, 2, 5 and 10 minutes: the
- *    web server may still be getting it from the certificate authority. The row stays `pending`
- *    meanwhile; only the last try marks it `failed` (the owner's HTTPS step is the retry after that).
- *  - When the certificate is on for the spelling that runs and the site still goes by its platform
- *    subdomain, that domain becomes the site's primary (SetPrimaryDomain::overPlatformSubdomain),
- *    announced for the trail (DomainMadePrimary). A primary of the owner's own choice stays.
+ *  - Five tries in all: a probe that finds no certificate yet is tried again after 2, 5, 10 and 20
+ *    minutes (tries at 0, 2, 7, 17 and 37 minutes) — the web server may still be getting it, and
+ *    the certificate authority allows 5 failed validations per name an hour, so this never makes
+ *    more than 5 in an hour. The row stays `pending` meanwhile; only the last try marks it `failed`
+ *    (the owner's HTTPS step is the retry after that).
+ *  - One job per name at a time (unique per hostname for the whole retry window): a second request
+ *    while one is queued or running adds nothing; EnableHttps asks inFlight() first.
+ *  - When this job turns the running spelling's certificate on (`pending` → `active`, never a name
+ *    already on), SetPrimaryDomain::overPlatformSubdomain decides whether it becomes the site's
+ *    primary — only while the site goes by its platform subdomain and has no other own domain;
+ *    announced for the trail (DomainMadePrimary).
  *
  * `domains` is a GLOBAL table (D6): the outcome is written with no tenant context; the primary switch
  * runs inside the site's.
  */
-final class IssueDomainCertificate implements ShouldQueue
+final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
     /** Seconds to wait before each try after the first. */
-    public const array BACKOFF = [30, 60, 120, 300, 600];
+    public const array BACKOFF = [120, 300, 600, 1200];
 
     /** The first try and one per wait. */
-    public int $tries = 6;
+    public int $tries = 5;
 
     public int $timeout = 90;
 
+    /**
+     * Seconds the name stays held for this job: the waits (37 minutes) and five tries of at most
+     * $timeout, with room for a busy queue. The hold ends as soon as the job ends.
+     */
+    public int $uniqueFor = 3600;
+
     public function __construct(public int $siteId, public string $host) {}
+
+    public function uniqueId(): string
+    {
+        return $this->host;
+    }
+
+    /** A job for $host is queued or running: its hold on the name is taken. */
+    public static function inFlight(int $siteId, string $host): bool
+    {
+        $lock = Cache::lock(UniqueLock::getKey(new self($siteId, $host)), 1);
+
+        if (! $lock->get()) {
+            return true;
+        }
+
+        $lock->release();
+
+        return false;
+    }
 
     /** @return list<int> */
     public function backoff(): array
@@ -66,7 +99,7 @@ final class IssueDomainCertificate implements ShouldQueue
             return;
         }
 
-        $this->waiting()->update([
+        $settled = $this->waiting()->update([
             'ssl_status' => $problem === null ? 'active' : 'failed',
             'failure_reason' => $problem,
             'checked_at' => now(),
@@ -74,7 +107,8 @@ final class IssueDomainCertificate implements ShouldQueue
 
         $sites->forget($this->host);
 
-        if ($problem === null) {
+        // Only the try that turned the certificate on (the row was still waiting for it).
+        if ($problem === null && $settled > 0) {
             $this->makePrimary($tenancy);
         }
     }
@@ -93,7 +127,7 @@ final class IssueDomainCertificate implements ShouldQueue
         }
     }
 
-    /** The certificate is on: the site's first own name replaces its platform subdomain as primary. */
+    /** The certificate just came on: the site's only own name may replace its platform subdomain as primary. */
     private function makePrimary(Tenancy $tenancy): void
     {
         try {

@@ -128,7 +128,7 @@ final readonly class SiteDomains
      * @return list<string> the names whose certificate was requested now
      *
      * @throws AuthorizationException
-     * @throws DomainChangeRejectedException invalid · not_found · not_verified · too_many_attempts
+     * @throws DomainChangeRejectedException invalid · not_found · not_verified · in_progress · too_many_attempts
      */
     public function enableHttps(User $actor, string $domain, ?Site $site = null): array
     {

@@ -23,9 +23,10 @@ use Illuminate\Support\Facades\DB;
  *    on — the primary is where every visitor is sent, it must answer;
  *  - the previous primary stays attached; it simply stops being the one;
  *  - overPlatformSubdomain() is the same switch made by the platform itself, when the certificate
- *    of a site's own domain comes on while the site still goes by its platform subdomain: the
- *    default primary is the customer's own name. A site whose primary is already one of its own
- *    domains keeps it — that choice is the owner's.
+ *    of a site's own domain comes on while the site still goes by its platform subdomain and that
+ *    name (with its other spelling) is the site's only own domain: the default primary is the
+ *    customer's own name. A site whose primary is already one of its own domains keeps it, and a
+ *    site with more than one own name has its primary chosen by the owner.
  *
  * Who may manage a site's domains is the caller's check. Runs inside the tenant context.
  */
@@ -46,9 +47,11 @@ final readonly class SetPrimaryDomain
     }
 
     /**
-     * Make the name primary only while the site's primary is its platform subdomain, and only when
-     * the name could be the primary by hand: verified, the spelling that runs, HTTPS on. Read under
-     * the same site lock as the switch, so it never overrides a primary the owner chose meanwhile.
+     * Make the name primary only while the site's primary is its platform subdomain, only when the
+     * site has no own domain besides this name and its other spelling (attached in any state), and
+     * only when the name could be the primary by hand: verified, the spelling that runs, HTTPS on.
+     * Read under the same site lock as the switch, so it never overrides a primary the owner chose
+     * meanwhile.
      *
      * @return Domain|null the new primary; null when nothing changed
      *
@@ -74,8 +77,10 @@ final readonly class SetPrimaryDomain
 
             if ($onlyOverPlatformSubdomain) {
                 $primary = $rows->firstWhere('is_primary', true);
+                $pair = [$host, DomainName::sibling($host)];
+                $otherOwn = $rows->contains(fn (Domain $row): bool => $row->kind === 'custom' && ! in_array($row->hostname, $pair, true));
 
-                if ($primary?->kind !== 'subdomain' || $domain === null || $domain->kind !== 'custom'
+                if ($primary?->kind !== 'subdomain' || $otherOwn || $domain === null || $domain->kind !== 'custom'
                     || $domain->verified_at === null || $domain->is_redirect || $domain->ssl_status !== 'active') {
                     return [null, []];
                 }
