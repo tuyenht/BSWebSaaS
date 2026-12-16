@@ -134,7 +134,8 @@ it('draws a post with its section crumb and the Chuyên mục card, a page with 
             ->assertSee('Trình dựng')
             ->assertSee('Bố cục trang · 0 khối')
             ->assertSee('Bản này chưa có nội dung.')
-            ->assertDontSee('Chuyên mục')
+            // no «Chuyên mục» card (the «Loại trang» list names the layout «Chuyên mục dịch vụ»)
+            ->assertDontSee('id="entry-cat-h"', false)
             ->call('addBlock', 'hero')
             ->assertSee('Bố cục trang · 1 khối')
             ->assertDontSee('Bản này chưa có nội dung.');

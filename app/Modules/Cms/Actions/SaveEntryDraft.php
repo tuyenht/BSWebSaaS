@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Actions;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -149,8 +150,12 @@ final readonly class SaveEntryDraft
             $sentLayout = array_key_exists('template_override', $shared);
             $readable = $this->writer->read(['v' => RecordEntryRevision::FORMAT] + $sharedNow + $textNow, $entry->type, $this->storedTemplate($entry), ! $sentLayout, EntryContentRules::storedRefs($entry->ulid))
                 ?? throw new EntryDraftRejectedException('content_invalid');
-            if (! $sentLayout) {
+            if (! $sentLayout || $entry->type === 'page') {
                 $sharedNow['template_override'] = $readable['template_override'];
+            }
+            // a page's kind as read (a plain page as none), and its layout following it
+            if (array_key_exists('page_kind', $readable)) {
+                $sharedNow['page_kind'] = $readable['page_kind'];
             }
             // Stored as the editor stores a body: each block's type and props, nothing else.
             $textNow['body'] = ['blocks' => $readable['blocks']];
@@ -246,7 +251,7 @@ final readonly class SaveEntryDraft
             'cover_media_id' => is_numeric($cover) ? (int) $cover : null,
             'meta' => is_array($meta) ? $meta : [],
             'primary_category_id' => $entry->type === 'post' ? $entry->primaryCategory()?->id : null,
-        ];
+        ] + ($entry->type === 'page' ? ['page_kind' => PageKind::stored($entry->page_kind)?->value] : []);
     }
 
     /**
