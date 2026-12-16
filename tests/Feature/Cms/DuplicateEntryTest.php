@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Cms\Actions\DuplicateEntry;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -124,6 +125,25 @@ it('denies duplication without the create ability', function (): void {
 
         expect(fn () => app(DuplicateEntry::class)->handle($page->fresh(), $viewer->fresh()))
             ->toThrow(AuthorizationException::class);
+    });
+});
+
+it('keeps the kind of a copied page, so it draws the same layout, but never makes a second home page', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.create', 'entries.edit.any']);
+        $copyOf = function (?PageKind $kind, string $slug) use ($editor): Entry {
+            $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'page_kind' => $kind]);
+            $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => $slug, 'status' => 'published', 'body' => ['blocks' => []]]);
+
+            return app(DuplicateEntry::class)->handle($page->fresh(), $editor->fresh());
+        };
+
+        expect($copyOf(PageKind::Legal, 'chinh-sach')->fresh()?->page_kind)->toBe(PageKind::Legal)
+            ->and($copyOf(PageKind::Contact, 'lien-he')->fresh()?->page_kind)->toBe(PageKind::Contact)
+            ->and($copyOf(PageKind::Home, 'trang-chu')->fresh()?->page_kind)->toBeNull()
+            ->and($copyOf(null, 'trang-thuong')->fresh()?->page_kind)->toBeNull();
     });
 });
 

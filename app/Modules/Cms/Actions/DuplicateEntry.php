@@ -2,6 +2,7 @@
 
 namespace App\Modules\Cms\Actions;
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -68,6 +69,8 @@ final class DuplicateEntry
                 'parent_id' => null,
                 // A layout the theme no longer lists for this kind of page is not carried over.
                 'template_override' => $this->ownLayout($entry),
+                // a copy of a page is the same kind of page (and so draws the same layout); never the home page
+                'page_kind' => $entry->page_kind === PageKind::Home ? null : $entry->page_kind,
                 'cover_media_id' => $coverId,
                 'meta' => $meta,
             ]);
