@@ -486,7 +486,8 @@ test('an open() that throws leaves an XHR write on its way still counted', () =>
 });
 
 test('a finger on a marked link asks for the page at once, and the click that follows uses it', async () => {
-    $('list').dispatchEvent(new window.Event('touchstart', { bubbles: true }));
+    // the finger lands on the link's label, inside the link
+    $('list').firstElementChild.dispatchEvent(new window.Event('touchstart', { bubbles: true }));
     assert.equal(calls.length, 1, 'asked for while the finger is down, with no hover delay');
     // the mouse events a touch screen sends after the finger lifts ask for nothing more
     hover($('list'));
