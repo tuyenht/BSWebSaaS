@@ -17,7 +17,7 @@ use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 final readonly class DomainNeedsAttention implements ShouldDispatchAfterCommit
 {
     /**
-     * @param  'failing'|'expiring'|'lost'|'recovered'|'wait_expired'|'taken_over'  $variant
+     * @param  'failing'|'failing_lame'|'failing_unknown'|'expiring'|'lost'|'recovered'|'wait_expired'|'taken_over'|'secured'|'secured_primary'|'https_failed'  $variant
      * @param  list<string>  $hostnames
      * @param  CarbonImmutable|null  $until  when a failing domain stops being served
      */

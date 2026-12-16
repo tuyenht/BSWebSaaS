@@ -110,8 +110,9 @@ it('lets a member who manages domains take a domain from attached to primary, na
         $created = $domains->attach($member, 'https://Shop.Example/');
         expect(array_map(fn ($row) => $row->hostname, $created))->toBe(['shop.example', 'www.shop.example']);
 
-        expect($domains->check($member, 'shop.example')->verified())->toBeTrue();
-        expect($domains->enableHttps($member, 'shop.example'))->toBe(['shop.example']);
+        // Verified, and its HTTPS requested with it in the member's name: no step of their own.
+        $check = $domains->check($member, 'shop.example');
+        expect($check->verified())->toBeTrue()->and($check->httpsRequested)->toBe(['shop.example']);
     });
 
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active']);
@@ -198,6 +199,7 @@ it('lets platform staff who manage sites change a site\'s domains from the conso
         ->and(sdTrail())->toBe([
             ['action' => 'tenancy.domain.attached', 'actor_label' => $staff->email, 'site_id' => 2],
             ['action' => 'tenancy.domain.verified', 'actor_label' => $staff->email, 'site_id' => 2],
+            ['action' => 'tenancy.domain.https_requested', 'actor_label' => $staff->email, 'site_id' => 2],
         ]);
 });
 

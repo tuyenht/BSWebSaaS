@@ -131,6 +131,10 @@ return [
         'ip' => env('CUSTOM_DOMAIN_IP', ''),
         // How long one 15-minute re-check of the waiting names may keep taking new names.
         'recheck_budget_seconds' => (int) env('CUSTOM_DOMAIN_RECHECK_BUDGET', 600),
+        // How a domain's DNS is read when checking it: `authoritative` asks the domain's own name
+        // servers (no cache, so a change counts at once and a domain that moved away stops counting
+        // at once); `system` asks the server's resolver, which may answer from its cache for hours.
+        'dns_mode' => env('CUSTOM_DOMAIN_DNS_MODE', 'authoritative'),
     ],
 
 ];

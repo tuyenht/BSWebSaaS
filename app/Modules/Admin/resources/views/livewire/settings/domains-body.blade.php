@@ -81,14 +81,15 @@
         @foreach ($overview->groups as $g)
             @php
                 $name = $display($g->name);
-                $retry = ($retryLater[$g->name] ?? false) === true;
+                $retryMinutes = $retryLater[$g->name] ?? 0;
+                $retry = $retryMinutes > 0;
                 $err = $g->httpsError ?? 'notpointed';
                 $next = null;
                 if (! $g->platform && $manage) {
                     $next = match ($g->state) {
                         'wait', 'claim', 'lost' => ['check', 'ri-radar', __('admin.domains_next_check')],
                         'verified' => ['enableHttps', 'ri-shield-check', __('admin.domains_next_enable')],
-                        'https_err' => ['enableHttps', 'ri-refresh', $retry ? __('admin.domains_next_retry_later') : __('admin.domains_next_retry')],
+                        'https_err' => ['enableHttps', 'ri-refresh', $retry ? __('admin.domains_next_retry_later', ['minutes' => $retryMinutes]) : __('admin.domains_next_retry')],
                         'active' => $g->primary ? null : ['askPrimary', 'ri-star', __('admin.domains_next_primary')],
                         'failing', 'expiring' => ['check', 'ri-radar', __('admin.domains_next_recheck')],
                         default => null,
@@ -100,8 +101,8 @@
                     $g->state === 'claim' => [__('admin.domains_msg_claim'), null, 'warn', null],
                     $g->state === 'verified' => [__('admin.domains_msg_verified'), null, 'info', null],
                     $g->state === 'issuing' => [__('admin.domains_msg_issuing'), null, 'info', null],
-                    $g->state === 'https_err' => [__('admin.domains_https_err_'.$err), $retry ? __('admin.domains_https_err_ratelimit') : null, 'danger', __('admin.domains_https_err_'.$err.'_adv')],
-                    $g->state === 'failing' => [__('admin.domains_msg_failing', ['date' => $g->until?->format('d/m/Y')]), $g->primary ? __('admin.domains_msg_failing_primary') : null, 'danger', null],
+                    $g->state === 'https_err' => [__('admin.domains_https_err_'.$err), $retry ? __('admin.domains_https_err_ratelimit', ['minutes' => $retryMinutes]) : null, 'danger', __('admin.domains_https_err_'.$err.'_adv')],
+                    $g->state === 'failing' => [__('admin.domains_msg_failing'.($g->failingWhy !== null ? '_'.$g->failingWhy : ''), ['date' => $g->until?->format('d/m/Y'), 'name' => $name]), $g->primary ? __('admin.domains_msg_failing_primary') : null, 'danger', null],
                     $g->state === 'expiring' => [__('admin.domains_msg_expiring', ['n' => $g->daysLeft, 'date' => $g->until?->format('d/m/Y')]), __('admin.domains_msg_expiring_fix'), 'danger', null],
                     $g->state === 'lost' => [__('admin.domains_msg_lost'), null, 'danger', null],
                     $g->primary => [__('admin.domains_msg_active_primary', ['host' => $display($g->runs)]), null, 'ok', null],

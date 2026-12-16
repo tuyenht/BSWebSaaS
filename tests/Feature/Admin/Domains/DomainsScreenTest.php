@@ -12,11 +12,14 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Dom\HTMLDocument;
+use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
@@ -326,25 +329,25 @@ it('checks a waiting name and says it is not pointed yet, then holds a second ch
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Chưa thấy tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm lại mỗi 15 phút.')
+        ->assertSet('toast', 'Chưa thấy tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.')
         ->assertSet('toastTone', 'error');
 
     $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm lại mỗi 15 phút.');
+        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.');
 
     expect(dsRow('tencongty.vn')?->verified_at)->toBeNull();
 });
 
-it('verifies a pointed name and offers HTTPS next', function (): void {
+it('verifies a pointed name and says the secure connection turns on by itself', function (): void {
     dsPair(1, 'tencongty.vn');
     $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
 
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Việc tiếp theo: bật kết nối bảo mật.')
+        ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSee('Bật kết nối bảo mật');
 
     expect(dsRow('tencongty.vn')?->verified_at)->not->toBeNull();
@@ -362,7 +365,7 @@ it('takes a contested name over once its owner published the proof', function ()
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
-        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Việc tiếp theo: bật kết nối bảo mật.');
+        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.');
 
     expect(dsHosts(2))->toBe(['b.test']);
 });
@@ -382,18 +385,41 @@ it('turns HTTPS on, looks again while the certificate is on its way, and says wh
         ->assertDontSeeHtml('wire:poll.5s');
 });
 
+it('keeps showing the certificate on its way when the step is pressed again while it is being issued', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'));
+    RateLimiter::clear('domain-https:tencongty.vn');   // past the five minutes: only the job in flight holds it back
+
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertHasNoErrors()
+        ->assertNotSet('toastTone', 'error')
+        ->assertSee('Đang bật kết nối bảo mật')
+        ->assertDontSee('Vừa thử nhiều lần');
+
+    Queue::assertPushed(IssueDomainCertificate::class, 2);   // one per spelling, none added
+});
+
+it('says the certificate was not issued this time, never that a name just verified does not point here', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+
+    dsScreen(dsMember(1, 'owner'))
+        ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại khi dòng trỏ đã tắt proxy và trỏ đúng. Sửa xong, bạn cũng có thể bấm Thử lại.')
+        ->assertDontSee('Tên miền chưa trỏ về hệ thống nên chưa bật được');
+});
+
 it('asks the certificate step to wait five minutes after a failed try, also after a reload', function (): void {
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'points_elsewhere']);
 
     dsScreen(dsMember(1, 'owner'))
-        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền rồi bấm Thử lại.')
+        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
         ->assertDontSee('Thử lại sau 5 phút');
 
     RateLimiter::hit('domain-https:tencongty.vn', 300);
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
-        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền rồi bấm Thử lại.')
+        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
         ->assertSee('Thử lại sau 5 phút')
         ->assertSee('Vừa thử nhiều lần — hãy thử lại sau 5 phút.');
 
@@ -727,7 +753,7 @@ it('verifies each spelling by its own proof, and says when the other one still n
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
-        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Việc tiếp theo: bật kết nối bảo mật.')
+        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSet('toastTone', 'success')
         // Only the other spelling's pair is left (design 21, disputeHalf), with its own
         // "Kiểm tra lại" in the block and its row saying another website holds it.
@@ -800,11 +826,11 @@ it('holds a second check for a minute whatever the name\'s state', function (): 
     $screen = dsScreen(dsMember(1, 'owner'));
     $this->dns->pointHere('tencongty.vn');
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm lại mỗi 15 phút.');
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.');
     $this->dns->lookups = 0;
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm lại mỗi 15 phút.');
+        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.');
     expect($this->dns->lookups)->toBe(0);
 });
 
@@ -877,4 +903,97 @@ it('has no Domains page or link on a site not entitled to its own domains', func
 
     $this->actingAs($owner)->get('http://a.test/admin/settings/domains')->assertForbidden();
     $this->actingAs($owner)->get('http://a.test/admin/account')->assertOk()->assertDontSee('/admin/settings/domains');
+});
+
+// ── What the screen says while the secure connection waits ────────────────────────────────
+
+it('says the name servers could not be asked, never that the name is not pointed, when DNS gives no answer', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
+        ->assertSet('toast', 'Chưa hỏi được máy chủ tên miền của tencongty.vn lúc này — hệ thống sẽ tự kiểm tra lại.')
+        ->assertDontSee('Chưa thấy tencongty.vn trỏ về hệ thống');
+
+    expect(dsRow('tencongty.vn')?->verified_at)->toBeNull()
+        ->and(dsRow('tencongty.vn')?->failure_reason)->toBeNull();
+});
+
+it('shows a certificate request that got no result as an error to retry, and one still on its way as on its way', function (): void {
+    dsPair(1, 'cu.vn', ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)],
+        ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)]);
+    dsPair(1, 'moi.vn', ['verified_at' => now(), 'ssl_status' => 'pending'], ['verified_at' => now(), 'ssl_status' => 'pending']);
+
+    $html = dsScreen(dsMember(1, 'owner'))->html();
+
+    expect($html)->toContain('Lần bật trước chưa có kết quả. Hệ thống sẽ tự thử lại, hoặc bạn bấm Thử lại.')
+        ->and(substr_count($html, 'Lần bật trước chưa có kết quả'))->toBe(1)
+        ->and($html)->toContain('Đang bật kết nối bảo mật');
+});
+
+it('keeps an old request on its way while its job is still queued or running', function (): void {
+    dsPair(1, 'cu.vn', ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)],
+        ['verified_at' => now(), 'ssl_status' => 'active']);
+    IssueDomainCertificate::dispatch(1, 'cu.vn');
+
+    dsScreen(dsMember(1, 'owner'))
+        ->assertSee('Đang bật kết nối bảo mật')
+        ->assertDontSee('Lần bật trước chưa có kết quả');
+});
+
+it('states the real wait after a certificate job ended in failure, on the page and on the retry', function (): void {
+    $this->freezeTime();
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    // The job's last try was 20 minutes ago: the name is held for the 40 minutes left of that hour.
+    Cache::put('domain-https:hold:tencongty.vn', now()->getTimestamp() + 40 * 60, 40 * 60);
+
+    dsScreen(dsMember(1, 'owner'))->assertSee('Thử lại sau 40 phút');
+
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertSet('toast', 'Vừa thử nhiều lần — hãy thử lại sau 40 phút.');
+
+    expect(dsRow('tencongty.vn')?->ssl_status)->toBe('failed');
+    Queue::assertNothingPushed();
+});
+
+it('never states a wait of 0 minutes when the hold ends while the retry is refused', function (): void {
+    $this->freezeTime();
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    Cache::put('domain-https:hold:tencongty.vn', now()->getTimestamp() + 30, 30);
+    $screen = dsScreen(dsMember(1, 'owner'));
+
+    // The hold is read once to refuse the retry and once more to say how long is left: it ends in between.
+    $reads = 0;
+    Event::listen(CacheHit::class, function (CacheHit $e) use (&$reads): void {
+        if ($e->key === 'domain-https:hold:tencongty.vn' && ++$reads === 2) {
+            $this->travel(60)->seconds();
+        }
+    });
+
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertSet('toast', 'Vừa thử nhiều lần — hãy thử lại sau 1 phút.');
+
+    expect($reads)->toBeGreaterThanOrEqual(2);
+    Queue::assertNothingPushed();
+});
+
+// ── What the screen says while a live name fails ────────────────────────────────────────────
+
+it('says what to look at for the reason a live name fails', function (string $reason, string $says): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active', 'failing_since' => now()->subDays(3), 'failure_reason' => $reason]);
+
+    dsScreen(dsMember(1, 'owner'))->assertSee($says);
+})->with([
+    'its name servers stopped answering' => ['dns_unknown', 'Máy chủ tên miền của tencongty.vn không trả lời mấy ngày nay. Kiểm tra dịch vụ DNS ở nơi quản lý tên miền (có thể đã hết hạn hoặc bị tắt).'],
+    'its name servers no longer serve it' => ['dns_lame', 'Máy chủ tên miền của tencongty.vn vẫn trả lời nhưng không còn phục vụ tên miền này.'],
+    'it points elsewhere' => ['points_elsewhere', 'Tên miền đang trỏ tới nơi khác, không còn về website.'],
+    'it points nowhere' => ['not_pointing', 'Tên miền đang trỏ tới nơi khác, không còn về website.'],
+]);
+
+it('never tells a name whose records point elsewhere to look at its DNS service', function (): void {
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active', 'failing_since' => now()->subDays(3), 'failure_reason' => 'points_elsewhere']);
+
+    dsScreen(dsMember(1, 'owner'))->assertDontSee('Kiểm tra dịch vụ DNS');
 });
