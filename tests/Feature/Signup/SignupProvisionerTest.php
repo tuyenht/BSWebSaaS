@@ -404,7 +404,7 @@ it('lets the error through when the store fails while a website closed after a f
         }
     });
 
-    expect(fn () => spRun($job))->toThrow(RuntimeException::class);
+    expect(fn () => spRun($job))->toThrow(RuntimeException::class, 'must be at least 32 bytes');
 
     Exceptions::assertReported(fn (LogicException $e): bool => $e->getMessage() === 'store down');
     expect(Site::query()->where('tenant_id', Tenant::query()->where('ulid', $customer)->value('id'))->value('status'))->toBe('paused');
@@ -415,6 +415,7 @@ it('turns a retryable failure into an error once its tries are spent', function 
     $result = spComplete(spProved());
     $customer = (string) $result->customer;
     $job = spJob($customer);
+    // a run stopped on an address it could not take, and its record was never moved on (a lost write)
     spFailedAfterRun($customer, 'address');
 
     $job->failed(new RuntimeException('down'));
@@ -668,6 +669,29 @@ it('answers a kept result whose customer was committed just before the lock was 
     expect($again->ok())->toBeTrue()
         ->and($again->customer)->toBe($kept->customer)
         ->and(SignupStore::repository()->get('signup:completed:'.$key))->toBe($kept->toArray())
+        ->and(User::query()->count())->toBe(1);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('answers the result another press put while this one waited for the lock, and never forgets it', function (): void {
+    Queue::fake();
+    $made = spComplete(spProved());
+    $token = spProved();
+    $key = hash('sha256', $token);
+    $kept = SignupCompletion::made((string) Str::ulid(), (int) $made->user);
+    SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
+    // another press of the same sign-up forgot the lapsed result and finished first
+    DB::listen(function (QueryExecuted $query) use ($made, $key): void {
+        if (str_contains($query->sql, 'pg_try_advisory_xact_lock')) {
+            SignupStore::repository()->put('signup:completed:'.$key, $made->toArray(), now()->addHours(24));
+        }
+    });
+
+    $again = spComplete($token);
+
+    expect($again->ok())->toBeTrue()
+        ->and($again->customer)->toBe($made->customer)
+        ->and(SignupStore::repository()->get('signup:completed:'.$key))->toBe($made->toArray())
         ->and(User::query()->count())->toBe(1);
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });

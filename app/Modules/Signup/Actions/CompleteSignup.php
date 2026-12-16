@@ -68,26 +68,31 @@ final readonly class CompleteSignup
             // written just before a commit that never came (the process was killed), or by a press whose
             // transaction is still open past its claim: only the lock that press holds tells them apart
             $customer = (string) $done->customer;
-            $state = DB::transaction(function () use ($key, $customer, $store): string {
+            /** @var array{0: string, 1: SignupCompletion|null} $judged */
+            $judged = DB::transaction(function () use ($key, $customer, $store): array {
                 if (! $this->lockPress($key, wait: false)) {
-                    return 'busy';
+                    return ['busy', null];
+                }
+                // read again under the lock: another press may have forgotten it, or put its own since
+                $now = SignupCompletion::fromArray($store->get($this->resultKey($key)));
+                if ($now !== null && $now->customer !== $customer) {
+                    return ['newer', $now];
                 }
                 // committed between the first look and the lock: the kept result stands
-                if (DB::table('tenants')->where('ulid', $customer)->exists()) {
-                    return 'made';
+                if ($now !== null && DB::table('tenants')->where('ulid', $customer)->exists()) {
+                    return ['made', $now];
                 }
-                // forgotten while the lock is held: never after another press has put its own result
+                // forgotten while the lock is held, and only the result that named this customer
                 $store->forget($this->resultKey($key));
                 $this->progress->forget($customer);
 
-                return 'gone';
+                return ['gone', null];
             });
+            [$state, $now] = $judged;
             if ($state === 'busy') {
                 return SignupCompletion::refused(SignupCompletion::BUSY);
             }
-            if ($state === 'gone') {
-                $done = null;
-            }
+            $done = $now;
         }
         if ($done !== null) {
             return $done;
