@@ -337,8 +337,13 @@ trait EditsPendingChange
         $prose = app(EntryProseBody::class);
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
         $shown = $prose->read($blocks);
+        if ($shown === null) {
+            return $blocks;
+        }
+        $written = $prose->write(PlainText::lines($shown['html'], trim: false), $shown['look'])['blocks'];
 
-        return $shown === null ? $blocks : $prose->write(PlainText::lines($shown['html'], trim: false), $shown['look'])['blocks'];
+        // a text-only page's band stays in front, as it is
+        return $shown['head'] !== null ? [$shown['head'], ...$written] : $written;
     }
 
     /**
