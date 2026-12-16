@@ -9,11 +9,15 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DomainHealth;
+use App\Modules\Tenancy\Events\DomainMadePrimary;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
@@ -21,8 +25,9 @@ use Tests\Fixtures\FakeDns;
 
 /*
  * HTTPS, the primary domain and the daily re-check of a customer's own domain (design.md §28):
- * HTTPS is a step of its own after verification; the primary is always exactly one, and a
- * customer's domain becomes it only once HTTPS is on; a domain that stops pointing here is marked,
+ * HTTPS is requested the moment a check verifies the name, and the HTTPS step by hand stays as the
+ * retry; the primary is always exactly one, a customer's domain becomes it only once HTTPS is on, and
+ * the site's first own domain becomes it on its own while the site goes by its platform subdomain; a domain that stops pointing here is marked,
  * and after 30 days it is no longer served — the site falls back to its platform subdomain.
  */
 
@@ -40,7 +45,11 @@ function httpsOnSite(int $siteId, Closure $run): mixed
     return app(Tenancy::class)->enter($siteId, $run);
 }
 
-/** A domain attached to the site and verified (it points at the platform). */
+/**
+ * A domain attached to the site and verified (it points at the platform), its HTTPS off: the request
+ * the check made on its own is undone, as after a failed certificate, so the tests of the HTTPS step
+ * by hand (the retry) start from a name that has none.
+ */
 function liveDomain(int $siteId, string $host, FakeDns $dns): void
 {
     $dns->pointHere($host);
@@ -48,6 +57,9 @@ function liveDomain(int $siteId, string $host, FakeDns $dns): void
         app(AttachDomain::class)->handle($host);
         app(CheckDomain::class)->handle($host);
     });
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', $host)->update(['ssl_status' => null]);
+    RateLimiter::clear('domain-https:'.$host);
+    Queue::fake();
 }
 
 function httpsRow(string $host): ?object
@@ -135,7 +147,8 @@ it('records the outcome of the certificate request', function (?string $problem,
     httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
     provisioner($problem);
 
-    app()->call([new IssueDomainCertificate(1, 'shop.example'), 'handle']);
+    // The last try: a certificate still missing then is a failure (earlier tries wait and try again).
+    app()->call([certificateJob(6), 'handle']);
     $row = httpsRow('shop.example');
 
     expect($row->ssl_status)->toBe($status)
@@ -176,6 +189,184 @@ it('reports a certificate that could not be issued', function (): void {
     Http::fake(fn () => throw new ConnectionException('SSL: no alternative certificate subject name matches'));
 
     expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBe('certificate_not_issued');
+});
+
+// ── HTTPS on its own, once the name goes live ───────────────────────────────────────────────
+
+it('requests HTTPS for both spellings the moment a check verifies the name', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    $this->dns->pointHere('shop.example', 'www.shop.example');
+
+    $check = httpsOnSite(1, fn () => app(CheckDomain::class)->handle('shop.example'));
+
+    expect($check->httpsRequested)->toBe(['shop.example', 'www.shop.example'])
+        ->and(httpsRow('shop.example')->ssl_status)->toBe('pending')
+        ->and(httpsRow('www.shop.example')->ssl_status)->toBe('pending')
+        ->and(app(SiteResolver::class)->resolve('shop.example')?->mayHaveCertificate())->toBeTrue();
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+    Queue::assertPushed(IssueDomainCertificate::class, fn (IssueDomainCertificate $job): bool => $job->siteId === 1 && $job->host === 'www.shop.example');
+});
+
+it('never requests HTTPS for a name that is not verified', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    // Only the running spelling points here: the other one waits, and gets no certificate.
+    $this->dns->pointHere('shop.example');
+    // A name nobody pointed yet, on another site (the plan allows one own name per site).
+    httpsOnSite(2, fn () => app(AttachDomain::class)->handle('khac.example'));
+
+    $verified = httpsOnSite(1, fn () => app(CheckDomain::class)->handle('shop.example'));
+    $waiting = httpsOnSite(2, fn () => app(CheckDomain::class)->handle('khac.example'));
+
+    expect($verified->httpsRequested)->toBe(['shop.example'])
+        ->and(httpsRow('www.shop.example')->ssl_status)->toBeNull()
+        ->and($waiting->verified())->toBeFalse()
+        ->and($waiting->httpsRequested)->toBe([])
+        ->and(httpsRow('khac.example')->ssl_status)->toBeNull()
+        ->and(httpsRow('www.khac.example')->ssl_status)->toBeNull();
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
+});
+
+it('requests nothing again for a spelling whose certificate is on or on its way', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    $this->dns->pointHere('shop.example');
+    httpsOnSite(1, fn () => app(CheckDomain::class)->handle('shop.example'));   // shop.example: pending
+    $this->dns->pointHere('www.shop.example');
+
+    // The other spelling goes live later: only it is requested.
+    $check = httpsOnSite(1, fn () => app(CheckDomain::class)->handle('www.shop.example'));
+
+    expect($check->httpsRequested)->toBe(['www.shop.example']);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+
+    // A name already live, checked again, requests nothing.
+    expect(httpsOnSite(1, fn () => app(CheckDomain::class)->handle('shop.example'))->httpsRequested)->toBe([]);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+});
+
+// ── The certificate job ─────────────────────────────────────────────────────────────────────
+
+/** The certificate job as the queue runs it, on its $attempt-th try. */
+function certificateJob(int $attempt, string $host = 'shop.example'): IssueDomainCertificate
+{
+    $job = (new IssueDomainCertificate(1, $host))->withFakeQueueInteractions();
+    assert($job->job instanceof FakeJob);
+    $job->job->attempts = $attempt;
+
+    return $job;
+}
+
+it('tries again after 30 s, 1, 2, 5 and 10 minutes while the certificate is not there yet, the row still pending', function (int $attempt, int $delay): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner('certificate_not_issued');
+    $job = certificateJob($attempt);
+
+    app()->call([$job, 'handle']);
+
+    $job->assertReleased($delay);
+    expect(httpsRow('shop.example')->ssl_status)->toBe('pending')
+        ->and(httpsRow('shop.example')->failure_reason)->toBeNull()
+        ->and($job->tries)->toBe(6)
+        ->and($job->backoff())->toBe([30, 60, 120, 300, 600]);
+})->with([[1, 30], [2, 60], [3, 120], [4, 300], [5, 600]]);
+
+it('marks the certificate failed only on its last try', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner('certificate_not_issued');
+    $job = certificateJob(6);
+
+    app()->call([$job, 'handle']);
+
+    $job->assertNotReleased();
+    expect(httpsRow('shop.example')->ssl_status)->toBe('failed')
+        ->and(httpsRow('shop.example')->failure_reason)->toBe('certificate_not_issued')
+        ->and(app(SiteResolver::class)->resolve('shop.example')?->mayHaveCertificate())->toBeTrue();
+});
+
+it('marks the certificate failed when its last try broke, and leaves a settled one alone', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+
+    (new IssueDomainCertificate(1, 'shop.example'))->failed(new RuntimeException('timed out'));
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('failed')
+        ->and(httpsRow('shop.example')->failure_reason)->toBe('certificate_not_issued');
+
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active', 'failure_reason' => null]);
+    (new IssueDomainCertificate(1, 'shop.example'))->failed(new RuntimeException('timed out'));
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('active');
+});
+
+it('gives the connection the whole tls_timeout: the web server holds the handshake while it gets the certificate', function (): void {
+    config(['tenancy.custom_domains.tls_timeout' => 45]);
+    $seen = [];
+    Http::fake(function ($request, array $options) use (&$seen) {
+        $seen = ['connect' => $options['connect_timeout'] ?? null, 'total' => $options['timeout'] ?? null];
+
+        return Http::response('', 200);
+    });
+
+    expect((new CaddyOnDemandProvisioner)->ensureCertificate('shop.example'))->toBeNull()
+        ->and($seen)->toBe(['connect' => 45, 'total' => 45]);
+});
+
+// ── The first own domain becomes primary ────────────────────────────────────────────────────
+
+it('makes the first own domain primary once its certificate is on, through the primary switch', function (): void {
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner(null);
+    Event::fake([PublicSiteChanged::class]);
+
+    app()->call([certificateJob(1), 'handle']);
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('active')
+        ->and(httpsRow('shop.example')->is_primary)->toBeTrue()
+        ->and(httpsRow('a.test')->is_primary)->toBeFalse()
+        ->and(DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('is_primary', true)->count())->toBe(1)
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('site_id', 1)->get(['action', 'actor_label', 'meta'])
+            ->map(fn (object $row): array => [$row->action, $row->actor_label, json_decode($row->meta, true)['hostname'] ?? null])->all())
+        ->toBe([['tenancy.domain.primary_changed', 'system', 'shop.example']]);
+    Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $e): bool => $e->siteId === 1);
+});
+
+it('never replaces a primary that is already one of the site\'s own domains', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active']);
+    httpsOnSite(1, fn () => app(SetPrimaryDomain::class)->handle('shop.example'));
+    // A second own name of the site (the plan limit is the attach step's business), its certificate on its way.
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'second.example', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    provisioner(null);
+    Event::fake([PublicSiteChanged::class, DomainMadePrimary::class]);
+
+    app()->call([certificateJob(1, 'second.example'), 'handle']);
+
+    expect(httpsRow('second.example')->ssl_status)->toBe('active')
+        ->and(httpsRow('second.example')->is_primary)->toBeFalse()
+        ->and(httpsRow('shop.example')->is_primary)->toBeTrue();
+    Event::assertNotDispatched(PublicSiteChanged::class);
+    Event::assertNotDispatched(DomainMadePrimary::class);
+});
+
+it('never makes the spelling that only redirects primary', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    $this->dns->pointHere('www.shop.example');
+    httpsOnSite(1, fn () => app(CheckDomain::class)->handle('www.shop.example'));   // www verified, requested
+    provisioner(null);
+    Event::fake([DomainMadePrimary::class]);
+
+    app()->call([certificateJob(1, 'www.shop.example'), 'handle']);
+
+    expect(httpsRow('www.shop.example')->ssl_status)->toBe('active')
+        ->and(httpsRow('www.shop.example')->is_primary)->toBeFalse()
+        ->and(httpsRow('a.test')->is_primary)->toBeTrue();
+    Event::assertNotDispatched(DomainMadePrimary::class);
 });
 
 // ── Primary ─────────────────────────────────────────────────────────────────────────────────

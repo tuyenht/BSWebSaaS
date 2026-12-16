@@ -38,6 +38,10 @@ use RuntimeException;
  * the one that only redirects to it. The twin's outcome rides along; it may lag behind (the owner
  * has not created its record yet) without holding the name back.
  *
+ * A name that goes live in a check gets HTTPS at once, for both spellings, with no step of the
+ * owner's (EnableHttps::automatically, the same request as the HTTPS step by hand); the result lists
+ * the names requested, for the caller's trail. A name that is not verified never gets one.
+ *
  * A site that loses the name is announced (DomainNeedsAttention 'taken_over') once the change
  * commits; so is a check that starts or ends a live domain's failing streak ('failing' /
  * 'recovered'), since the daily sweep will then see nothing new.
@@ -53,6 +57,7 @@ final readonly class CheckDomain
         private Pointing $pointing,
         private OwnershipProof $proof,
         private SiteResolver $sites,
+        private EnableHttps $https,
     ) {}
 
     /**
@@ -131,6 +136,12 @@ final readonly class CheckDomain
         $twinCheck = $probe->twin !== null ? $this->write($probe->twin, twin: true, streakMoved: $check->streak !== null) : null;
         if ($twinCheck !== null) {
             $check = $check->withTwin($twinCheck);
+        }
+
+        // Pointed and verified is enough: the certificate is asked for in this same transaction, and
+        // the job that gets it is queued once it commits.
+        if ($check->wentLive()) {
+            $check = $check->withHttpsRequested($this->https->automatically($host));
         }
 
         $this->announceTakeovers($check, $host, $twin);
@@ -270,6 +281,7 @@ final readonly class CheckDomain
 
             $evicted = [];
             $ends = $mine->failing_since !== null;
+            $newly = $mine->verified_at === null;
 
             if ($mine->verified_at === null) {
                 foreach ($others as $other) {
@@ -286,7 +298,7 @@ final readonly class CheckDomain
                 'failing_since' => null,
             ])->save();
 
-            return new DomainCheck('verified', $txtName, $txtValue, array_values(array_unique($evicted)), streak: $ends ? 'ended' : null);
+            return new DomainCheck('verified', $txtName, $txtValue, array_values(array_unique($evicted)), streak: $ends ? 'ended' : null, newlyVerified: $newly);
         });
 
         if ($check === null) {

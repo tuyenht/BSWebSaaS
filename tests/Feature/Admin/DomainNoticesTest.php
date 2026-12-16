@@ -12,10 +12,12 @@ use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\OwnershipProof;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\FakeDns;
 
 /*
@@ -34,6 +36,8 @@ beforeEach(function (): void {
     Cache::flush();
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
     $this->dns = FakeDns::install();
+    // A name that goes live has its certificate requested: never from the test run itself.
+    Queue::fake([IssueDomainCertificate::class]);
     Notification::fake();
 });
 

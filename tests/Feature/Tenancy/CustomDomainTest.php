@@ -10,9 +10,11 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\FakeDns;
 
 /*
@@ -26,6 +28,8 @@ beforeEach(function (): void {
     Cache::flush();
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
     $this->dns = FakeDns::install();
+    // A name that goes live has its certificate requested: never from the test run itself.
+    Queue::fake([IssueDomainCertificate::class]);
 });
 
 function cdOnSite(int $siteId, Closure $run): mixed

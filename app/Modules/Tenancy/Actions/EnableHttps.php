@@ -13,13 +13,16 @@ use App\Modules\Tenancy\Models\Domain;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
- * Turn HTTPS on for one of the current site's own domains (design.md §28). HTTPS is a step of its
- * own, after verification — the place a payment gate can sit later:
+ * Turn HTTPS on for one of the current site's own domains (design.md §28). It follows verification
+ * on its own (automatically(), called by CheckDomain the moment a name goes live); handle() is the
+ * same request by hand — the owner's retry after a failure. A payment gate, if one comes, sits right
+ * before automatically():
  *
  *  - only a VERIFIED domain may have HTTPS: the certificate gate refuses any other, and asking the
  *    certificate authority for a name that does not point here would only burn its failure quota;
  *  - the row goes to `pending` — from then on the certificate gate lets the web server request the
- *    certificate — and a queued job makes the first HTTPS request and records `active` or `failed`;
+ *    certificate — and a queued job makes the first HTTPS request and records `active`, or `failed`
+ *    once its last try found no certificate;
  *  - one attempt per domain every 5 minutes: the certificate authority allows 5 failures an hour;
  *  - a domain whose HTTPS is already on is left alone;
  *  - both spellings of a name (with and without `www.`) get HTTPS from one request.
@@ -77,6 +80,39 @@ final readonly class EnableHttps
 
         if ($twin !== null && $twin->ssl_status !== 'active' && $this->request($siteId, $twin)) {
             $requested[] = $twin->hostname;
+        }
+
+        return $requested;
+    }
+
+    /**
+     * HTTPS for a name that just went live, with no step of the owner's: every VERIFIED spelling of
+     * the pair whose certificate is neither on (`active`) nor on its way (`pending`) is requested,
+     * exactly as handle() requests it. Nothing here throws for the name's state — a spelling not
+     * verified is never asked for (the certificate gate would refuse it anyway, and the certificate
+     * authority would count a failure), and one asked for moments ago keeps its earlier request.
+     *
+     * @return list<string> the names whose certificate was requested now, the running spelling first
+     *
+     * @throws DomainChangeRejectedException invalid
+     */
+    public function automatically(string $input): array
+    {
+        $host = DomainName::parse($input);
+        $siteId = $this->current->id();
+
+        $rows = Domain::query()
+            ->where('site_id', $siteId)->where('kind', 'custom')->whereIn('hostname', [$host, DomainName::sibling($host)])
+            ->whereNotNull('verified_at')
+            ->orderBy('is_redirect')->orderBy('id')
+            ->lockForUpdate()->get();
+
+        $requested = [];
+
+        foreach ($rows as $row) {
+            if (! in_array($row->ssl_status, ['active', 'pending'], true) && $this->request($siteId, $row)) {
+                $requested[] = $row->hostname;
+            }
         }
 
         return $requested;

@@ -6,6 +6,7 @@ use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\WaitingDomains;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use Carbon\Carbon;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
@@ -18,11 +19,12 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\FakeDns;
 
 /*
- * The Domains screen tells the owner the platform checks a waiting name again every 15 minutes.
- * domains:recheck-waiting is that check, run for them: only names that never went live — still
- * to be pointed, or held by another site and waiting for their TXT proof — each in its own site,
- * with the same rules as a check by hand (the proof is per hostname). Live, failing and stopped
- * names are left to the daily sweep.
+ * The platform checks a waiting name again every 15 minutes, and every minute in the first hour
+ * after it was attached (`--recent`). domains:recheck-waiting is that check, run for the owner: only
+ * names that never went live — still to be pointed, or held by another site and waiting for their
+ * TXT proof — each in its own site, with the same rules as a check by hand (the proof is per
+ * hostname), HTTPS requested as soon as a name goes live. Live, failing and stopped names are left
+ * to the daily sweep.
  */
 
 beforeEach(function (): void {
@@ -48,15 +50,19 @@ function wdRow(string $host, int $site = 1): ?object
     return DB::connection('pgsql_admin')->table('domains')->where('site_id', $site)->where('hostname', $host)->first();
 }
 
-/** @return list<array{0: string, 1: int, 2: string}> action, site, hostname */
+/** @return list<array{0: string, 1: int, 2: string, 3: string}> action, site, hostname (names joined by a comma), actor */
 function wdTrail(): array
 {
     return DB::connection('pgsql_admin')->table('audit_logs')->orderBy('id')->get(['action', 'site_id', 'meta', 'actor_label'])
-        ->map(fn (object $row): array => [$row->action, $row->site_id, json_decode($row->meta, true)['hostname'] ?? '', $row->actor_label])
+        ->map(function (object $row): array {
+            $meta = json_decode($row->meta, true);
+
+            return [$row->action, $row->site_id, $meta['hostname'] ?? implode(',', $meta['hostnames'] ?? []), $row->actor_label];
+        })
         ->all();
 }
 
-it('verifies a waiting name its owner pointed, with its other spelling, and notes it as the system', function (): void {
+it('verifies a waiting name its owner pointed, with its other spelling, requests its HTTPS, and notes both as the system', function (): void {
     wdPair(1, 'tencongty.vn');
     wdPair(1, 'chua-tro.vn');
     $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
@@ -67,10 +73,15 @@ it('verifies a waiting name its owner pointed, with its other spelling, and note
         ->and(wdRow('www.tencongty.vn')?->verified_at)->not->toBeNull()
         ->and(wdRow('chua-tro.vn')?->verified_at)->toBeNull()
         ->and(wdRow('chua-tro.vn')?->failure_reason)->toBe('not_pointing')
+        ->and(wdRow('tencongty.vn')?->ssl_status)->toBe('pending')
+        ->and(wdRow('www.tencongty.vn')?->ssl_status)->toBe('pending')
+        ->and(wdRow('chua-tro.vn')?->ssl_status)->toBeNull()
         ->and(wdTrail())->toBe([
             ['tenancy.domain.verified', 1, 'tencongty.vn', 'system'],
+            ['tenancy.domain.https_requested', 1, 'tencongty.vn,www.tencongty.vn', 'system'],
             ['tenancy.domain.verified', 1, 'www.tencongty.vn', 'system'],
         ]);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
 });
 
 it('leaves the waiting names of a site that is not active alone, as a check by hand would', function (): void {
@@ -93,8 +104,9 @@ it('is idempotent: a second run finds nothing new and leaves the verified names 
 
     $this->artisan('domains:recheck-waiting')->expectsOutputToContain('0 verified.')->assertSuccessful();
 
-    // Only the target host is looked up: no verified name is asked about again.
-    expect($this->dns->lookups)->toBe(1)->and(count(wdTrail()))->toBe(2);
+    // Only the target host is looked up: no verified name is asked about again, nor its HTTPS.
+    expect($this->dns->lookups)->toBe(1)->and(count(wdTrail()))->toBe(3);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
 });
 
 it('verifies the other spelling of a live name once its owner points it', function (): void {
@@ -106,9 +118,15 @@ it('verifies the other spelling of a live name once its owner points it', functi
 
     $this->artisan('domains:recheck-waiting')->expectsOutputToContain('1 verified.')->assertSuccessful();
 
+    // HTTPS follows for the spelling that just went live; the live one keeps its certificate.
     expect(wdRow('www.tencongty.vn')?->verified_at)->not->toBeNull()
         ->and(wdRow('www.tencongty.vn')?->failure_reason)->toBeNull()
-        ->and(wdTrail())->toBe([['tenancy.domain.verified', 1, 'www.tencongty.vn', 'system']]);
+        ->and(wdRow('www.tencongty.vn')?->ssl_status)->toBe('pending')
+        ->and(wdRow('tencongty.vn')?->ssl_status)->toBe('active')
+        ->and(wdTrail())->toBe([
+            ['tenancy.domain.verified', 1, 'www.tencongty.vn', 'system'],
+            ['tenancy.domain.https_requested', 1, 'www.tencongty.vn', 'system'],
+        ]);
 });
 
 it('starts where the last run stopped, so a slow first name never keeps the others waiting', function (): void {
@@ -185,6 +203,7 @@ it('still checks every name and notes the verified ones when the cache cannot ke
     expect(wdRow('chua-tro.vn')?->failure_reason)->toBe('not_pointing')
         ->and(wdTrail())->toBe([
             ['tenancy.domain.verified', 1, 'tencongty.vn', 'system'],
+            ['tenancy.domain.https_requested', 1, 'tencongty.vn,www.tencongty.vn', 'system'],
             ['tenancy.domain.verified', 1, 'www.tencongty.vn', 'system'],
         ]);
     Exceptions::assertReportedCount(2);
@@ -252,8 +271,10 @@ it('takes a contested name over once each spelling\'s proof is published, and no
         ->and(wdTrail())->toBe([
             ['tenancy.domain.verified', 1, 'tranh-chap.vn', 'system'],
             ['tenancy.domain.taken_over', 2, 'tranh-chap.vn', 'system'],
+            ['tenancy.domain.https_requested', 1, 'tranh-chap.vn', 'system'],
             ['tenancy.domain.verified', 1, 'www.tranh-chap.vn', 'system'],
             ['tenancy.domain.taken_over', 2, 'www.tranh-chap.vn', 'system'],
+            ['tenancy.domain.https_requested', 1, 'www.tranh-chap.vn', 'system'],
         ]);
 });
 
@@ -287,13 +308,82 @@ it('stops taking new names once its time budget is spent', function (): void {
     expect(wdRow('tencongty.vn')?->checked_at)->toBeNull();
 });
 
-it('runs every 15 minutes, in the background, never two at once', function (): void {
-    $event = collect(app(Schedule::class)->events())
-        ->first(fn (ScheduledEvent $e): bool => str_contains((string) $e->command, 'domains:recheck-waiting'));
+it('runs every 15 minutes for every waiting name and every minute for the new ones, in the background, each never two at once', function (): void {
+    $events = collect(app(Schedule::class)->events())
+        ->filter(fn (ScheduledEvent $e): bool => str_contains((string) $e->command, 'domains:recheck-waiting'));
+    $all = $events->first(fn (ScheduledEvent $e): bool => ! str_contains((string) $e->command, '--recent'));
+    $recent = $events->first(fn (ScheduledEvent $e): bool => str_contains((string) $e->command, '--recent'));
 
-    expect($event)->not->toBeNull()
-        ->and($event?->expression)->toBe('*/15 * * * *')
-        ->and($event?->withoutOverlapping)->toBeTrue()
-        ->and($event?->expiresAt)->toBe(20)
-        ->and($event?->runInBackground)->toBeTrue();
+    expect($events)->toHaveCount(2)
+        ->and($all?->expression)->toBe('*/15 * * * *')
+        ->and($all?->withoutOverlapping)->toBeTrue()
+        ->and($all?->expiresAt)->toBe(20)
+        ->and($all?->runInBackground)->toBeTrue()
+        ->and($recent?->expression)->toBe('* * * * *')
+        ->and($recent?->withoutOverlapping)->toBeTrue()
+        ->and($recent?->expiresAt)->toBe(5)
+        ->and($recent?->runInBackground)->toBeTrue()
+        // Two locks: a slow 15-minute run never holds back the look at new names.
+        ->and($recent?->mutexName())->not->toBe($all?->mutexName());
+});
+
+it('looks every minute only at the names attached in the last hour; the older ones wait for the 15-minute run', function (): void {
+    wdPair(1, 'moi.vn');
+    wdPair(1, 'cu.vn', ['created_at' => now()->subMinutes(61)], ['created_at' => now()->subMinutes(61)]);
+    $this->dns->pointHere('moi.vn', 'www.moi.vn', 'cu.vn', 'www.cu.vn');
+
+    $this->artisan('domains:recheck-waiting', ['--recent' => true])->expectsOutputToContain('2 verified.')->assertSuccessful();
+
+    expect(wdRow('moi.vn')?->verified_at)->not->toBeNull()
+        ->and(wdRow('moi.vn')?->ssl_status)->toBe('pending')
+        ->and(wdRow('cu.vn')?->verified_at)->toBeNull()
+        ->and(wdRow('cu.vn')?->checked_at)->toBeNull();
+
+    $this->artisan('domains:recheck-waiting')->expectsOutputToContain('2 verified.')->assertSuccessful();
+
+    expect(wdRow('cu.vn')?->verified_at)->not->toBeNull()
+        ->and(wdRow('cu.vn')?->ssl_status)->toBe('pending');
+});
+
+it('asks DNS nothing on the every-minute look when no name was attached in the last hour', function (): void {
+    wdPair(1, 'cu.vn', ['created_at' => now()->subHours(2)], ['created_at' => now()->subHours(2)]);
+    $this->dns->lookups = 0;
+
+    $this->artisan('domains:recheck-waiting', ['--recent' => true])->expectsOutputToContain('0 verified.')->assertSuccessful();
+
+    expect($this->dns->lookups)->toBe(0)->and(wdRow('cu.vn')?->checked_at)->toBeNull();
+});
+
+it('keeps the every-minute look inside its minute, and its own place apart from the 15-minute run', function (): void {
+    wdPair(1, 'cham.vn');
+    wdPair(1, 'tencongty.vn');
+    $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    // Every lookup of a customer name takes 50 seconds: the budget is spent after the first pair.
+    $dns = new class($this->dns) implements DnsLookup
+    {
+        public function __construct(private FakeDns $dns) {}
+
+        public function addresses(string $host): array
+        {
+            if (str_ends_with($host, '.vn')) {
+                Carbon::setTestNow(now()->addSeconds(50));
+            }
+
+            return $this->dns->addresses($host);
+        }
+
+        public function txt(string $host): array
+        {
+            return $this->dns->txt($host);
+        }
+    };
+    app()->instance(DnsLookup::class, $dns);
+
+    $this->artisan('domains:recheck-waiting', ['--recent' => true])->assertSuccessful();
+
+    expect(wdRow('cham.vn')?->checked_at)->not->toBeNull()
+        ->and(wdRow('tencongty.vn')?->checked_at)->toBeNull()
+        ->and(Cache::get(WaitingDomains::RECENT_RESUME_KEY))->toBeGreaterThan(0)
+        ->and(Cache::get(WaitingDomains::RESUME_KEY))->toBeNull();
+    Carbon::setTestNow();
 });

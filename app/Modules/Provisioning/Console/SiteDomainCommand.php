@@ -29,8 +29,8 @@ use Illuminate\Console\Command;
  *   site:domain av1.baoson.net attach example.vn --www         …the www. spelling runs instead
  *   site:domain av1.baoson.net attach example.vn --a-record   …the customer copied the server IP
  *   site:domain av1.baoson.net run www.example.vn      switch which spelling runs; the other redirects
- *   site:domain av1.baoson.net check example.vn        does it point here? verify it (and its other spelling) if so
- *   site:domain av1.baoson.net https example.vn        turn HTTPS on (the certificate is requested in the background)
+ *   site:domain av1.baoson.net check example.vn        does it point here? verify it (and its other spelling) if so; HTTPS follows on its own
+ *   site:domain av1.baoson.net https example.vn        request HTTPS again, e.g. after a failed certificate (issued in the background)
  *   site:domain av1.baoson.net primary example.vn      make it the site's primary domain
  *   site:domain av1.baoson.net remove example.vn       remove it (and its www)
  *
@@ -135,6 +135,17 @@ final class SiteDomainCommand extends Command
 
         if ($check->twin !== null) {
             $this->outcome($siteId, DomainName::sibling($domain), $check->twin);
+        }
+
+        // A name that went live gets HTTPS with it; `https` stays as the retry after a failure.
+        if ($check->httpsRequested !== []) {
+            Audit::record('tenancy.domain.https_requested', [
+                'site_id' => $siteId,
+                'actor_label' => 'console',
+                'meta' => ['hostnames' => $check->httpsRequested],
+            ]);
+
+            $this->info('HTTPS requested for '.implode(', ', $check->httpsRequested).'. The certificate is being issued in the background; list the domains again in a minute.');
         }
     }
 

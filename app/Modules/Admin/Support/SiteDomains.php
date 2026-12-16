@@ -115,6 +115,11 @@ final readonly class SiteDomains
                 }
             }
 
+            // The name went live: its HTTPS was requested with it, the same entry as the step by hand.
+            if ($check->httpsRequested !== []) {
+                $this->audit($actor, $siteId, 'tenancy.domain.https_requested', ['hostnames' => $check->httpsRequested]);
+            }
+
             return $check;
         });
     }

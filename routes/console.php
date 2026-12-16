@@ -176,10 +176,15 @@ Schedule::command('social:check-apps')->everySixHours()->withoutOverlapping();
 // domain that has been failing for 30 days, drop the ones never pointed here (design.md §28).
 Schedule::command('domains:recheck')->daily()->withoutOverlapping();
 
-// The names still waiting to be pointed or proved are checked again every 15 minutes, as the
-// Domains screen tells their owner. In the background so a slow resolver never holds back the
-// tasks after it; the lock lapses after 20 minutes should the run die (each run stops taking new
-// names after tenancy.custom_domains.recheck_budget_seconds).
+// The names still waiting to be pointed or proved are checked again — and get HTTPS once they
+// point here — every 15 minutes, and every minute in the first hour after they were attached (the
+// owner is most likely pointing them right then). Two entries, two locks: a slow 15-minute run
+// never holds back the every-minute look at new names. In the background so a slow resolver never
+// holds back the tasks after it. Each lock lapses should its run die: the every-minute run stops
+// taking new names after 45 seconds, the 15-minute one after
+// tenancy.custom_domains.recheck_budget_seconds; a run still going when its next one is due makes
+// that one skip, never pile up.
+Schedule::command('domains:recheck-waiting --recent')->everyMinute()->withoutOverlapping(5)->runInBackground();
 Schedule::command('domains:recheck-waiting')->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground();
 
 // The audit log is one table per month (UTC): make sure the running month and the next three

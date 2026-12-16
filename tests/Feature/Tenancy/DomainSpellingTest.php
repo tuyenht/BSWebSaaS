@@ -66,6 +66,18 @@ function spLivePair(FakeDns $dns, bool $useWww = false): void
     });
 }
 
+/**
+ * The pair live with its HTTPS off again: the request the check made on its own is undone, as after
+ * a failed certificate, so the HTTPS step by hand (the retry) has something to do.
+ */
+function spHttpsOff(): void
+{
+    DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->update(['ssl_status' => null]);
+    foreach (['shop.example', 'www.shop.example'] as $host) {
+        RateLimiter::clear('domain-https:'.$host);
+    }
+}
+
 /** HTTPS on for both spellings, and the running one made the site's primary domain. */
 function spPrimaryPair(FakeDns $dns, bool $useWww = false): void
 {
@@ -125,6 +137,7 @@ it('still drops a pair nobody pointed here within 7 days', function (): void {
 
 it('turns HTTPS on for both spellings at once, skipping a twin that is not verified', function (): void {
     spLivePair($this->dns);
+    spHttpsOff();
 
     expect(spOnSite(fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example', 'www.shop.example'])
         ->and(spRow('www.shop.example')->ssl_status)->toBe('pending');
@@ -132,6 +145,7 @@ it('turns HTTPS on for both spellings at once, skipping a twin that is not verif
 
 it('finishes HTTPS for a twin whose name already had it', function (): void {
     spLivePair($this->dns);
+    spHttpsOff();
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active']);
 
     expect(spOnSite(fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['www.shop.example']);

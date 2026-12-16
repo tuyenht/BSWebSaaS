@@ -21,6 +21,9 @@ beforeEach(function (): void {
     Cache::flush();
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
     $this->dns = FakeDns::install();
+    // A name that goes live has its certificate requested: never from the test run itself.
+    Queue::fake();
+    RateLimiter::clear('domain-https:shop.example');
 });
 
 /** @return list<string> */
@@ -62,7 +65,7 @@ it('attaches, verifies and removes a domain, auditing each step', function (): v
         ->assertSuccessful();
 
     expect(app(SiteResolver::class)->resolve('shop.example'))->toBeNull()
-        ->and(auditedDomainActions(1))->toBe(['tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.removed']);
+        ->and(auditedDomainActions(1))->toBe(['tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.https_requested', 'tenancy.domain.removed']);
 });
 
 it('records how the customer pointed the domain', function (): void {
@@ -89,7 +92,7 @@ it('prints the TXT record for a contested domain and audits the site that loses 
         ->expectsOutputToContain('Verified')
         ->assertSuccessful();
 
-    expect(auditedDomainActions(2))->toBe(['tenancy.domain.attached', 'tenancy.domain.verified'])
+    expect(auditedDomainActions(2))->toBe(['tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.https_requested'])
         ->and(auditedDomainActions(1))->toBe(['tenancy.domain.attached', 'tenancy.domain.taken_over']);
 });
 
@@ -108,22 +111,32 @@ it('explains a refusal and changes nothing', function (array $arguments, string 
     'no domain given' => [['action' => 'attach'], 'Give the domain'],
 ]);
 
-it('turns HTTPS on and makes the domain primary once its certificate is active', function (): void {
-    Queue::fake();
-    RateLimiter::clear('domain-https:shop.example');
+it('requests HTTPS when the check verifies the domain, keeps `https` as the retry, and makes the domain primary once its certificate is active', function (): void {
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'attach', 'domain' => 'shop.example'])->assertSuccessful();
 
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('not_verified')
         ->assertFailed();
 
+    // Verified: HTTPS is requested with it, no step of the operator's.
     $this->dns->pointHere('shop.example');
-    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'check', 'domain' => 'shop.example'])->assertSuccessful();
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'check', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('HTTPS requested for shop.example')
+        ->assertSuccessful();
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
 
+    // The retry by hand waits out the five minutes like any request…
+    $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
+        ->expectsOutputToContain('too_many_attempts')
+        ->assertFailed();
+
+    // …and after a failed certificate asks again.
+    RateLimiter::clear('domain-https:shop.example');
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'https', 'domain' => 'shop.example'])
         ->expectsOutputToContain('HTTPS requested')
         ->assertSuccessful();
-    Queue::assertPushed(IssueDomainCertificate::class, 1);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
 
     $this->artisan('site:domain', ['host' => 'a.test', 'action' => 'primary', 'domain' => 'shop.example'])
         ->expectsOutputToContain('https_not_on')
@@ -137,7 +150,8 @@ it('turns HTTPS on and makes the domain primary once its certificate is active',
 
     expect(DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('is_primary', true)->value('hostname'))->toBe('shop.example')
         ->and(auditedDomainActions(1))->toBe([
-            'tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.https_requested', 'tenancy.domain.primary_changed',
+            'tenancy.domain.attached', 'tenancy.domain.verified', 'tenancy.domain.https_requested', 'tenancy.domain.https_requested',
+            'tenancy.domain.primary_changed',
         ]);
 });
 
