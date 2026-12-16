@@ -484,3 +484,20 @@ test('an open() that throws leaves an XHR write on its way still counted', () =>
     hover($('list'));
     assert.equal(calls.length, 1, 'the write ended: the hover warms');
 });
+
+test('a finger on a marked link asks for the page at once, and the click that follows uses it', async () => {
+    $('list').dispatchEvent(new window.Event('touchstart', { bubbles: true }));
+    assert.equal(calls.length, 1, 'asked for while the finger is down, with no hover delay');
+    // the mouse events a touch screen sends after the finger lifts ask for nothing more
+    hover($('list'));
+    assert.equal(calls.length, 1, 'one request per page');
+    const got = livewire('/admin/content?section=posts');
+    calls[0].resolve(response('https://a.test/admin/content?section=posts'));
+    assert.equal((await got).url, 'https://a.test/admin/content?section=posts');
+    assert.equal(calls.length, 1, 'the click used the kept answer');
+});
+
+test('a touch outside a marked link asks for nothing', () => {
+    doc.body.dispatchEvent(new window.Event('touchstart', { bubbles: true }));
+    assert.equal(calls.length, 0);
+});
