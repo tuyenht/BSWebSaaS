@@ -728,6 +728,8 @@ final class Editor extends Component
         $placeBefore = $entry->getAttribute('page_place_before');
         // read with the entry as the form opens (openEntry), never written back with it
         $entry->offsetUnset('page_place_before');
+        $openHome = $entry->getAttribute('page_is_home');
+        $entry->offsetUnset('page_is_home');
         $this->authorize('update', $entry);
 
         $this->ulid = $entry->ulid;
@@ -788,7 +790,7 @@ final class Editor extends Component
         $this->frameRights($entry);
         $this->liveAddress = $this->routedAddress($entry->id);
         if ($this->type === 'page') {
-            $this->loadParent($entry, $translation, is_numeric($placeBefore) ? (int) $placeBefore : null);
+            $this->loadParent($entry, $translation, is_numeric($placeBefore) ? (int) $placeBefore : null, is_bool($openHome) ? $openHome : null);
         }
         // a language not written yet takes its link from its title, as a new entry does (never the Home page);
         // one the pending change holds text for is written
@@ -3858,17 +3860,20 @@ final class Editor extends Component
      * that language is not written yet: a page that is the Home page in another written language only still
      * has its move refused on save (MovePage).
      */
-    /** @param  ?int  $placeBefore  the live pages before it, as the open read them (openEntry) */
-    private function loadParent(Entry $entry, ?EntryTranslation $translation, ?int $placeBefore = null): void
+    /**
+     * @param  ?int  $placeBefore  the live pages before it, as the open read them (openEntry)
+     * @param  ?bool  $homeInAnyLanguage  whether the page is the Home page in any language, as the open read it (openEntry)
+     */
+    private function loadParent(Entry $entry, ?EntryTranslation $translation, ?int $placeBefore = null, ?bool $homeInAnyLanguage = null): void
     {
         $this->pageHome = match (true) {
             $this->mayTrash => $this->isHome,
             $translation instanceof EntryTranslation => in_array($translation->slug, [PathBuilder::HOME_SLUG, ''], true),
             // a language not written yet has no slug to tell: asked once, so its link stays the root
-            default => HomePages::is($entry),
+            default => $homeInAnyLanguage ?? HomePages::is($entry),
         };
         // the kind reads the Home page in any language, as the list does: what frameRights asked is reused, else one query
-        $this->kindHome = $this->mayTrash || $entry->status === EntryStatus::Published->value ? $this->homePage : ($translation instanceof EntryTranslation ? $this->pageHome || HomePages::is($entry) : $this->pageHome);
+        $this->kindHome = $this->mayTrash || $entry->status === EntryStatus::Published->value ? $this->homePage : ($translation instanceof EntryTranslation ? $this->pageHome || ($homeInAnyLanguage ?? HomePages::is($entry)) : $this->pageHome);
         $parent = $entry->parent_id === null ? null : Entry::withTrashed()->whereKey($entry->parent_id)->first(['id', 'site_id', 'ulid', 'type']);
         $this->parentUlid = $parent?->ulid;
         $this->parentLoaded = $parent?->ulid;
@@ -5765,7 +5770,8 @@ final class Editor extends Component
             "(select count(*) from entries as beside where entries.type = 'page' and beside.site_id = entries.site_id"
             .' and beside.deleted_at is null and beside.type = \'page\''
             .' and (beside.parent_id = entries.parent_id or (beside.parent_id is null and entries.parent_id is null))'
-            .' and (beside.position < entries.position or (beside.position = entries.position and beside.id < entries.id))) as page_place_before'
+            .' and (beside.position < entries.position or (beside.position = entries.position and beside.id < entries.id))) as page_place_before,'
+            ." exists (select 1 from entry_translations as home_slug where home_slug.entry_id = entries.id and entries.type = 'page' and home_slug.slug in ('".PathBuilder::HOME_SLUG."', '')) as page_is_home"
         )->firstOrFail();
     }
 
