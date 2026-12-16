@@ -12,8 +12,11 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Database\TrackedPostgresConnection;
+use App\Modules\Tenancy\Domains\AuthoritativeDnsLookup;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DnsLookup;
+use App\Modules\Tenancy\Domains\DnsTransport;
+use App\Modules\Tenancy\Domains\NetDnsTransport;
 use App\Modules\Tenancy\Domains\SystemDnsLookup;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -59,8 +62,13 @@ final class TenancyServiceProvider extends ServiceProvider
         // both ask); scoped so the memo never outlives the request or the job.
         $this->app->scoped(Entitlement::class);
 
-        // Public DNS, behind an interface so tests answer without the network.
-        $this->app->bind(DnsLookup::class, SystemDnsLookup::class);
+        // Public DNS, behind an interface so tests answer without the network. By default asked of
+        // each domain's authoritative servers, so a verdict never rests on a resolver's cache;
+        // `system` (the server's resolver) is the escape hatch.
+        $this->app->bind(DnsTransport::class, NetDnsTransport::class);
+        $this->app->bind(DnsLookup::class, fn (): DnsLookup => config('tenancy.custom_domains.dns_mode') === 'system'
+            ? new SystemDnsLookup
+            : new AuthoritativeDnsLookup($this->app->make(DnsTransport::class)));
 
         // ADR-07: how a customer's domain gets its certificate stays swappable.
         $this->app->bind(DomainProvisioner::class, CaddyOnDemandProvisioner::class);
