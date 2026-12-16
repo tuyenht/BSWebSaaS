@@ -1772,6 +1772,8 @@ final class Editor extends Component
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
+            // blocks became one text: the save keeps the old body as a revision first, as on opening
+            $this->converted = $this->converted || $text['converted'];
             $this->resetErrorBag('blocks');
             // the writing area was not on the page: the browser starts it with this text
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
@@ -3395,8 +3397,13 @@ final class Editor extends Component
         return $values;
     }
 
+    /** The layout; on a text-only page in «Soạn thảo» its band too, so taking the band off counts as a change. */
     private function blocksHash(): string
     {
+        if ($this->prose && $this->proseHead !== null) {
+            return md5((string) json_encode([$this->blocks, $this->proseHead]));
+        }
+
         return md5((string) json_encode($this->blocks));
     }
 

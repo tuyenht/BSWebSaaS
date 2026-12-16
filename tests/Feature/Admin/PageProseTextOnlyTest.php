@@ -313,3 +313,40 @@ it('opens a text-only page in the same number of queries whatever the number of 
             ->and($countEleven)->toBe($countOne);
     });
 });
+
+it('counts taking the band off as an unsaved change, so the page warns and saves it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = textPage($this->editor, privacyPage(1));
+
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertViewHas('changes', 0)
+            ->call('removeBlock', 0)
+            ->assertViewHas('changes', 1)
+            ->assertSet('blocksChanged', 1);
+    });
+});
+
+it('keeps the old body as a revision when the builder closes on blocks that become one text', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $old = [
+            ['type' => 'cta', 'props' => []],
+            ['type' => 'richtext', 'props' => ['heading' => 'Mục 1', 'paragraphs' => ['Đoạn 1']]],
+            ['type' => 'richtext', 'props' => ['heading' => 'Mục 2', 'paragraphs' => ['Đoạn 2']]],
+        ];
+        $entry = textPage($this->editor, $old);
+
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('prose', false)
+            ->call('removeBlock', 0)
+            ->call('closeBuilder')
+            ->assertSet('prose', true)
+            ->assertSet('converted', true)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        expect(array_column(textPageBlocks($entry), 'type'))->toBe(['richtext_html'])
+            ->and(EntryRevision::query()->where('entry_id', $entry->id)->where('kind', RevisionKind::Baseline)->exists())->toBeTrue();
+    });
+});
