@@ -9,6 +9,7 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DomainHealth;
+use App\Modules\Tenancy\Domains\HttpsRetries;
 use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
@@ -767,7 +768,7 @@ it('requests HTTPS for a verified name that never had it requested, and for one 
     Queue::assertPushed(IssueDomainCertificate::class, 2);
 });
 
-it('leaves a fresh pending name, a pending name whose job still runs, a failing one and a failed one to themselves', function (): void {
+it('leaves a fresh pending name, a pending name whose job still runs, a failing one and a failed one not yet due to themselves', function (): void {
     $insert = fn (string $host, array $columns) => DB::connection('pgsql_admin')->table('domains')->insert([
         'site_id' => 1, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
         'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(), ...$columns,
@@ -820,6 +821,152 @@ it('requests the other spelling of a pair while the first one\'s job still runs'
     IssueDomainCertificate::dispatch(1, 'shop.example');
 
     expect(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['www.shop.example']]]);
+});
+
+// ── The sweep tries a failed name again by itself, when it is due ───────────────────────────
+
+/** As when the certificate job for the verified $hosts ended without one: `failed`, its job gone. */
+function httpsFailedNow(int $siteId, string ...$hosts): void
+{
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', $hosts)
+        ->update(['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued', 'updated_at' => now()]);
+
+    foreach ($hosts as $host) {
+        releaseCertificateHold($siteId, $host);
+        RateLimiter::clear('domain-https:'.$host);
+    }
+}
+
+it('tries a failed name again by itself once its hold has ended and 6 hours have passed, when it points here', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsFailedNow(1, 'shop.example');
+
+    $this->travel(6 * 60 - 1)->minutes();
+    expect(app(UnsecuredDomains::class)->request())->toBe([]);
+
+    // Due by time, but the name is still held: nothing is asked, not even DNS.
+    Cache::put('domain-https:hold:shop.example', now()->addHour()->getTimestamp(), 3600);
+    $lookups = $this->dns->lookups;
+    $this->travel(2)->minutes();
+    expect(app(UnsecuredDomains::class)->request())->toBe([])
+        ->and($this->dns->lookups)->toBe($lookups);
+
+    Cache::forget('domain-https:hold:shop.example');
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['shop.example']]])
+        ->and(httpsRow('shop.example')->ssl_status)->toBe('pending')
+        ->and(app(HttpsRetries::class)->mark(1, 'shop.example'))->toBe(['count' => 1, 'at' => now()->getTimestamp()]);
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
+});
+
+it('leaves a failed name alone when a fresh look does not find it pointing here', function (string $answer): void {
+    $this->freezeTime();
+    $this->dns->pointHere('www.shop.example');
+    liveDomain(1, 'shop.example', $this->dns);   // both spellings verified
+    httpsFailedNow(1, 'shop.example', 'www.shop.example');
+    match ($answer) {
+        'elsewhere' => $this->dns->addresses['shop.example'] = ['198.51.100.7'],
+        'proxy' => $this->dns->addresses['shop.example'] = ['104.16.0.1', '104.16.0.2'],
+        'old address' => $this->dns->addresses['shop.example'] = [FakeDns::PLATFORM_IP, '2001:db8::1'],
+        'unknown' => $this->dns->unknown[] = 'shop.example',
+        'lame' => $this->dns->lame[] = 'shop.example',
+        'target unknown' => $this->dns->unknown[] = 'target.platform.test',
+        'twin elsewhere' => $this->dns->addresses['www.shop.example'] = ['198.51.100.7'],
+    };
+    $this->travel(7)->hours();
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([])
+        ->and(httpsRow('shop.example')->ssl_status)->toBe('failed')
+        ->and(app(HttpsRetries::class)->mark(1, 'shop.example'))->toBe(['count' => 0, 'at' => null]);
+    Queue::assertNothingPushed();
+})->with([
+    'points elsewhere' => 'elsewhere',
+    'behind a proxy' => 'proxy',
+    'an old address left' => 'old address',
+    'no DNS answer' => 'unknown',
+    'its name servers do not serve it' => 'lame',
+    'the target gives no answer' => 'target unknown',
+    'the other spelling points elsewhere' => 'twin elsewhere',
+]);
+
+it('spaces the automatic retries: 6 hours after the failure, then 24 hours after each retry', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsFailedNow(1, 'shop.example');
+    $retry = fn (): array => app(UnsecuredDomains::class)->request();
+
+    $this->travel(6 * 60 + 1)->minutes();
+    expect($retry())->toHaveCount(1);
+    $first = now()->getTimestamp();
+
+    // The retry failed too, 40 minutes later: the next one waits 24 hours from the retry.
+    $this->travel(40)->minutes();
+    httpsFailedNow(1, 'shop.example');
+
+    $this->travel(7)->hours();
+    expect($retry())->toBe([]);
+
+    $this->travel(24 * 60 - 7 * 60 - 40 - 1)->minutes();   // a minute before 24 hours from the retry
+    expect(now()->getTimestamp() - $first)->toBe(24 * 3600 - 60)
+        ->and($retry())->toBe([]);
+
+    $this->travel(2)->minutes();
+    expect($retry())->toHaveCount(1);
+
+    $this->travel(40)->minutes();
+    httpsFailedNow(1, 'shop.example');
+    $this->travel(23)->hours();
+    expect($retry())->toBe([]);
+
+    $this->travel(2)->hours();
+    expect($retry())->toHaveCount(1)
+        ->and(app(HttpsRetries::class)->mark(1, 'shop.example')['count'])->toBe(3);
+    Queue::assertPushed(IssueDomainCertificate::class, 3);
+});
+
+it('allows a single retry when the count of retries is lost, never a burst', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsFailedNow(1, 'shop.example');
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['updated_at' => now()->subDays(3)]);
+    Cache::forget('domain-https:auto-retry:1:shop.example');   // lost: retried twice before, the cache forgot
+
+    expect(app(UnsecuredDomains::class)->request())->toHaveCount(1);
+
+    $this->travel(40)->minutes();
+    httpsFailedNow(1, 'shop.example');
+
+    foreach ([1, 6, 16] as $hours) {
+        $this->travel($hours)->hours();
+        expect(app(UnsecuredDomains::class)->request())->toBe([]);
+    }
+
+    Queue::assertPushed(IssueDomainCertificate::class, 1);
+});
+
+it('counts only the names it requested toward the most of one run, the oldest first', function (): void {
+    $insert = fn (string $host, array $columns) => DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => null, 'created_at' => now(), 'updated_at' => now(), ...$columns,
+    ]);
+
+    // Older rows that only wait this run: held after a failed job, or failed and not yet due.
+    foreach (range(1, 5) as $n) {
+        $insert("held{$n}.example", []);
+        Cache::put("domain-https:hold:held{$n}.example", now()->addMinutes(30)->getTimestamp(), 1800);
+        $insert("failed{$n}.example", ['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    }
+
+    foreach (range(1, 30) as $n) {
+        $insert(sprintf('n%02d.example', $n), []);
+    }
+
+    $names = fn (array $requested): array => array_merge(...array_column($requested, 'https'));
+
+    expect($names(app(UnsecuredDomains::class)->request()))->toBe(array_map(fn (int $n): string => sprintf('n%02d.example', $n), range(1, 24)))
+        ->and($names(app(UnsecuredDomains::class)->request()))->toBe(array_map(fn (int $n): string => sprintf('n%02d.example', $n), range(25, 30)));
+    Queue::assertPushed(IssueDomainCertificate::class, 30);
 });
 
 // ── Primary ─────────────────────────────────────────────────────────────────────────────────

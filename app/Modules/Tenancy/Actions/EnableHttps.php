@@ -19,9 +19,9 @@ use Throwable;
 /**
  * Turn HTTPS on for one of the current site's own domains (design.md §28). It follows verification
  * on its own (automatically(), called by CheckDomain the moment a name goes live, and by the waiting
- * sweep for a verified name whose request never went out or lost its job); handle() is the same
- * request by hand — the owner's retry after a failure. A payment gate, if one comes, sits right
- * before automatically():
+ * sweep for a verified name whose request never went out or lost its job, or that failed and is due
+ * again — UnsecuredDomains, HttpsRetries); handle() is the same request by hand — the owner's retry
+ * after a failure. A payment gate, if one comes, sits right before automatically():
  *
  *  - only a VERIFIED domain may have HTTPS: the certificate gate refuses any other, and asking the
  *    certificate authority for a name that does not point here would only burn its failure quota;

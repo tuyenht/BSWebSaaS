@@ -19,7 +19,8 @@ use Illuminate\Console\Command;
  * DomainNeedsAttention.
  *
  * The same runs ask again for HTTPS on the verified names whose request never went out or lost its
- * job (Tenancy\Domains\UnsecuredDomains), each on the site's trail as the system.
+ * job, or failed and is due again (Tenancy\Domains\UnsecuredDomains), each on the site's trail as
+ * the system.
  */
 final class RecheckWaitingDomainsCommand extends Command
 {
@@ -29,7 +30,7 @@ final class RecheckWaitingDomainsCommand extends Command
         {--recent : only the names attached in the last hour}';
 
     #[\Override]
-    protected $description = 'Check again the customer domains still waiting to be pointed or proved, verify the ones that are, and ask again for HTTPS where a verified domain has none on its way.';
+    protected $description = 'Check again the customer domains still waiting to be pointed or proved, verify the ones that are, and ask again for HTTPS where a verified domain has none on its way or failed and is due again.';
 
     public function handle(WaitingDomains $waiting, UnsecuredDomains $unsecured): int
     {
@@ -65,7 +66,7 @@ final class RecheckWaitingDomainsCommand extends Command
 
         $this->info(count($verified).' verified.');
 
-        // Verified names whose HTTPS request never went out, or lost its job: asked for again.
+        // Verified names whose HTTPS request never went out, lost its job, or failed and is due: asked for again.
         $secured = $unsecured->request($recent);
 
         foreach ($secured as $request) {

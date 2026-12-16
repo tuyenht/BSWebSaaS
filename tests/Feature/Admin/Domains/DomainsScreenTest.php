@@ -404,14 +404,14 @@ it('asks the certificate step to wait five minutes after a failed try, also afte
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'points_elsewhere']);
 
     dsScreen(dsMember(1, 'owner'))
-        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền rồi bấm Thử lại.')
+        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
         ->assertDontSee('Thử lại sau 5 phút');
 
     RateLimiter::hit('domain-https:tencongty.vn', 300);
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
-        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền rồi bấm Thử lại.')
+        ->assertSee('Tên miền đang trỏ tới nơi khác. Xóa dòng trỏ cũ ở nơi quản lý tên miền: khi tên miền trỏ đúng, hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
         ->assertSee('Thử lại sau 5 phút')
         ->assertSee('Vừa thử nhiều lần — hãy thử lại sau 5 phút.');
 
