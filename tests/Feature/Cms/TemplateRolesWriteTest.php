@@ -114,7 +114,7 @@ it('accepts the own layout an entry already stores, reads a restore of a misfit 
         $writer = app(EntryContentWriter::class);
 
         // one that names the page's kind: the page's layout follows the kind, the stored one aside
-        expect($writer->read($recorded, 'page', 'job')['template_override'] ?? 'unread')->toBeNull()
+        expect($writer->read($recorded, 'page', 'job'))->toMatchArray(['template_override' => null, 'page_kind' => null])
             ->and($writer->read($snapshot, 'page'))->toBeNull()
             ->and($writer->read($snapshot, 'page', 'grid-news'))->toBeNull()
             ->and($writer->read($snapshot, 'page', 'job')['template_override'] ?? null)->toBe('job')
