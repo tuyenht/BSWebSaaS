@@ -29,6 +29,10 @@ final readonly class ProvisionSiteData
      *                                allows — staff only (the console's «Tạo website», which shows the limit
      *                                first), and only with $actorUserId; recorded with who, the limit and
      *                                the count. Every other caller keeps the limit.
+     * @param  bool  $deferActivation  the caller opens the website itself, once it has judged it (the sign-up's
+     *                                 website job, which judges its trial first): a NEW website is left at
+     *                                 `provisioning`, and an existing one keeps whatever status it has, so a re-run
+     *                                 never opens a website that was closed. Off for every other caller.
      *
      * $tenantName alone (find-or-create by name) is kept for seeders and tests: names are not unique,
      * so operator-facing callers pass $tenantId or $newTenantName (see site:provision).
@@ -52,5 +56,6 @@ final readonly class ProvisionSiteData
         public ?int $actorUserId = null,
         public ?string $newTenantUlid = null,
         public bool $allowOverLimit = false,
+        public bool $deferActivation = false,
     ) {}
 }
