@@ -18,9 +18,9 @@ use App\Modules\Admin\Support\Search\SettingsSource;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\ContentSection;
+use Closure;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\RateLimiter;
@@ -46,7 +46,9 @@ use Livewire\Component;
  *    adds its next rows at once, as the board shows a group alone in full.
  *  - The rows found are kept with the page (locked) and drawn again from there: «Xem thêm» reads only
  *    the next rows, a filter of the groups reads nothing. New words or a language search again.
- *  - Every search, «Xem thêm» included, counts toward the member's per-minute limit (as the drop-down's).
+ *  - Every action that reads the search (typing, a language, «Xem thêm», a group chosen) counts once toward
+ *    the member's per-minute allowance; it is the drop-down's own (QuickSearchController::LIMITER, the same
+ *    counter), so the page and the drop-down share one limit of PER_MINUTE a minute per member and site.
  */
 #[Layout('admin::layouts.app')]
 final class SearchResults extends Component
@@ -54,11 +56,25 @@ final class SearchResults extends Component
     /** Searches a member may run a minute on one site: typing, «Xem thêm», a language (as the drop-down's). */
     public const int PER_MINUTE = QuickSearchController::PER_MINUTE;
 
-    /** A group key as AdminSearch names them: the screens, a content section, the products, members, settings. */
-    private const string GROUP_KEY = '/^(screens|products|members|settings|type:[A-Za-z0-9_-]{1,100})$/';
+    /**
+     * A group key as AdminSearch names them: the screens, a content section (its key is free text, so any
+     * printable characters), the products, members, settings. Only ever compared with the groups found and
+     * written escaped (@js, e()); the id of its section in the page is a hash.
+     */
+    private const string GROUP_KEY = '/^(screens|products|members|settings|type:[^\p{C}]{1,100})$/u';
 
     #[Url(as: 'q', except: '')]
     public string $q = '';
+
+    /** True once this request has spent its one search of the allowance (a component lives one request). */
+    private bool $spent = false;
+
+    /**
+     * The first row a «Xem thêm» added, when that was the group's last page: [group key, index] (it takes the focus).
+     *
+     * @var array{0: string, 1: int}|null
+     */
+    private ?array $added = null;
 
     /** The group chosen in «Loại» ('' = «Tất cả»). */
     #[Url(as: 'type', except: '')]
@@ -96,7 +112,8 @@ final class SearchResults extends Component
     public function updatedQ(): void
     {
         $this->member();
-        $this->validate(['q' => ['string', 'max:'.SearchQuery::MAX_LENGTH]]);
+        // cut as the address is in mount(): the rows shown always belong to the words in the field
+        $this->q = mb_substr($this->q, 0, SearchQuery::MAX_LENGTH);
         $this->search();
     }
 
@@ -104,7 +121,9 @@ final class SearchResults extends Component
     public function pickType(string $key): void
     {
         $user = $this->member();
-        Validator::make(['key' => $key], ['key' => ['present', 'string', 'max:110', 'regex:/^$|'.trim(self::GROUP_KEY, '/').'/']])->validate();
+        if ($key !== '') {
+            $this->validKey($key);
+        }
         $this->type = $this->find($key) === null ? '' : $key;
         $this->unfold($user);
     }
@@ -136,12 +155,18 @@ final class SearchResults extends Component
     public function showMore(string $key): void
     {
         $user = $this->member();
-        Validator::make(['key' => $key], ['key' => ['required', 'string', 'max:110', 'regex:'.self::GROUP_KEY]])->validate();
+        $this->validKey($key);
         $at = $this->find($key);
         if ($at === null || $this->groups[$at]['next'] === null) {
             return;
         }
+        $before = count($this->groups[$at]['hits']);
         $this->more($user, $at);
+        if ($this->groups[$at]['next'] === null && count($this->groups[$at]['hits']) > $before) {
+            // the button that was pressed goes away: the focus moves to the first row added
+            $this->added = [$key, $before];
+            $this->dispatch('ks-focus-new');
+        }
     }
 
     public function render(): View
@@ -187,11 +212,13 @@ final class SearchResults extends Component
 
         return [
             'key' => $g['key'],
-            'id' => 'ksg-'.(string) preg_replace('/[^a-z0-9]/i', '-', $g['key']),
+            // readable part + a hash of the whole key: two keys never share an id (or a wire:key)
+            'id' => 'ksg-'.trim((string) preg_replace('/[^a-z0-9]+/i', '-', $g['key']), '-').'-'.substr(sha1($g['key']), 0, 8),
+            'focusAt' => $this->added !== null && $this->added[0] === $g['key'] ? $this->added[1] : null,
             'label' => $g['label'],
             'icon' => $g['icon'],
             'count' => trans_choice('admin.search_page.count', $g['count'], ['count' => self::number($g['count'], $g['plus'])]),
-            'more' => $g['next'] === null ? null : ($left > 0
+            'more' => $g['next'] === null || count($g['hits']) >= AdminSearch::CAP ? null : ($left > 0
                 ? trans_choice('admin.search_page.more', $left, ['count' => self::number($left, $g['plus']), 'group' => $lower])
                 : __('admin.search_page.more_plain', ['group' => $lower])),
             'rows' => array_map(static fn (array $hit): array => [
@@ -249,7 +276,8 @@ final class SearchResults extends Component
         foreach ($group->hits as $hit) {
             $this->groups[$at]['hits'][] = self::hit($hit);
         }
-        $this->groups[$at]['next'] = $group->next;
+        // no more than the search counts (CAP): the rows kept with the page stay bounded
+        $this->groups[$at]['next'] = count($this->groups[$at]['hits']) >= AdminSearch::CAP ? null : $group->next;
     }
 
     private function query(): SearchQuery
@@ -348,13 +376,29 @@ final class SearchResults extends Component
         return Number::format($n, locale: app()->getLocale()).($plus ? '+' : '');
     }
 
-    /** One search of the member's per-minute allowance on this site; past it the page answers 429 (the page's «Thử lại»). */
+    /**
+     * One search of the member's allowance, once per request: the drop-down's own counter
+     * (QuickSearchController::limiterKey), so both share PER_MINUTE a minute. The hit is atomic (it returns
+     * the count), and past the limit the page answers 429 (the page's «Thử lại»).
+     */
     private function spend(User $user): void
     {
-        $site = app(CurrentSite::class);
-        $key = 'admin-search-page:'.$user->id.':'.($site->hasId() ? $site->id() : 0);
-        abort_if(RateLimiter::tooManyAttempts($key, self::PER_MINUTE), 429);
-        RateLimiter::hit($key, 60);
+        if ($this->spent) {
+            return;
+        }
+        $this->spent = true;
+        $hits = RateLimiter::hit(QuickSearchController::limiterKey(Cast::int($user->id)), 60);
+        abort_if($hits > QuickSearchController::PER_MINUTE, 429);
+    }
+
+    /** A group key from the browser: the screens, products, members, settings or a content section's (else the field `key` is refused). */
+    private function validKey(string $key): void
+    {
+        Validator::make(['key' => $key], ['key' => ['required', 'string', 'max:110', static function (string $attribute, mixed $value, Closure $fail): void {
+            if (! is_string($value) || preg_match(self::GROUP_KEY, $value) !== 1) {
+                $fail('invalid');
+            }
+        }]])->validate();
     }
 
     /** The signed-in member of this website (or a platform super_admin), as every admin screen asks. */

@@ -36,6 +36,11 @@ export function step(key, at, rows, typed) {
 
 export function bsSearchPage() {
     return {
+        // the last «Xem thêm» of a group went away: the first row it added takes the focus
+        focusNew() {
+            const root = this.$el.closest('[data-ks]');
+            setTimeout(() => root && root.querySelector('[data-ks-new]')?.focus(), 0);
+        },
         key(e) {
             const root = this.$el.closest('[data-ks]');
             if (!root || !root.contains(e.target) || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) {

@@ -19,13 +19,16 @@
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div class="min-w-0 flex-[1_1_20rem]">
-            <x-bs-admin::search :label="__('admin.search_page.label')" :placeholder="__('admin.search_page.placeholder')"
+            <x-bs-admin::search :label="__('admin.search_page.label')" :placeholder="__('admin.search_placeholder')"
                                 id="ks-q" data-ks-q maxlength="{{ \App\Modules\Admin\Support\Search\SearchQuery::MAX_LENGTH }}"
                                 wire:model.live.debounce.300ms="q" />
         </div>
         <span class="text-caption text-text-muted any-pointer-coarse:hidden" aria-hidden="true">{{ __('admin.search_page.keys') }}</span>
     </div>
-    <div hidden x-ignore wire:ignore.self data-bs-lazy="bsSearchPage" x-data="bsSearchPage" x-on:keydown.window="key($event)"></div>
+    <div hidden x-ignore wire:ignore.self data-bs-lazy="bsSearchPage" x-data="bsSearchPage" x-on:keydown.window="key($event)" x-on:ks-focus-new.window="focusNew()"></div>
+
+    {{-- one live region, always there (outside what is redrawn while searching): the count is read out on the first search too --}}
+    <x-bs-admin::sr-live data-ks-live>{{ $searched ? $sum : '' }}</x-bs-admin::sr-live>
 
     <div class="flex flex-col gap-4" x-data="bsListState({{ \Illuminate\Support\Js::from([...$busy, 'showMore', '$refresh']) }})">
         <div class="flex flex-col gap-4" x-show="! failed" wire:loading.delay.short.remove wire:target="{{ implode(',', $busy) }}">
@@ -36,7 +39,7 @@
                         @foreach ($typeChips as $c)
                             @php $on = $c['key'] === $type; @endphp
                             <button type="button" aria-pressed="{{ $on ? 'true' : 'false' }}" wire:click="pickType(@js($c['key']))"
-                                    @class([$chip, $on ? $chipOn : $chipOff])>{{ $c['label'] }}<b class="font-semibold">{{ $c['n'] }}</b></button>
+                                    @class([$chip, $on ? $chipOn : $chipOff])>{{ $c['label'] }} <b class="font-semibold">{{ $c['n'] }}</b></button>
                         @endforeach
                     </div>
                     @if ($languages !== [])
@@ -55,7 +58,6 @@
                     @endif
                 </div>
 
-                <x-bs-admin::sr-live>{{ $sum }}</x-bs-admin::sr-live>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-text-muted">
                     <span>{{ $sum }}</span>
                     @if ($filtered)
@@ -91,8 +93,8 @@
                         </div>
                         <ul class="m-0 list-none p-0 [&>li+li]:border-t [&>li+li]:border-border">
                             @foreach ($g['rows'] as $r)
-                                <li wire:key="{{ $g['id'] }}-{{ $loop->index }}">
-                                    <a href="{{ $r['url'] }}" wire:navigate data-ks-row aria-label="{{ $r['title'] }} — {{ $r['meta'] }}"
+                                <li wire:key="{{ $g['id'] }}-r{{ $loop->index }}">
+                                    <a href="{{ $r['url'] }}" wire:navigate data-ks-row @if ($g['focusAt'] === $loop->index) data-ks-new @endif
                                        class="grid min-h-14 w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-inherit no-underline hover:bg-surface-hover hover:no-underline @max-[37.4375rem]/ks:grid-cols-[2rem_minmax(0,1fr)] @max-[37.4375rem]/ks:px-3">
                                         <span class="flex size-8 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-surface))] text-primary-text" aria-hidden="true">
                                             <x-bs-admin::icon :name="$r['icon']" class="size-[calc(1rem+var(--user-text-boost))]" />
@@ -122,7 +124,7 @@
         </div>
 
         <div wire:loading.delay.short.block wire:target="{{ implode(',', $busy) }}" class="hidden overflow-hidden rounded-md border border-border bg-surface shadow-card"
-             aria-busy="true" aria-label="{{ __('admin.search_page.loading') }}" data-ks-state="loading">
+             aria-busy="true" data-ks-state="loading">
             <div class="flex items-center border-b border-border px-4 py-2.5"><span class="text-caption text-text-muted">{{ __('admin.search_page.searching') }}</span></div>
             @foreach (['w-3/5', 'w-3/4', 'w-1/2'] as $w)
                 <div class="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-3 px-4 py-3" aria-hidden="true">

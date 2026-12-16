@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Support\Search\AdminSearch;
 use App\Modules\Admin\Support\Search\SearchHighlight;
@@ -14,6 +15,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -146,7 +148,7 @@ it('opens at «Gõ từ khóa để tìm» with nothing (or one letter) typed, a
     expect(trim((string) $dom->querySelector('main h1')?->textContent))->toBe(__('admin.search_page.title'))
         ->and($dom->querySelector('[data-ks-state="start"] h2')?->textContent)->toBe(__('admin.search_page.start_title'))
         ->and($dom->querySelector('#ks-q')?->getAttribute('aria-label'))->toBe(__('admin.search_page.label'))
-        ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe(__('admin.search_page.placeholder'))
+        ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe(__('admin.search_placeholder'))
         ->and($dom->querySelector('[data-ks] [role="group"]'))->toBeNull()
         // the board's keys line, the lazy keys part, the loading block and the error block are all there
         ->and($html)->toContain(e(__('admin.search_page.keys')), 'data-bs-lazy="bsSearchPage"', 'data-ks-state="loading"', e(__('admin.search_page.error_title')));
@@ -177,6 +179,12 @@ it('shows each group\'s first five rows with its count, and «Xem thêm» adds t
         ->and(array_unique($all))->toHaveCount(7)
         ->and(array_slice($all, 0, 5))->toBe($shown['type:pages']);
     $page->assertDontSeeText('Xem thêm');
+
+    // the last «Xem thêm» went away: the first row it added takes the focus (event + marker)
+    $page->assertDispatched('ks-focus-new');
+    $rows = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR)->querySelectorAll('[data-ks-new]');
+    expect($rows)->toHaveCount(1)
+        ->and(trim((string) $rows[0]->querySelector('span.font-semibold')?->textContent))->toBe($all[5]);
 
     // «Xem thêm» of a group the page does not show reads nothing
     ksPageOn(fn () => $page->call('showMore', 'products'));
@@ -221,7 +229,7 @@ it('validates every call and never lets the browser set the group, the language 
     $admin = ksPageMember(1, KS_PAGE_RIGHTS);
     $page = ksPageTest($admin, ['q' => 'khuon']);
 
-    ksPageOn(fn () => $page->call('pickType', 'type:<b>'))->assertHasErrors('key');
+    ksPageOn(fn () => $page->call('pickType', "type:\x00"))->assertHasErrors('key');
     ksPageOn(fn () => $page->call('showMore', ''))->assertHasErrors('key');
     // one language only: no chip, so none may be chosen
     ksPageOn(fn () => $page->call('pickLang', 'vi'))->assertHasErrors('code');
@@ -229,7 +237,9 @@ it('validates every call and never lets the browser set the group, the language 
         ->and(fn () => ksPageOn(fn () => $page->set('lang', 'en')))->toThrow(CannotUpdateLockedPropertyException::class)
         ->and(fn () => ksPageOn(fn () => $page->set('groups', [])))->toThrow(CannotUpdateLockedPropertyException::class);
 
-    ksPageOn(fn () => $page->set('q', str_repeat('a', SearchQuery::MAX_LENGTH + 1)))->assertHasErrors('q');
+    // too long for the field: cut to its length, never refused after the state changed
+    ksPageOn(fn () => $page->set('q', str_repeat('a', SearchQuery::MAX_LENGTH + 1)))->assertHasNoErrors();
+    expect(mb_strlen($page->get('q')))->toBe(SearchQuery::MAX_LENGTH);
     // the address is cut to the field's length instead
     expect(mb_strlen(ksPageTest($admin, ['q' => str_repeat('b', 150)])->get('q')))->toBe(SearchQuery::MAX_LENGTH);
 });
@@ -423,3 +433,123 @@ it('reads «Xem thêm» on a flat query budget whatever the number of matches', 
     expect(ksPageShown($page)['type:pages'])->toHaveCount(AdminSearch::PAGE_ROWS + min($per, AdminSearch::MORE_ROWS))
         ->and($count)->toBeLessThanOrEqual(KS_PAGE_BUDGET_MORE);
 })->with([3, 30]);
+
+it('draws one always-present live region outside what is redrawn while searching', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        ksPageEntry('Khuôn mẫu một', 'draft', $admin);
+    });
+    foreach ([[], ['q' => 'khuon']] as $query) {
+        $html = (string) ksPageTest($admin, $query)->html();
+        $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $live = $dom->querySelectorAll('[data-ks-live]');
+        expect($live)->toHaveCount(1)
+            ->and($live[0]->getAttribute('role'))->toBe('status')
+            // not inside the list-state block that is hidden while a search is running
+            ->and($live[0]->closest('[x-data]'))->toBeNull()
+            ->and(trim((string) $live[0]->textContent))->toBe($query === [] ? '' : '1 kết quả cho “khuon”');
+    }
+});
+
+it('stops offering «Xem thêm» once a group has loaded as many rows as the search counts', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        foreach (range(1, AdminSearch::CAP + 25) as $i) {
+            ksPageEntry("Lò hơi {$i}", 'draft', $admin);
+        }
+    });
+    $page = ksPageTest($admin, ['q' => 'lo hoi']);
+    $page->assertSeeText('Xem thêm');
+    for ($i = 0; $i < 10 && $page->get('groups')[0]['next'] !== null; $i++) {
+        ksPageOn(fn () => $page->call('showMore', 'type:pages'));
+    }
+    $group = $page->get('groups')[0];
+    expect($group['next'])->toBeNull()
+        ->and(count($group['hits']))->toBeGreaterThanOrEqual(AdminSearch::CAP)
+        ->and(count($group['hits']))->toBeLessThan(AdminSearch::CAP + AdminSearch::MORE_ROWS);
+    $page->assertDontSeeText('Xem thêm');
+});
+
+it('spends one search of the allowance per action, a chosen group in the address included', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        foreach (range(1, 30) as $i) {
+            ksPageEntry("Khuôn mẫu {$i}", 'draft', $admin);
+        }
+    });
+    $key = QuickSearchController::limiterKey($admin->id);
+    RateLimiter::clear($key);
+
+    // searching the words and opening the group's next rows (?type=) is one action
+    $page = ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:pages']);
+    expect(ksPageShown($page)['type:pages'])->toHaveCount(25)
+        ->and(RateLimiter::attempts($key))->toBe(1);
+    // typing: one; «Xem thêm» (or a group chip): one each; filtering what is held reads nothing
+    ksPageOn(fn () => $page->set('q', 'khuon'));
+    expect(RateLimiter::attempts($key))->toBe(2);
+    ksPageOn(fn () => $page->call('clearFilters'));
+    expect(RateLimiter::attempts($key))->toBe(2);
+    ksPageOn(fn () => $page->call('showMore', 'type:pages'));
+    expect(RateLimiter::attempts($key))->toBe(3);
+});
+
+it('shares one limit between the page and the top bar drop-down', function (): void {
+    $member = ksPageMember(1, ['entries.view']);
+    $key = QuickSearchController::limiterKey($member->id);
+    RateLimiter::clear($key);
+
+    ksPageTest($member, ['q' => 'ab'])->assertOk();   // 1 of 60
+    expect(RateLimiter::attempts($key))->toBe(1);
+    $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertOk();
+    expect(RateLimiter::attempts($key))->toBe(2);
+    for ($i = 2; $i < QuickSearchController::PER_MINUTE; $i++) {
+        $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertOk();
+    }
+    // the 60 are used up between the two
+    $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertStatus(429);
+    ksPageTest($member, ['q' => 'ab'])->assertStatus(429);
+});
+
+it('keeps a space between a chip\'s name and its count', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        ksPageEntry('Khuôn mẫu một', 'draft', $admin);
+    });
+    $page = ksPageTest($admin, ['q' => 'khuon']);
+    $page->assertSeeHtml('Trang <b class="font-semibold">1</b></button>');
+    $chips = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR)->querySelectorAll('[role="group"] button');
+    foreach ($chips as $chip) {
+        expect((string) $chip->textContent)->toMatch('/\S \S/u');
+    }
+});
+
+it('gives every group its own id and keeps a section key outside letters and digits working', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        foreach (['a_b' => 'Mục một', 'a-b' => 'Mục hai', 'Dịch vụ' => 'Dịch vụ'] as $sectionKey => $label) {
+            $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+            $category->translations()->create(['locale' => 'vi', 'name' => $label, 'slug' => Str::slug($label)]);
+            ContentSection::query()->create(['key' => $sectionKey, 'label' => $label, 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 0]);
+            foreach (range(1, $sectionKey === 'Dịch vụ' ? 7 : 1) as $i) {
+                ksPageEntry("Khuôn mẫu {$sectionKey} {$i}", 'draft', $admin, $category);
+            }
+        }
+    });
+    $page = ksPageTest($admin, ['q' => 'khuon mau']);
+    $ids = array_column($page->viewData('shown'), 'id');
+    expect($ids)->toHaveCount(3)->and(array_unique($ids))->toHaveCount(3)
+        ->and(array_keys(ksPageShown($page)))->toContain('type:a_b', 'type:a-b', 'type:Dịch vụ');
+
+    // «Xem thêm» and the group chip work for a key with a space and accents
+    ksPageOn(fn () => $page->call('showMore', 'type:Dịch vụ'))->assertHasNoErrors();
+    expect(ksPageShown($page)['type:Dịch vụ'])->toHaveCount(7);
+    ksPageOn(fn () => $page->call('pickType', 'type:Dịch vụ'))->assertHasNoErrors();
+    $page->assertSet('type', 'type:Dịch vụ');
+    // a key with a control character or a markup is still refused
+    ksPageOn(fn () => $page->call('showMore', "type:a\x00b"))->assertHasErrors('key');
+    expect(ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:Dịch vụ'])->get('type'))->toBe('type:Dịch vụ');
+});
