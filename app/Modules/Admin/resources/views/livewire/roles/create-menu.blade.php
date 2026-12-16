@@ -4,7 +4,7 @@
     hosts the explain drawer: the menu's own Alpine names (open, up, close) never sit in a drawer host.
 --}}
 <div class="relative shrink-0" x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.add.focus() } } }"
-    x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)">
+    x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))">
     <x-bs-admin::button color="primary" x-ref="add" data-guide="add" title="{{ __('admin.roles.create_tip') }}"
         aria-haspopup="menu" aria-expanded="false" ::aria-expanded="open.toString()"
         x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 300; open = ! open; open && $nextTick(() => window.bsMenu.move($refs.menu, 'first'))"

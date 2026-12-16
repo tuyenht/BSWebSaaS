@@ -196,10 +196,14 @@ return [
     | will prevent the default link handling and instead request those pages
     | via AJAX, creating an SPA-like effect. Configure this behavior here.
     |
+    | Livewire's own bar is off: the admin frames draw design board 01's «Đang mở
+    | trang…» bar and layer in its place (x-bs-admin::nav-loading), in the
+    | brand's token colour. The colour below is then unused.
+    |
     */
 
     'navigate' => [
-        'show_progress_bar' => true,
+        'show_progress_bar' => false,
         'progress_bar_color' => '#2299dd',
     ],
 

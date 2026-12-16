@@ -626,7 +626,7 @@
                         </div>
                             {{-- «Mô tả ảnh»: this language's words for the picture on the website (Editor::$coverAlt). --}}
                             <div class="entry-alt" x-data="bsSeoFields({{ Js::from($altConfig) }})">
-                                <div class="relative mb-1.5 flex items-center gap-1" x-data="{ q: false }" x-on:keydown.escape="q = false" x-on:click.outside="q = false">
+                                <div class="relative mb-1.5 flex items-center gap-1" x-data="{ q: false }" x-on:keydown.escape="q = false" x-on:click.outside="q = false" x-on:bs-nav-start.window="q = false">
                                     <label for="entry-cover-alt" class="{{ $label }}">
                                         <span>{{ __('entries.ed.cover_alt_label') }}</span>
                                         @if ($chip)
