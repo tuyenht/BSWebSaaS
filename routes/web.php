@@ -285,13 +285,15 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
-                // step 3 «Website đầu tiên», «Thử lại» and «Mở trang quản trị» (their pages come later)
+                // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
-            // the progress of the website being made, for the account made in this browser only
+            // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
+            // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)
+            Route::get('/dang-ky/kiem-dia-chi', [SignupWebsiteController::class, 'address'])->name('signup.address');
         });
 }
 

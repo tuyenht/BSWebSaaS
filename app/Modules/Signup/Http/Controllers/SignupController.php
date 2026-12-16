@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Controllers;
 
+use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
@@ -12,6 +13,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Support\DisposableEmail;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupRefusal;
 use App\Modules\Signup\Support\SignupTurnstile;
 use App\Modules\Tenancy\Support\ContactPhone;
@@ -25,9 +27,11 @@ use Illuminate\Support\Facades\Validator;
 use Throwable;
 
 /**
- * The customer sign-up pages on the sign-up host: step 1 «Tạo tài khoản» and step 2 «Xác minh
- * email» of the owner's sign-up board, drawn on the server (plain forms, post → redirect → get), so
- * they work under the host's strict content policy and with no script at all.
+ * The customer sign-up pages on the sign-up host: step 1 «Tạo tài khoản», step 2 «Xác minh email»
+ * and the form of step 3 «Website đầu tiên» of the owner's sign-up board, drawn on the server (plain
+ * forms, post → redirect → get), so they work under the host's strict content policy and with no
+ * script at all. Step 3 is sent to SignupWebsiteController, and once the account is made this
+ * address leads to its progress (step 4).
  *
  * The only state kept in the session is the opaque token of the sign-up waiting for its code
  * (PendingSignups holds the rest, in the shared cache), and, once its code is proved, the token of
@@ -83,16 +87,27 @@ final readonly class SignupController
         private SignupTurnstile $turnstile,
         private DisposableEmail $disposable,
         private TrialClaims $claims,
+        private SiteWizard $wizard,
     ) {}
 
-    public function show(Request $request): View
+    public function show(Request $request): View|RedirectResponse
     {
         $session = $request->session();
 
         $verified = $session->get(self::VERIFIED);
         $proved = is_string($verified) ? $this->signups->find($verified) : null;
         if ($proved !== null) {
-            return $this->page('verify', ['masked' => self::mask($proved->email), 'proved' => true]);
+            return $this->page('website', ['types' => $this->wizard->types(), 'base' => SiteWizard::base()]);
+        }
+
+        // the account was made in this browser: its website's progress (a pair its account no longer
+        // owns is dropped, and the sign-up starts again)
+        $made = SignupMade::read($session);
+        if ($made !== null) {
+            if (SignupMade::customerOf($made) !== null) {
+                return redirect()->route('signup.progress', status: 303);
+            }
+            $session->forget(SignupMade::KEY);
         }
 
         $trialUsed = $session->get(self::TRIAL_USED);
@@ -241,8 +256,13 @@ final readonly class SignupController
             };
         }
 
-        // Where the proved sign-up goes is read before the session moves on. When a read fails (the
-        // database, or the trial-claim key), the session still holds the sign-up and its proof is kept
+        // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
+        // session that started on this page with someone else's id cannot carry the proved sign-up on,
+        // even while the reads below fail (a proved code is finished by any six digits).
+        $session->regenerate(true);
+
+        // Where the proved sign-up goes is read next. When a read fails (the database, or the
+        // trial-claim key), the session still holds the sign-up and its proof is kept
         // (PendingSignups::proved), so pressing «Xác minh» again finishes it; nothing has to be redone.
         try {
             $taken = User::query()->where('email', $result->email)->exists();
@@ -253,10 +273,7 @@ final readonly class SignupController
             return $back->withInput(['code' => $digits])->withErrors(['code' => __('signup.page.error.check_failed')])->with('su_soft_error', true);
         }
 
-        // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
-        // session that started on this page with someone else's id cannot carry the proved sign-up on.
         $session->forget([self::TOKEN, self::UNSENT]);
-        $session->regenerate(true);
 
         if ($taken) {
             $this->signups->forget($token);
@@ -286,6 +303,11 @@ final readonly class SignupController
         }
         if (! self::drawnFor($request, $token)) {
             return $this->stale();
+        }
+        // the code was proved but the reads after it failed («check_failed»): no new code is needed,
+        // and none can be sent; «Xác minh» again finishes the sign-up, so step 2 says so again
+        if ($this->signups->proved($token) !== null) {
+            return redirect()->route('signup.start')->withErrors(['code' => __('signup.page.error.check_failed')])->with('su_soft_error', true);
         }
 
         $ip = (string) $request->ip();
@@ -417,12 +439,12 @@ final readonly class SignupController
     }
 
     /**
-     * @param  'account'|'verify'  $step
+     * @param  'account'|'verify'|'website'  $step
      * @param  array<string, mixed>  $values
      */
     private function page(string $step, array $values): View
     {
-        return view($step === 'account' ? 'signup::account' : 'signup::verify', $values + [
+        return view('signup::'.$step, $values + [
             'brand' => Cast::string(config('admin.brand.name')),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
