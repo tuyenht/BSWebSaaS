@@ -108,10 +108,14 @@ it('accepts the own layout an entry already stores, reads a restore of a misfit 
     app(Tenancy::class)->enter(1, function (): void {
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft']);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Ôn tập bài', 'slug' => 'bai', 'status' => 'draft', 'body' => ['blocks' => []]]);
-        $snapshot = ['template_override' => 'job'] + RecordEntryRevision::snapshot($entry->fresh(), $entry->translationFor('vi'));
+        $recorded = ['template_override' => 'job'] + RecordEntryRevision::snapshot($entry->fresh(), $entry->translationFor('vi'));
+        // a version saved before pages had a kind: its layout is judged on its own
+        $snapshot = array_diff_key($recorded, ['page_kind' => true]);
         $writer = app(EntryContentWriter::class);
 
-        expect($writer->read($snapshot, 'page'))->toBeNull()
+        // one that names the page's kind: the page's layout follows the kind, the stored one aside
+        expect($writer->read($recorded, 'page', 'job')['template_override'] ?? 'unread')->toBeNull()
+            ->and($writer->read($snapshot, 'page'))->toBeNull()
             ->and($writer->read($snapshot, 'page', 'grid-news'))->toBeNull()
             ->and($writer->read($snapshot, 'page', 'job')['template_override'] ?? null)->toBe('job')
             ->and($writer->read($snapshot, 'page', null, true))->toMatchArray(['template_override' => null, 'title' => 'Ôn tập bài'])
