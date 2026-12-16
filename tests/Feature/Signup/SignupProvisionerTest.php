@@ -592,3 +592,18 @@ it('forgets a result kept for a customer that was never committed, once its clai
         ->and(User::query()->count())->toBe(1);
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });
+
+it('keeps a committed result once its claim has lapsed: a later press answers it, and makes nothing more', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $first = spComplete($token);
+
+    $this->travel(61)->seconds();
+    $again = spComplete($token);
+
+    expect($again->ok())->toBeTrue()
+        ->and($again->customer)->toBe($first->customer)
+        ->and(User::query()->count())->toBe(1)
+        ->and(spProgress((string) $first->customer)['state'] ?? null)->toBe(SignupProgress::QUEUED);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});

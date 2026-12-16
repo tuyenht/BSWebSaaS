@@ -334,3 +334,18 @@ it('issues no hand-off from a session that does not say when the account was mad
     swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
     expect(swProgress()['notice'])->toBe('handoff_refused');
 });
+
+it('lets a run be tried again on the address its own website holds: it is not taken from the customer', function (): void {
+    swProved();
+    swComplete()->assertStatus(303);
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    expect(Site::query()->whereHas('domains', fn ($q) => $q->where('hostname', 'tanphat.platform.test'))->exists())->toBeTrue();
+    // the website was made, then its run failed (a judgement that threw on every try, say)
+    spFailedAfterRun($made['customer'], 'error');
+    Queue::fake();
+
+    swSend('POST', '/dang-ky/thu-lai', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'])
+        ->assertRedirect(route('signup.progress'))->assertSessionHasNoErrors();
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+    expect(swProgress())->toMatchArray(['state' => SignupProgress::QUEUED, 'notice' => 'queued']);
+});
