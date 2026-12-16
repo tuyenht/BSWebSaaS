@@ -68,5 +68,7 @@ it('keeps the post editor within its page weight', function (): void {
         // 321.9 KB before the top bar's «Kết quả nhanh» (board 01), on every admin page: the drop-down, the
         // phone's full-screen search with its own list, and the rows' five glyphs drawn once for both (14.3 KB)
         ->and($weight['kb'])->toBeLessThanOrEqual(340.0)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1370);
+        // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
+        // the layer with its ring, mark and three lines (9 elements, none per row)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1380);
 });
