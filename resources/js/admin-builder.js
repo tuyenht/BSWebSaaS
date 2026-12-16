@@ -691,7 +691,8 @@ export function builder(cfg) {
                 return;
             }
             this.opener = opener || document.activeElement;
-            if (!this.preview) {
+            // a text-only page's band opens as its layout (Editor::openBuilder): the builder waits for it
+            if (!this.preview || this.$wire?.proseHead) {
                 this.busy = true;
                 let url = null;
                 try {
@@ -932,8 +933,10 @@ export function builder(cfg) {
             const w = this.$wire;
             if (w.prose) {
                 const html = String(w.bodyHtml ?? '');
+                // a text-only page's band (Editor::proseHead) stays in front of its text
+                const head = w.proseHead ? [w.proseHead] : [];
 
-                return blankHtml(html) ? [] : [{ type: 'richtext_html', props: { ...(w.proseLook || {}), html } }];
+                return blankHtml(html) ? head : [...head, { type: 'richtext_html', props: { ...(w.proseLook || {}), html } }];
             }
             const b = w.blocks;
 
@@ -1380,8 +1383,9 @@ export function builder(cfg) {
             if (w.prose) {
                 const html = typeof w.bodyHtml === 'string' ? w.bodyHtml : '';
                 const look = w.proseLook && typeof w.proseLook === 'object' && !Array.isArray(w.proseLook) ? w.proseLook : {};
+                const head = w.proseHead ? [w.proseHead] : [];
 
-                return JSON.stringify(html === '' ? [] : [{ type: PROSE, props: { ...look, html } }]);
+                return JSON.stringify(html === '' ? head : [...head, { type: PROSE, props: { ...look, html } }]);
             }
 
             return JSON.stringify(Array.isArray(w.blocks) ? w.blocks : []);

@@ -40,9 +40,17 @@
             }
             $pbNames[] = $pbName;
         }
-    } elseif (! $proseBlank) {
-        $pbNames[] = null;
-        $pbIcons[] = null;
+    } else {
+        // a text-only page's band leads its text (it is chosen once the builder opens it as a layout)
+        if ($proseHead !== null) {
+            $pbKind = $kinds[$proseHead['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($proseHead['type']);
+            $pbNames[] = $pbKind['label'];
+            $pbIcons[] = $pbKind['icon'];
+        }
+        if (! $proseBlank) {
+            $pbNames[] = null;
+            $pbIcons[] = null;
+        }
     }
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsBuilder" x-data="bsBuilder(@js($pbCfg))" data-pb-host>

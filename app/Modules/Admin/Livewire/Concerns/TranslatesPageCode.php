@@ -96,8 +96,14 @@ trait TranslatesPageCode
             /** @var list<array{type: string, props: array<string, mixed>}> $blocks each block keeps its type and props */
             $this->openBody($blocks, whole: false);
         } elseif ($this->prose) {
-            // the document's text changed in place: the writing area shows it
-            $html = Cast::arr($blocks[0]['props'] ?? null)['html'] ?? null;
+            // the document's text changed in place (and a text-only page's band): the writing area shows it
+            $doc = $this->proseHead !== null ? 1 : 0;
+            if ($doc === 1 && ($blocks[0]['type'] ?? null) === EntryProseBody::HEAD_TYPE) {
+                /** @var array<string, mixed> $head */
+                $head = $blocks[0];
+                $this->proseHead = $head;
+            }
+            $html = Cast::arr($blocks[$doc]['props'] ?? null)['html'] ?? null;
             $this->bodyHtml = is_string($html) ? $html : $this->bodyHtml;
         } else {
             /** @var list<array<string, mixed>> $blocks */
@@ -118,23 +124,13 @@ trait TranslatesPageCode
 
     /**
      * This version's blocks as the export reads them, each with its id: the layout, or the written
-     * body as its one formatted-text block (none when blank).
+     * body as its one formatted-text block (none when blank), after a text-only page's band.
      *
      * @return list<array<string, mixed>>
      */
     private function codeBlocks(): array
     {
-        if (! $this->prose) {
-            return $this->blocks;
-        }
-        if (EntryProseBody::isBlank($this->bodyHtml)) {
-            return [];
-        }
-
-        /** @var list<array<string, mixed>> $document */
-        $document = BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]], $this->blockSeed());
-
-        return $document;
+        return $this->prose ? $this->proseLayout() : $this->blocks;
     }
 
     /**
@@ -235,9 +231,11 @@ trait TranslatesPageCode
             $targets = $current;
             // a written body made from a written source has no `src` (its document is stored without
             // one): it is the same document
-            if ($bySource && $this->prose && $targets !== [] && count($source) === 1
-                && ($source[0]['type'] ?? null) === EntryProseBody::TYPE && $sourceIds !== []) {
-                $targets[0]['src'] = $sourceIds[0];
+            $doc = $this->prose && $this->proseHead !== null ? 1 : 0;
+            $sourceDoc = ($source[0]['type'] ?? null) === EntryProseBody::HEAD_TYPE ? 1 : 0;
+            if ($bySource && $this->prose && isset($targets[$doc]) && count($source) === $sourceDoc + 1
+                && ($source[$sourceDoc]['type'] ?? null) === EntryProseBody::TYPE && isset($sourceIds[$sourceDoc])) {
+                $targets[$doc]['src'] = $sourceIds[$sourceDoc];
             }
             $out = $translation->replaceText($targets, $byId, $bySource, $sourceIds);
             if ($out['matched'] === 0) {
@@ -245,8 +243,8 @@ trait TranslatesPageCode
             }
             /** @var list<array<string, mixed>> $blocks */
             $blocks = array_values($out['blocks']);
-            if ($this->prose && isset($blocks[0])) {
-                unset($blocks[0]['src']);
+            if ($this->prose && isset($blocks[$doc])) {
+                unset($blocks[$doc]['src']);
             }
             $head = $bySource
                 ? __('entries.code.r_update', ['k' => $out['matched'], 'n' => count($targets), 'to' => $hereLabel])

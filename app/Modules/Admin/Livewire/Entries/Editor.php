@@ -129,9 +129,10 @@ use Throwable;
  * its primary category, so posts need a category picker). The type is resolved server-side
  * (from the content_section on create, from the entry on edit) and #[Locked] so the client
  * can't flip it. One body, two editors (ADR-19, EntryProseBody): a body that is empty, ONE
- * formatted-text block or only older plain-text blocks is written in the rich editor
- * («Soạn thảo», `bodyHtml`; plain-text blocks are converted when it opens, and the first save
- * keeps a revision of the old body); any other body is a page layout edited block by block over
+ * formatted-text block or only text blocks of one look is written in the rich editor
+ * («Soạn thảo», `bodyHtml`; several blocks are converted when it opens, and the first save
+ * keeps a revision of the old body), a page's led by its page band kept as it is (`proseHead`);
+ * any other body is a page layout edited block by block over
  * the shared ComponentRegistry («Trình dựng»: add / reorder / remove / edit props). Save
  * persists a draft + its Page-JSON body (validated against the registry allow-list —
  * ValidPageJson; every html prop sanitized by the body's cast); Publish runs the Tầng-1
@@ -453,6 +454,15 @@ final class Editor extends Component
      */
     #[Locked]
     public array $proseLook = [];
+
+    /**
+     * The page band a text-only page's written body is led by (EntryProseBody `head`), kept as it is: the
+     * first row of «Trình dựng», stored in front of the document; null when there is none.
+     *
+     * @var array<string, mixed>|null
+     */
+    #[Locked]
+    public ?array $proseHead = null;
 
     /** This language's body was older plain-text blocks shown converted: the first save keeps a revision of it. */
     #[Locked]
@@ -1379,15 +1389,25 @@ final class Editor extends Component
             $this->saveItself(false, true);
         }
         $this->builderOpen = $this->ulid !== null;
+        // a page band led text opens as its layout: the band and the text (design 07)
+        if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
+            $this->switchEditor(toLayout: true);
+        }
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
     }
 
-    /** «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer drawn. */
+    /**
+     * «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer
+     * drawn. A layout that is text only again is written in «Soạn thảo» again (design 07).
+     */
     public function closeBuilder(): void
     {
         $this->authorizeEditing();
         $this->builderOpen = false;
+        if (! $this->prose) {
+            $this->switchEditor(toLayout: false);
+        }
     }
 
     /**
@@ -1574,7 +1594,7 @@ final class Editor extends Component
     /** How many blocks this language's body holds (a written body is one, or none when blank). */
     private function blockCount(): int
     {
-        return $this->prose ? (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
+        return $this->prose ? ($this->proseHead !== null ? 1 : 0) + (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
     }
 
     /**
@@ -1623,6 +1643,7 @@ final class Editor extends Component
         $this->blocks = $this->layoutForEditor($blocks);
         $this->bodyHtml = '';
         $this->proseLook = [];
+        $this->proseHead = null;
         $this->converted = false;
     }
 
@@ -1641,7 +1662,8 @@ final class Editor extends Component
         }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
-        if ($prose === null) {
+        // a page band leads a written body on a page only (a post has no «Trình dựng» to show it in)
+        if ($prose === null || ($prose['head'] !== null && $this->type !== 'page')) {
             $this->openLayout($blocks);
 
             return;
@@ -1651,14 +1673,55 @@ final class Editor extends Component
         $this->blocks = [];
         $this->bodyHtml = $prose['html'];
         $this->proseLook = $prose['look'];
+        $this->proseHead = $this->headWithId($prose['head']);
         $this->converted = $prose['converted'];
     }
 
     /**
-     * The written body as stored blocks (its one formatted-text block, or none when empty). A picture
-     * that is not one of this site's library pictures refuses: saving would drop it.
+     * The page band with the block id it has, or gets by its place (the first: BlockIds), so text copied
+     * from the editor before a save still finds it.
      *
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * @param  array<string, mixed>|null  $head
+     * @return array<string, mixed>|null
+     */
+    private function headWithId(?array $head): ?array
+    {
+        if ($head === null) {
+            return null;
+        }
+        /** @var array<string, mixed> $kept a block keeps its type and props */
+        $kept = BlockIds::assign([$head], $this->blockSeed())[0];
+
+        return $kept;
+    }
+
+    /**
+     * The written body as the layout it is stored as, in the editor's form: the page band (as it is),
+     * then the document ($html, else the form's) as its one formatted-text block (none when blank).
+     * Blocks without an id get the one their place gives (BlockIds), as on opening.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function proseLayout(?string $html = null): array
+    {
+        $html ??= $this->bodyHtml;
+        $blocks = $this->proseHead !== null ? [$this->proseHead] : [];
+        if (! EntryProseBody::isBlank($html)) {
+            $blocks[] = ['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]];
+        }
+
+        /** @var list<array<string, mixed>> $layout */
+        $layout = BlockIds::assign($blocks, $this->blockSeed());
+
+        return $layout;
+    }
+
+    /**
+     * The written body as stored blocks (a text-only page's band, then its one formatted-text block, or
+     * none when empty). A picture that is not one of this site's library pictures refuses: saving would
+     * drop it.
+     *
+     * @return list<array<string, mixed>>
      */
     private function proseBlocks(): array
     {
@@ -1667,7 +1730,8 @@ final class Editor extends Component
             throw ValidationException::withMessages(['bodyHtml' => __('entries.ed.body_foreign_images', ['n' => $written['foreign']])]);
         }
 
-        return $written['blocks'];
+        // a text-only page's band, as it is, in front of its text
+        return $this->proseHead !== null ? [$this->proseHead, ...$written['blocks']] : $written['blocks'];
     }
 
     /**
@@ -1676,15 +1740,51 @@ final class Editor extends Component
      */
     private function leaveProse(): void
     {
-        $html = PlainText::lines($this->bodyHtml, trim: false);
-        // the id the stored document gets by its place (BlockIds): text copied from it still finds it
-        /** @var list<array<string, mixed>> $document */
-        $document = EntryProseBody::isBlank($html) ? [] : BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]], $this->blockSeed());
-        $this->blocks = $document;
+        // the ids the stored blocks get by their place (BlockIds): text copied from them still finds them
+        $this->blocks = $this->proseLayout(PlainText::lines($this->bodyHtml, trim: false));
         $this->prose = false;
         $this->bodyHtml = '';
         $this->proseLook = [];
+        $this->proseHead = null;
         $this->resetErrorBag('bodyHtml');
+    }
+
+    /**
+     * The other editor for the same body, which is not an edit: «Trình dựng» opened on a page band led
+     * text (the layout is the band and the text), or closed on a layout that is text only again (it is
+     * written in «Soạn thảo» again, design 07). A body with no unsaved edit still has none after.
+     */
+    private function switchEditor(bool $toLayout): void
+    {
+        $clean = $this->saved !== [] && $this->bodyHtml === ($this->saved['bodyHtml'] ?? null)
+            && $this->blocksHash() === ($this->saved['blocks'] ?? null);
+        if ($toLayout) {
+            $this->leaveProse();
+        } else {
+            $text = EntryProseBody::held($this->blocks);
+            if ($text === null || ($text['head'] !== null && $this->type !== 'page')) {
+                return;
+            }
+            $this->prose = true;
+            $this->blocks = [];
+            $this->openBlock = null;
+            $this->lookSplit = [];
+            $this->bodyHtml = $text['html'];
+            $this->proseLook = $text['look'];
+            $this->proseHead = $text['head'];
+            // blocks became one text: the save keeps the old body as a revision first, as on opening
+            $this->converted = $this->converted || $text['converted'];
+            $this->resetErrorBag('blocks');
+            // the writing area was not on the page: the browser starts it with this text
+            $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
+            $this->js("document.dispatchEvent(new Event('bs-rich-editors-remount'))");
+        }
+        // a body loaded whole in the other editor: «Hoàn tác» starts again
+        $this->layoutEpoch++;
+        if ($clean) {
+            $this->saved['bodyHtml'] = $this->bodyHtml;
+            $this->saved['blocks'] = $this->blocksHash();
+        }
     }
 
     /**
@@ -1742,6 +1842,15 @@ final class Editor extends Component
     public function removeBlock(int $index, mixed $ref = null, bool $quiet = false): void
     {
         $this->authorizeEditing();
+        // a text-only page's band, the first row: it goes, the text stays
+        if ($this->prose && $index === 0 && $ref === null && $this->proseHead !== null) {
+            $this->proseHead = null;
+            if (! $quiet) {
+                $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
+            }
+
+            return;
+        }
         if (! array_key_exists($index, $this->blocks)) {
             return;
         }
@@ -2945,7 +3054,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3288,8 +3397,13 @@ final class Editor extends Component
         return $values;
     }
 
+    /** The layout; on a text-only page in «Soạn thảo» its band too, so taking the band off counts as a change. */
     private function blocksHash(): string
     {
+        if ($this->prose && $this->proseHead !== null) {
+            return md5((string) json_encode([$this->blocks, $this->proseHead]));
+        }
+
         return md5((string) json_encode($this->blocks));
     }
 
@@ -3994,9 +4108,7 @@ final class Editor extends Component
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
-        $body = $this->prose
-            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
-            : $this->blocks;
+        $body = $this->prose ? $this->proseLayout() : $this->blocks;
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $live = $this->ulid !== null && $this->status === EntryStatus::Published->value;
         $unit = mb_strtolower($this->unit());
