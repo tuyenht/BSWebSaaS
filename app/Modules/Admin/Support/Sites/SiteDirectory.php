@@ -142,8 +142,9 @@ final class SiteDirectory
      * - and only when the walk's window holds too few, the indexes are read in full (indexed()).
      *
      * Accepted trade-off, kept for simple code: one page can pay all three, when a broad search's matches all
-     * sit among old websites (measured with 100,000 websites: "phat 1", 23 + 72 + 56 ≈ 131 ms, where the old
-     * single read took 48 ms). Only a user with platform.sites.view or a super_admin reaches this code, through
+     * sit among old websites. The worst case is the old full read plus at most about 100 ms (the gather and the
+     * walk); 131 ms was one measured case (100,000 websites, "phat 1": 23 + 72 + 56 ms, where the old single
+     * read took 48 ms). Only a user with platform.sites.view or a super_admin reaches this code, through
      * the console's throttled search route, so the walk's rows are not reused to shorten the full read.
      *
      * @param  positive-int  $per
