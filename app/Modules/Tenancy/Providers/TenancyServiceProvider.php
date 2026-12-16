@@ -8,6 +8,7 @@ use App\Modules\Shared\Contracts\DomainProvisioner;
 use App\Modules\Tenancy\Console\BackfillSitePlans;
 use App\Modules\Tenancy\Console\ReconcileCounters;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -46,6 +47,8 @@ final class TenancyServiceProvider extends ServiceProvider
         // Scoped → Octane flushes it between operations (defense layer #3, with the
         // explicit FlushTenancyContext listener as backup).
         $this->app->scoped(CurrentSite::class);
+        // Reads the site's host list at most once per request, so one request never shares it with the next.
+        $this->app->scoped(OwnHosts::class);
 
         // SiteLocale memoizes the per-site default for the request; scoped so the memo is
         // flushed between operations and never leaks a stale default across requests.
