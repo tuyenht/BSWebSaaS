@@ -410,6 +410,22 @@ it('lets the error through when the store fails while a website closed after a f
     expect(Site::query()->where('tenant_id', Tenant::query()->where('ulid', $customer)->value('id'))->value('status'))->toBe('paused');
 });
 
+it('keeps a website paused after a failed judgement reported paused, when a later try of the run fails before judging', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    $job = spJob($customer);
+    spRun($job);
+    spFailedAfterRun($customer, 'paused');
+
+    // the next try starts, then fails before it judges again, and its tries are spent
+    app(SignupProgress::class)->running($customer);
+    $job->failed(new RuntimeException('database down'));
+
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'paused'])
+        ->and(app(RetrySignupWebsite::class)->handle($customer, (int) $result->user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
+});
+
 it('turns a retryable failure into an error once its tries are spent', function (): void {
     Queue::fake();
     $result = spComplete(spProved());
@@ -671,6 +687,30 @@ it('answers a kept result whose customer was committed just before the lock was 
         ->and(SignupStore::repository()->get('signup:completed:'.$key))->toBe($kept->toArray())
         ->and(User::query()->count())->toBe(1);
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('holds the sign-up lock while it makes the account, so no other press can judge its result lapsed', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $key = hash('sha256', $token);
+    config(['database.connections.signup_other' => config('database.connections.'.config('database.default'))]);
+    $taken = [];
+    DB::listen(function (QueryExecuted $query) use ($key, &$taken): void {
+        if ($query->connectionName !== 'signup_other' && str_starts_with($query->sql, 'insert into "users"')) {
+            $other = DB::connection('signup_other');
+            $other->beginTransaction();
+            $taken[] = (bool) $other->scalar("select pg_try_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
+            $other->rollBack();
+        }
+    });
+
+    try {
+        expect(spComplete($token)->ok())->toBeTrue();
+    } finally {
+        DB::purge('signup_other');
+    }
+
+    expect($taken)->toBe([false]);
 });
 
 it('answers the result another press put while this one waited for the lock, and never forgets it', function (): void {

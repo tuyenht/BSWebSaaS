@@ -53,10 +53,16 @@ final readonly class SignupProgress
         $this->write($customer, ['state' => self::QUEUED, 'reason' => null, 'site' => null, 'hostname' => $input['hostname'], 'input' => $input]);
     }
 
-    /** A run that starts after another one ended ready leaves it ready (it ends ready again, or failed below). */
+    /**
+     * A run that starts after another one ended ready leaves it ready (it ends ready again, or failed below).
+     * A queue retry of a run that ended on a reason no retry can change (its website paused) leaves that too:
+     * every new run is queued first, so only such a retry finds it.
+     */
     public function running(string $customer): void
     {
-        if ($this->isReady($customer)) {
+        $record = $this->get($customer);
+        if ($record !== null && ($record['state'] === self::READY
+            || ($record['state'] === self::FAILED && ! in_array($record['reason'], self::RETRYABLE, true)))) {
             return;
         }
         $this->write($customer, ['state' => self::RUNNING, 'reason' => null]);
