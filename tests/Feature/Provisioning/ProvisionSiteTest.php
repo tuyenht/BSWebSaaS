@@ -15,6 +15,7 @@ use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
 use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
@@ -23,6 +24,7 @@ use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 
 /*
  * P0.6 — ProvisionSite is the SaaS control-plane primitive: it builds An Vinh (and
@@ -337,4 +339,25 @@ it('records the contact page of a site whose /lien-he route already exists, when
 
     $value = app(Tenancy::class)->enter($site->id, fn () => SiteSetting::query()->where('group_name', 'catalog')->where('key', 'contact_page')->value('value'));
     expect($value)->toBe(['entry' => $ulid]);
+});
+
+it('leaves a new website closed for a caller that opens it itself, and never changes the status of one that exists', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $data = new ProvisionSiteData(
+        tenantName: 'Tân Phát', siteName: 'Tân Phát', hostname: 'tanphat.platform.test',
+        ownerEmail: 'owner@tanphat.test', ownerName: 'Tân Phát Owner', deferActivation: true,
+    );
+
+    $site = app(ProvisionSite::class)->handle($data);
+    expect($site->status)->toBe('provisioning');
+    Event::assertNotDispatched(PublicSiteChanged::class);
+
+    // a re-run finishes it and leaves its status alone: a website paused meanwhile stays paused
+    Site::query()->whereKey($site->id)->update(['status' => 'paused']);
+    expect(app(ProvisionSite::class)->handle($data)->status)->toBe('paused');
+    Event::assertNotDispatched(PublicSiteChanged::class);
+
+    // every other caller still gets an open website
+    expect(provisionAnVinh()->status)->toBe('active');
+    Event::assertDispatched(PublicSiteChanged::class);
 });
