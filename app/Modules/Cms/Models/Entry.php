@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Models;
 
 use App\Modules\Audit\Support\DateChangeAudit;
 use App\Modules\Cms\Concerns\HasCategoryTaxonomies;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Identity\Models\User;
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
  * @property string $type
  * @property string $status
  * @property string|null $template_override
+ * @property PageKind|null $page_kind what a page is («Loại trang»; pages only, null = a plain page): its layout follows it
  * @property int|null $cover_media_id
  * @property int|null $author_id
  * @property Carbon|null $published_at
@@ -222,6 +224,7 @@ class Entry extends Model
             'scheduled_by' => 'integer',
             'view_count' => 'integer',
             'meta' => 'array',
+            'page_kind' => PageKind::class,
         ];
     }
 }
