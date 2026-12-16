@@ -6,6 +6,7 @@ namespace App\Modules\Theme\Rendering;
 
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Tenancy\Context\OwnHosts;
 
 /**
  * Prepares one stored formatted-text value (an `html` prop, ADR-19) for printing. Pure: no query of
@@ -23,6 +24,8 @@ use App\Modules\Shared\Support\VideoEmbed;
  *    left with no picture goes too.
  * 3. Video frames become the click-to-load façade (VideoFacades).
  * 4. Tables get their layout for narrow columns (ProseTables).
+ * 5. A link or picture that names one of the site's own hostnames is printed as a site-relative path
+ *    (OwnHosts, taken from the container per call: it is scoped to the request), so a change of domain needs no edit of the stored text.
  */
 final readonly class RichHtml
 {
@@ -123,7 +126,7 @@ final readonly class RichHtml
         }
 
         $out = $this->videos->render($html);
-        $out['html'] = ProseTables::apply($out['html']);
+        $out['html'] = app(OwnHosts::class)->html(ProseTables::apply($out['html']));
 
         return $out;
     }
