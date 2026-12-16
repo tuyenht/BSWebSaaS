@@ -295,3 +295,25 @@
 - **Gỡ:**
   - Phần máy chủ: chạy lại script trên, thêm `undo`.
   - Phần dev: xoá `docker-compose.override.yml` rồi chạy `docker compose up -d`. Bỏ các dòng `--memory`, `mem_limit`, `cgroup` trong `pest-scratch.sh`.
+
+## 2026-12-16 17:xx–18:4x (+07): An Vinh switches to its own domain ckanvinh.vn
+
+- **Done:** in An Vinh's admin, `ckanvinh.vn` and `www.ckanvinh.vn` were added, verified (DNS-only A record to 103.82.27.129), given a Let's Encrypt certificate through Caddy on-demand, and set as the primary.
+  - `av1.baoson.net` and `www.ckanvinh.vn` now 301 to `https://ckanvinh.vn/…`, keeping the path; `http://` gives 308.
+  - The admin still runs at `av1.baoson.net/admin`.
+- **Checked 18:4x:**
+  - 59/59 sitemap pages return 200.
+  - 0 occurrences of `av1.baoson.net` in page HTML.
+  - canonical, og, hreflang, sitemap and robots all use `ckanvinh.vn`.
+  - Images come from `files.baoson.net`, which does not depend on the site domain.
+  - Microsoft 365 DNS records (DKIM, autodiscover) are DNS-only.
+- **Temporary host change (owner ran it with `!` 16/12):** `resolvectl dns ens3 203.119.73.106 8.8.8.8 && resolvectl flush-caches`.
+  - The ISP resolver (117.122.125.106) kept the old Vinahost NS delegation in its cache, so the domain check kept saying "not pointed".
+  - The change is not persistent: it reverts on reboot.
+  - The permanent fix is in the app: PR #1605 reads DNS from the authoritative servers. Once it is deployed, the check no longer depends on the host resolver.
+  - Undo by hand: `resolvectl revert ens3`.
+- **Left for the owner** (row 203 in `plans/viec-cua-anh.md`):
+  - submit `ckanvinh.vn` to Search Console and Bing;
+  - check Cloudflare Web Analytics;
+  - send one test form;
+  - delete the old Vinahost DNS zone.
