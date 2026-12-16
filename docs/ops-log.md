@@ -7,6 +7,18 @@
 
 ## 2026
 
+### 2026-12-16 — Máy chủ ì 3 giờ vì trần `MemoryHigh`; bỏ trần mềm, giữ trần cứng (anh Tuyền chạy)
+
+- **Sự cố:** 20:15–23:13 các phòng Claude báo offline, SSH vào rất lâu; anh khởi động lại máy lúc 23:15. Số liệu (sar `sa16`, journal lần khởi động trước): CPU nhân hệ thống ~70% suốt 3 giờ, đĩa `vda` bị đọc 1,27 GB/s, tải 80–110 trên 6 lõi, swap gần như không dùng thêm, toàn máy vẫn còn ~3 GB RAM. Không có dòng OOM, lỗi đĩa hay tác vụ kẹt; journal vẫn ghi từng phút.
+- **Nguyên nhân:** các phòng đã chạy 13 ngày và phình tới ~3 GB, đúng trần `MemoryHigh=3G` của mỗi phòng; swap của `claude-rooms.slice` đầy đúng trần 512M. Quá `memory.high`, kernel không OOM-kill mà hãm mọi tiến trình trong nhóm và đọc lại trang tệp liên tục, nên cả máy (kể cả prod) chậm theo.
+- **Đã làm** (`plans/tools/host-memory-guard.sh --apply`, anh chạy 16/12 ~23:5x; sao lưu ở `/root/backup-memguard-261216`):
+  - `claude-rooms.slice`: bỏ `MemoryHigh`, swap 512M → 2G, giữ `MemoryMax` 6G.
+  - `bsweb-test.slice` và `user.slice`: bỏ `MemoryHigh`, giữ trần cứng và swap như cũ.
+  - Mỗi phòng đang chạy và launcher `~/.local/bin/claude-room`: bỏ `MemoryHigh=3G`, swap 256M → 1G, giữ `MemoryMax=3500M`.
+  - Lưu bằng `systemctl set-property` (`/etc/systemd/system.control/<slice>.d/50-Memory*.conf`). Đã kiểm: `memory.high` của cả ba nhóm và bốn phòng đều là `max`.
+- **Hệ quả:** khi một phòng đầy bộ nhớ, kernel tắt riêng phòng đó trong vài giây thay vì làm cả máy ì; hội thoại vẫn còn, mở lại bằng `cc TÊN`. Không đặt lại `MemoryHigh` khi chưa có bộ giết theo áp lực bộ nhớ (systemd-oomd chưa cài).
+- **Gỡ:** `bash plans/tools/host-memory-guard.sh --rollback`.
+
 ### 2026-12-01 — Đổi hộp prod sang PHP 8.5.13, FrankenPHP 1.13.6 (PR #1146)
 
 - **Việc:** `23:02–23:03 (+07)` — chủ dự án chạy `plans/tools/runtime-php8513-prod-261130.sh` (có ghim commit). Prod `c67bdc3a` → `1aba67b7`; app, horizon, scheduler chạy hộp `bsweb/app:prod` = `5f291d7e7708`.

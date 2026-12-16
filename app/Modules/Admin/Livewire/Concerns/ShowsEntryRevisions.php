@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\EntryBodyLines;
+use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Models\Entry;
@@ -392,7 +394,12 @@ trait ShowsEntryRevisions
             ['entries.rev.f_cover', $coverThen, $coverNow, true],
             // the picture's words, when the version holds them (one saved before they existed leaves them as they are)
             array_key_exists('cover_alt', $snap) ? ['entries.ed.cover_alt_label', $str($snap['cover_alt']), $this->coverAlt, false] : null,
-            ['entries.rev.f_tpl', $this->revisionTemplate($snap['template_override'] ?? null), $this->revisionTemplate($this->formTemplate($entry->template_override)), true],
+            // a page's layout follows its kind: the kind is the row, when the version holds one (one saved
+            // before pages had a kind leaves it as it is)
+            $entry->type !== 'page' ? ['entries.rev.f_tpl', $this->revisionTemplate($snap['template_override'] ?? null), $this->revisionTemplate($this->formTemplate($entry->template_override)), true] : null,
+            $entry->type === 'page' && array_key_exists('page_kind', $snap) && $this->pageKind !== ''
+                ? ['entries.rev.f_kind', PageKindNames::labelOfValue($this->kindShown(is_string($snap['page_kind']) ? PageKind::tryFrom($snap['page_kind']) : null)), PageKindNames::labelOfValue($this->pageKind), true]
+                : null,
             // a post's shown publish day (empty in a version: the real day), set in the website's default
             // language only: another language's version leaves it as it is (JobFacts::restored)
             $entry->type === 'post' && ! $this->sharedLocked() ? ['entries.ed.pd_label', $this->revisionDay(DisplayDate::of($snap['meta'] ?? null)), $this->revisionDay($this->displayDate), true] : null,
