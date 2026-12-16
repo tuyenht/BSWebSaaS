@@ -108,3 +108,13 @@ it('reads wire:ignore only as an attribute: a quoted value holding it or a ">" i
     expect($out)->toStartWith('<div wire:id="x"><div x-show="a > b" title=" wire:ignore">'.$use.'</div><p wire:ignore.self>'.$use.'</p>'
         .'<span class="a" wire:ignore.children>'.$icon.'</span><svg aria-hidden="true"');
 });
+
+it('leaves every icon whole when wire:ignore shows up outside a start tag, where the element it would name is unknown', function () {
+    $icon = '<svg class="size-4"><path d="M1 1"/></svg>';
+    $html = '<div wire:id="x"><p>add wire:ignore to it</p>'.$icon.$icon.'</div>';
+
+    expect(CompactListHtml::apply($html))->toBe($html)
+        // a "<" inside a quoted value before it is not a start tag either
+        ->and(CompactListHtml::apply('<div wire:id="x"><div x-show="a < b" wire:ignore>'.$icon.'</div>'.$icon.$icon.'</div>'))
+        ->toBe('<div wire:id="x"><div x-show="a < b" wire:ignore>'.$icon.'</div>'.$icon.$icon.'</div>');
+});
