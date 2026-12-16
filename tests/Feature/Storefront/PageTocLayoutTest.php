@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Rendering\TemplateCatalog;
@@ -8,8 +9,8 @@ use Tests\Fixtures\StorefrontCards;
 use Tests\Fixtures\StorefrontCss;
 
 /*
- * The page layout with a table of contents (an opt-in page template, e.g. a privacy policy): the
- * contents list and the heading anchors and numbers are made at render time from the page's own
+ * The page layout with a table of contents (the layout of a legal text, «Văn bản pháp lý», e.g. a
+ * privacy policy; a page's layout follows its kind, never a stored template): the contents list and the heading anchors and numbers are made at render time from the page's own
  * text blocks, and the title band shows the page's effective and updated days. A page on the
  * default layout renders exactly as before.
  */
@@ -23,17 +24,17 @@ beforeEach(function (): void {
  *
  * @param  list<array<string, mixed>>|null  $blocks
  */
-function tocPage(?string $template, ?array $blocks = null): void
+function tocPage(?PageKind $kind, ?array $blocks = null, ?string $template = null): void
 {
     $siteId = StorefrontCards::site();
-    app(Tenancy::class)->enter($siteId, function () use ($template, $blocks): void {
+    app(Tenancy::class)->enter($siteId, function () use ($kind, $template, $blocks): void {
         $entry = StorefrontCards::page('/chinh-sach-bao-mat', 'Chính sách bảo mật', $blocks ?? [
             ['type' => 'page_header', 'props' => ['subtitle' => 'Cách chúng tôi bảo vệ thông tin']],
             ['type' => 'richtext', 'props' => ['heading' => 'Về chính sách này', 'paragraphs' => ['Đoạn một.']]],
             ['type' => 'richtext', 'props' => ['heading' => 'Đơn vị chịu trách nhiệm', 'paragraphs' => ['Đoạn hai.']]],
             ['type' => 'richtext_html', 'props' => ['html' => '<h2>Thông tin thu thập</h2><p>Ba.</p><h3>Chi tiết</h3><h2>Quyền của bạn</h2><p>Bốn.</p>']],
         ]);
-        $entry->forceFill(['template_override' => $template, 'published_at' => CarbonImmutable::parse('2026-10-31 18:00', 'UTC')])->save();
+        $entry->forceFill(['page_kind' => $kind, 'template_override' => $template, 'published_at' => CarbonImmutable::parse('2026-10-31 18:00', 'UTC')])->save();
         // Both instants fall on the next day in the site's zone (GMT+7), so a day taken in UTC shows.
         EntryTranslation::query()->where('entry_id', $entry->id)->update(['content_changed_at' => CarbonImmutable::parse('2026-11-04 20:00', 'UTC')]);
     });
@@ -45,7 +46,7 @@ function tocHtml(): string
 }
 
 it('draws a numbered contents list from the page’s headings, with matching anchors', function (): void {
-    tocPage('page-toc');
+    tocPage(PageKind::Legal);
     $html = tocHtml();
 
     preg_match('~<nav class="sf-doc__toc" aria-label="Nội dung">(.*?)</nav>~s', $html, $nav);
@@ -70,7 +71,7 @@ it('draws a numbered contents list from the page’s headings, with matching anc
 });
 
 it('shows the effective and updated days in the title band', function (): void {
-    tocPage('page-toc');
+    tocPage(PageKind::Legal);
     $html = tocHtml();
 
     preg_match('~<p class="page-band__dates">(.*?)</p>~s', $html, $dates);
@@ -94,7 +95,7 @@ it('leaves a page on the default layout exactly as it was', function (): void {
 });
 
 it('keeps the author’s own numbering on every heading when any heading carries one', function (): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'page_header', 'props' => []],
         ['type' => 'richtext', 'props' => ['heading' => 'Giới thiệu', 'paragraphs' => ['Không.']]],
         ['type' => 'richtext', 'props' => ['heading' => '1. Phạm vi', 'paragraphs' => ['Một.']]],
@@ -112,7 +113,7 @@ it('keeps the author’s own numbering on every heading when any heading carries
 });
 
 it('recognises the usual ways an author numbers a heading', function (string $heading): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'page_header', 'props' => []],
         ['type' => 'richtext', 'props' => ['heading' => $heading, 'paragraphs' => ['Một.']]],
         ['type' => 'richtext', 'props' => ['heading' => 'Mục sau', 'paragraphs' => ['Hai.']]],
@@ -125,7 +126,7 @@ it('recognises the usual ways an author numbers a heading', function (string $he
 })->with(['Điều 1. Phạm vi', 'Chương 2 Quy định chung', '1.Phạm vi', '1.1 Phạm vi', 'I. Quy định chung', 'A. Phạm vi']);
 
 it('numbers a heading that only starts with a count or a figure', function (string $heading): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'page_header', 'props' => []],
         ['type' => 'richtext', 'props' => ['heading' => $heading, 'paragraphs' => ['Một.']]],
         ['type' => 'richtext', 'props' => ['heading' => 'Liên hệ', 'paragraphs' => ['Hai.']]],
@@ -137,7 +138,7 @@ it('numbers a heading that only starts with a count or a figure', function (stri
 })->with(['3 lý do chọn chúng tôi', '2.000 khách hàng tin dùng', '1.000+ dự án', 'Vì sao chọn chúng tôi.', 'a) chữ thường']);
 
 it('escapes a heading’s markup and entities in the contents list', function (): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'page_header', 'props' => []],
         ['type' => 'richtext_html', 'props' => ['html' => '<h2><strong>Phí</strong> &amp; "điều kiện" &lt;mới&gt;</h2><p>A.</p><h2>Liên hệ</h2><p>B.</p>']],
     ]);
@@ -151,7 +152,7 @@ it('escapes a heading’s markup and entities in the contents list', function ()
 });
 
 it('draws no contents list for fewer than two headings, but keeps the band and its days', function (): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'page_header', 'props' => []],
         ['type' => 'richtext', 'props' => ['heading' => 'Một mục', 'paragraphs' => ['Một.']]],
     ]);
@@ -164,7 +165,7 @@ it('draws no contents list for fewer than two headings, but keeps the band and i
 });
 
 it('keeps its own title and breadcrumb when no title band leads the page', function (): void {
-    tocPage('page-toc', [
+    tocPage(PageKind::Legal, [
         ['type' => 'richtext', 'props' => ['heading' => 'Mục A', 'paragraphs' => ['A.']]],
         ['type' => 'richtext', 'props' => ['heading' => 'Mục B', 'paragraphs' => ['B.']]],
     ]);
@@ -174,6 +175,32 @@ it('keeps its own title and breadcrumb when no title band leads the page', funct
         ->and($html)->toContain('<h1 class="page__title">Chính sách bảo mật</h1>')
         ->toContain('<h2 id="muc-muc-a">1. Mục A</h2>')
         ->toContain('class="sf-doc__toc"');
+});
+
+it('follows the page’s kind, not a template stored on the page', function (?PageKind $kind): void {
+    // a contents layout named in template_override (as set before the kind existed) is no longer read
+    tocPage($kind, null, 'page-toc');
+    $html = tocHtml();
+
+    expect($html)->not->toContain('sf-doc')
+        ->not->toContain('page-band__dates')
+        ->toContain('<h2>Về chính sách này</h2>');
+})->with(['no kind' => [null], 'standard' => [PageKind::Standard], 'about' => [PageKind::About], 'service' => [PageKind::Service], 'contact' => [PageKind::Contact], 'home' => [PageKind::Home]]);
+
+it('gives a legal text the contents layout even when the page names a plain one', function (): void {
+    tocPage(PageKind::Legal, null, 'page');
+
+    expect(tocHtml())->toContain('<nav class="sf-doc__toc" aria-label="Nội dung">')
+        ->toContain('<h2 id="muc-quyen-cua-ban">4. Quyền của bạn</h2>');
+});
+
+it('maps each kind to the layout it draws', function (): void {
+    expect(array_map(fn (PageKind $kind): string => $kind->layout(), PageKind::cases()))
+        ->toBe(['page', 'page', 'page', 'page', 'page', 'page-toc'])
+        ->and(PageKind::layoutOf(null))->toBe('page')
+        ->and(PageKind::layoutOf(PageKind::Legal))->toBe(TemplateCatalog::PAGE_TOC)
+        ->and(TemplateCatalog::fits(PageKind::Legal->layout(), TemplateCatalog::ROLE_PAGE))->toBeTrue()
+        ->and(TemplateCatalog::fits(PageKind::Standard->layout(), TemplateCatalog::ROLE_PAGE))->toBeTrue();
 });
 
 it('is offered as a page layout only', function (): void {
