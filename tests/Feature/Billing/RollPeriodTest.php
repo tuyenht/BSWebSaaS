@@ -17,6 +17,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\Events\QueryExecuted;
@@ -350,6 +351,30 @@ it('ends a plan set to stop at its period end: its checkouts cancelled, its sets
         ->and(rollOwn())->toBe([])
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(1);
 });
+
+it('puts a website whose paid plan ended back on the free trial only under the trial guard: paused while the customer\'s trial website is open, open with its owner\'s claim when there is room', function (bool $room): void {
+    config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'base64:'.'YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE='], 'previous' => ['version' => 0, 'key' => '']]]);
+    $staff = rollStaff();
+    $free = Plan::query()->create(['key' => 'roll-trial', 'name' => 'Dùng thử', 'is_active' => true, 'sort_order' => 1, 'is_free' => true]);
+    $owner = User::factory()->create();
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $free->id, 'owner_user_id' => $owner->id]);
+    $sub = rollRunning();
+    if ($room) {
+        rollRunning('plan.biz', 2);                                              // website B pays too: no trial open
+    }
+    app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE);
+    rollLapse($sub);
+
+    rollRun();
+
+    $status = DB::table('sites')->orderBy('id')->pluck('status', 'id')->all();
+    expect(rollSub($sub)->status)->toBe('cancelled')
+        ->and((int) DB::table('sites')->where('id', 1)->value('plan_id'))->toBe((int) $free->id)
+        ->and($status)->toBe([1 => $room ? 'active' : 'paused', 2 => 'active'])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.subscription.ended')->value('meta'), true))
+        ->toMatchArray(['trial' => $room ? 'open' : 'over_limit', 'claim' => $room ? 'recorded' : null])
+        ->and(DB::table('trial_claims')->where('kind', 'email')->pluck('site_id')->all())->toBe($room ? [1] : []);
+})->with(['no room' => false, 'room' => true]);
 
 /** The reason $run refused with, or null when it did not. */
 function rollRefusal(Closure $run): ?string

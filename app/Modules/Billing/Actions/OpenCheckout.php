@@ -100,6 +100,9 @@ final readonly class OpenCheckout
     /** How many order codes are drawn before a run of taken codes is an error. */
     private const int CODE_ATTEMPTS = 5;
 
+    /** The advisory lock a customer's new pending plan is checked under (holdPending), with the customer's id after it. */
+    public const string PENDING_LOCK = 'billing_pending_site:';
+
     public function __construct(
         private BillingAccess $access,
         private BillingAccounts $accounts,
@@ -490,15 +493,30 @@ final readonly class OpenCheckout
      * first (a late transfer could still pay them) and the custom plan's set it held retired. Refused while
      * the website pays for a plan already, or a checkout of it is open.
      *
+     * A customer has at most one website waiting for its first plan to be paid: a website waiting for
+     * payment does not count toward the customer's website limit (Tenancy\Entitlement\SiteLimit), so
+     * without this cap every new free website could be moved out of the limit by an order never paid,
+     * and fall back onto the free trial when it expires (ExpireBilling then pauses it instead, and expires it
+     * after ExpireBilling::PENDING_MAX_DAYS days however often it is ordered again). The
+     * check runs under a lock of the customer's own (a transaction-scoped advisory lock), so two
+     * websites of one customer opened at the same moment cannot both pass it; a website in the trash
+     * still waiting for payment counts too (restored, it would be a second one).
+     *
      * @param  array{id: int, tenant: int}  $site
      * @return array{purpose: string, subscription: int, cycle: string, replaced: list<string>}
      *
-     * @throws CheckoutRefused already_subscribed · open_exists
+     * @throws CheckoutRefused already_subscribed · open_exists · pending_site_exists
      */
     private static function holdPending(BillingLocks $locks, User $actor, array $site, int $itemId, ?int $priceId, string $cycle, ?int $commitment): array
     {
         $subscription = $locks->sitePlanSubscription($site['id']);
         if ($subscription === null) {
+            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::PENDING_LOCK.$site['tenant']]);
+            $another = DB::table('subscriptions')->where('tenant_id', $site['tenant'])->where('kind', 'plan')
+                ->where('status', 'pending')->where('site_id', '<>', $site['id'])->exists();
+            if ($another) {
+                throw new CheckoutRefused(CheckoutRefused::PENDING_SITE_EXISTS);
+            }
             $id = DB::selectOne(<<<'SQL'
                 insert into subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status, commitment_months)
                 values (?, ?, ?, ?, 'plan', 1, ?, ?, 'pending', ?)

@@ -28,9 +28,21 @@ final readonly class EntryBodyLines
     {
         $prose = app(EntryProseBody::class)->read($blocks);
         if ($prose !== null) {
-            return $this->htmlLines($prose['html']);
+            // a text-only page's band reads as the block it is, before its text
+            return [...($prose['head'] !== null ? $this->blockLines([$blocks[0]]) : []), ...$this->htmlLines($prose['html'])];
         }
 
+        return $this->blockLines($blocks);
+    }
+
+    /**
+     * Each block as one line: its kind, and its first words.
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
+     * @return list<array{k: string, t: string}>
+     */
+    public function blockLines(array $blocks): array
+    {
         $lines = [];
         foreach ($blocks as $block) {
             $words = '';

@@ -279,6 +279,7 @@ it('answers the same transfer confirmed again as applied already, and records an
 it('refuses a transfer that already paid another order, whatever its spacing or case, naming that order', function (): void {
     $staff = cfpStaff();
     $first = cfpPlan($staff);
+    siteBToSecondCustomer();                                                        // one customer, one website waiting for payment
     $second = cfpPlan($staff, 'SITEB000000000000000000001');
     cpConfirm($staff, $first, $first->amountVnd, 'FT26345G');
 

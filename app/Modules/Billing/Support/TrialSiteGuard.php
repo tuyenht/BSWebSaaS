@@ -1,0 +1,198 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Support;
+
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
+use App\Modules\Tenancy\Entitlement\TrialRules;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
+use Closure;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use LogicException;
+use stdClass;
+
+/**
+ * Whether a website may be open as a free trial now, when it becomes one without a sign-up: it leaves its
+ * plan subscription and falls back onto the free plan (fallBack(): its first plan expired unpaid,
+ * ExpireBilling; its first plan's order cancelled by staff or withdrawn after the gateway refused it,
+ * CheckoutCancellation; its paid plan stopped at its period end, RollPeriod, which CancelSubscription sets
+ * up), or its owner signs in to it paused (ResumeIdleSite). One customer, its trial websites under its
+ * limit; one trial per person:
+ *
+ *  1. the customer's row is locked FOR NO KEY UPDATE first, so two judgements, a new website
+ *     (ProvisionSite counts under the row FOR UPDATE), a staff plan change (FOR UPDATE) and a payment
+ *     putting a plan on a website (SetSitePlan, FOR SHARE) of one customer never interleave; FOR KEY SHARE,
+ *     which any insert naming the customer takes through its foreign key, does not wait on it (BillingLocks);
+ *  2. the website is a trial only while it has the status asked for, is not in the trash, carries the free
+ *     plan (TrialRules::ON_FREE_PLAN) and pays for no plan of its own (PaidSitePlans::PAID; a first plan
+ *     waiting for its payment pays for nothing, so a paused website holding one is judged too); anything
+ *     else is not judged (null): a paid plan, a website staff suspended;
+ *  3. the limit: the customer's other websites still open and not paid up (SiteLimit, less the paused
+ *     ones, in one query; one waiting for a payment or past due takes a place) must leave room under
+ *     `sites.max` (over_limit otherwise);
+ *  4. the claim of the owner's email (TrialClaims), recorded in the same transaction: a verified claim made
+ *     for a website of this customer lets it go on (held: the limit above holds its websites); any other
+ *     verified claim, one naming no website included, refuses it (claimed); otherwise the claim is written
+ *     for this website (verified as the owner's email is) and the customer's phone beside it, unverified
+ *     (recorded). A customer with no owner has no one to claim for (no_owner), nor an email the claim rule
+ *     refuses (unusable): the limit alone holds then.
+ *
+ * With no claim key set (TRIAL_CLAIM_KEY, which may be unset while sign-up is off): open on the limit
+ * alone (no_key) while no verified claim is stored, since there is nothing to compare with; once one is,
+ * it cannot be compared without its key, so the website is refused (unchecked) and paused, never given a
+ * second trial unseen. A key set but refused (too short, APP_KEY, changed under its version) throws, and
+ * the caller's transaction rolls back: the next pass tries again.
+ *
+ * pause() is what a refusal leads to for an open website: `paused`, audited (billing.site.paused_unpaid,
+ * naming `system`) in the same transaction and announced to the storefront. A paused website opens again
+ * through ResumeIdleSite (judged again here) or a paid plan put on it (ReopenPaidSites).
+ */
+final readonly class TrialSiteGuard
+{
+    public const string OPEN = 'open';
+
+    public const string OVER_LIMIT = 'over_limit';
+
+    public const string CLAIMED = 'claimed';
+
+    public const string UNCHECKED = 'unchecked';
+
+    public const string AUDIT = 'billing.site.paused_unpaid';
+
+    public function __construct(private TrialClaims $claims, private SiteLimit $limit) {}
+
+    /**
+     * Every way a website leaves its plan subscription back onto the plan it falls to: inside the caller's
+     * BillingLocks transaction, once the subscription is ended and its sets retired, the website's stage is
+     * taken ($locks->site(), which moves the counters first), then the customer's row (before $land reads it:
+     * SetSitePlan takes it FOR SHARE, never to be raised to a stronger lock later), then $land puts the
+     * website on the plan it falls to (null: it keeps the one it has), then the website is judged as `active`;
+     * refused, it is paused with $meta beside the reason. The verdict, for the caller's audit line (null: no
+     * trial to judge).
+     *
+     * @param  array<string, mixed>  $meta
+     * @param  (Closure(): mixed)|null  $land
+     * @return array{trial: string, claim: string|null}|null
+     */
+    public function fallBack(BillingLocks $locks, int $siteId, array $meta, ?Closure $land = null): ?array
+    {
+        $locks->site($siteId);
+        $locked = $this->lockCustomer($siteId) !== null;
+        if ($land !== null) {
+            $land();
+        }
+        if (! $locked) {
+            return null;
+        }
+        $trial = $this->judge($siteId, 'active');
+        if ($trial !== null && $trial['trial'] !== self::OPEN) {
+            $this->pause($siteId, $trial['trial'], $meta);
+        }
+
+        return $trial;
+    }
+
+    /**
+     * Judges website $siteId, which has status $status, inside the caller's transaction (see the class).
+     *
+     * @return array{trial: string, claim: string|null}|null null: no trial to judge
+     */
+    public function judge(int $siteId, string $status): ?array
+    {
+        $customer = $this->lockCustomer($siteId);
+        if ($customer === null) {
+            return null;
+        }
+        $customerId = Cast::int($customer->id);
+
+        $trial = DB::selectOne(
+            'select '.TrialRules::ON_FREE_PLAN.' as free from sites s where s.id = ? and s.status = ? and s.deleted_at is null and not '.PaidSitePlans::held('s', PaidSitePlans::PAID),
+            [$siteId, $status],
+        );
+        if (! $trial instanceof stdClass || ! (bool) $trial->free) {
+            return null;
+        }
+
+        if ($this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId)) {
+            return ['trial' => self::OVER_LIMIT, 'claim' => null];
+        }
+
+        return $this->claim($siteId, $customer);
+    }
+
+    /**
+     * Pauses open website $siteId after a refusal ($reason, one of judge()'s), audited with $meta beside
+     * the reason; whether it was paused (a website no longer open is left as it is).
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    public function pause(int $siteId, string $reason, array $meta = []): bool
+    {
+        if (DB::update("update sites set status = 'paused' where id = ? and status = 'active'", [$siteId]) !== 1) {
+            return false;
+        }
+        Audit::recordOrFail(self::AUDIT, ['site_id' => $siteId, 'actor_label' => 'system', 'meta' => ['reason' => $reason, ...$meta]]);
+        event(new PublicSiteChanged($siteId));
+
+        return true;
+    }
+
+    /** The customer of website $siteId (id, owner_user_id, contact_phone), its row locked FOR NO KEY UPDATE; null when there is none. */
+    private function lockCustomer(int $siteId): ?stdClass
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('A trial website is judged inside the transaction that opens or keeps it: call it inside one.');
+        }
+        $customer = DB::selectOne(
+            'select t.id, t.owner_user_id, t.contact_phone from tenants t where t.id = (select s.tenant_id from sites s where s.id = ?) for no key update',
+            [$siteId],
+        );
+
+        return $customer instanceof stdClass ? $customer : null;
+    }
+
+    /** @return array{trial: string, claim: string|null} */
+    private function claim(int $siteId, stdClass $customer): array
+    {
+        $owner = $customer->owner_user_id === null ? null
+            : User::query()->whereKey(Cast::int($customer->owner_user_id))->first(['id', 'email', 'email_verified_at']);
+        if ($owner === null) {
+            return ['trial' => self::OPEN, 'claim' => 'no_owner'];
+        }
+        if (! $this->claims->configured()) {
+            return $this->claims->anyVerified()
+                ? ['trial' => self::UNCHECKED, 'claim' => null]
+                : ['trial' => self::OPEN, 'claim' => 'no_key'];
+        }
+
+        $email = Cast::string($owner->email);
+        try {
+            if ($this->claims->heldBy(TrialClaimKind::Email, $email, Cast::int($customer->id))) {
+                return ['trial' => self::OPEN, 'claim' => 'held'];
+            }
+            if ($this->claims->isClaimed(TrialClaimKind::Email, $email)
+                || ! $this->claims->claim(TrialClaimKind::Email, $email, $siteId, $owner->email_verified_at !== null)) {
+                return ['trial' => self::CLAIMED, 'claim' => null];
+            }
+        } catch (InvalidArgumentException) {
+            return ['trial' => self::OPEN, 'claim' => 'unusable'];
+        }
+
+        $phone = Cast::string($customer->contact_phone ?? null);
+        if ($phone !== '') {
+            try {
+                // unverified: it refuses nothing yet, and is there once phones are verified
+                $this->claims->claim(TrialClaimKind::Phone, $phone, $siteId, false);
+            } catch (InvalidArgumentException) {
+                // a number the claim rule refuses: nothing to record
+            }
+        }
+
+        return ['trial' => self::OPEN, 'claim' => 'recorded'];
+    }
+}

@@ -17,9 +17,12 @@ use App\Modules\Theme\Rendering\RichHtml;
  *
  * - A body that is empty or holds ONE formatted-text block (`richtext_html`) is edited as one
  *   rich-text document.
- * - A body made only of the older plain-text blocks (`richtext`: a heading and paragraphs) is shown
- *   as that one document: the conversion is one way and happens in memory when the editor opens;
- *   the person's save writes it (the editor keeps a revision of the old body first).
+ * - A body made only of text blocks (formatted text and the older plain text, `richtext`: a heading
+ *   and paragraphs) that share one look is shown as that one document, the blocks one after the
+ *   other: the conversion is one way and happens in memory when the editor opens; the person's save
+ *   writes it (the editor keeps a revision of the old body first).
+ * - Either may be led by ONE page band (`page_header`, design 07 «Băng tiêu đề trang»): it is kept
+ *   apart as it is (`head`), and stored in front of the document.
  * - Any other body is a page layout, edited block by block in «Trình dựng».
  *
  * Pictures: the stored HTML names a library picture by its id (`img[data-media-id]`,
@@ -38,6 +41,9 @@ final readonly class EntryProseBody
 
     /** The older plain-text block a body may be converted from. */
     public const string PLAIN_TYPE = 'richtext';
+
+    /** The page band a written body may be led by, kept as it is in front of the document. */
+    public const string HEAD_TYPE = 'page_header';
 
     /** The editor's width for a picture (the CDN resizes on demand). */
     private const int EDITOR_WIDTH = 1200;
@@ -60,41 +66,82 @@ final readonly class EntryProseBody
     public function __construct(private MediaUrlResolver $urls, private RichTextSanitizer $sanitizer) {}
 
     /**
-     * How the editor shows $blocks: the document in the editor's form, the look props of its block
-     * (kept as they are; their panel is the builder's), and whether it was converted from plain-text
-     * blocks. Null when the body is a layout. Plain-text blocks convert only when they all share one
-     * look, so no background, spacing or anchor is lost on the way.
+     * How the editor shows $blocks (as stored: pictures by id): the document in the editor's form, the
+     * look props of its blocks (kept as they are; their panel is the builder's), the page band in front
+     * of it (`head`, as stored; null when there is none), and whether the body is not already the one
+     * formatted-text block the save writes (`converted`). Null when the body is a layout (text()).
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
-     * @return array{html: string, look: array<string, mixed>, converted: bool}|null
+     * @return array{head: array<string, mixed>|null, html: string, look: array<string, mixed>, converted: bool}|null
      */
     public function read(array $blocks): ?array
     {
+        $text = self::text($blocks);
+        if ($text === null) {
+            return null;
+        }
+        // every formatted text at once: one lookup of its pictures, whatever the number of blocks
+        $text['html'] = $this->forEditor($text['html']);
+
+        return $text;
+    }
+
+    /**
+     * The same reading of blocks the editor holds (pictures by address already): what a layout that
+     * is text only again reads as, with nothing looked up.
+     *
+     * @param  list<array<string, mixed>>  $blocks
+     * @return array{head: array<string, mixed>|null, html: string, look: array<string, mixed>, converted: bool}|null
+     */
+    public static function held(array $blocks): ?array
+    {
+        return self::text($blocks);
+    }
+
+    /**
+     * The written-body reading of $blocks, its formatted text as it is: none; or, after at most one page
+     * band first, one or more text blocks (formatted or plain) that all share one look, so no
+     * background, spacing or anchor is lost when they become one block. A band alone, a second band, a
+     * band further down, any other block or text blocks of different looks: null (a layout).
+     *
+     * @param  list<array<string, mixed>>  $blocks
+     * @return array{head: array<string, mixed>|null, html: string, look: array<string, mixed>, converted: bool}|null
+     */
+    private static function text(array $blocks): ?array
+    {
         if ($blocks === []) {
-            return ['html' => '', 'look' => [], 'converted' => false];
+            return ['head' => null, 'html' => '', 'look' => [], 'converted' => false];
         }
 
-        if (count($blocks) === 1 && $blocks[0]['type'] === self::TYPE) {
-            $html = $blocks[0]['props']['html'] ?? null;
-
-            return ['html' => $this->forEditor(is_string($html) ? $html : ''), 'look' => self::look($blocks[0]['props']), 'converted' => false];
+        $head = ($blocks[0]['type'] ?? null) === self::HEAD_TYPE ? $blocks[0] : null;
+        $rest = $head === null ? $blocks : array_slice($blocks, 1);
+        if ($rest === []) {
+            return null;
         }
 
         $look = null;
         $html = '';
-        foreach ($blocks as $block) {
-            if ($block['type'] !== self::PLAIN_TYPE) {
+        foreach ($rest as $block) {
+            $type = $block['type'] ?? null;
+            /** @var array<string, mixed> $props */
+            $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+            if ($type !== self::TYPE && $type !== self::PLAIN_TYPE) {
                 return null;
             }
-            $own = self::look($block['props']);
+            $own = self::look($props);
             if ($look !== null && $own !== $look) {
                 return null;
             }
             $look = $own;
-            $html .= self::fromPlainText($block['props']);
+            $html .= $type === self::TYPE ? (is_string($props['html'] ?? null) ? $props['html'] : '') : self::fromPlainText($props);
         }
 
-        return ['html' => $html, 'look' => $look, 'converted' => true];
+        return [
+            'head' => $head,
+            'html' => $html,
+            'look' => $look,
+            'converted' => count($rest) > 1 || ($rest[0]['type'] ?? null) !== self::TYPE,
+        ];
     }
 
     /**

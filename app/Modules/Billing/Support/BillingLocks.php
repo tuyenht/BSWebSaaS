@@ -49,6 +49,14 @@ use Throwable;
  *
  * The websites' stage takes one website after another in ascending id (site()), as the customer's plan
  * change and the resync of websites' plans take them.
+ *
+ * The customer row (tenants) belongs to the websites' stage, after the counters, and a billing writer
+ * takes it only as FOR SHARE (SetSitePlan) or FOR NO KEY UPDATE (TrialSiteGuard), never FOR UPDATE: an
+ * insert naming the customer (a subscription, a checkout) takes FOR KEY SHARE on that row through its
+ * foreign key well before the counters, which those two modes do not wait on, so a writer holding the
+ * counters never waits on one that holds the customer row and waits on the counters. A writer that takes
+ * the row FOR SHARE and then judges the trial takes it FOR NO KEY UPDATE first (TrialSiteGuard::fallBack()),
+ * so two such writers never both hold it shared and wait to raise it.
  */
 final class BillingLocks
 {
