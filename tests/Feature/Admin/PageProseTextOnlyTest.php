@@ -4,9 +4,11 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -74,7 +76,7 @@ it('opens a page band and plain-text blocks in «Soạn thảo» as one document
             ->assertDontSee('Trang này gồm')
             // the band leads «Trình dựng»; the text is the one row after it
             ->assertSeeHtml('data-prose-head')
-            ->assertSeeInOrder(['Đầu trang (tiêu đề)', 'Chính sách bảo mật', 'Văn bản có định dạng'])
+            ->assertSeeInOrder(['Băng tiêu đề trang', 'Chính sách bảo mật', 'Đoạn văn'])
             ->assertSee('Bố cục trang · 2 khối')
             // the conversion is not an unsaved change of the person's
             ->assertViewHas('changes', 0);
@@ -348,5 +350,43 @@ it('keeps the old body as a revision when the builder closes on blocks that beco
 
         expect(array_column(textPageBlocks($entry), 'type'))->toBe(['richtext_html'])
             ->and(EntryRevision::query()->where('entry_id', $entry->id)->where('kind', RevisionKind::Baseline)->exists())->toBeTrue();
+    });
+});
+
+it('opens a language version quietly when its block was made from a text block that the written source merged away', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]);
+        $first = BlockIds::fresh();
+        $second = BlockIds::fresh();
+        $entry = textPage($this->editor, [
+            ['id' => $first, 'type' => 'richtext_html', 'props' => ['html' => '<p>Một</p>']],
+            ['id' => $second, 'type' => 'richtext_html', 'props' => ['html' => '<p>Hai</p>']],
+        ]);
+        // made from the SECOND source block, which opening the Vietnamese version folds into the first
+        $entry->translations()->create(['locale' => 'en', 'title' => 'Privacy', 'slug' => 'privacy', 'status' => 'draft', 'body' => ['blocks' => [
+            ['id' => BlockIds::fresh(), 'src' => $second, 'type' => 'richtext_html', 'props' => ['html' => '<p>English text</p>']],
+        ]]]);
+
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('prose', true)
+            ->assertSet('converted', true);
+
+        // opening the merge saved nothing, so the English version is not older than its source
+        $en = Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid, 'locale' => 'en'])
+            ->assertHasNoErrors()
+            ->assertSet('bodyHtml', '<p>English text</p>')
+            ->assertViewHas('langBar', function (array $bar): bool {
+                $kinds = collect($bar)->pluck('kind', 'code')->all();
+
+                // «outdated» is decided by the saved times only, never by `src`
+                return ($kinds['en'] ?? null) !== 'stale';
+            });
+        $en->call('save')->assertHasNoErrors();
+
+        $stored = $entry->fresh()?->translationFor('en')?->body['blocks'] ?? [];
+        expect($stored)->toHaveCount(1)
+            ->and($stored[0]['props']['html'])->toContain('English text');
     });
 });

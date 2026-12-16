@@ -171,7 +171,7 @@ describe('in the editor', function (): void {
                 ->assertSeeHtml('data-rte="bodyHtml"')
                 ->assertSee('Bố cục trang · 1 khối')
                 ->assertSee('Các khối nội dung của bản Tiếng Việt — Soạn thảo và Trình dựng cùng sửa một nội dung.')
-                ->assertSee('Văn bản có định dạng')
+                ->assertSee('Đoạn văn')
                 ->assertSee('Về xưởng Gia công chính xác')
                 ->assertSee('Thêm khối');
         });
