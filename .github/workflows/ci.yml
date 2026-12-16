@@ -301,8 +301,8 @@ jobs:
       # 12-minute mark), so a seventh shard was added; on 12/12/2026 they summed to 106 minutes (15 a shard
       # over seven; shard 1 took 16.5 and 19.3 minutes on main and ran out of its 20 three times that day), so
       # two more were added (about 12 a shard); on 16/12/2026, with the times rebuilt (891 classes, 106.7
-      # minutes), five of the nine still took 15 to 16.5 minutes on one run and one ran out of its 20 on another,
-      # so a tenth was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
+      # minutes), five of the nine still took 15 to 16.5 minutes on run 49727848102 (main's nightly runs had
+      # three at 15 or more) and one ran out of its 20 on run 49717815026, so a tenth was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
       # process used to run every suite and reached the job's 30-minute limit. Most of the memory is the Arch suite's: its
       # rules parse the whole code base and keep it (measured 15/11/2026: 861M peak for its 210
       # tests alone, ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always
