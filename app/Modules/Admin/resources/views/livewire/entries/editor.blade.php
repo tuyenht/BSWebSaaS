@@ -286,7 +286,7 @@
                         <div x-show="tab === 'builder'" x-cloak class="flex flex-col gap-3 px-5 pt-4 pb-5">
                             <div class="flex flex-wrap items-start justify-between gap-3">
                                 <div class="min-w-0">
-                                    <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
+                                    <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseHead !== null ? 1 : 0) + ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
                                     <p class="m-0 mt-0.5 text-small text-text-muted">{{ __('entries.ed.builder_sub', ['lang' => $localeLabel]) }}</p>
                                 </div>
                                 {{-- the full-screen builder (builder/shell): a new page is saved first, so its frame has an address --}}
@@ -295,6 +295,34 @@
                                 </x-bs-admin::button>
                             </div>
                             @if ($prose)
+                                @if ($proseHead !== null)
+                                    {{-- a text-only page's band (design 07, the first row): its form is the builder's, which opens on it --}}
+                                    @php
+                                        $headKind = $kinds[$proseHead['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($proseHead['type']);
+                                        $headPeek = \App\Modules\Admin\Support\BlockKinds::preview(is_array($proseHead['props'] ?? null) ? $proseHead['props'] : []);
+                                    @endphp
+                                    <div class="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5" data-prose-head>
+                                        <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md {{ $headKind['tint'] }}" aria-hidden="true">
+                                            <x-bs-admin::icon :name="$headKind['icon']" class="size-5" />
+                                        </span>
+                                        <span class="flex min-w-0 flex-1 flex-col">
+                                            <span class="text-small font-semibold text-text-strong">{{ $headKind['label'] }}</span>
+                                            @if ($headPeek !== '')
+                                                <span class="truncate text-caption text-text-muted">{{ $headPeek }}</span>
+                                            @endif
+                                        </span>
+                                        <span class="hidden shrink-0 rounded-sm px-2 py-0.5 text-caption font-semibold whitespace-nowrap sm:inline {{ $headKind['tint'] }}">{{ $headKind['chip'] }}</span>
+                                        <button type="button" class="{{ $rowButton }}" title="{{ __('entries.ed.block_edit') }}" aria-label="{{ __('entries.ed.block_edit') }}: {{ $headKind['label'] }}"
+                                                x-on:click="$dispatch('bs-builder-open', { opener: $el, sel: 0 })" data-block-edit="0">
+                                            <x-bs-admin::icon name="ri-pencil" class="size-4" />
+                                        </button>
+                                        <button type="button" class="{{ $rowButton }} hover:border-danger-text hover:text-danger-text"
+                                                x-on:click="{{ $askDelete(__('entries.ed.del_block_text', ['lang' => $localeLabel, 'unit' => mb_strtolower($unit)])) }}.then(ok => ok && $wire.removeBlock(0))"
+                                                title="{{ __('entries.ed.block_remove') }}" aria-label="{{ __('entries.ed.block_remove') }}: {{ $headKind['label'] }}">
+                                            <x-bs-admin::icon name="ri-delete-bin" class="size-4" />
+                                        </button>
+                                    </div>
+                                @endif
                                 @if (! $proseBlank)
                                     <div class="flex min-w-0 items-center gap-3 rounded-md border border-border bg-surface px-3 py-2.5">
                                         <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-bg text-primary-text" aria-hidden="true">
@@ -313,7 +341,7 @@
                                             <x-bs-admin::icon name="ri-delete-bin" class="size-4" />
                                         </button>
                                     </div>
-                                @else
+                                @elseif ($proseHead === null)
                                     <p class="m-0 rounded-md border border-border bg-surface-muted p-4 text-center text-small text-text-muted">{{ __('entries.ed.builder_none') }}</p>
                                 @endif
                             @else
