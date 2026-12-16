@@ -671,12 +671,13 @@
                         <span class="col-start-2 text-small font-normal text-text-muted" aria-hidden="true">
                             <span class="ped-ms-l" x-text="more ? @js(__('catalog.ed.less_sub')) : @js(__('entries.ed.more_sub_page'))">{{ __('entries.ed.more_sub_page') }}</span>
                             {{-- the short line of the phone's child screen --}}
-                            <span class="ped-ms-s" x-text="more ? @js(__('catalog.ed.less_sub_s')) : @js(__('entries.ed.more_sub_page'))">{{ __('entries.ed.more_sub_page') }}</span>
+                            <span class="ped-ms-s" x-text="more ? @js(__('catalog.ed.less_sub_s')) : @js(__('entries.ed.more_sub_page_s'))">{{ __('entries.ed.more_sub_page_s') }}</span>
                         </span>
                     </button>
-                    @if ($errors->has('parentUlid') || $errors->has('pageOrder')) <span hidden x-init="more = true"></span> @endif
-                    {{-- «Thuộc tính trang» (design 07): where the page sits in the website's page tree, shared by every language:
-                         «Trang cha» (never on the Home page) and «Thứ tự» among the pages beside it (EditsPageOrder) --}}
+                    @if ($errors->has('parentUlid') || $errors->has('pageOrder') || $errors->has('pageKind')) <span hidden x-init="more = true"></span> @endif
+                    {{-- «Thuộc tính trang» (design 07): what the page is and where it sits in the website's page tree, shared by
+                         every language: «Loại trang» (its layout follows it), «Trang cha» (never on the Home page) and «Thứ tự»
+                         among the pages beside it (EditsPageOrder) --}}
                     <section id="entry-props" class="{{ $card }}" aria-labelledby="entry-props-h" data-page-props x-show="more" x-cloak>
                         <div class="{{ $cardHead }}">
                             <h2 id="entry-props-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_page_props') }}</h2>
@@ -685,6 +686,9 @@
                             @endif
                         </div>
                         <div class="flex flex-col gap-3 p-4">
+                            @if ($pageKinds !== [])
+                                @include('admin::livewire.entries.partials.kind-picker')
+                            @endif
                             @unless ($pageHome)
                                 @include('admin::livewire.entries.partials.parent-picker')
                             @endunless

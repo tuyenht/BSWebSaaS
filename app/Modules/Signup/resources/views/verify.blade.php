@@ -4,8 +4,7 @@
     pad (signup.js); without a script they are six plain boxes and the form still works. «Gửi lại mã»
     appears when the 60 seconds are up; «Đổi email» goes back to step 1, filled in again.
 
-    A proved code ($proved) is where these steps end for now: the account is made by the step that
-    follows, which is not built yet.
+    A proved code leads to step 3 (website.blade.php), drawn by the same address.
 
     Each form carries the sign-up it was drawn for ($formKey), so a page left open in another tab is
     drawn again instead of acting on a newer sign-up. $kept: step 1 was sent again within the resend
@@ -15,7 +14,6 @@
 
 @section('card')
 @php
-    $proved ??= false;
     $trialUsed ??= false;
     $unsent ??= false;
     $kept ??= false;
@@ -30,7 +28,7 @@
         @include('signup::partials.icon', ['name' => 'info'])
         <span>{!! __('signup.page.verify.trial_used', ['paid' => e(__('signup.page.verify.paid')), 'sign_in' => $link($signInUrl, __('signup.page.verify.sign_in'))]) !!}</span>
     </div>
-@elseif (! $proved)
+@else
     @php
         $locked = $lockedMinutes > 0;
         $codeError = $errors->first('code');

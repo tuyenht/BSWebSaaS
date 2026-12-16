@@ -273,8 +273,10 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);
         Livewire::component('admin.entries.index', EntriesIndex::class);
-        // the posts and pages list is sent again on every click: the same page in fewer bytes
+        // the long lists are sent again on every click (and whole on every page opened): the same page
+        // in fewer bytes, each repeated icon drawn once
         on('render', static fn (object $component): ?\Closure => $component instanceof EntriesIndex
+            || $component instanceof CatalogIndex || $component instanceof UsersIndex
             ? static fn (string $html): string => CompactListHtml::apply($html)
             : null);
         Livewire::component('admin.entries.editor', Editor::class);

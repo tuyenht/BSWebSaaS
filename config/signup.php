@@ -26,7 +26,12 @@
 | whenever the published texts change.
 |
 | sign_in_url, password_reset_url — where «Đăng nhập» and «lấy lại mật khẩu» on the sign-up pages
-| lead. Blank = the words are shown without a link.
+| lead: a full http(s) address. Blank or anything else (a path, another scheme) = the words are shown
+| without a link.
+|
+| support_phone, support_url — «Gọi hỗ trợ» and «Gửi yêu cầu hỗ trợ» on the page that says a new
+| website could not be made yet (step 4c). support_url must be a full http(s) address and the phone
+| must hold digits; blank or anything else = that link is not shown.
 */
 
 return [
@@ -46,5 +51,9 @@ return [
     'sign_in_url' => env('SIGNUP_SIGN_IN_URL') ?: null,
 
     'password_reset_url' => env('SIGNUP_PASSWORD_RESET_URL') ?: null,
+
+    'support_phone' => env('SIGNUP_SUPPORT_PHONE') ?: null,
+
+    'support_url' => env('SIGNUP_SUPPORT_URL') ?: null,
 
 ];

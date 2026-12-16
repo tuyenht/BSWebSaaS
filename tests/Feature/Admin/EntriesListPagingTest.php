@@ -357,7 +357,7 @@ it('lists a large page tree a top page at a time, with the pages below each one'
     });
 
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/content')->assertOk());
-    expect($count)->toBeLessThanOrEqual(24); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+    expect($count)->toBeLessThanOrEqual(25); // +1: the website's Home page ids, read once for the kind SQL (page list on the database path); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
 });
 
 it('reads a large posts list on the flat query budget', function (): void {

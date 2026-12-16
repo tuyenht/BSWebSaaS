@@ -1,5 +1,6 @@
-// The sign-up pages (steps 1–2): show or hide the password, the six code boxes, the resend countdown,
-// one send per press. Every form works without this file; it only makes them easier to fill in.
+// The sign-up pages (steps 1–4): show or hide the password, the six code boxes, the resend countdown,
+// one send per press, the address check of step 3 and the progress of step 4. Every form works without
+// this file; it only makes them easier to fill in.
 
 // «Hiện» / «Ẩn» beside the password: shown only once this script runs.
 document.querySelectorAll('[data-su-reveal]').forEach((button) => {
@@ -114,3 +115,111 @@ once.forEach((form) => {
 window.addEventListener('pageshow', () => {
     once.forEach((form) => delete form.dataset.suSent);
 });
+
+// Step 3 «Địa chỉ xem thử» (and «Thử lại» when the address must change): suggested from the website's
+// name until the person edits it, and checked a moment after the typing stops («Dùng được», or why
+// not). Only an answer to the newest check is shown; no answer shows nothing, and the form is checked
+// again when it is sent.
+const slug = document.querySelector('[data-su-slug]');
+const slugMsg = document.querySelector('[data-su-slug-msg]');
+if (slug && slugMsg) {
+    const box = slug.closest('[data-su-address]');
+    const okTpl = document.querySelector('[data-su-slug-ok]');
+    const badTpl = document.querySelector('[data-su-slug-bad]');
+    const siteName = document.querySelector('[data-su-site-name]');
+    const max = slug.maxLength > 0 ? slug.maxLength : 40;
+    // lower case without Vietnamese marks, words joined by dashes, as the admin's address names
+    const fold = (s) => String(s ?? '').normalize('NFC').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd');
+    const suggest = (text) => fold(text).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/g, '');
+    let edited = slug.value !== '' && (!siteName || suggest(siteName.value) !== slug.value);
+    let timer = null;
+    let asked = 0;
+    const show = (tpl, text, bad) => {
+        slugMsg.replaceChildren();
+        if (tpl) {
+            const line = tpl.content.firstElementChild.cloneNode(true);
+            line.querySelector('span').textContent = text;
+            slugMsg.append(line);
+        }
+        box?.classList.toggle('bad', bad);
+        if (bad) {
+            slug.setAttribute('aria-invalid', 'true');
+        } else {
+            slug.removeAttribute('aria-invalid');
+        }
+    };
+    const check = () => {
+        const value = slug.value.trim();
+        const mine = ++asked;
+        if (value === '') {
+            show(null, '', false);
+            return;
+        }
+        fetch(`${slug.dataset.check}?slug=${encodeURIComponent(value)}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+            .then((response) => (response.status === 200 ? response.json() : null))
+            .then((answer) => {
+                if (mine === asked && answer && typeof answer.ok === 'boolean') {
+                    show(answer.ok ? okTpl : badTpl, String(answer.message ?? ''), !answer.ok);
+                }
+            })
+            .catch(() => {});
+    };
+    const later = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(check, 500);
+    };
+    slug.addEventListener('input', () => {
+        edited = slug.value !== '';
+        later();
+    });
+    siteName?.addEventListener('input', () => {
+        if (!edited) {
+            slug.value = suggest(siteName.value);
+            later();
+        }
+    });
+}
+
+// Step 4a: asks for the state of the website being made until the run ends (ready or failed, or lost
+// on the way), then draws the page again. No time limit: it keeps asking, every 2 to 5 seconds, for as
+// long as the page is open. A lost connection is said under the bar, and the asking goes on.
+const poll = document.querySelector('[data-su-poll]');
+if (poll) {
+    const offline = poll.querySelector('[data-su-offline]');
+    let wait = 2000;
+    const ask = () => {
+        fetch(poll.dataset.suPoll, { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' })
+            .then((response) => {
+                if (response.status === 404) {
+                    window.location.reload();
+                    return null;
+                }
+                if (!response.ok) {
+                    throw new Error(String(response.status));
+                }
+                return response.json();
+            })
+            .then((answer) => {
+                if (!answer) {
+                    return;
+                }
+                if (offline) {
+                    offline.textContent = '';
+                }
+                if (!['queued', 'running'].includes(answer.state) || answer.stale) {
+                    window.location.reload();
+                    return;
+                }
+                wait = Math.min(wait + 1000, 5000);
+                window.setTimeout(ask, wait);
+            })
+            .catch(() => {
+                if (offline) {
+                    offline.textContent = offline.dataset.text;
+                }
+                wait = Math.min(wait * 2, 15000);
+                window.setTimeout(ask, wait);
+            });
+    };
+    window.setTimeout(ask, wait);
+}

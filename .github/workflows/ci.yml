@@ -212,7 +212,7 @@ jobs:
       # One red shard must not hide the others.
       fail-fast: false
       matrix:
-        shard: ['1/10', '2/10', '3/10', '4/10', '5/10', '6/10', '7/10', '8/10', '9/10', '10/10', arch]
+        shard: ['1/11', '2/11', '3/11', '4/11', '5/11', '6/11', '7/11', '8/11', '9/11', '10/11', '11/11', arch]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -292,7 +292,7 @@ jobs:
       - name: Migrate (PostgreSQL + extensions + restricted app role)
         run: php artisan migrate --database=pgsql_admin --force
 
-      # The suite is split into ten shards that run side by side, each on its own database, and the
+      # The suite is split into eleven shards that run side by side, each on its own database, and the
       # Arch suite runs as a job of its own. Pest splits the test classes by the times recorded in
       # tests/.pest/shards.json (rebuilt from green CI runs by scripts/ci-shard-timings.py); split
       # by count, one shard ran 13 of its 20 minutes and timed out on slow runners (20/11/2026:
@@ -302,7 +302,10 @@ jobs:
       # over seven; shard 1 took 16.5 and 19.3 minutes on main and ran out of its 20 three times that day), so
       # two more were added (about 12 a shard); on 16/12/2026, with the times rebuilt (891 classes, 106.7
       # minutes), five of the nine still took 15 to 16.5 minutes on run 49727848102 (main's nightly runs had
-      # three at 15 or more) and one ran out of its 20 on run 49717815026, so a tenth was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
+      # three at 15 or more) and one ran out of its 20 on run 49717815026, so a tenth was added; with the
+      # times rebuilt again (896 classes, 103.1 minutes, no WARN), three of the ten still took 12.6 to 14.8
+      # minutes on run 49762754174 against 9 to 10 for the rest (the slow ones change from run to run: the
+      # runner's speed, not the file), so an eleventh was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
       # process used to run every suite and reached the job's 30-minute limit. Most of the memory is the Arch suite's: its
       # rules parse the whole code base and keep it (measured 15/11/2026: 861M peak for its 210
       # tests alone, ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always
