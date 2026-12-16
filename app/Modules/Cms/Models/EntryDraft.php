@@ -21,9 +21,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * id; the entry's ulid is the address.
  *
  * `content` mirrors the revision snapshot field names:
- * {v, shared: {template_override, cover_media_id, meta, primary_category_id},
+ * {v, shared: {template_override, cover_media_id, meta, primary_category_id, page_kind},
  *  locales: {<locale>: {title, slug, body, excerpt, seo_title, seo_description, og_image_id, author_name}}}.
  * A change saved before author_name existed has no such key; applying it leaves the author as it is.
+ * page_kind is held for a page only (null: a plain page); a change without it leaves the page's kind.
  *
  * site_id is not mass-assignable: BelongsToSite stamps it from the tenant context.
  *
@@ -46,7 +47,7 @@ class EntryDraft extends Model
     public const array LOCALE_FIELDS = ['title', 'slug', 'body', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword'];
 
     /** The fields every language of a change shares (the snapshot's entry fields + the primary category). */
-    public const array SHARED_FIELDS = ['template_override', 'cover_media_id', 'meta', 'primary_category_id'];
+    public const array SHARED_FIELDS = ['template_override', 'cover_media_id', 'meta', 'primary_category_id', 'page_kind'];
 
     #[\Override]
     protected $fillable = ['entry_id', 'workflow_state', 'assigned_to', 'content', 'created_by', 'updated_by'];
