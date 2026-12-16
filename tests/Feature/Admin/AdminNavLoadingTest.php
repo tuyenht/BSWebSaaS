@@ -76,14 +76,31 @@ it('draws the bar, the status line and the layer in each admin frame', function 
         ->and(trim((string) $veil?->querySelector('.nvb-slow')?->textContent))->toBe('Mạng chậm, vẫn đang mở…');
 
     // A link that starts opening another page closes what board 01's _navTo closes: the drawer (and the menu
-    // laid over the console's rail), the top bar's drop-downs and, on a website, the search's result list.
+    // laid over the console's rail), the top bar's drop-downs and, on a website, the search's result list. Focus
+    // inside a top bar menu goes back to its button first, so the keyboard is not left on the page's body.
     expect($html)->toContain('@bs-nav-start.window="close()"')
-        ->and($html)->toContain('x-data="{ langOpen: false }" @bs-nav-start.window="langOpen = false"')
-        ->and($html)->toContain('x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="userOpen = false"');
+        ->and($html)->toContain('x-data="{ langOpen: false }" @bs-nav-start.window="if (langOpen) { $el.contains(document.activeElement) && $refs.langButton.focus(); langOpen = false }"')
+        ->and($html)->toContain('x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false }"');
+    expect($doc->querySelectorAll('button[x-ref="langButton"]'))->toHaveCount(1)
+        ->and($doc->querySelectorAll('button[x-ref="userButton"]'))->toHaveCount(1);
     if ($frame === 'website') {
         expect($html)->toContain('@bs-nav-start.window="drop = false; active = -1"');
     }
 })->with(['website', 'console']);
+
+it('closes the lists\' and editors\' menus and popovers when another page starts opening', function (): void {
+    // board 01's _navTo closes its open drop-down; these would otherwise stay over the layer (z 20–31 against 18)
+    $views = app_path('Modules/Admin/resources/views/');
+    $view = fn (string $path): string => (string) file_get_contents($views.$path);
+    $closes = 'x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))"';
+    foreach (['components/list/actions.blade.php', 'components/list/actions-kit.blade.php', 'components/list/langs.blade.php',
+        'components/editor-frame.blade.php', 'livewire/roles/create-menu.blade.php', 'livewire/entries/index.blade.php'] as $path) {
+        expect($view($path))->toContain($closes);
+    }
+    expect($view('components/list/langs.blade.php'))->toContain('x-on:bs-nav-start.window="pop = null"')
+        ->and($view('components/list/lock-tip.blade.php'))->toContain('x-on:bs-nav-start.window="tip = false; sticky = false"')
+        ->and($view('livewire/entries/editor.blade.php'))->toContain('x-on:click.outside="q = false" x-on:bs-nav-start.window="q = false"');
+});
 
 it('names the page a logo link opens, not the brand', function (): void {
     $doc = HTMLDocument::createFromString(navLoadingWebsiteHtml(), LIBXML_NOERROR);

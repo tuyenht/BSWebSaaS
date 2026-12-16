@@ -29,6 +29,10 @@ globalThis.document = window.document;
 globalThis.CustomEvent = window.CustomEvent;
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true, writable: true });
 
+// the page's own fetch, which the module watches as it loads
+const pageFetch = () => new Promise(() => {});
+window.fetch = pageFetch;
+
 mock.timers.enable({ apis: ['setTimeout'] });
 const { VEIL_MS, SLOW_MS, NAME_MAX, begin, end, isNavigateRequest, labelOf, navLinkOf, onNavigate, onPress, watchFetch } = await import('../../resources/js/admin-nav-loading.js');
 const doc = window.document;
@@ -198,7 +202,7 @@ function fakeWindow() {
             const promise = new Promise((resolve, reject) => {
                 settle = { resolve, reject };
             });
-            calls.push({ input, init, ...settle });
+            calls.push({ input, init, promise, ...settle });
             return promise;
         },
     };
@@ -277,7 +281,9 @@ test('a cancelled request, another page\'s prefetch, other requests and an offli
     calls[0].reject(abortError()); // a new link replaced it
     livewireRequest(win, '/admin/help'); // a hover prefetch of another link
     calls[1].reject(networkError());
-    win.fetch('/livewire/update', { method: 'POST' }).catch(() => {}); // not a page request
+    const update = win.fetch('/livewire/update', { method: 'POST' }); // not a page request
+    assert.equal(update, calls[2].promise, 'handed back untouched');
+    update.catch(() => {});
     calls[2].reject(networkError());
     await settle();
     assert.equal(root.getAttribute('data-nav-load'), 'busy');
@@ -294,6 +300,20 @@ test('a cancelled request, another page\'s prefetch, other requests and an offli
     await settle();
     assert.equal(root.getAttribute('data-nav-load'), 'busy', 'an answer waits for the new page');
     navigated();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+});
+
+test('another page\'s request still on its way does not hold back the failure of the page being opened', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/content?section=posts');
+    livewireRequest(win, '/admin/help'); // a hover prefetch of another link, still on its way
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[1].reject(networkError());
+    await settle();
+    calls[0].resolve({ text: () => Promise.resolve('<html></html>') });
+    await settle();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+    mock.timers.tick(SLOW_MS);
     assert.equal(root.hasAttribute('data-nav-load'), false);
 });
 
@@ -317,4 +337,9 @@ test('only requests carrying X-Livewire-Navigate are page requests; fetch is wat
     watchFetch(win);
     assert.equal(win.fetch, once);
     watchFetch({});
+});
+
+test('the module watches the window\'s own fetch as it loads', () => {
+    assert.notEqual(window.fetch, pageFetch);
+    assert.equal(window.fetch.bsNavWatched, true);
 });

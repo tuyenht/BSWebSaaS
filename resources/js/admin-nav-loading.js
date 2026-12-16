@@ -6,6 +6,10 @@
 // - after SLOW_MS: «Mạng chậm, vẫn đang mở…».
 // No time limit and nothing is cancelled here: a new link starts over for the new page, and the new page
 // (livewire:navigated) clears everything. The state is data-nav-load on <html> (busy · veil · slow).
+// The start sends bs-nav-start on window, as board 01's _navTo closes what is open: the frame's drawer, the
+// top bar's menus and search list, and the lists' and editors' menus and popovers close on it (focus inside
+// one goes back to its button). The save bars and the phone's bulk bar stay above the layer: a page with
+// unsaved changes is held by its leave guard before any navigation starts.
 // Left alone: a navigation a leave guard stopped (preventDefault on livewire:navigate), and a step back to
 // a page Livewire keeps in its cache (it shows at once). While offline Livewire stays on the page without a
 // word, so nothing is shown then, and going offline mid-way clears it (the frame's offline strip says why).
@@ -24,8 +28,8 @@ let slowTimer = null;
 let pressed = null;
 // the page on its way (path + query, from livewire:navigate), or null when unknown
 let target = null;
-// Livewire page requests (X-Livewire-Navigate) still waiting for their answer
-let inFlight = 0;
+// Livewire page requests (X-Livewire-Navigate) still waiting for their answer, by page (path + query)
+const inFlight = new Map();
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
 export function navLinkOf(target) {
@@ -164,9 +168,31 @@ export function isNavigateRequest(input, init) {
     }
 }
 
+function count(key, step) {
+    const n = (inFlight.get(key) ?? 0) + step;
+    if (n > 0) {
+        inFlight.set(key, n);
+    } else {
+        inFlight.delete(key);
+    }
+}
+
+// Page requests still on their way for the page being opened (every page's when that page is unknown):
+// another page's prefetch never holds back a failure of this one.
+function waiting() {
+    if (target !== null) {
+        return inFlight.get(target) ?? 0;
+    }
+    let n = 0;
+    inFlight.forEach((v) => {
+        n += v;
+    });
+    return n;
+}
+
 // A page request failed. Cancelled ones (a new link replaced it) and failures while offline are left to
 // their own paths. A failed prefetch makes Livewire ask again at once, so wait a turn and clear only when no
-// page request is still on its way and the failed one was for the page being opened.
+// request for the page being opened is still on its way and the failed one was for that page.
 function failed(error, uri) {
     if (error?.name === 'AbortError') {
         return;
@@ -175,7 +201,7 @@ function failed(error, uri) {
         return;
     }
     setTimeout(() => {
-        if (! document.documentElement.hasAttribute('data-nav-load') || inFlight > 0) {
+        if (! document.documentElement.hasAttribute('data-nav-load') || waiting() > 0) {
             return;
         }
         if (target === null || target === pageKey(uri)) {
@@ -196,9 +222,10 @@ export function watchFetch(win) {
             return request;
         }
         const uri = typeof input === 'string' || input instanceof URL ? input : input?.url;
-        inFlight += 1;
+        const key = pageKey(uri);
+        count(key, 1);
         request.then((response) => {
-            inFlight -= 1;
+            count(key, -1);
             // the page's words can still be cut off on their way
             const text = response?.text;
             if (typeof text === 'function') {
@@ -210,7 +237,7 @@ export function watchFetch(win) {
                 };
             }
         }, (error) => {
-            inFlight -= 1;
+            count(key, -1);
             failed(error, uri);
         });
         return request;

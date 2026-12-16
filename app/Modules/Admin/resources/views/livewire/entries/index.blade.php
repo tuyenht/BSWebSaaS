@@ -693,7 +693,7 @@
                                             default => ($homeLive ? 'optHome:' : 'opt:').$opt,
                                         }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp
-                                    <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" class="relative inline-block">
+                                    <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ __('entries.status_menu_label') }}"
                                             x-on:click="toggle($el)">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
                                         {{-- «Đổi trạng thái» over the row's moves (partials/row-menu-part): «Hủy hẹn giờ» asked first, «Hẹn giờ đăng»
