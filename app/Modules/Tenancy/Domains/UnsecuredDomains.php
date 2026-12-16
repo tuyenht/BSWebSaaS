@@ -1,0 +1,105 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tenancy\Domains;
+
+use App\Modules\Tenancy\Actions\EnableHttps;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use App\Modules\Tenancy\Models\Domain;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Throwable;
+
+/**
+ * The verified names whose HTTPS is neither on nor on its way, asked for again with no step of the
+ * owner's (design.md §28), on the same runs as the look at the waiting names:
+ *
+ *  - a verified name whose certificate was never requested (`ssl_status` NULL) — verified before
+ *    requests followed verification, or its request had to wait (asked moments ago, or a failed
+ *    job's hold on the name);
+ *  - a `pending` name whose job is gone: requested longer ago than a job can take
+ *    (STALE_AFTER_SECONDS) and no job in flight for it.
+ *
+ * Each is requested through EnableHttps::automatically, the request a verification makes, so the
+ * certificate authority's limits hold here too; a request that must wait is left for a later run.
+ * A failing name is left alone (it does not point here), and so is a `failed` one: after a failure
+ * it is the owner's «Thử lại». Only sites that are served (status active), as for the waiting names.
+ * The every-minute run looks only at the names attached in the last hour.
+ *
+ * `domains` is a GLOBAL table (D6): read with no tenant context; each request runs inside its
+ * site's. One name failing to process never stops the rest.
+ */
+final readonly class UnsecuredDomains
+{
+    public const int CHUNK = 100;
+
+    /** A `pending` row this old, with no job in flight, lost its job: the retry window and a margin. */
+    public const int STALE_AFTER_SECONDS = IssueDomainCertificate::SETTLES_WITHIN + 900;
+
+    public function __construct(
+        private Tenancy $tenancy,
+        private EnableHttps $https,
+    ) {}
+
+    /**
+     * @param  bool  $recent  only the names attached in the last WaitingDomains::RECENT_MINUTES
+     * @return list<array{site_id: int, https: list<string>}> the requests made, one per pair
+     */
+    public function request(bool $recent = false): array
+    {
+        $since = $recent ? CarbonImmutable::now()->subMinutes(WaitingDomains::RECENT_MINUTES) : null;
+        $requested = [];
+        $seen = [];
+
+        $this->unsecured($since)->chunkById(self::CHUNK, function (Collection $chunk) use (&$requested, &$seen): void {
+            foreach ($chunk as $row) {
+                $key = $row->site_id.'|'.DomainName::pairKey($row->hostname);
+
+                // Both spellings are requested together. A spelling whose job is still running does
+                // not stand for its pair: the other one is still looked at.
+                if (isset($seen[$key])) {
+                    continue;
+                }
+
+                if ($row->ssl_status === 'pending' && IssueDomainCertificate::inFlight($row->site_id, $row->hostname)) {
+                    continue;
+                }
+
+                $seen[$key] = true;
+
+                try {
+                    $names = $this->tenancy->enter($row->site_id, fn (): array => $this->https->automatically($row->hostname));
+                } catch (Throwable $e) {
+                    report($e);
+
+                    continue;
+                }
+
+                if ($names !== []) {
+                    $requested[] = ['site_id' => $row->site_id, 'https' => $names];
+                }
+            }
+        });
+
+        return $requested;
+    }
+
+    /** @return Builder<Domain> */
+    private function unsecured(?CarbonImmutable $since): Builder
+    {
+        $stale = CarbonImmutable::now()->subSeconds(self::STALE_AFTER_SECONDS);
+
+        return Domain::query()
+            ->where('kind', 'custom')->whereNotNull('verified_at')->whereNull('failing_since')
+            ->where(fn (Builder $query) => $query->whereNull('ssl_status')
+                ->orWhere(fn (Builder $pending) => $pending->where('ssl_status', 'pending')->where('updated_at', '<', $stale)))
+            ->when($since !== null, fn (Builder $query) => $query->where('created_at', '>=', $since))
+            ->whereExists(fn (QueryBuilder $site) => $site->selectRaw('1')->from('sites')
+                ->whereColumn('sites.id', 'domains.site_id')->where('sites.status', 'active'))
+            ->select(['id', 'site_id', 'hostname', 'ssl_status']);
+    }
+}

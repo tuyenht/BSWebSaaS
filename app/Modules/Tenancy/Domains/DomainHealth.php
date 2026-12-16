@@ -28,6 +28,12 @@ use Throwable;
  *
  * A week before a failing domain would stop being served it says so once more ('expiring').
  *
+ * DNS that gives no answer (`dns_unknown`) proves nothing either way, so a day without an answer
+ * changes nothing. But a name whose servers stay silent for UNKNOWN_DAYS — counted from the last
+ * definite answer, `checked_at` (only definite answers write it on a live name), else from when it
+ * was verified — counts as failing from then on: a domain whose servers are gone must not stay
+ * served for ever. Its `checked_at` keeps the time of the last answer.
+ *
  * Returns what changed, for the caller to audit, and announces it (DomainNeedsAttention) for the
  * site's managers — once per site and name, both spellings together. `domains` is a GLOBAL table
  * (D6): no tenant context. One domain failing to process never stops the rest.
@@ -39,6 +45,9 @@ final readonly class DomainHealth
     public const int LOST_AFTER_DAYS = 30;
 
     public const int WARN_DAYS_BEFORE_LOST = 7;
+
+    /** Days of DNS silence after which a live name counts as failing. */
+    public const int UNKNOWN_DAYS = 3;
 
     public function __construct(
         private Pointing $pointing,
@@ -136,10 +145,18 @@ final readonly class DomainHealth
         }
 
         $problem = $this->pointing->problem($domain->hostname);
+        $answered = true;
 
-        // DNS gave no answer: nothing is known, so nothing starts, grows or ends — tomorrow's look decides.
+        // DNS gave no answer: nothing is known, so nothing starts, grows or ends — tomorrow's look
+        // decides. Unless the silence has lasted UNKNOWN_DAYS since the last definite answer.
         if ($problem === 'dns_unknown') {
-            return null;
+            $lastAnswer = $domain->checked_at ?? $domain->verified_at;
+
+            if ($lastAnswer->gt(now()->subDays(self::UNKNOWN_DAYS))) {
+                return null;
+            }
+
+            $answered = false;
         }
 
         if ($problem === null) {
@@ -154,12 +171,15 @@ final readonly class DomainHealth
         }
 
         $since = $domain->failing_since ?? now();
+        $checkedAt = $answered ? now() : $domain->checked_at;
+        // A streak that DNS silence keeps going keeps the reason it started with.
+        $reason = $answered || $domain->failing_since === null ? $problem : $domain->failure_reason;
 
         if ($since->lt(now()->subDays(self::LOST_AFTER_DAYS))) {
-            DB::transaction(function () use ($domain, $problem): void {
+            DB::transaction(function () use ($domain, $checkedAt, $reason): void {
                 $domain->forceFill([
                     'verified_at' => null, 'ssl_status' => null, 'is_primary' => false,
-                    'checked_at' => now(), 'failure_reason' => $problem,
+                    'checked_at' => $checkedAt, 'failure_reason' => $reason,
                 ])->save();
                 PrimaryDomain::fallBackToSubdomain($domain->site_id);
             });
@@ -170,7 +190,11 @@ final readonly class DomainHealth
         }
 
         $first = $domain->failing_since === null;
-        $domain->forceFill(['checked_at' => now(), 'failing_since' => $since, 'failure_reason' => $problem])->save();
+        $domain->forceFill([
+            'checked_at' => $checkedAt,
+            'failing_since' => $since,
+            'failure_reason' => $reason,
+        ])->save();
 
         if ($first && $domain->is_primary) {
             $this->sites->forgetSite($domain->site_id);   // the site's other hosts stop sending visitors here

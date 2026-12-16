@@ -338,14 +338,14 @@ it('checks a waiting name and says it is not pointed yet, then holds a second ch
     expect(dsRow('tencongty.vn')?->verified_at)->toBeNull();
 });
 
-it('verifies a pointed name and offers HTTPS next', function (): void {
+it('verifies a pointed name and says the secure connection turns on by itself', function (): void {
     dsPair(1, 'tencongty.vn');
     $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
 
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Việc tiếp theo: bật kết nối bảo mật.')
+        ->assertSet('toast', 'tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSee('Bật kết nối bảo mật');
 
     expect(dsRow('tencongty.vn')?->verified_at)->not->toBeNull();
@@ -363,7 +363,7 @@ it('takes a contested name over once its owner published the proof', function ()
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
-        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Việc tiếp theo: bật kết nối bảo mật.');
+        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.');
 
     expect(dsHosts(2))->toBe(['b.test']);
 });
@@ -743,7 +743,7 @@ it('verifies each spelling by its own proof, and says when the other one still n
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tranh-chap.vn'))
-        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Việc tiếp theo: bật kết nối bảo mật.')
+        ->assertSet('toast', 'Đã xác minh bạn là chủ tranh-chap.vn. Website kia đã nhận thông báo. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.')
         ->assertSet('toastTone', 'success')
         // Only the other spelling's pair is left (design 21, disputeHalf), with its own
         // "Kiểm tra lại" in the block and its row saying another website holds it.
@@ -893,4 +893,57 @@ it('has no Domains page or link on a site not entitled to its own domains', func
 
     $this->actingAs($owner)->get('http://a.test/admin/settings/domains')->assertForbidden();
     $this->actingAs($owner)->get('http://a.test/admin/account')->assertOk()->assertDontSee('/admin/settings/domains');
+});
+
+// ── What the screen says while the secure connection waits ────────────────────────────────
+
+it('says the name servers could not be asked, never that the name is not pointed, when DNS gives no answer', function (): void {
+    dsPair(1, 'tencongty.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
+        ->assertSet('toast', 'Chưa hỏi được máy chủ tên miền của tencongty.vn lúc này — hệ thống sẽ tự kiểm tra lại.')
+        ->assertDontSee('Chưa thấy tencongty.vn trỏ về hệ thống');
+
+    expect(dsRow('tencongty.vn')?->verified_at)->toBeNull()
+        ->and(dsRow('tencongty.vn')?->failure_reason)->toBeNull();
+});
+
+it('shows a certificate request that got no result as an error to retry, and one still on its way as on its way', function (): void {
+    dsPair(1, 'cu.vn', ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)],
+        ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)]);
+    dsPair(1, 'moi.vn', ['verified_at' => now(), 'ssl_status' => 'pending'], ['verified_at' => now(), 'ssl_status' => 'pending']);
+
+    $html = dsScreen(dsMember(1, 'owner'))->html();
+
+    expect($html)->toContain('Lần bật trước chưa có kết quả. Hệ thống sẽ tự thử lại, hoặc bạn bấm Thử lại.')
+        ->and(substr_count($html, 'Lần bật trước chưa có kết quả'))->toBe(1)
+        ->and($html)->toContain('Đang bật kết nối bảo mật');
+});
+
+it('keeps an old request on its way while its job is still queued or running', function (): void {
+    dsPair(1, 'cu.vn', ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)],
+        ['verified_at' => now(), 'ssl_status' => 'active']);
+    IssueDomainCertificate::dispatch(1, 'cu.vn');
+
+    dsScreen(dsMember(1, 'owner'))
+        ->assertSee('Đang bật kết nối bảo mật')
+        ->assertDontSee('Lần bật trước chưa có kết quả');
+});
+
+it('states the real wait after a certificate job ended in failure, on the page and on the retry', function (): void {
+    $this->freezeTime();
+    dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    // The job's first try was 20 minutes ago: the name is held for the 40 minutes left of that hour.
+    Cache::put('domain-https:hold:tencongty.vn', now()->getTimestamp() + 40 * 60, 40 * 60);
+
+    dsScreen(dsMember(1, 'owner'))->assertSee('Thử lại sau 40 phút');
+
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'tencongty.vn'))
+        ->assertSet('toast', 'Vừa thử nhiều lần — hãy thử lại sau 40 phút.');
+
+    expect(dsRow('tencongty.vn')?->ssl_status)->toBe('failed');
+    Queue::assertNothingPushed();
 });

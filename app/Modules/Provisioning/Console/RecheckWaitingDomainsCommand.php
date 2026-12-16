@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Console;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Domains\WaitingDomains;
 use Illuminate\Console\Command;
 
@@ -16,6 +17,9 @@ use Illuminate\Console\Command;
  * that followed, and each site that lost a name to the proved owner on the sites' audit trails, as a
  * check by hand would. The site that lost a name is told by the admin's listener on
  * DomainNeedsAttention.
+ *
+ * The same runs ask again for HTTPS on the verified names whose request never went out or lost its
+ * job (Tenancy\Domains\UnsecuredDomains), each on the site's trail as the system.
  */
 final class RecheckWaitingDomainsCommand extends Command
 {
@@ -25,12 +29,13 @@ final class RecheckWaitingDomainsCommand extends Command
         {--recent : only the names attached in the last hour}';
 
     #[\Override]
-    protected $description = 'Check again the customer domains still waiting to be pointed or proved, and verify the ones that are.';
+    protected $description = 'Check again the customer domains still waiting to be pointed or proved, verify the ones that are, and ask again for HTTPS where a verified domain has none on its way.';
 
-    public function handle(WaitingDomains $waiting): int
+    public function handle(WaitingDomains $waiting, UnsecuredDomains $unsecured): int
     {
         $budget = $this->option('budget');
-        $verified = $waiting->recheck(is_numeric($budget) ? (int) $budget : null, (bool) $this->option('recent'));
+        $recent = (bool) $this->option('recent');
+        $verified = $waiting->recheck(is_numeric($budget) ? (int) $budget : null, $recent);
 
         foreach ($verified as $name) {
             Audit::record('tenancy.domain.verified', [
@@ -59,6 +64,23 @@ final class RecheckWaitingDomainsCommand extends Command
         }
 
         $this->info(count($verified).' verified.');
+
+        // Verified names whose HTTPS request never went out, or lost its job: asked for again.
+        $secured = $unsecured->request($recent);
+
+        foreach ($secured as $request) {
+            Audit::record('tenancy.domain.https_requested', [
+                'site_id' => $request['site_id'],
+                'actor_label' => 'system',
+                'meta' => ['hostnames' => $request['https']],
+            ]);
+
+            $this->line('https requested: '.implode(', ', $request['https']));
+        }
+
+        if ($secured !== []) {
+            $this->info(count($secured).' HTTPS requested.');
+        }
 
         return self::SUCCESS;
     }

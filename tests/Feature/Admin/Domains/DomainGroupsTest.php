@@ -5,6 +5,7 @@ use App\Modules\Tenancy\Domains\DomainGroups;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\PointingRecords;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
     seedTenancy();
+    Cache::flush();   // no certificate job of an earlier test stands in flight
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
     CarbonImmutable::setTestNow('2026-11-02 03:00:00');
 });
@@ -54,6 +56,7 @@ it('reads every state from the columns the engine keeps', function (array $runs,
     'another site holds it' => [['failure_reason' => 'needs_proof'], [], 'claim'],
     'pointed, no HTTPS' => [['verified_at' => '2026-11-01'], [], 'verified'],
     'certificate on its way' => [['verified_at' => '2026-11-01', 'ssl_status' => 'pending'], [], 'issuing'],
+    'certificate request with no job for over an hour' => [['verified_at' => '2026-11-01', 'ssl_status' => 'pending', 'updated_at' => '2026-11-02 01:30:00'], [], 'https_err'],
     'certificate failed' => [['verified_at' => '2026-11-01', 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued'], [], 'https_err'],
     'live' => [['verified_at' => '2026-11-01', 'ssl_status' => 'active'], ['verified_at' => '2026-11-01', 'ssl_status' => 'active'], 'active'],
     'failing for 3 days' => [['verified_at' => '2026-10-01', 'ssl_status' => 'active', 'failing_since' => '2026-10-30 03:00:00', 'failure_reason' => 'points_elsewhere'], [], 'failing'],

@@ -40,6 +40,9 @@ final class FakeDnsServers implements DnsTransport
     /** @var list<string> servers that never reply: each question costs its whole timeout */
     public array $dead = [];
 
+    /** @var list<string> questions ("name TYPE") no server replies to, the same way */
+    public array $deadQuestions = [];
+
     /** @var array<string, array<string, DnsReply>> server => "name TYPE" (or "tcp name TYPE") => reply */
     private array $replies = [];
 
@@ -113,7 +116,7 @@ final class FakeDnsServers implements DnsTransport
     {
         $this->asked[] = ['server' => $server, 'name' => $name, 'type' => $type, 'tcp' => $overTcp];
 
-        if (in_array($server, $this->dead, true)) {
+        if (in_array($server, $this->dead, true) || in_array($name.' '.$type, $this->deadQuestions, true)) {
             $this->now += $timeout;
 
             return null;

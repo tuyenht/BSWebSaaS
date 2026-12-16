@@ -9,6 +9,8 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -75,6 +77,8 @@ function spHttpsOff(): void
     DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->update(['ssl_status' => null]);
     foreach (['shop.example', 'www.shop.example'] as $host) {
         RateLimiter::clear('domain-https:'.$host);
+        // The certificate jobs the check queued have ended: they no longer hold the name.
+        Cache::lock(UniqueLock::getKey(new IssueDomainCertificate(1, $host)))->forceRelease();
     }
 }
 

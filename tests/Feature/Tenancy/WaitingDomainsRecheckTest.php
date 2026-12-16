@@ -246,6 +246,30 @@ it('looks only at names that never went live: not at live, failing or stopped on
         ->and(wdRow('hong.vn')?->failing_since)->not->toBeNull();
 });
 
+it('requests HTTPS for a live name that never had it, and for one whose request got lost, and notes each as the system', function (): void {
+    wdPair(1, 'cu.vn', ['verified_at' => now()], ['verified_at' => now()]);   // verified before HTTPS went automatic
+    wdPair(2, 'mat-viec.vn', ['verified_at' => now(), 'ssl_status' => 'pending', 'updated_at' => now()->subHours(2)], ['verified_at' => now(), 'ssl_status' => 'active']);
+    wdPair(2, 'dang-cap.vn', ['verified_at' => now(), 'ssl_status' => 'pending'], ['verified_at' => now(), 'ssl_status' => 'pending']);
+
+    $this->artisan('domains:recheck-waiting')->expectsOutputToContain('2 HTTPS requested.')->assertSuccessful();
+
+    expect(wdRow('cu.vn')?->ssl_status)->toBe('pending')
+        ->and(wdRow('www.cu.vn')?->ssl_status)->toBe('pending')
+        ->and(wdTrail())->toBe([
+            ['tenancy.domain.https_requested', 1, 'cu.vn,www.cu.vn', 'system'],
+            ['tenancy.domain.https_requested', 2, 'mat-viec.vn', 'system'],
+        ]);
+    Queue::assertPushed(IssueDomainCertificate::class, 3);
+
+    // The every-minute run looks only at names attached in the last hour.
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'cu.vn')->update(['ssl_status' => null, 'created_at' => now()->subHours(2)]);
+    Cache::flush();
+
+    $this->artisan('domains:recheck-waiting', ['--recent' => true])->doesntExpectOutputToContain('HTTPS requested')->assertSuccessful();
+
+    expect(wdRow('cu.vn')?->ssl_status)->toBeNull();
+});
+
 it('takes a contested name over once each spelling\'s proof is published, and notes it on the site that lost it', function (): void {
     wdPair(2, 'tranh-chap.vn', ['verified_at' => now(), 'ssl_status' => 'active'], ['verified_at' => now(), 'ssl_status' => 'active']);
     wdPair(1, 'tranh-chap.vn', ['failure_reason' => 'needs_proof'], ['failure_reason' => 'needs_proof']);

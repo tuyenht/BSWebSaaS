@@ -9,10 +9,13 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DomainHealth;
+use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
+use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use Carbon\CarbonImmutable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\Jobs\FakeJob;
@@ -313,6 +316,38 @@ it('requests a pending name again when its job is no longer there', function ():
     Queue::assertPushed(IssueDomainCertificate::class, 3);
 });
 
+it('keeps one job per site and name: a second site holding the same name still gets its own', function (): void {
+    IssueDomainCertificate::dispatch(1, 'shop.example');
+    IssueDomainCertificate::dispatch(2, 'shop.example');
+
+    expect(IssueDomainCertificate::inFlight(1, 'shop.example'))->toBeTrue()
+        ->and(IssueDomainCertificate::inFlight(2, 'shop.example'))->toBeTrue();
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+    Queue::assertPushed(IssueDomainCertificate::class, fn (IssueDomainCertificate $job): bool => $job->siteId === 2 && $job->host === 'shop.example');
+
+    // The site that holds the name now asks while the other site's job for it is still queued.
+    Cache::flush();
+    Queue::fake();
+    liveDomain(2, 'shop.example', $this->dns);
+    IssueDomainCertificate::dispatch(1, 'shop.example');   // the old owner's job, still queued
+
+    expect(httpsOnSite(2, fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example'])
+        ->and(httpsRow('shop.example')->ssl_status)->toBe('pending');
+    Queue::assertPushed(IssueDomainCertificate::class, fn (IssueDomainCertificate $job): bool => $job->siteId === 2);
+});
+
+it('never marks a name pending when its job could not be queued', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    // A job for the name is already queued (another worker queued it between the look and the request).
+    Cache::lock(UniqueLock::getKey(new IssueDomainCertificate(1, 'shop.example')), 3600)->get();
+
+    expect(httpsOnSite(1, fn () => app(EnableHttps::class)->automatically('shop.example')))->toBe([])
+        ->and(httpsRow('shop.example')->ssl_status)->toBeNull()
+        ->and(httpsReason(fn () => httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('in_progress')
+        ->and(httpsRow('shop.example')->ssl_status)->toBeNull();
+    Queue::assertNothingPushed();
+});
+
 // ── The certificate job ─────────────────────────────────────────────────────────────────────
 
 /** The certificate job as the queue runs it, on its $attempt-th try. */
@@ -511,6 +546,153 @@ it('never makes the spelling that only redirects primary', function (): void {
     Event::assertNotDispatched(DomainMadePrimary::class);
 });
 
+// ── The site hears that its secure connection is on ─────────────────────────────────────────
+
+it('tells the site once that the secure connection is on, and that the domain became primary in the same step', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner(null);
+    Event::fake([DomainNeedsAttention::class]);
+
+    app()->call([certificateJob(1), 'handle']);
+    app()->call([certificateJob(1), 'handle']);   // a stray second run finds the certificate already on
+
+    expect(httpsRow('shop.example')->is_primary)->toBeTrue();
+    Event::assertDispatchedTimes(DomainNeedsAttention::class, 1);
+    Event::assertDispatched(DomainNeedsAttention::class, fn (DomainNeedsAttention $e): bool => $e->siteId === 1 && $e->variant === 'secured_primary' && $e->hostnames === ['shop.example']);
+});
+
+it('tells the site once that the secure connection is on when the domain does not become primary', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'second.example', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => null, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    provisioner(null);
+    Event::fake([DomainNeedsAttention::class]);
+
+    app()->call([certificateJob(1), 'handle']);
+
+    expect(httpsRow('shop.example')->is_primary)->toBeFalse();
+    Event::assertDispatchedTimes(DomainNeedsAttention::class, 1);
+    Event::assertDispatched(DomainNeedsAttention::class, fn (DomainNeedsAttention $e): bool => $e->variant === 'secured' && $e->hostnames === ['shop.example']);
+});
+
+it('says nothing for the spelling that only redirects, nor for a certificate that failed', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    $this->dns->pointHere('www.shop.example');
+    httpsOnSite(1, fn () => app(CheckDomain::class)->handle('www.shop.example'));   // www verified, requested
+    liveDomain(2, 'other.example', $this->dns);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'other.example')->update(['ssl_status' => 'pending']);
+    Event::fake([DomainNeedsAttention::class]);
+
+    provisioner(null);
+    app()->call([certificateJob(1, 'www.shop.example'), 'handle']);
+
+    provisioner('certificate_not_issued');
+    $job = (new IssueDomainCertificate(2, 'other.example'))->withFakeQueueInteractions();
+    assert($job->job instanceof FakeJob);
+    $job->job->attempts = 5;
+    app()->call([$job, 'handle']);
+
+    expect(httpsRow('www.shop.example')->ssl_status)->toBe('active')
+        ->and(httpsRow('other.example')->ssl_status)->toBe('failed');
+    Event::assertNotDispatched(DomainNeedsAttention::class);
+});
+
+// ── A failed certificate holds the name for the hour of its first try ───────────────────────
+
+it('holds a name whose job failed until an hour after that job\'s first try, for the HTTPS step and the automatic request', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner('certificate_not_issued');
+
+    app()->call([certificateJob(1), 'handle']);   // first try, now
+    $this->travel(40)->minutes();
+    app()->call([certificateJob(5), 'handle']);   // last try, 40 minutes later (the queue ran late): failed
+
+    RateLimiter::clear('domain-https:shop.example');
+    releaseCertificateHold(1, 'shop.example');
+
+    expect(httpsRow('shop.example')->ssl_status)->toBe('failed')
+        ->and(EnableHttps::waitSeconds('shop.example'))->toBe(20 * 60)
+        ->and(httpsReason(fn () => httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('too_many_attempts')
+        ->and(httpsOnSite(1, fn () => app(EnableHttps::class)->automatically('shop.example')))->toBe([])
+        ->and(httpsRow('shop.example')->ssl_status)->toBe('failed');
+
+    $this->travel(20)->minutes();
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(0)
+        ->and(httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example']);
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+});
+
+it('holds the name for an hour from the earliest its first try could have been when that try left no note', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner('certificate_not_issued');
+
+    app()->call([certificateJob(5), 'handle']);   // tries 1–4 took at least 2+5+10+20 minutes
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600 - 2220);
+
+    // A job that broke on its single try holds the name for the full hour.
+    Cache::flush();
+    (new IssueDomainCertificate(1, 'shop.example'))->failed(new RuntimeException('timed out'));
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
+});
+
+it('lets the request through when the hold cannot be read', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+    Cache::put('domain-https:hold:shop.example', 'not a time', 3600);
+
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(0)
+        ->and(httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example']);
+});
+
+// ── The sweep requests what was never requested, or got lost ────────────────────────────────
+
+it('requests HTTPS for a verified name that never had it requested, and for one pending with no job for over an hour', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);   // verified, ssl_status null (as before HTTPS went automatic)
+    liveDomain(2, 'old.example', $this->dns);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'old.example')->update(['ssl_status' => 'pending', 'updated_at' => now()->subMinutes(80)]);
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([
+        ['site_id' => 1, 'https' => ['shop.example']],
+        ['site_id' => 2, 'https' => ['old.example']],
+    ])->and(httpsRow('shop.example')->ssl_status)->toBe('pending');
+    Queue::assertPushed(IssueDomainCertificate::class, 2);
+});
+
+it('leaves a fresh pending name, a pending name whose job still runs, a failing one and a failed one to themselves', function (): void {
+    $insert = fn (string $host, array $columns) => DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(), ...$columns,
+    ]);
+    $insert('fresh.example', ['ssl_status' => 'pending', 'updated_at' => now()->subMinutes(60)]);
+    $insert('running.example', ['ssl_status' => 'pending', 'updated_at' => now()->subHours(2)]);
+    IssueDomainCertificate::dispatch(1, 'running.example');
+    $insert('failing.example', ['ssl_status' => null, 'failing_since' => now(), 'failure_reason' => 'not_pointing']);
+    $insert('failed.example', ['ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([]);
+    Queue::assertPushed(IssueDomainCertificate::class, 1);   // only the job dispatched above
+});
+
+it('requests the other spelling of a pair while the first one\'s job still runs', function (): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['shop.example', 'www.shop.example'])->update(['verified_at' => now()]);
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'pending', 'updated_at' => now()->subHours(2)]);
+    IssueDomainCertificate::dispatch(1, 'shop.example');
+
+    expect(app(UnsecuredDomains::class)->request())->toBe([['site_id' => 1, 'https' => ['www.shop.example']]]);
+});
+
 // ── Primary ─────────────────────────────────────────────────────────────────────────────────
 
 it('makes a domain with HTTPS on the primary, and the site still has exactly one', function (): void {
@@ -641,6 +823,41 @@ it('skips a live domain whose DNS gives no answer: no failing streak, no notice,
 
     expect(app(DomainHealth::class)->sweep())->toBe([])
         ->and(httpsRow('shop.example')->verified_at)->not->toBeNull()
+        ->and(httpsRow('shop.example')->failure_reason)->toBe('points_elsewhere');
+});
+
+it('starts the failing streak once DNS has given no answer for three days since its last answer', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $this->dns->unknown = ['shop.example'];
+    $lastAnswer = now()->subDays(3)->addHour();
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['checked_at' => $lastAnswer]);
+
+    expect(app(DomainHealth::class)->sweep())->toBe([])
+        ->and(httpsRow('shop.example')->failing_since)->toBeNull();
+
+    $this->travel(2)->hours();
+
+    expect(app(DomainHealth::class)->sweep())->toBe([['site_id' => 1, 'hostname' => 'shop.example', 'event' => 'failing']])
+        ->and(httpsRow('shop.example')->failing_since)->not->toBeNull()
+        ->and(httpsRow('shop.example')->verified_at)->not->toBeNull()
+        // The last definite answer stays the clock: a silent day writes nothing over it.
+        ->and(CarbonImmutable::parse(httpsRow('shop.example')->checked_at)->getTimestamp())->toBe($lastAnswer->getTimestamp())
+        ->and(app(DomainHealth::class)->sweep())->toBe([]);   // reported once
+
+    // An answer that the name points here ends the streak.
+    $this->dns->unknown = [];
+
+    expect(app(DomainHealth::class)->sweep())->toBe([['site_id' => 1, 'hostname' => 'shop.example', 'event' => 'recovered']]);
+});
+
+it('stops serving a domain failing for 30 days whose DNS has been silent for three days, keeping why it started failing', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $this->dns->unknown = ['shop.example'];
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')
+        ->update(['failing_since' => now()->subDays(31), 'failure_reason' => 'points_elsewhere', 'checked_at' => now()->subDays(4)]);
+
+    expect(app(DomainHealth::class)->sweep())->toBe([['site_id' => 1, 'hostname' => 'shop.example', 'event' => 'lost']])
+        ->and(httpsRow('shop.example')->verified_at)->toBeNull()
         ->and(httpsRow('shop.example')->failure_reason)->toBe('points_elsewhere');
 });
 

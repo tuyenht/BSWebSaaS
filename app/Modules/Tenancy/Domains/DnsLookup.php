@@ -9,8 +9,9 @@ namespace App\Modules\Tenancy\Domains;
  * tests answer without the network; AuthoritativeDnsLookup asks the domain's own name servers,
  * SystemDnsLookup the server's resolver. Nothing here throws. Every method tells two outcomes apart:
  *
- *  - a list: DNS answered — empty when the name, or the type, has nothing there;
- *  - null: DNS gave no usable answer (servers dead or refusing, the time ran out). Nothing can be
+ *  - a list: DNS answered — empty when the name, or the type, has nothing there, or (for the
+ *    authoritative lookup) when every server in charge replied and none of them serves the name;
+ *  - null: DNS gave no usable answer (a server silent, the time ran out). Nothing can be
  *    concluded: a caller never verifies on it and never counts it as a failure either.
  */
 interface DnsLookup

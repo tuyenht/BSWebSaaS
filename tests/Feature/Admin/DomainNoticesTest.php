@@ -7,6 +7,7 @@ use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Contracts\DomainProvisioner;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -188,6 +189,26 @@ it('tells them when a check finds the domain no longer points here, and when a c
     expect(array_column(noticesTo($owner), 'variant'))->toBe(['failing', 'recovered']);
 });
 
+it('rings the bell without mail, once, when the secure connection of a domain turns on', function (): void {
+    $owner = domainManager(1, 'owner');
+    noticeLivePair($this->dns);
+    app()->instance(DomainProvisioner::class, new class implements DomainProvisioner
+    {
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            return null;
+        }
+    });
+
+    app()->call([new IssueDomainCertificate(1, 'shop.example'), 'handle']);
+    app()->call([new IssueDomainCertificate(1, 'www.shop.example'), 'handle']);   // the spelling that only redirects
+    app()->call([new IssueDomainCertificate(1, 'shop.example'), 'handle']);       // already on: nothing new
+
+    // It was the site's first own domain, so it became the main address in the same step: one notice says both.
+    expect(noticesTo($owner))->toBe([['variant' => 'secured_primary', 'hostnames' => ['shop.example'], 'channels' => [SiteDatabaseChannel::class]]]);
+});
+
 it('reads every notice in plain words', function (string $variant): void {
     $owner = domainManager(1, 'owner');
     $data = (new DomainNoticeNotification($variant, ['shop.example', 'www.shop.example'], '01/01/2027'))->toSiteDatabase($owner);
@@ -196,7 +217,7 @@ it('reads every notice in plain words', function (string $variant): void {
     expect($notice->summary())->toContain('shop.example, www.shop.example')
         ->and($notice->summary())->not->toContain('notifications.')
         ->and($notice->summary())->not->toContain(':until');
-})->with(['failing', 'expiring', 'lost', 'recovered', 'wait_expired', 'taken_over']);
+})->with(['failing', 'expiring', 'lost', 'recovered', 'wait_expired', 'taken_over', 'secured', 'secured_primary']);
 
 it('writes the bell entry in plain words on the site it concerns', function (): void {
     Notification::swap(new ChannelManager(app()));   // really send: queue is sync in tests

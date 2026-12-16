@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Domains;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Models\Domain;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -19,7 +20,9 @@ use Illuminate\Support\Collection;
  *  - waiting: not verified, no streak — unless the name is contested: a check found another site
  *    claiming it (`needs_proof`), or another site already serves it. Only that it is held
  *    elsewhere is known here; never which site holds it;
- *  - verified names read their HTTPS state, or their failing streak and the days it has left.
+ *  - verified names read their HTTPS state, or their failing streak and the days it has left. A
+ *    request whose job is gone (`pending` past UnsecuredDomains::STALE_AFTER_SECONDS, no job in
+ *    flight) reads as not turned on (`https_err`, reason `stalled`), so the owner can try again.
  *
  * `domains` is a GLOBAL table with no row-level security: every read names the site. A site has a
  * handful of names (the plan's limit bounds them), so one capped query reads them all.
@@ -31,7 +34,7 @@ final readonly class DomainGroups
 
     private const array COLUMNS = [
         'id', 'site_id', 'hostname', 'kind', 'is_primary', 'ssl_status', 'verified_at', 'failing_since',
-        'failure_reason', 'pointing_method', 'is_redirect', 'created_at',
+        'failure_reason', 'pointing_method', 'is_redirect', 'created_at', 'updated_at',
     ];
 
     public function __construct(private SiteTime $time) {}
@@ -93,7 +96,7 @@ final readonly class DomainGroups
                 ? $this->time->forDisplay(CarbonImmutable::instance($runs->created_at)->addDays(DomainHealth::WAIT_DAYS))
                 : null,
             until: in_array($state, ['failing', 'expiring'], true) ? $until : null,
-            httpsError: $state === 'https_err' ? self::httpsError($runs->failure_reason) : null,
+            httpsError: $state === 'https_err' ? self::httpsError($runs) : null,
             byNumber: $runs->pointing_method === PointingMethod::ARecord->value,
             byName: $runs->pointing_method === PointingMethod::Alias->value,
             altVerified: $alt?->verified_at !== null,
@@ -118,7 +121,7 @@ final readonly class DomainGroups
         }
 
         return match ($runs->ssl_status) {
-            'pending' => 'issuing',
+            'pending' => self::stalled($runs) ? 'https_err' : 'issuing',
             'failed' => 'https_err',
             'active' => 'active',
             default => 'verified',
@@ -166,10 +169,22 @@ final readonly class DomainGroups
         return array_fill_keys(Cast::strings($held), true);
     }
 
-    /** What the certificate step's failure means for the owner; a reason it does not name reads as not pointed. */
-    private static function httpsError(?string $reason): string
+    /** A `pending` request whose job is gone: older than any job takes, and none in flight. */
+    private static function stalled(Domain $row): bool
     {
-        return match ($reason) {
+        return $row->updated_at !== null
+            && $row->updated_at->lt(CarbonImmutable::now()->subSeconds(UnsecuredDomains::STALE_AFTER_SECONDS))
+            && ! IssueDomainCertificate::inFlight($row->site_id, $row->hostname);
+    }
+
+    /** What the certificate step's failure means for the owner; a reason it does not name reads as not pointed. */
+    private static function httpsError(Domain $row): string
+    {
+        if ($row->ssl_status === 'pending') {
+            return 'stalled';
+        }
+
+        return match ($row->failure_reason) {
             'points_elsewhere' => 'elsewhere',
             'proxy' => 'proxy',
             'caa' => 'caa',

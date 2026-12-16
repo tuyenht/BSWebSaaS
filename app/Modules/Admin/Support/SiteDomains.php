@@ -144,12 +144,13 @@ final readonly class SiteDomains
     }
 
     /**
-     * Whether a request for HTTPS on $host was made a moment ago, so the screen can say "try again
-     * later" even after a reload. A cache read; changes nothing.
+     * Minutes before HTTPS on $host may be asked for again (0 = now): the spacing between requests,
+     * or a failed request's hold on the name — so the screen states the real wait, even after a
+     * reload. A cache read; changes nothing.
      */
-    public static function httpsMustWait(string $host): bool
+    public static function httpsWaitMinutes(string $host): int
     {
-        return EnableHttps::mustWait($host);
+        return (int) ceil(EnableHttps::waitSeconds($host) / 60);
     }
 
     /**

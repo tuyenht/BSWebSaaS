@@ -16,19 +16,39 @@
 
 declare(strict_types=1);
 
-$udp = @stream_socket_server('udp://127.0.0.1:0', $errno, $error, STREAM_SERVER_BIND);
-$local = $udp === false ? false : stream_socket_get_name($udp, false);
+// A free UDP port, then TCP on the same port; another process may hold that TCP port, so the pair
+// is bound again on a fresh port (up to 10 tries).
+$udp = false;
+$tcp = false;
+$port = 0;
+$error = '';
 
-if ($udp === false || $local === false) {
-    fwrite(STDERR, "udp bind failed: {$error}\n");
-    exit(1);
+for ($try = 0; $try < 10; $try++) {
+    $udp = @stream_socket_server('udp://127.0.0.1:0', $errno, $error, STREAM_SERVER_BIND);
+    $local = $udp === false ? false : stream_socket_get_name($udp, false);
+
+    if ($udp === false || $local === false) {
+        if ($udp !== false) {
+            fclose($udp);
+            $udp = false;
+        }
+
+        continue;
+    }
+
+    $port = (int) substr((string) strrchr($local, ':'), 1);
+    $tcp = @stream_socket_server('tcp://127.0.0.1:'.$port, $errno, $error);
+
+    if ($tcp !== false) {
+        break;
+    }
+
+    fclose($udp);
+    $udp = false;
 }
 
-$port = (int) substr((string) strrchr($local, ':'), 1);
-$tcp = @stream_socket_server('tcp://127.0.0.1:'.$port, $errno, $error);
-
-if ($tcp === false) {
-    fwrite(STDERR, "tcp bind failed: {$error}\n");
+if ($udp === false || $tcp === false) {
+    fwrite(STDERR, "bind failed: {$error}\n");
     exit(1);
 }
 

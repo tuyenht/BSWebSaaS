@@ -130,3 +130,20 @@ it('tells a zone without servers of its own from a resolver that gives no answer
         ->and($transport->zoneServers('refused.vn', 2.0))->toBeNull()
         ->and((hrtime(true) - $start) / 1e9)->toBeLessThan(3.0);
 });
+
+it('reads a resolv.conf that named no resolver again on the next call', function () use (&$dnsFixture): void {
+    $conf = tempnam(sys_get_temp_dir(), 'resolv');
+    file_put_contents((string) $conf, "# no resolver yet\n");
+    $transport = fixtureTransport($dnsFixture['port'], null, (string) $conf);
+
+    try {
+        $before = $transport->zoneServers('vn', 2.0);
+        file_put_contents((string) $conf, "nameserver 127.0.0.1\n");
+        $after = $transport->zoneServers('vn', 2.0);
+    } finally {
+        unlink((string) $conf);
+    }
+
+    expect($before)->toBeNull()
+        ->and($after)->toEqualCanonicalizing(['45.1.0.1', '45.1.0.2']);
+});

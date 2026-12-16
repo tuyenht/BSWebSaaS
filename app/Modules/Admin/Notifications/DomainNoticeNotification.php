@@ -19,8 +19,10 @@ use Throwable;
 /**
  * A website's own domain needs its managers (design.md §28): it stopped pointing here, it will
  * stop being served in a week, it stopped being served, it points here again, a name nobody
- * pointed was dropped — or another site proved it owns the name and took it. Both spellings of a
- * name (with and without `www.`) travel in one notice.
+ * pointed was dropped — or another site proved it owns the name and took it. Also the good news
+ * that its secure connection (HTTPS) came on, with, in the same notice, that it became the main
+ * domain when the platform made it so (`secured_primary`). Both spellings of a name (with and
+ * without `www.`) travel in one notice.
  *
  * The warnings also go by mail; good news and an expired wait only ring the bell. A takeover is a
  * security notice that cannot be switched off; the rest follow each person's choice.
@@ -35,7 +37,7 @@ final class DomainNoticeNotification extends Notification implements ShouldQueue
     public int $tries = 3;
 
     /**
-     * @param  'failing'|'expiring'|'lost'|'recovered'|'wait_expired'|'taken_over'  $variant
+     * @param  'failing'|'expiring'|'lost'|'recovered'|'wait_expired'|'taken_over'|'secured'|'secured_primary'  $variant
      * @param  list<string>  $hostnames
      * @param  string|null  $until  the day the domain stops being served, in the site's time
      */

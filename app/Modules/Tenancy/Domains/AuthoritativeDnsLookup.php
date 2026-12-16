@@ -18,10 +18,11 @@ use Closure;
  * an answer. Name servers are asked over IPv4 only: a domain whose servers have IPv6 addresses only
  * gets no answer.
  *
- * Two outcomes are kept apart (DnsLookup): an authoritative answer — a list, empty when the name
- * has nothing there, or when its aliases loop or run past the step limit — and no authoritative
- * answer at all (every server dead, lame or refusing, the time spent): null, "unknown". There is no
- * fallback to a caching resolver.
+ * Two outcomes are kept apart (DnsLookup): a definite answer — a list, empty when the name has
+ * nothing there, when its aliases loop or run past the step limit, or when every server of its
+ * zone replied and none is in charge of it (lame, refusing, failing) — and no answer at all (every
+ * server silent or one of them silent, the time spent): null, "unknown". There is no fallback to a
+ * caching resolver.
  *
  * One lookup object may serve a whole run over many names: it keeps what it learned about name
  * servers, but only what it learned for sure — a failure is never kept, so one timeout never
@@ -88,12 +89,17 @@ final class AuthoritativeDnsLookup implements DnsLookup
         $name = self::normalize($host);
 
         // Both families must be answered: a lost IPv6 answer could hide an address that still
-        // points at another server, and the domain would pass as pointing here.
+        // points at another server, and the domain would pass as pointing here. A family whose
+        // servers are all lame fails the whole name — never "pointing" on the other family alone.
         $v4 = $this->resolve($name, 'A', 0);
-        $v6 = $v4 === null ? null : $this->resolve($name, 'AAAA', 0);
+        $v6 = is_array($v4) ? $this->resolve($name, 'AAAA', 0) : $v4;
 
         if ($v4 === null || $v6 === null) {
             return null;
+        }
+
+        if ($v4 === false || $v6 === false) {
+            return [];
         }
 
         $addresses = [];
@@ -119,6 +125,10 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
         $values = $this->resolve(self::normalize($host), 'TXT', 0);
 
+        if ($values === false) {
+            return [];
+        }
+
         return $values === null ? null : array_map(trim(...), $values);
     }
 
@@ -142,12 +152,13 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
     /**
      * The $type values of $name from its authoritative servers: a list (empty when the name or the
-     * type does not exist there, or when its aliases loop or run past the step limit), or null when
-     * no authoritative answer was obtained.
+     * type does not exist there, or when its aliases loop or run past the step limit); false when
+     * every server of a zone on the way replied and none was in charge of the name (askAny); null
+     * when no answer was obtained.
      *
-     * @return list<string>|null
+     * @return list<string>|false|null
      */
-    private function resolve(string $name, string $type, int $depth): ?array
+    private function resolve(string $name, string $type, int $depth): array|false|null
     {
         $seen = [];
         $steps = 0;
@@ -181,6 +192,11 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
                 if ($reply === null) {
                     return null;
+                }
+
+                // Every server answered, and none is in charge of the name: a definite failure.
+                if ($reply === false) {
+                    return false;
                 }
 
                 if ($reply->authoritative) {
@@ -271,21 +287,36 @@ final class AuthoritativeDnsLookup implements DnsLookup
     /**
      * The first usable reply from $servers, trying each address in turn (a dead or lame server
      * falls through to the next): an authoritative answer, or a referral to a zone below $zone on
-     * the way to $name. Null when none gave one within the budget.
+     * the way to $name.
+     *
+     * When none gives one, two cases are kept apart:
+     *  - false, a definite answer: every server asked replied, and every reply was lame — refused,
+     *    failed, not authoritative, or a referral that leads nowhere. The name has no working
+     *    servers, as surely as if it did not exist;
+     *  - null, unknown: no server replied, or one stayed silent (a timeout, an unreachable
+     *    address, an address that could not be found in time), or the time ran out. A silent
+     *    server might have answered.
      *
      * @param  list<array{host: string, ips: list<string>}>  $servers
      */
-    private function askAny(array $servers, string $name, string $type, string $zone, int $depth): ?DnsReply
+    private function askAny(array $servers, string $name, string $type, string $zone, int $depth): DnsReply|false|null
     {
+        $replied = false;
+        $silent = false;
+
         foreach ($servers as $server) {
             $ips = $server['ips'];
 
             if ($ips === []) {
                 if ($depth >= self::MAX_SERVER_DEPTH || $this->remaining() <= 0) {
+                    $silent = true;
+
                     continue;
                 }
 
-                $ips = $this->serverAddresses[$server['host']] ?? $this->resolve($server['host'], 'A', $depth + 1) ?? [];
+                $found = $this->serverAddresses[$server['host']] ?? $this->resolve($server['host'], 'A', $depth + 1);
+                $silent = $silent || $found === null;
+                $ips = is_array($found) ? $found : [];
 
                 // Only addresses found are kept: a failure is tried again for the next name.
                 if ($ips !== []) {
@@ -304,7 +335,15 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
                 $reply = $this->exchange($ip, $name, $type);
 
-                if ($reply === null || ! in_array($reply->rcode, [DnsReply::NOERROR, DnsReply::NXDOMAIN], true)) {
+                if ($reply === null) {
+                    $silent = true;
+
+                    continue;
+                }
+
+                $replied = true;
+
+                if (! in_array($reply->rcode, [DnsReply::NOERROR, DnsReply::NXDOMAIN], true)) {
                     continue;
                 }
 
@@ -314,7 +353,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
             }
         }
 
-        return null;
+        return $replied && ! $silent ? false : null;
     }
 
     /** One question to one server over UDP, again over TCP when the UDP reply was cut short. */

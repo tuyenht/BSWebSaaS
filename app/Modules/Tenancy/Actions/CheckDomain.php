@@ -47,9 +47,10 @@ use RuntimeException;
  * commits; so is a check that starts or ends a live domain's failing streak ('failing' /
  * 'recovered'), since the daily sweep will then see nothing new.
  *
- * When DNS gives no answer (`dns_unknown`: servers dead, or the check's time spent) nothing is
- * concluded: the name is not verified and its row keeps its state — no streak starts or ends; only
- * the time of the look is written. The caller shows it as not pointed yet.
+ * When DNS gives no answer (`dns_unknown`: a server silent, or the check's time spent) nothing is
+ * concluded: the name is not verified and its row keeps its state — no streak starts or ends. A
+ * waiting name records the time of the look; a live name's `checked_at` stays the time of its last
+ * definite answer (DomainHealth counts silence from it). The caller says DNS could not be asked.
  *
  * Returns the outcome instead of throwing for DNS states — those are ordinary, the caller shows
  * them. Who may manage a site's domains is the caller's check. The DNS lookups (probe) come first,
@@ -272,9 +273,10 @@ final readonly class CheckDomain
             $changed = self::stateOf($mine) !== $seen;
 
             // DNS gave no answer: never verified on it, and the row's state stays as it was (no
-            // streak starts or ends); only the look itself is recorded.
+            // streak starts or ends). A waiting name records the look; a live one keeps the time of
+            // its last definite answer, from which the daily sweep counts how long DNS stays silent.
             if ($pointing === 'dns_unknown') {
-                if (! $changed) {
+                if (! $changed && $mine->verified_at === null) {
                     $mine->forceFill(['checked_at' => now()])->save();
                 }
 

@@ -318,7 +318,10 @@ final class Domains extends Component
                     throw $e;
                 }
 
-                // The screen reads the wait from the limiter itself, so it survives a reload.
+                // Said now, with the real wait; the screen also reads it from the limiter and the
+                // hold, so it survives a reload.
+                $this->flash(__('admin.domains_https_err_ratelimit', ['minutes' => SiteDomains::httpsWaitMinutes($group->runs)]), 'error');
+
                 return;
             }
 
@@ -626,15 +629,32 @@ final class Domains extends Component
             'records' => fn (DomainGroup $g): array => PointingRecords::for($g->runs, $g->alt, ($this->apex[$g->name] ?? null) === 'ip' ? $this->serverIp() : null),
             'proof' => fn (DomainGroup $g): array => $this->proof($g),
             'twinProof' => fn (DomainGroup $g): ?array => $g->altClaim && $g->alt !== null ? $this->proof($g, $g->alt) : null,
-            'retryLater' => array_fill_keys(array_map(
-                fn (DomainGroup $g): string => $g->name,
-                array_filter($overview->groups, fn (DomainGroup $g): bool => $g->state === 'https_err' && SiteDomains::httpsMustWait($g->runs)),
-            ), true),
+            'retryLater' => $this->retryLater($overview),
             'poll' => $poll,
             'added' => $this->addStep === 2 && $this->addedName !== null ? $overview->find($this->addedName) : null,
             'confirmGroup' => $this->confirmName !== null ? $overview->find($this->confirmName) : null,
             'addPreview' => $this->addPreview(),
         ];
+    }
+
+    /**
+     * The minutes each name whose HTTPS failed must wait before «Thử lại» may ask again.
+     *
+     * @return array<string, int>
+     */
+    private function retryLater(DomainOverview $overview): array
+    {
+        $wait = [];
+
+        foreach ($overview->groups as $group) {
+            $minutes = $group->state === 'https_err' ? SiteDomains::httpsWaitMinutes($group->runs) : 0;
+
+            if ($minutes > 0) {
+                $wait[$group->name] = $minutes;
+            }
+        }
+
+        return $wait;
     }
 
     // ── Results ──────────────────────────────────────────────────────────────
@@ -645,6 +665,13 @@ final class Domains extends Component
 
         if ($result->status === 'needs_proof') {
             $this->flash(__('admin.domains_msg_claim'), 'error');
+
+            return;
+        }
+
+        // DNS gave no answer: nothing is known about the name, so it is not called "not pointed".
+        if ($result->status === 'dns_unknown') {
+            $this->flash(__('admin.domains_toast_dns_unknown', ['name' => $name]), 'error');
 
             return;
         }
@@ -670,7 +697,10 @@ final class Domains extends Component
             $before->state === 'claim' => __('admin.domains_toast_claim_ok', ['name' => $name]),
             in_array($before->state, ['failing', 'expiring', 'lost'], true) => __('admin.domains_toast_recovered', ['name' => $name]),
             $live && $twinVerified => __('admin.domains_toast_alt_pointed', ['alt' => DomainName::display((string) $before->alt), 'run' => DomainName::display($before->runs)]),
+            $before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown' => __('admin.domains_toast_dns_unknown', ['name' => DomainName::display($before->alt)]),
             $before->state === 'active' && $before->alt !== null => __('admin.domains_toast_not_pointed', ['name' => DomainName::display($before->alt)]),
+            // HTTPS already on, or failed (its retry is the owner's «Thử lại»): nothing turns on by itself.
+            in_array($before->state, ['active', 'https_err'], true) => __('admin.domains_toast_pointed', ['name' => $name]),
             default => __('admin.domains_toast_verified', ['name' => $name]),
         });
 
@@ -819,7 +849,7 @@ final class Domains extends Component
         try {
             $change($group);
         } catch (DomainChangeRejectedException $e) {
-            $this->flash($this->rejectionMessage($e->getMessage()), 'error');
+            $this->flash($this->rejectionMessage($e->getMessage(), $group->runs), 'error');
 
             return;
         }
@@ -1004,12 +1034,13 @@ final class Domains extends Component
         $this->flash(__('admin.domains_err_not_found'), 'error');
     }
 
-    private function rejectionMessage(string $code): string
+    /** @param  string|null  $host  the name the change was for, when known (the wait it must keep) */
+    private function rejectionMessage(string $code, ?string $host = null): string
     {
         return match ($code) {
             'https_not_on', 'not_verified' => __('admin.domains_menu_primary_need_https'),
             'redirect_only' => __('admin.domains_err_redirect_only'),
-            'too_many_attempts' => __('admin.domains_https_err_ratelimit'),
+            'too_many_attempts' => __('admin.domains_https_err_ratelimit', ['minutes' => max(1, $host !== null ? SiteDomains::httpsWaitMinutes($host) : 0)]),
             'platform_subdomain' => __('admin.domains_msg_platform'),
             default => __('admin.domains_err_not_found'),
         };

@@ -222,7 +222,12 @@ final class NetDnsTransport implements DnsTransport
             }
         }
 
-        return $this->resolvers = $found;
+        // Only a list that names a resolver is kept: an unreadable or empty config is read again next time.
+        if ($found !== []) {
+            $this->resolvers = $found;
+        }
+
+        return $found;
     }
 
     private static function now(): float
