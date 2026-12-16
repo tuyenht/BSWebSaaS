@@ -76,7 +76,9 @@ it('opens a page band and plain-text blocks in «Soạn thảo» as one document
             ->assertDontSee('Trang này gồm')
             // the band leads «Trình dựng»; the text is the one row after it
             ->assertSeeHtml('data-prose-head')
-            ->assertSeeInOrder(['Băng tiêu đề trang', 'Chính sách bảo mật', 'Đoạn văn'])
+            ->assertSeeInOrder(['Băng tiêu đề trang', 'Chính sách bảo mật'])
+            // the text row's own label, not the editor toolbar's «Đoạn văn»
+            ->assertSeeHtml('<span class="text-small font-semibold text-text">Đoạn văn</span>')
             ->assertSee('Bố cục trang · 2 khối')
             // the conversion is not an unsaved change of the person's
             ->assertViewHas('changes', 0);
@@ -380,8 +382,9 @@ it('opens a language version quietly when its block was made from a text block t
             ->assertViewHas('langBar', function (array $bar): bool {
                 $kinds = collect($bar)->pluck('kind', 'code')->all();
 
-                // «outdated» is decided by the saved times only, never by `src`
-                return ($kinds['en'] ?? null) !== 'stale';
+                // «outdated» is decided by the saved times only, never by `src`: the English version is on the
+                // bar and counted as written, not as older than its source
+                return in_array($kinds['en'] ?? null, ['saved', 'partial'], true);
             });
         $en->call('save')->assertHasNoErrors();
 
