@@ -9,16 +9,22 @@
 //   form post. A hover while a write is on its way asks for nothing, and every write that starts makes
 //   every kept answer unusable, so a list opened after a save always shows the save;
 // - it arrives whole and in the 2xx range: a failed or refused one is never used, Livewire's request then
-//   goes to the server as it was sent.
-// Each answer is used once. One request per page while its answer is fresh, however often the pointer
-// moves over the link. Livewire's own hover cache (wire:navigate.hover) is not used: it keeps a page 30 s
+//   goes to the server as it was sent;
+// - the server did not mark it «X-Bs-Nav-Warm: skip». The warm request says it is one (X-Bs-Nav-Warm: 1);
+//   when the session holds a message flashed for the next page (a «saved» notice), the server keeps the
+//   message for the next request and marks the answer (KeepFlashOnNavWarm): that answer shows the
+//   message, and the page the user opens shows it again, so it is never used.
+// Each answer is used once, and forgotten FRESH_MS after it was asked for (an answer never used has its
+// body cancelled). One request per page while its answer is fresh, however often the pointer moves over
+// the link. Livewire's own hover cache (wire:navigate.hover) is not used: it keeps a page 30 s
 // and has no way to drop one after a save.
 // `node --test tests/js/admin-nav-warm.test.mjs`.
 
 export const WARM_DELAY_MS = 60;
 export const FRESH_MS = 10000;
+const WARM_HEADER = 'X-Bs-Nav-Warm';
 
-// kept answers by page (origin + path + query): { at, seq, promise }
+// kept answers by page (origin + path + query): { at, seq, promise, timer }
 const kept = new Map();
 // hover/focus timers by page
 const timers = new Map();
@@ -45,11 +51,31 @@ function written() {
     writes -= 1;
 }
 
+// an answer nobody will read: its body is not downloaded any further
+function discard(response) {
+    try {
+        response.body?.cancel?.()?.catch?.(() => {});
+    } catch {
+        // already read or locked: nothing left to stop
+    }
+}
+
+// forget `entry` if it is still the one kept for `key`, and cancel its answer's body (an entry handed to
+// Livewire is no longer kept, so its answer is left alone)
+function drop(key, entry) {
+    if (kept.get(key) !== entry) {
+        return;
+    }
+    kept.delete(key);
+    clearTimeout(entry.timer);
+    entry.promise.then(discard, () => {});
+}
+
 // the kept answer for `key` while it may be used, else null (an unusable one is forgotten)
 function usable(key) {
     const entry = kept.get(key);
     if (entry && (entry.seq !== writeSeq || Date.now() - entry.at >= FRESH_MS)) {
-        kept.delete(key);
+        drop(key, entry);
         return null;
     }
     return entry ?? null;
@@ -63,14 +89,16 @@ export function warm(link) {
         return;
     }
     const entry = { at: Date.now(), seq: writeSeq };
-    entry.promise = base.call(window, url.pathname + url.search, { headers: { 'X-Livewire-Navigate': '1' } }).then((response) => {
-        if (! response.ok) {
+    entry.promise = base.call(window, url.pathname + url.search, { headers: { 'X-Livewire-Navigate': '1', [WARM_HEADER]: '1' } }).then((response) => {
+        if (! response.ok || response.headers.get(WARM_HEADER) === 'skip') {
+            discard(response);
             throw new Error(response.status);
         }
         return response;
     });
     // a failed answer is forgotten (and, unused, is nobody's error)
-    entry.promise.catch(() => kept.get(key) === entry && kept.delete(key));
+    entry.promise.catch(() => drop(key, entry));
+    entry.timer = setTimeout(() => drop(key, entry), FRESH_MS);
     kept.set(key, entry);
 }
 
@@ -100,6 +128,7 @@ export function installWarm(win) {
             return original.apply(this, arguments);
         }
         kept.delete(key);
+        clearTimeout(entry.timer);
         // the very Response the server sent (url after redirects, status, headers, body); if the kept
         // request failed, Livewire's own request as it was sent
         return entry.promise.catch(() => original.call(this, input, init));
@@ -107,18 +136,37 @@ export function installWarm(win) {
     warmed.bsNavWarm = true;
     win.fetch = warmed;
 
+    // An XHR write ends at its loadend, when send() throws, or when open() is called again while it is on
+    // its way (that stops it without a loadend); each send counts once, with its own ending.
     const xhr = win.XMLHttpRequest.prototype;
     const { open, send } = xhr;
     xhr.open = function (method) {
+        this.bsEnd?.();
         this.bsWrite = ! isRead(method);
         return open.apply(this, arguments);
     };
     xhr.send = function () {
-        if (this.bsWrite) {
-            wrote();
-            this.addEventListener('loadend', written, { once: true });
+        if (! this.bsWrite) {
+            return send.apply(this, arguments);
         }
-        return send.apply(this, arguments);
+        wrote();
+        let ended = false;
+        const end = () => {
+            if (! ended) {
+                ended = true;
+                written();
+                this.removeEventListener('loadend', end);
+            }
+        };
+        this.addEventListener('loadend', end);
+        try {
+            const sent = send.apply(this, arguments);
+            this.bsEnd = end;
+            return sent;
+        } catch (error) {
+            end();
+            throw error;
+        }
     };
 }
 

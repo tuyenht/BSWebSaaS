@@ -40,6 +40,9 @@ class FakeXHR extends window.EventTarget {
         this.url = url;
     }
     send() {
+        if (this.refuse) {
+            throw new window.DOMException('not opened', 'InvalidStateError');
+        }
         xhrs.push(this);
     }
 }
@@ -51,8 +54,14 @@ const doc = window.document;
 const $ = (id) => doc.getElementById(id);
 const NAV = { headers: { 'X-Livewire-Navigate': '1' } };
 
-function response(url, { status = 200, body = '<html>page</html>' } = {}) {
-    return { ok: status >= 200 && status < 300, status, url, headers: new window.Headers({ 'Content-Security-Policy': "script-src 'nonce-abc'" }), text: async () => body };
+// a server answer; `body.cancelled` tells whether its body was cancelled
+function response(url, { status = 200, body = '<html>page</html>', skip = false } = {}) {
+    const headers = new window.Headers({ 'Content-Security-Policy': "script-src 'nonce-abc'" });
+    if (skip) {
+        headers.set('X-Bs-Nav-Warm', 'skip');
+    }
+    const stream = { cancelled: 0, cancel: async () => { stream.cancelled += 1; } };
+    return { ok: status >= 200 && status < 300, status, url, headers, body: stream, text: async () => body };
 }
 
 function hover(el, ms = WARM_DELAY_MS) {
@@ -87,6 +96,7 @@ test('a hover of 60 ms asks for the page once, the way Livewire asks', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].input, '/admin/content?section=posts');
     assert.equal(new window.Headers(calls[0].init.headers).get('X-Livewire-Navigate'), '1');
+    assert.equal(new window.Headers(calls[0].init.headers).get('X-Bs-Nav-Warm'), '1', 'the server knows it is a warm-up');
 
     // the pointer moves about inside the link and comes back: still one request
     for (let i = 0; i < 5; i++) {
@@ -324,4 +334,137 @@ test('other GET requests pass through untouched and are not writes', async () =>
     assert.equal(calls.length, 2);
     await livewire('/admin/content?section=posts');
     assert.equal(calls.length, 2, 'the kept list is still used');
+});
+
+test('an answer the server marked skip (a flashed message kept for the next page) is never handed over', async () => {
+    hover($('list'));
+    const skipped = response('https://a.test/admin/content?section=posts', { skip: true });
+    calls[0].resolve(skipped);
+    await turn();
+    livewire('/admin/content?section=posts');
+    assert.equal(calls.length, 2, 'the page the user opens comes from the server, with its message');
+    assert.equal(skipped.body.cancelled, 1, 'its body is not downloaded');
+    assert.equal(new window.Headers(calls[1].init.headers).has('X-Bs-Nav-Warm'), false, "Livewire's own request is not a warm-up");
+
+    // marked skip while Livewire waits on it: Livewire's request goes to the server
+    leave($('media'));
+    hover($('media'));
+    const pending = livewire('/admin/media');
+    assert.equal(calls.length, 3);
+    calls[2].resolve(response('https://a.test/admin/media', { skip: true }));
+    await turn();
+    assert.equal(calls.length, 4, 'asked again');
+    const real = response('https://a.test/admin/media');
+    calls[3].resolve(real);
+    assert.equal(await pending, real);
+});
+
+test('an unused answer is forgotten FRESH_MS after it was asked for, its body cancelled; a used one is left alone', async () => {
+    hover($('list'));
+    const unused = response('https://a.test/admin/content?section=posts');
+    calls[0].resolve(unused);
+    hover($('media'));
+    const used = response('https://a.test/admin/media');
+    calls[1].resolve(used);
+    await turn();
+    assert.equal(await livewire('/admin/media'), used);
+
+    mock.timers.tick(FRESH_MS - WARM_DELAY_MS - 1);
+    await turn();
+    assert.equal(unused.body.cancelled, 0, 'kept while fresh');
+    mock.timers.tick(1);
+    await turn();
+    assert.equal(unused.body.cancelled, 1, 'dropped by its timer, without anyone asking');
+    assert.equal(used.body.cancelled, 0, 'the answer Livewire took is never cancelled');
+});
+
+test('an answer dropped by a save has its body cancelled', async () => {
+    hover($('list'));
+    const kept = response('https://a.test/admin/content?section=posts');
+    calls[0].resolve(kept);
+    await turn();
+    const save = window.fetch('/livewire/update', { method: 'POST' });
+    calls[1].resolve(response('https://a.test/livewire/update'));
+    await save;
+    livewire('/admin/content?section=posts');
+    await turn();
+    assert.equal(kept.body.cancelled, 1);
+});
+
+test('a save that starts after the warm request is sent and ends before it returns: the list goes to the server', async () => {
+    hover($('list'));
+    assert.equal(calls.length, 1, 'warm request sent');
+    const save = window.fetch('/livewire/update', { method: 'POST', body: '{}' });
+    calls[1].resolve(response('https://a.test/livewire/update'));
+    await save;
+    await turn();
+    // the warm answer arrives after the save ended: it may show the list from before the save
+    calls[0].resolve(response('https://a.test/admin/content?section=posts'));
+    await turn();
+    const got = livewire('/admin/content?section=posts');
+    assert.equal(calls.length, 3, 'a second trip to the server');
+    calls[2].resolve(response('https://a.test/admin/content?section=posts'));
+    await got;
+});
+
+test('an XHR write whose send() throws is not left counted', () => {
+    const xhr = new window.XMLHttpRequest();
+    xhr.open('post', '/admin/media/upload');
+    xhr.refuse = true;
+    assert.throws(() => xhr.send(), { name: 'InvalidStateError' });
+    hover($('list'));
+    assert.equal(calls.length, 1, 'no write on its way: the hover warms');
+});
+
+test('an XHR write stopped by open() ends there; a reused XHR counts each send once', () => {
+    const xhr = new window.XMLHttpRequest();
+    xhr.open('post', '/admin/media/upload');
+    xhr.send();
+    // open() on a request on its way stops it, and no loadend comes
+    xhr.open('get', '/admin/media/list');
+    hover($('list'));
+    assert.equal(calls.length, 1, 'the stopped write no longer counts');
+    leave($('list'));
+
+    xhr.open('post', '/admin/media/upload');
+    xhr.send();
+    hover($('media'));
+    assert.equal(calls.length, 1, 'the new send is on its way: no warm-up');
+    xhr.dispatchEvent(new window.Event('loadend'));
+    // a late loadend for the same send (or open() after it ended) does not count twice
+    xhr.dispatchEvent(new window.Event('loadend'));
+    xhr.open('post', '/admin/media/upload');
+    xhr.send();
+    xhr.dispatchEvent(new window.Event('loadend'));
+    leave($('media'));
+    hover($('media'));
+    assert.equal(calls.length, 2, 'every write ended: the hover warms');
+    const again = new window.XMLHttpRequest();
+    again.open('post', '/admin/media/upload');
+    again.send();
+    leave($('media'));
+    mock.timers.tick(FRESH_MS);
+    hover($('media'));
+    assert.equal(calls.length, 2, 'the count is exact, not below zero: a write on its way still blocks');
+    again.dispatchEvent(new window.Event('loadend'));
+});
+
+test('a failed answer Livewire took does not drop the newer one kept for the same page', async () => {
+    hover($('list'));
+    const pending = livewire('/admin/content?section=posts');
+    // the pointer comes back while Livewire waits: a new warm request for the same page
+    leave($('list'));
+    hover($('list'));
+    assert.equal(calls.length, 2);
+    calls[0].reject(new TypeError('Failed to fetch'));
+    await turn();
+    assert.equal(calls.length, 3, "Livewire's request goes to the server");
+    calls[2].resolve(response('https://a.test/admin/content?section=posts'));
+    await pending;
+    const newer = response('https://a.test/admin/content?section=posts');
+    calls[1].resolve(newer);
+    await turn();
+    assert.equal(await livewire('/admin/content?section=posts'), newer, 'the newer answer is still kept');
+    assert.equal(calls.length, 3);
+    assert.equal(newer.body.cancelled, 0);
 });
