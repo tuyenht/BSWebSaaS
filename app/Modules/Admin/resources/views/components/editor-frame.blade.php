@@ -107,7 +107,7 @@
             @endif
             <x-bs-admin::guide class="ped-help" :box="false" :icon-only="true" />
             <div class="list-more ped-more" x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.more.focus() } } }"
-                 x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)">
+                 x-on:click.outside="open = false" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))">
                 <x-bs-admin::button variant="outline" color="secondary" icon x-ref="more" data-guide="more"
                                     aria-label="{{ $more }}" title="{{ __('admin.list.more') }}" aria-haspopup="menu" ::aria-expanded="open.toString()"
                                     x-on:click="open = ! open; open && $nextTick(() => window.bsMenu.move($refs.menu, 'first'))">

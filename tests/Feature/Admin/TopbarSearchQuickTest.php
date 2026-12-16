@@ -45,9 +45,9 @@ it('wires the top-bar field to the quick results as a combobox over the drop-dow
 
     $root = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"]');
     expect($root->getAttribute('data-quick'))->toBe(route('admin.search.quick'))
-        // the results page is not built yet: Enter with no row chosen goes nowhere and the foot stays hidden
-        ->and(Route::has('admin.search'))->toBeFalse()
-        ->and($root->getAttribute('data-all'))->toBe('');
+        // Enter with no row chosen and the foot «Nhấn Enter để xem tất cả kết quả» open «Kết quả tìm kiếm»
+        ->and(Route::has('admin.search'))->toBeTrue()
+        ->and($root->getAttribute('data-all'))->toBe(route('admin.search'));
 
     $words = json_decode((string) $root->getAttribute('data-quick-text'), true);
     expect($words['status'])->toBe([

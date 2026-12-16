@@ -11,7 +11,11 @@
         ->implode('');
 @endphp
 @if ($hasLogo)
-    @if ($context === 'topbar')
+    @if ($context === 'ring')
+        {{-- The «Đang mở trang…» ring (x-bs-admin::nav-loading): the compact mark, sized by .nvb-ring. The ring
+             is hidden from screen readers (its words are read out by the status line), so the mark has no name. --}}
+        <img src="{{ asset($logo['sm']) }}" alt="" class="nvb-logo">
+    @elseif ($context === 'topbar')
         {{-- Platform topbar (phone/tablet, where the sidebar is a drawer, or every width when the
              operator has no sidebar): the compact mark, the
              full logo from 840px — dark ink on the light scheme, light ink on the dark one. A site's
@@ -28,7 +32,7 @@
 @else
     {{-- White-label fallback: initials chip + name (mirrors the old shell). --}}
     <span class="grid size-9 shrink-0 place-items-center rounded bg-sidebar-hover text-sm font-bold">{{ $brandInitials }}</span>
-    @if ($context !== 'topbar')
+    @if ($context !== 'topbar' && $context !== 'ring')
         <span class="sidebar-label text-base font-semibold tracking-tight text-sidebar-brand">{{ $brandName }}</span>
     @endif
 @endif
