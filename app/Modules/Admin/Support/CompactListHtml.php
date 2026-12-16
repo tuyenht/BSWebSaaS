@@ -118,20 +118,29 @@ final class CompactListHtml
             return [[$html, true]];
         }
         $attrs = '(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
-        // a start tag with wire:ignore among its attributes (a quoted value is skipped whole)
-        $found = preg_match_all('/<([a-z][a-z0-9-]*)(?=(?:[^>"\']|"[^"]*"|\'[^\']*\')*?\swire:ignore(?!\.self\b)[\s=>\/.])'.$attrs.'/i',
-            $html, $starts, PREG_OFFSET_CAPTURE);
+        $found = preg_match_all('/\swire:ignore(?!\.self\b)[\s=>\/.]/', $html, $hits, PREG_OFFSET_CAPTURE);
         if ($found === false) {
             return [[$html, false]];
         }
+        // each one's start tag: the nearest "<" before it, whose tag (a quoted value read whole) holds it;
+        // anything else (the words in a quoted value or in text) leaves every icon of the list as it is
+        $starts = [];
+        foreach ($hits[0] as [, $hit]) {
+            $from = strrpos($html, '<', $hit - strlen($html));
+            if ($from === false || preg_match('/\G<([a-z][a-z0-9-]*)(?=[\s>\/])'.$attrs.'/i', $html, $m, 0, $from) !== 1
+                || $from + strlen($m[0]) <= $hit) {
+                return [[$html, false]];
+            }
+            $starts[] = [$from, $m[1]];
+        }
         $parts = [];
         $at = 0;
-        foreach ($starts[0] as $i => [, $from]) {
+        foreach ($starts as [$from, $name]) {
             if ($from < $at) {
                 continue; // inside an element already left alone
             }
             // its end tag: the same name's start and end tags counted from it
-            $same = '/<(\/?)'.preg_quote($starts[1][$i][0], '/').'(?=[\s>\/])'.$attrs.'/i';
+            $same = '/<(\/?)'.preg_quote($name, '/').'(?=[\s>\/])'.$attrs.'/i';
             $depth = 0;
             $end = strlen($html);
             $pos = $from;
