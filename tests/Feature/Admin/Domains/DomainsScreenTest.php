@@ -326,13 +326,13 @@ it('checks a waiting name and says it is not pointed yet, then holds a second ch
     $screen = dsScreen(dsMember(1, 'owner'));
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Chưa thấy tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm lại mỗi 15 phút.')
+        ->assertSet('toast', 'Chưa thấy tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.')
         ->assertSet('toastTone', 'error');
 
     $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm lại mỗi 15 phút.');
+        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.');
 
     expect(dsRow('tencongty.vn')?->verified_at)->toBeNull();
 });
@@ -800,11 +800,11 @@ it('holds a second check for a minute whatever the name\'s state', function (): 
     $screen = dsScreen(dsMember(1, 'owner'));
     $this->dns->pointHere('tencongty.vn');
 
-    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm lại mỗi 15 phút.');
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', 'Chưa thấy www.tencongty.vn trỏ về hệ thống. Nơi quản lý tên miền có thể cần thêm thời gian — hệ thống tự kiểm tra lại và tự bật kết nối bảo mật khi trỏ đúng.');
     $this->dns->lookups = 0;
 
     dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))
-        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm lại mỗi 15 phút.');
+        ->assertSet('toast', 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.');
     expect($this->dns->lookups)->toBe(0);
 });
 
