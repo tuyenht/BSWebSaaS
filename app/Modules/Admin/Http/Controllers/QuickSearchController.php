@@ -22,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  * admin address it opens by slug, code or ulid, the status of a content row). No numeric id, no count.
  *
  * GET, read only, behind the admin's signed-in tenant stack (the request's tenant transaction, RLS),
- * at most PER_MINUTE a minute per member and site (LIMITER, AdminServiceProvider). `q` is trimmed and
+ * at most PER_MINUTE a minute per member, over every website (LIMITER, AdminServiceProvider). `q` is trimmed and
  * at most SearchQuery::MAX_LENGTH characters; fewer than two characters find nothing.
  *
  * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers and
