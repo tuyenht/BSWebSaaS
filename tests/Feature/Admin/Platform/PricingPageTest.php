@@ -202,6 +202,23 @@ it('saves a new feature price through the catalog, and keeps one below its cost 
     expect(prPrices($c['feature']))->toBe([50000, 60000]);
 });
 
+it('hands its unsaved count to the shared leave dialog, and drops it when the draft is saved or discarded', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $field = 'featPrice.'.Index::k($c['feature']);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->assertSeeHtml('data-bs-lazy="bsUnsaved"')
+        ->assertSeeHtml('data-unsaved-count="0"')
+        ->set($field, '60000')->assertSeeHtml('data-unsaved-count="1"')
+        ->call('resetChanges')->assertSeeHtml('data-unsaved-count="0"')
+        ->set($field, '60000')->assertSeeHtml('data-unsaved-count="1"')
+        ->call('save')->assertSeeHtml('data-unsaved-count="0"');
+
+    // support reads the board and can change nothing: no leave dialog to ask about
+    Livewire::actingAs(prStaff('support'))->test(Index::class)->assertDontSeeHtml('data-bs-lazy="bsUnsaved"');
+});
+
 it('changes a plan\'s price from today through the dialog', function (): void {
     $staff = prStaff();
     $c = prCatalog($staff);
