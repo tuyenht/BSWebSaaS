@@ -96,5 +96,10 @@
         @endif
     @endif
 
+    {{-- Leaving with prices, packs or add-ons changed and not saved: the shared «Bạn có thay đổi chưa lưu» dialog --}}
+    @if ($canEdit)
+        <x-bs-admin::unsaved-dialog :count="count($dirty)" :label="__('admin.platform_pricing')" save="save" discard="resetChanges" />
+    @endif
+
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" :seq="$toastSeq" dismiss="dismissToast" />
 </div>
