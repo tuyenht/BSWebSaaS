@@ -22,7 +22,7 @@ use Illuminate\Testing\TestResponse;
  * bound to the account and the website, used once per account ever, and never for an account with a
  * second factor of its own; it leaves the address bar at once.
  *
- * The pages for these steps are drawn by a later change: here they answer with redirects and JSON.
+ * Their pages are tested in SignupWebsitePagesTest: here the progress is read as JSON, as signup.js reads it.
  */
 
 require_once __DIR__.'/SignupProvisionerHelpers.php';
@@ -37,7 +37,7 @@ afterEach(function (): void {
 });
 
 /** A request on the sign-up host that keeps its session from one request to the next, as a browser does. */
-function swSend(string $method, string $path, array $data = []): TestResponse
+function swSend(string $method, string $path, array $data = [], array $headers = []): TestResponse
 {
     $test = test();
     // the session store is shared by the test's requests: each request reads only its browser's session
@@ -49,8 +49,8 @@ function swSend(string $method, string $path, array $data = []): TestResponse
         (fn () => $this->defaultCookies = [])->call($test->target);
     }
     $response = $method === 'GET'
-        ? $test->get('https://signup.test'.$path)
-        : $test->post('https://signup.test'.$path, $data);
+        ? $test->get('https://signup.test'.$path, $headers)
+        : $test->post('https://signup.test'.$path, $data, $headers);
 
     $id = $response->getCookie(SignupHost::SESSION_COOKIE)?->getValue();
     if (is_string($id) && $id !== '') {
@@ -92,7 +92,7 @@ function swComplete(array $overrides = []): TestResponse
 /** @return array<string, mixed> */
 function swProgress(): array
 {
-    return (array) swSend('GET', '/dang-ky/tien-do')->assertOk()->json();
+    return (array) swSend('GET', '/dang-ky/tien-do', [], ['Accept' => 'application/json'])->assertOk()->json();
 }
 
 /** «Mở trang quản trị»: the hand-off link the sign-up host sends the browser to. */
