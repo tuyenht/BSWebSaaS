@@ -97,7 +97,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 28481,
+      "js": 28521,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -223,7 +223,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 60631,
+      "js": 62473,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -255,7 +255,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 37307,
+      "js": 38457,
       "css": 0
     },
     "resources/js/admin-bell.js": {
