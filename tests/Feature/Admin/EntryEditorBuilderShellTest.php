@@ -302,7 +302,7 @@ it('takes a block of «Bố cục» away without asking (its message offers «Ho
             ->and(preg_match('~data-pb-move="1:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
             ->and(preg_match('~data-pb-move="0:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(0)
             ->and($rail)->toContain('data-pb-move="0:-1" x-on:click="move(0, -1)" disabled x-bind:disabled="busy || true"')
-            ->and($rail)->toContain('data-pb-move="0:1" x-on:click="move(0, 1)"  x-bind:disabled="busy || false"');
+            ->and($rail)->toContain('data-pb-move="0:1" x-on:click="move(0, 1)" x-bind:disabled="busy || false"');
     });
 });
 

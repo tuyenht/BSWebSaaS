@@ -67,8 +67,10 @@ it('keeps the post editor within its page weight', function (): void {
         // 319.3 KB before «Ảnh chia sẻ» on the Google card, which adds its picture, line and buttons (2.5 KB);
         // 321.9 KB before the top bar's «Kết quả nhanh» (board 01), on every admin page: the drop-down, the
         // phone's full-screen search with its own list, and the rows' five glyphs drawn once for both (14.3 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(340.0)
+        // 299.8 KB since each repeated icon is drawn once (the editor's answers share one hidden copy of it)
+        ->and($weight['kb'])->toBeLessThanOrEqual(310.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
-        // the layer with its ring, mark and three lines (9 elements, none per row)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1380);
+        // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
+        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>
+        ->and($weight['elements'])->toBeLessThanOrEqual(1410);
 });
