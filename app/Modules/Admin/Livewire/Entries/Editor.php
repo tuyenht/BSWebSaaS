@@ -5771,7 +5771,7 @@ final class Editor extends Component
             .' and beside.deleted_at is null and beside.type = \'page\''
             .' and (beside.parent_id = entries.parent_id or (beside.parent_id is null and entries.parent_id is null))'
             .' and (beside.position < entries.position or (beside.position = entries.position and beside.id < entries.id))) as page_place_before,'
-            ." exists (select 1 from entry_translations as home_slug where home_slug.entry_id = entries.id and entries.type = 'page' and home_slug.slug in ('".PathBuilder::HOME_SLUG."', '')) as page_is_home"
+            ." exists (select 1 from entry_translations as home_slug where home_slug.site_id = entries.site_id and home_slug.entry_id = entries.id and entries.type = 'page' and home_slug.slug in ('".PathBuilder::HOME_SLUG."', '')) as page_is_home"
         )->firstOrFail();
     }
 
