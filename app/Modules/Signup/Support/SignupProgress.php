@@ -67,10 +67,14 @@ final readonly class SignupProgress
         $this->write($customer, ['state' => self::READY, 'reason' => null, 'site' => $site, 'hostname' => $hostname]);
     }
 
-    /** A website reported ready stays so: a second run of the same sign-up failing after it changes nothing. */
-    public function failed(string $customer, string $reason): void
+    /**
+     * A website reported ready stays so: a second run of the same sign-up failing after it changes nothing.
+     * $overReady: the run itself closed the website (paused it, or found it closed), so the record must say
+     * so even over ready.
+     */
+    public function failed(string $customer, string $reason, bool $overReady = false): void
     {
-        if ($this->isReady($customer)) {
+        if (! $overReady && $this->isReady($customer)) {
             return;
         }
         $this->write($customer, ['state' => self::FAILED, 'reason' => $reason]);

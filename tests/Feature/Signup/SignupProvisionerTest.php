@@ -378,7 +378,9 @@ it('pauses a website already open when judging it again fails, and lets the erro
 
     $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $result->customer)->value('id'))->sole();
     expect($site->status)->toBe('paused')
-        ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->where('site_id', $site->id)->exists())->toBeTrue();
+        ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->where('site_id', $site->id)->exists())->toBeTrue()
+        // it was reported ready: the record now says the run failed, so the page never offers a closed website
+        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
 });
 
 it('never opens again a website a refusal paused, when its run is tried again', function (): void {
@@ -606,4 +608,48 @@ it('keeps a committed result once its claim has lapsed: a later press answers it
         ->and(User::query()->count())->toBe(1)
         ->and(spProgress((string) $first->customer)['state'] ?? null)->toBe(SignupProgress::QUEUED);
     Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});
+
+it('reports a website found closed by a run after it was reported ready as failed, not ready', function (): void {
+    Queue::fake();
+    $result = spComplete(spProved());
+    $customer = (string) $result->customer;
+    $job = spJob($customer);
+    spRun($job);
+    expect(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::READY);
+    // staff closed it meanwhile
+    $siteId = (int) Site::query()->where('tenant_id', Tenant::query()->where('ulid', $customer)->value('id'))->value('id');
+    DB::connection('pgsql_admin')->table('sites')->where('id', $siteId)->update(['status' => 'paused']);
+
+    spRun($job);
+
+    expect(spProgress($customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'paused']);
+});
+
+it('answers busy, and keeps the result, while the press that kept it is still inside its transaction past its claim', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $key = hash('sha256', $token);
+    $kept = SignupCompletion::made((string) Str::ulid(), 999_999_999);
+    // a press wrote its result and still holds its transaction open, past its one-minute claim
+    SignupStore::repository()->put('signup:completed:'.$key, $kept->toArray(), now()->addHours(24));
+    config(['database.connections.signup_other' => config('database.connections.'.config('database.default'))]);
+    $other = DB::connection('signup_other');
+    $other->beginTransaction();
+    $other->select("select pg_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
+
+    try {
+        expect(spComplete($token)->refusal)->toBe(SignupCompletion::BUSY)
+            ->and(SignupStore::repository()->get('signup:completed:'.$key))->toBe($kept->toArray())
+            ->and(User::query()->count())->toBe(0);
+    } finally {
+        $other->rollBack();
+        DB::purge('signup_other');
+    }
+
+    // that press is gone without a commit: the next press finishes the sign-up
+    $result = spComplete($token);
+    expect($result->ok())->toBeTrue()
+        ->and($result->customer)->not->toBe($kept->customer)
+        ->and(User::query()->count())->toBe(1);
 });

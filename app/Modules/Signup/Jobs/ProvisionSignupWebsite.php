@@ -122,12 +122,16 @@ final class ProvisionSignupWebsite implements ShouldBeUnique, ShouldQueue
         try {
             $refusal = DB::transaction(fn (): ?string => $this->judgeAndOpen($guard, $site->id));
         } catch (Throwable $e) {
-            $this->closeUnjudged($guard, $site->id);
+            if ($this->closeUnjudged($guard, $site->id)) {
+                // the website this run found open is closed now: never left reported ready
+                $progress->failed($this->customer, 'error', overReady: true);
+            }
 
             throw $e;
         }
         if ($refusal !== null) {
-            $progress->failed($this->customer, $refusal);
+            // the website is closed (paused now, or found closed): the record says so even over ready
+            $progress->failed($this->customer, $refusal, overReady: true);
 
             return;
         }
@@ -179,15 +183,18 @@ final class ProvisionSignupWebsite implements ShouldBeUnique, ShouldQueue
 
     /**
      * The judgement threw: a website already open (a re-run) is paused, in a transaction of its own, so it
-     * is never left open unjudged; one not opened yet stays as the rolled-back transaction left it. A
-     * failure here is reported, never put in place of the judgement's own error.
+     * is never left open unjudged; one not opened yet stays as the rolled-back transaction left it. True
+     * when it closed an open website. A failure here is reported, never put in place of the judgement's
+     * own error.
      */
-    private function closeUnjudged(TrialSiteGuard $guard, int $siteId): void
+    private function closeUnjudged(TrialSiteGuard $guard, int $siteId): bool
     {
         try {
-            DB::transaction(fn (): bool => $guard->pause($siteId, 'not_judged', ['via' => 'signup']));
+            return DB::transaction(fn (): bool => $guard->pause($siteId, 'not_judged', ['via' => 'signup']));
         } catch (Throwable $e) {
             report($e);
+
+            return false;
         }
     }
 }

@@ -65,8 +65,13 @@ final readonly class CompleteSignup
         $done = SignupCompletion::fromArray($store->get($this->resultKey($key)));
         if ($done !== null && $done->ok() && ! $store->has($this->claimKey($key))
             && ! DB::table('tenants')->where('ulid', $done->customer)->exists()) {
-            // written just before a commit that never came (the process was killed): nothing was made.
-            // Checked only once the claim has lapsed: a press still committing holds it, and is never undone.
+            // written just before a commit that never came (the process was killed), or by a press whose
+            // transaction is still open past its claim: only the lock that press holds tells them apart
+            $gone = DB::transaction(fn (): bool => $this->lockPress($key, wait: false)
+                && ! DB::table('tenants')->where('ulid', $done->customer)->exists());
+            if (! $gone) {
+                return SignupCompletion::refused(SignupCompletion::BUSY);
+            }
             $store->forget($this->resultKey($key));
             $this->progress->forget((string) $done->customer);
             $done = null;
@@ -97,6 +102,9 @@ final readonly class CompleteSignup
         $written = new ArrayObject;
         try {
             $made = DB::transaction(function () use ($signup, $website, $key, $locale, $written): ?array {
+                // held until this transaction ends, however long it runs: a later press reads it to know
+                // whether a result kept for this sign-up is still being committed
+                $this->lockPress($key, wait: true);
                 $made = $this->customers->handle(
                     name: $signup->name,
                     email: $signup->email,
@@ -164,6 +172,21 @@ final readonly class CompleteSignup
         $this->signups->forget($token);
 
         return $result;
+    }
+
+    /**
+     * The press's transaction-scoped advisory lock on this sign-up: taken (waiting) by the press that makes
+     * the account, tried (never waiting) by a later press; true when it is held.
+     */
+    private function lockPress(string $key, bool $wait): bool
+    {
+        if ($wait) {
+            DB::select("select pg_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
+
+            return true;
+        }
+
+        return (bool) DB::scalar("select pg_try_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
     }
 
     /**
