@@ -19,11 +19,12 @@ interface DnsTransport
     public function ask(string $server, string $name, string $type, bool $overTcp, float $timeout): ?DnsReply;
 
     /**
-     * The IPv4 addresses of $zone's name servers as the system resolver knows them. Only ever asked
-     * for a zone above a registered name (`vn`, `com`, `com.vn`…), whose delegation is long-lived;
-     * an empty list when $zone has no name servers of its own.
+     * The IPv4 addresses of $zone's name servers, asked of the system's resolver (the one cached
+     * step: only ever a zone above a registered name — `vn`, `com`, `com.vn`… — whose delegation is
+     * long-lived), within $timeout seconds in all. An empty list when $zone has no name servers of
+     * its own; null when no answer came in time (unknown, never "none").
      *
-     * @return list<string>
+     * @return list<string>|null
      */
-    public function zoneServers(string $zone): array;
+    public function zoneServers(string $zone, float $timeout): ?array;
 }

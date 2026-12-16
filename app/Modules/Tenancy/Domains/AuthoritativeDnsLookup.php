@@ -11,15 +11,25 @@ use Closure;
  * the customer just made counts at once and a domain that moved away stops counting at once
  * (design.md §28: the anti-takeover check must read the zone as it is now).
  *
- * The walk: the servers of the zone above the registered name (`vn` for `congty.vn`, found once
- * through the system resolver, the only cached step) are asked with recursion off; their referral
- * names the domain's own servers, which are asked in turn. Referrals into deeper zones and aliases
- * (CNAME, into any zone) are followed, at most MAX_STEPS of them, never the same alias twice. Only
- * a reply with the AA flag is taken as an answer.
+ * The walk: the servers of the zone above the registered name (`vn` for `congty.vn`, asked of the
+ * system's resolver, the only cached step) are asked with recursion off; their referral names the
+ * domain's own servers, which are asked in turn. Referrals into deeper zones and aliases (CNAME,
+ * into any zone) are followed, at most MAX_STEPS of them. Only a reply with the AA flag is taken as
+ * an answer. Name servers are asked over IPv4 only: a domain whose servers have IPv6 addresses only
+ * gets no answer.
  *
- * Fail closed: when no authoritative answer comes back (every server dead, lame or refusing, the
- * time budget spent, too many steps, an alias loop), the answer is "nothing" — the same as a domain
- * that does not point here or carries no proof. There is no fallback to a caching resolver.
+ * Two outcomes are kept apart (DnsLookup): an authoritative answer — a list, empty when the name
+ * has nothing there, or when its aliases loop or run past the step limit — and no authoritative
+ * answer at all (every server dead, lame or refusing, the time spent): null, "unknown". There is no
+ * fallback to a caching resolver.
+ *
+ * One lookup object may serve a whole run over many names: it keeps what it learned about name
+ * servers, but only what it learned for sure — a failure is never kept, so one timeout never
+ * spoils the names asked after it.
+ *
+ * Time: every addresses()/txt() call has CALL_BUDGET seconds, the system resolver's step included,
+ * and never more than the DnsDeadline in force leaves (a domain check shares one between all its
+ * lookups).
  */
 final class AuthoritativeDnsLookup implements DnsLookup
 {
@@ -43,27 +53,38 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
     private float $deadline = 0.0;
 
-    /** @var array<string, list<string>> the system resolver's answer per zone, asked once per lookup object */
+    /**
+     * @var array<string, list<string>> the system resolver's servers per zone, kept for this lookup
+     *                                  object once found (never an empty or failed answer)
+     */
     private array $zoneServers = [];
 
     /**
      * @var array<string, list<string>> addresses of name servers that came without glue, found
-     *                                  through the walk, kept for this lookup object only
+     *                                  through the walk, kept for this lookup object once found
+     *                                  (never an empty or failed answer)
      */
     private array $serverAddresses = [];
 
     /**
      * @param  (Closure(): float)|null  $clock  monotonic seconds; tests pass a fake one
+     * @param  DnsDeadline|null  $limit  the time limit shared with the caller's other lookups
      */
-    public function __construct(private readonly DnsTransport $transport, ?Closure $clock = null)
-    {
+    public function __construct(
+        private readonly DnsTransport $transport,
+        ?Closure $clock = null,
+        private readonly ?DnsDeadline $limit = null,
+    ) {
         $this->clock = $clock ?? static fn (): float => hrtime(true) / 1e9;
     }
 
     #[\Override]
-    public function addresses(string $host): array
+    public function addresses(string $host): ?array
     {
-        $this->deadline = ($this->clock)() + self::CALL_BUDGET;
+        if (! $this->begin()) {
+            return null;
+        }
+
         $name = self::normalize($host);
 
         // Both families must be answered: a lost IPv6 answer could hide an address that still
@@ -72,7 +93,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
         $v6 = $v4 === null ? null : $this->resolve($name, 'AAAA', 0);
 
         if ($v4 === null || $v6 === null) {
-            return [];
+            return null;
         }
 
         $addresses = [];
@@ -90,16 +111,39 @@ final class AuthoritativeDnsLookup implements DnsLookup
     }
 
     #[\Override]
-    public function txt(string $host): array
+    public function txt(string $host): ?array
     {
-        $this->deadline = ($this->clock)() + self::CALL_BUDGET;
+        if (! $this->begin()) {
+            return null;
+        }
 
-        return array_map(trim(...), $this->resolve(self::normalize($host), 'TXT', 0) ?? []);
+        $values = $this->resolve(self::normalize($host), 'TXT', 0);
+
+        return $values === null ? null : array_map(trim(...), $values);
+    }
+
+    /**
+     * Start one call's clock: CALL_BUDGET, or less when the shared limit leaves less. False when no
+     * time is left at all.
+     */
+    private function begin(): bool
+    {
+        $budget = self::CALL_BUDGET;
+        $left = $this->limit?->remaining();
+
+        if ($left !== null) {
+            $budget = min($budget, $left);
+        }
+
+        $this->deadline = ($this->clock)() + $budget;
+
+        return $budget > 0;
     }
 
     /**
      * The $type values of $name from its authoritative servers: a list (empty when the name or the
-     * type does not exist there), or null when no authoritative answer was obtained.
+     * type does not exist there, or when its aliases loop or run past the step limit), or null when
+     * no authoritative answer was obtained.
      *
      * @return list<string>|null
      */
@@ -112,7 +156,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
         while (true) {
             if (isset($seen[$name])) {
-                return null; // an alias loop
+                return []; // an alias loop: the zones answered, and the name leads nowhere
             }
 
             $seen[$name] = true;
@@ -123,6 +167,10 @@ final class AuthoritativeDnsLookup implements DnsLookup
 
                 if ($start === null) {
                     return null;
+                }
+
+                if ($start === false) {
+                    return [];
                 }
 
                 [$zone, $servers] = $start;
@@ -173,7 +221,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
             }
 
             if (++$steps > self::MAX_STEPS) {
-                return null;
+                return [];
             }
 
             $name = $alias;
@@ -183,28 +231,41 @@ final class AuthoritativeDnsLookup implements DnsLookup
     /**
      * The zone directly above $name's registered name that has servers of its own, and those
      * servers' addresses from the system resolver (`vn` for `congty.vn`; `com.vn`, else `vn`, for
-     * `congty.com.vn`).
+     * `congty.com.vn`). False when the resolver said no zone above has servers (the name cannot
+     * exist); null when it could not say within the time left.
      *
-     * @return array{string, list<array{host: string, ips: list<string>}>}|null
+     * @return array{string, list<array{host: string, ips: list<string>}>}|false|null
      */
-    private function start(string $name): ?array
+    private function start(string $name): array|false|null
     {
         $registrable = DomainName::registrable($name);
         $dot = strpos($registrable, '.');
         $zone = $dot === false ? '' : substr($registrable, $dot + 1);
+        $unknown = false;
 
         while ($zone !== '') {
-            $ips = $this->zoneServers[$zone] ??= $this->transport->zoneServers($zone);
+            $ips = $this->zoneServers[$zone] ?? null;
 
-            if ($ips !== []) {
+            if ($ips === null) {
+                $left = $this->remaining();
+                $ips = $left > 0 ? $this->transport->zoneServers($zone, $left) : null;
+
+                // Only a list of servers is kept: a failure, or "none", is asked again next time.
+                if ($ips !== null && $ips !== []) {
+                    $this->zoneServers[$zone] = $ips;
+                }
+            }
+
+            if ($ips !== null && $ips !== []) {
                 return [$zone, [['host' => $zone, 'ips' => $ips]]];
             }
 
+            $unknown = $unknown || $ips === null;
             $dot = strpos($zone, '.');
             $zone = $dot === false ? '' : substr($zone, $dot + 1);
         }
 
-        return null;
+        return $unknown ? null : false;
     }
 
     /**
@@ -224,7 +285,12 @@ final class AuthoritativeDnsLookup implements DnsLookup
                     continue;
                 }
 
-                $ips = $this->serverAddresses[$server['host']] ??= $this->resolve($server['host'], 'A', $depth + 1) ?? [];
+                $ips = $this->serverAddresses[$server['host']] ?? $this->resolve($server['host'], 'A', $depth + 1) ?? [];
+
+                // Only addresses found are kept: a failure is tried again for the next name.
+                if ($ips !== []) {
+                    $this->serverAddresses[$server['host']] = $ips;
+                }
             }
 
             foreach ($ips as $ip) {
@@ -232,7 +298,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
                     return null;
                 }
 
-                if (! self::publicIpv4($ip)) {
+                if (! self::globalIpv4($ip)) {
                     continue;
                 }
 
@@ -334,12 +400,13 @@ final class AuthoritativeDnsLookup implements DnsLookup
     }
 
     /**
-     * Name servers are asked only at public IPv4 addresses: a domain owner must not be able to make
-     * the platform send packets to its own network (loopback, private, reserved ranges).
+     * Name servers are asked only at globally routable IPv4 addresses: a domain owner must not be
+     * able to make the platform send packets to its own network (loopback, private, reserved, the
+     * shared CGNAT range 100.64/10, the 192.0.0.0/24 protocol block — RFC 6890 "not global").
      */
-    private static function publicIpv4(string $ip): bool
+    private static function globalIpv4(string $ip): bool
     {
-        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE) !== false;
     }
 
     private static function normalize(string $host): string

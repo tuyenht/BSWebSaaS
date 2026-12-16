@@ -137,6 +137,11 @@ final readonly class DomainHealth
 
         $problem = $this->pointing->problem($domain->hostname);
 
+        // DNS gave no answer: nothing is known, so nothing starts, grows or ends — tomorrow's look decides.
+        if ($problem === 'dns_unknown') {
+            return null;
+        }
+
         if ($problem === null) {
             $recovered = $domain->failing_since !== null;
             $domain->forceFill(['checked_at' => now(), 'failing_since' => null, 'failure_reason' => null])->save();

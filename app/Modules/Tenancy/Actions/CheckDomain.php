@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Domains\DnsDeadline;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -46,18 +47,30 @@ use RuntimeException;
  * commits; so is a check that starts or ends a live domain's failing streak ('failing' /
  * 'recovered'), since the daily sweep will then see nothing new.
  *
+ * When DNS gives no answer (`dns_unknown`: servers dead, or the check's time spent) nothing is
+ * concluded: the name is not verified and its row keeps its state — no streak starts or ends; only
+ * the time of the look is written. The caller shows it as not pointed yet.
+ *
  * Returns the outcome instead of throwing for DNS states — those are ordinary, the caller shows
  * them. Who may manage a site's domains is the caller's check. The DNS lookups (probe) come first,
- * outside any lock; the writes (apply) run inside the tenant context.
+ * outside any lock and within DNS_BUDGET_SECONDS for all of them; the writes (apply) run inside
+ * the tenant context.
  */
 final readonly class CheckDomain
 {
+    /**
+     * Seconds every DNS lookup of one check shares (both spellings: addresses, the target's, the
+     * TXT proof), so a check by hand ends well inside a web request's 30-second limit.
+     */
+    public const float DNS_BUDGET_SECONDS = 20.0;
+
     public function __construct(
         private CurrentSite $current,
         private Pointing $pointing,
         private OwnershipProof $proof,
         private SiteResolver $sites,
         private EnableHttps $https,
+        private DnsDeadline $deadline,
     ) {}
 
     /**
@@ -92,18 +105,24 @@ final readonly class CheckDomain
             throw new DomainChangeRejectedException('not_found');
         }
 
-        $probe = $this->ask($mine, $siteId);
-        $other = $rows->firstWhere('hostname', $twin);
+        // One time limit for every lookup below: what is not answered within it is unknown.
+        return $this->deadline->within(self::DNS_BUDGET_SECONDS, function () use ($mine, $rows, $twin, $siteId): DomainProbe {
+            $probe = $this->ask($mine, $siteId);
+            $other = $rows->firstWhere('hostname', $twin);
 
-        // apply() checks the other spelling while it waits, and when this check starts or ends the
-        // name's failing streak — look it up in those cases (a lost name may look it up for nothing).
-        $streakMayChange = $probe->pointing !== null
-            ? $mine->verified_at !== null && $mine->failing_since === null
-            : $mine->failing_since !== null;
+            // apply() checks the other spelling while it waits, and when this check starts or ends
+            // the name's failing streak — look it up in those cases (a lost name may look it up for
+            // nothing). An unknown answer moves no streak.
+            $streakMayChange = match ($probe->pointing) {
+                'dns_unknown' => false,
+                null => $mine->failing_since !== null,
+                default => $mine->verified_at !== null && $mine->failing_since === null,
+            };
 
-        return $other !== null && ($other->verified_at === null || $streakMayChange)
-            ? $probe->withTwin($this->ask($other, $siteId))
-            : $probe;
+            return $other !== null && ($other->verified_at === null || $streakMayChange)
+                ? $probe->withTwin($this->ask($other, $siteId))
+                : $probe;
+        });
     }
 
     /**
@@ -251,6 +270,16 @@ final readonly class CheckDomain
 
             // Checked by someone else since the probe read it: their answer stands over a negative one.
             $changed = self::stateOf($mine) !== $seen;
+
+            // DNS gave no answer: never verified on it, and the row's state stays as it was (no
+            // streak starts or ends); only the look itself is recorded.
+            if ($pointing === 'dns_unknown') {
+                if (! $changed) {
+                    $mine->forceFill(['checked_at' => now()])->save();
+                }
+
+                return new DomainCheck('dns_unknown', $txtName, $txtValue);
+            }
 
             if ($pointing !== null) {
                 if ($changed) {

@@ -25,6 +25,18 @@ final class FakeDnsServers implements DnsTransport
     /** @var array<string, list<string>> zone => its servers, as the system resolver would answer */
     public array $zones = [];
 
+    /** @var list<string> zones the system resolver gives no answer for (unknown) */
+    public array $failingZones = [];
+
+    /** Seconds the system resolver takes per zone asked; past the time given it answers nothing. */
+    public float $zoneDelay = 0.0;
+
+    /** @var array<string, float> the same, for one zone */
+    public array $zoneDelays = [];
+
+    /** @var list<array{zone: string, timeout: float}> every zone asked of the system resolver */
+    public array $zonesAsked = [];
+
     /** @var list<string> servers that never reply: each question costs its whole timeout */
     public array $dead = [];
 
@@ -128,8 +140,24 @@ final class FakeDnsServers implements DnsTransport
     }
 
     #[\Override]
-    public function zoneServers(string $zone): array
+    public function zoneServers(string $zone, float $timeout): ?array
     {
+        $this->zonesAsked[] = ['zone' => $zone, 'timeout' => $timeout];
+
+        $delay = $this->zoneDelays[$zone] ?? $this->zoneDelay;
+
+        if ($delay >= $timeout) {
+            $this->now += $timeout;
+
+            return null;
+        }
+
+        $this->now += $delay;
+
+        if (in_array($zone, $this->failingZones, true)) {
+            return null;
+        }
+
         return $this->zones[$zone] ?? [];
     }
 

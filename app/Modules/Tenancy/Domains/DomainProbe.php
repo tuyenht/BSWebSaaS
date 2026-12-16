@@ -10,14 +10,15 @@ namespace App\Modules\Tenancy\Domains;
  * transaction — is held across the lookups. CheckDomain::apply() writes it inside the site.
  *
  * `pointing` is null when the name points at the platform, else the reason it does not
- * (not_pointing · points_elsewhere); `proved` says the site's TXT record for this hostname is
+ * (not_pointing · points_elsewhere), or dns_unknown when DNS gave no answer; `proved` says the
+ * site's TXT record for this hostname is
  * published. `seen` is how the row stood when it was read for the probe (verified, failing, last
  * checked): a write that finds the row changed since then knows someone else checked it meanwhile.
  * `twin` is the other spelling, when the check will need it.
  */
 final readonly class DomainProbe
 {
-    /** @param  'not_pointing'|'points_elsewhere'|null  $pointing */
+    /** @param  'not_pointing'|'points_elsewhere'|'dns_unknown'|null  $pointing */
     public function __construct(
         public int $siteId,
         public string $host,

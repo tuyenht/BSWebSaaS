@@ -10,6 +10,8 @@ namespace App\Modules\Tenancy\Domains;
  *   verified         the domain points at the platform and now belongs to this site;
  *   not_pointing     the domain resolves to nothing;
  *   points_elsewhere the domain resolves, but not (only) to the platform's server;
+ *   dns_unknown      DNS gave no answer in time: not verified yet, and nothing else changed —
+ *                    screens show it as not pointed yet;
  *   needs_proof      it points here, but another site also claims it — the owner proves the
  *                    domain is theirs by publishing the TXT record named here.
  *
@@ -24,7 +26,7 @@ namespace App\Modules\Tenancy\Domains;
 final readonly class DomainCheck
 {
     /**
-     * @param  'verified'|'not_pointing'|'points_elsewhere'|'needs_proof'  $status
+     * @param  'verified'|'not_pointing'|'points_elsewhere'|'dns_unknown'|'needs_proof'  $status
      * @param  list<int>  $evictedSiteIds
      * @param  'started'|'ended'|null  $streak
      * @param  list<string>  $httpsRequested

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Tenancy\Domains\AuthoritativeDnsLookup;
+use App\Modules\Tenancy\Domains\DnsDeadline;
 use App\Modules\Tenancy\Domains\DnsRecord;
 use App\Modules\Tenancy\Domains\DnsReply;
 use App\Modules\Tenancy\Domains\NetDnsTransport;
@@ -10,7 +11,8 @@ use Tests\Fixtures\FakeDnsServers;
 /*
  * The custom-domain checks read DNS from each domain's own name servers, never a resolver's cache:
  * the walk from the zone above the registered name down referrals and aliases, taking only
- * authoritative answers, and answering "nothing" whenever it cannot get one (fail closed).
+ * authoritative answers. An answer with nothing in it is an empty list; no authoritative answer
+ * at all is "unknown" (null), which no caller takes as pointing nor as failing.
  */
 
 const VN_TLD = '45.1.0.1';
@@ -18,9 +20,9 @@ const NET_TLD = '45.1.0.2';
 const COM_TLD = '45.1.0.3';
 const PLATFORM = '104.21.0.10';
 
-function adnsLookup(FakeDnsServers $servers): AuthoritativeDnsLookup
+function adnsLookup(FakeDnsServers $servers, ?DnsDeadline $limit = null): AuthoritativeDnsLookup
 {
-    return new AuthoritativeDnsLookup($servers, $servers->clock(...));
+    return new AuthoritativeDnsLookup($servers, $servers->clock(...), $limit);
 }
 
 /** @return list<string> the servers asked, in order */
@@ -142,33 +144,34 @@ it('answers nothing past the step limit of aliases', function (): void {
     expect(adnsLookup($dns)->addresses('h0.congty.vn'))->toBe([]);
 });
 
-it('rejects an answer without the authoritative flag', function (): void {
+it('rejects an answer without the authoritative flag: unknown', function (): void {
     // A caching resolver (or a lame server) answering with recursion data: not the zone's word.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
         ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1']])
         ->answer('45.2.0.1', 'congty.vn', 'A', new DnsReply(false, answers: [new DnsRecord('congty.vn', 'A', PLATFORM)]));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([]);
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull();
 });
 
-it('rejects a referral that does not lead below the zone already reached', function (): void {
+it('rejects a referral that does not lead below the zone already reached: unknown', function (): void {
     // The domain's server points back up at the whole .vn zone: no progress, no answer.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
         ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1']])
         ->answer('45.2.0.1', 'congty.vn', 'A', FakeDnsServers::referral('vn', ['ns.evil.vn' => ['45.66.0.66']]));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
         ->and(adnsAskedServers($dns))->not->toContain('45.66.0.66');
 });
 
-it('never sends a question to a private or loopback address', function (): void {
+it('never sends a question to an address that is not globally routable', function (): void {
+    // Loopback, private, shared CGNAT space (100.64/10) and the 192.0.0.0/24 protocol block.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
-        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['127.0.0.11', '10.0.0.5', '192.168.1.1']]);
+        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['127.0.0.11', '10.0.0.5', '192.168.1.1', '100.64.0.1', '100.127.255.254', '192.0.0.8']]);
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
         ->and(adnsAskedServers($dns))->toBe([VN_TLD]);
 });
 
@@ -185,7 +188,7 @@ it('asks again over TCP when the UDP reply is cut short', function (): void {
         ->and(collect($dns->asked)->where('server', '45.2.0.1')->pluck('tcp')->all())->toBe([false, true]);
 });
 
-it('answers nothing when every server is dead, within the time budget', function (): void {
+it('answers unknown when every server is dead, within the time budget', function (): void {
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
         ->delegate(VN_TLD, 'congty.vn', [
@@ -195,12 +198,12 @@ it('answers nothing when every server is dead, within the time budget', function
     $dns->dead = ['45.2.0.1', '45.2.0.2', '45.2.0.3', '45.2.0.4', '45.2.0.5'];
     $start = $dns->now;
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
         ->and($dns->now - $start)->toBeLessThanOrEqual(AuthoritativeDnsLookup::CALL_BUDGET + 0.001)
         ->and(adnsAskedServers($dns))->not->toContain('45.2.0.5');
 });
 
-it('answers nothing when only one address family gets an authoritative answer', function (): void {
+it('answers unknown when only one address family gets an authoritative answer', function (): void {
     // A lost IPv6 answer could hide an address pointing at another server.
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
@@ -208,7 +211,7 @@ it('answers nothing when only one address family gets an authoritative answer', 
         ->answer('45.2.0.1', 'congty.vn', 'A', FakeDnsServers::aa([['congty.vn', 'A', PLATFORM]]))
         ->answer('45.2.0.1', 'congty.vn', 'AAAA', new DnsReply(false));
 
-    expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([]);
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull();
 });
 
 it('returns both families, each address once and in one spelling', function (): void {
@@ -229,11 +232,98 @@ it('takes an authoritative "no such name" as no records', function (): void {
     expect(adnsLookup($dns)->txt('chua-dang-ky.vn'))->toBe([]);
 });
 
-it('answers nothing when the zone above has no known servers', function (): void {
+it('answers nothing when no zone above has servers (the name cannot exist)', function (): void {
     $dns = new FakeDnsServers;
 
     expect(adnsLookup($dns)->addresses('congty.vn'))->toBe([])
         ->and($dns->asked)->toBe([]);
+});
+
+it('answers unknown when the system resolver gives no answer for the zone above', function (): void {
+    $dns = (new FakeDnsServers)->zone('vn', VN_TLD);
+    $dns->failingZones = ['vn'];
+
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
+        ->and(adnsLookup($dns)->txt('congty.vn'))->toBeNull();
+});
+
+// ── What one lookup object keeps across names ───────────────────────────────────────────────
+
+it('never keeps a failed answer for the zone above: the next name asks again and gets through', function (): void {
+    $dns = (new FakeDnsServers)
+        ->zone('vn', VN_TLD)
+        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1']])
+        ->delegate(VN_TLD, 'khac.vn', ['ns1.khac.vn' => ['45.2.0.2']])
+        ->answer('45.2.0.1', 'congty.vn', 'A', FakeDnsServers::aa([['congty.vn', 'A', PLATFORM]]))
+        ->answer('45.2.0.2', 'khac.vn', 'A', FakeDnsServers::aa([['khac.vn', 'A', PLATFORM]]));
+    $dns->failingZones = ['vn'];
+    $lookup = adnsLookup($dns);   // one object for a whole run, as the sweeps use it
+
+    $first = $lookup->addresses('congty.vn');
+    $dns->failingZones = [];   // the resolver answers again
+
+    expect($first)->toBeNull()
+        ->and($lookup->addresses('khac.vn'))->toBe([PLATFORM])
+        ->and($lookup->addresses('congty.vn'))->toBe([PLATFORM])
+        ->and(collect($dns->zonesAsked)->pluck('zone')->all())->toBe(['vn', 'vn']);   // kept once found
+});
+
+it('never keeps a failed address for a name server without glue: the next name tries it again', function (): void {
+    $dns = (new FakeDnsServers)
+        ->zone('vn', VN_TLD)
+        ->zone('com', COM_TLD)
+        ->delegate(VN_TLD, 'congty.vn', ['ada.ns.cloudflare.com' => []])
+        ->delegate(VN_TLD, 'khac.vn', ['ada.ns.cloudflare.com' => []])
+        ->delegate(COM_TLD, 'cloudflare.com', ['ns3.cloudflare.com' => ['45.4.0.3']])
+        ->answer('45.4.0.3', 'ada.ns.cloudflare.com', 'A', FakeDnsServers::aa([['ada.ns.cloudflare.com', 'A', '45.5.0.1']]))
+        ->answer('45.5.0.1', 'congty.vn', 'A', FakeDnsServers::aa([['congty.vn', 'A', PLATFORM]]))
+        ->answer('45.5.0.1', 'khac.vn', 'A', FakeDnsServers::aa([['khac.vn', 'A', PLATFORM]]));
+    $dns->dead = ['45.4.0.3'];   // cloudflare.com's server times out for the first name
+    $lookup = adnsLookup($dns);
+
+    $first = $lookup->addresses('congty.vn');
+    $dns->dead = [];
+
+    expect($first)->toBeNull()
+        ->and($lookup->addresses('khac.vn'))->toBe([PLATFORM]);
+});
+
+// ── Time ────────────────────────────────────────────────────────────────────────────────────
+
+it('counts the system resolver step inside the call budget', function (): void {
+    $dns = (new FakeDnsServers)->zone('vn', VN_TLD);
+    $dns->zoneDelay = 60.0;   // the resolver never answers in time
+    $start = $dns->now;
+
+    expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
+        ->and($dns->zonesAsked[0]['timeout'])->toBeLessThanOrEqual(AuthoritativeDnsLookup::CALL_BUDGET)
+        ->and($dns->now - $start)->toBeLessThanOrEqual(AuthoritativeDnsLookup::CALL_BUDGET + 0.001);
+});
+
+it('keeps every call within the time a shared deadline leaves, and answers unknown once it is spent', function (): void {
+    $dns = (new FakeDnsServers)
+        ->zone('vn', VN_TLD)
+        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['45.2.0.1'], 'ns2.congty.vn' => ['45.2.0.2'], 'ns3.congty.vn' => ['45.2.0.3']]);
+    $dns->dead = ['45.2.0.1', '45.2.0.2', '45.2.0.3'];   // every question waits its whole timeout
+    $limit = new DnsDeadline($dns->clock(...));
+    $lookup = adnsLookup($dns, $limit);
+    $start = $dns->now;
+
+    [$first, $second, $after] = $limit->within(3.0, fn (): array => [
+        $lookup->addresses('congty.vn'),
+        $lookup->txt('congty.vn'),
+        $dns->now,
+    ]);
+    $asked = count($dns->asked);
+
+    expect($first)->toBeNull()
+        ->and($second)->toBeNull()
+        ->and($after - $start)->toBeLessThanOrEqual(3.0 + 0.001)
+        // nothing at all is asked once the shared time is spent
+        ->and($limit->within(0.0, fn (): ?array => $lookup->addresses('congty.vn')))->toBeNull()
+        ->and(count($dns->asked))->toBe($asked)
+        // outside within() each call has its own budget again
+        ->and($limit->remaining())->toBeNull();
 });
 
 it('encodes a question with recursion off', function (): void {

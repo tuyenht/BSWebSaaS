@@ -68,7 +68,7 @@ final readonly class MailDnsRecords
             return ['code' => 'unchecked', 'why' => $provider === 'smtp' ? 'unknown_server' : 'provider_managed'];
         }
         $host = $want['host'] === '' ? $domain : $want['host'].'.'.$domain;
-        $records = array_values(array_filter($this->dns->txt($host), self::isSpf(...)));
+        $records = array_values(array_filter($this->txt($host), self::isSpf(...)));
         $unchecked = ['code' => 'unchecked', 'why' => 'provider_managed', 'host' => $host];
 
         return match (true) {
@@ -91,7 +91,7 @@ final readonly class MailDnsRecords
         }
         foreach ($selectors as $selector) {
             $host = $selector.'._domainkey.'.$domain;
-            foreach ($this->dns->txt($host) as $value) {
+            foreach ($this->txt($host) as $value) {
                 if (self::isDkimKey($value)) {
                     return ['code' => 'ok', 'host' => $host];
                 }
@@ -101,13 +101,24 @@ final readonly class MailDnsRecords
         return ['code' => 'missing', 'host' => $selectors[0].'._domainkey.'.$domain];
     }
 
+    /**
+     * The TXT values at $host. A lookup with no answer reads as no record: the box reports only
+     * what DNS showed.
+     *
+     * @return list<string>
+     */
+    private function txt(string $host): array
+    {
+        return $this->dns->txt($host) ?? [];
+    }
+
     /** @return array{code: string, why?: string, host?: string} */
     private function dmarc(string $domain): array
     {
         // the domain's own policy, else its organisational domain's (a subdomain takes that one)
         foreach (array_unique([$domain, self::organisational($domain)]) as $name) {
             $host = '_dmarc.'.$name;
-            $records = array_filter($this->dns->txt($host), self::isDmarc(...));
+            $records = array_filter($this->txt($host), self::isDmarc(...));
             if (count($records) === 1) {
                 return ['code' => 'ok', 'host' => $host];
             }

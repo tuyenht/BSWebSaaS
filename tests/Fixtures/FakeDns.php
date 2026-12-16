@@ -23,6 +23,9 @@ final class FakeDns implements DnsLookup
     /** How many lookups were made — a screen that only draws must not make any. */
     public int $lookups = 0;
 
+    /** @var list<string> hosts DNS gives no answer for (unknown: servers dead, time spent) */
+    public array $unknown = [];
+
     public static function install(): self
     {
         $dns = new self;
@@ -43,18 +46,18 @@ final class FakeDns implements DnsLookup
     }
 
     #[\Override]
-    public function addresses(string $host): array
+    public function addresses(string $host): ?array
     {
         $this->lookups++;
 
-        return $this->addresses[$host] ?? [];
+        return in_array($host, $this->unknown, true) ? null : $this->addresses[$host] ?? [];
     }
 
     #[\Override]
-    public function txt(string $host): array
+    public function txt(string $host): ?array
     {
         $this->lookups++;
 
-        return $this->txt[$host] ?? [];
+        return in_array($host, $this->unknown, true) ? null : $this->txt[$host] ?? [];
     }
 }
