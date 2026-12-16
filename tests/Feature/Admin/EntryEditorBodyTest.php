@@ -171,7 +171,8 @@ describe('in the editor', function (): void {
                 ->assertSeeHtml('data-rte="bodyHtml"')
                 ->assertSee('Bố cục trang · 1 khối')
                 ->assertSee('Các khối nội dung của bản Tiếng Việt — Soạn thảo và Trình dựng cùng sửa một nội dung.')
-                ->assertSee('Văn bản có định dạng')
+                // the text row's own label, not the editor toolbar's «Đoạn văn»
+                ->assertSeeHtml('<span class="text-small font-semibold text-text">Đoạn văn</span>')
                 ->assertSee('Về xưởng Gia công chính xác')
                 ->assertSee('Thêm khối');
         });
