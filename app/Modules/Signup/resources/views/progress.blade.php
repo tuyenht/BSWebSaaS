@@ -99,10 +99,10 @@
         </form>
     @endif
 
-    @if ($supportPhone !== null || $supportUrl !== null)
+    @if ($supportTel !== null || $supportUrl !== null)
         <div class="su-lnks">
-            @if ($supportPhone !== null)
-                <a class="su-lk" href="tel:{{ preg_replace('/[^0-9+]/', '', $supportPhone) }}">{{ __('signup.page.progress.call_support') }}</a>
+            @if ($supportTel !== null)
+                <a class="su-lk" href="{{ $supportTel }}">{{ __('signup.page.progress.call_support') }}</a>
             @endif
             @if ($supportUrl !== null)
                 <a class="su-lk" href="{{ $supportUrl }}">{{ __('signup.page.progress.support_request') }}</a>

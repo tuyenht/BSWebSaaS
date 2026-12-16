@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\TrialClaimKind;
 use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Support\DisposableEmail;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
@@ -548,10 +549,14 @@ final readonly class SignupController
         return is_string($value) ? $value : '';
     }
 
-    private static function url(string $key): ?string
+    /**
+     * A link from the settings, only when it is a web address (http or https, with a host); anything
+     * else (blank, `javascript:`, no scheme, a path) is null, and the words show without a link.
+     */
+    public static function url(string $key): ?string
     {
-        $url = config($key);
+        $url = SafeLink::href(config($key));
 
-        return is_string($url) && $url !== '' ? $url : null;
+        return $url === null || str_starts_with($url, '/') ? null : $url;
     }
 }

@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\RetrySignupWebsite;
 use App\Modules\Signup\Data\SignupCompletion;
@@ -19,10 +20,10 @@ use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
 use Closure;
 use Illuminate\Contracts\Validation\Validator as ValidatorContract;
-use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -104,16 +105,19 @@ final readonly class SignupWebsiteController
     /**
      * Step 4: the page for the state the run is in, or, for a script that asks for JSON, the state
      * alone. Not found unless the session made the account and the account still owns the customer.
+     *
+     * One address gives both, chosen by the Accept header: every answer says so (Vary: Accept), so a
+     * cache never hands the page to the script or the JSON to the browser, and the JSON is never kept.
      */
-    public function progress(Request $request): JsonResponse|View
+    public function progress(Request $request): JsonResponse|Response
     {
         $session = $request->session();
         $made = SignupMade::read($session);
         if ($made === null || SignupMade::customerOf($made) === null) {
             if ($request->wantsJson()) {
-                return response()->json(['state' => 'unknown'], 404);
+                return self::json(['state' => 'unknown'], 404);
             }
-            abort(404);
+            abort(404, '', ['Vary' => 'Accept']);
         }
 
         $record = $this->progress->get($made['customer']);
@@ -121,7 +125,7 @@ final readonly class SignupWebsiteController
         $notice = $session->get(self::NOTICE);
 
         if ($request->wantsJson()) {
-            return response()->json([
+            return self::json([
                 'state' => $record['state'] ?? 'unknown',
                 'reason' => $record['reason'] ?? null,
                 'site' => $record['site'] ?? null,
@@ -145,7 +149,7 @@ final readonly class SignupWebsiteController
         $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
 
-        return view('signup::progress', [
+        return response()->view('signup::progress', [
             'state' => $ready || in_array($state, [SignupProgress::QUEUED, SignupProgress::RUNNING, SignupProgress::FAILED], true) ? $state : 'unknown',
             'reason' => $reason,
             'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
@@ -158,15 +162,16 @@ final readonly class SignupWebsiteController
             'signInAt' => $ready ? 'https://'.$hostname.'/'.$prefix.'/login' : null,
             'notice' => is_string($notice) ? $notice : null,
             'base' => SiteWizard::base(),
-            'supportPhone' => self::setting('signup.support_phone'),
-            'supportUrl' => self::setting('signup.support_url'),
-            'accountSignInUrl' => self::setting('signup.sign_in_url'),
+            // a tel: link only when the number has digits, a web link only when it is http(s)
+            'supportTel' => SafeLink::tel(config('signup.support_phone')),
+            'supportUrl' => SignupController::url('signup.support_url'),
+            'accountSignInUrl' => SignupController::url('signup.sign_in_url'),
             'brand' => Cast::string(config('admin.brand.name')),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             // the header of step 4 has no «Đã có tài khoản? Đăng nhập» (board 4a–4c)
             'signInUrl' => null,
             'turnstileKey' => null,
-        ]);
+        ])->setVary('Accept', false);
     }
 
     /**
@@ -178,7 +183,9 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $made = SignupMade::read($session);
-        if ($made === null && ! is_string($session->get(SignupController::VERIFIED))) {
+        $verified = $session->get(SignupController::VERIFIED);
+        // a proof that expired (or a session at step 2) checks nothing, as show() draws no step 3 for it
+        if ($made === null && (! is_string($verified) || $this->signups->find($verified) === null)) {
             return response()->json(['ok' => false], 404);
         }
         if (SignupStore::limiter()->hit('signup:address:'.$this->signups->network((string) $request->ip()), 60) > self::ADDRESS_CHECKS_PER_MINUTE) {
@@ -309,11 +316,17 @@ final readonly class SignupWebsiteController
         return $own !== null && SignupWebsite::hostnameOf($slug) === $own ? null : Cast::string(__('signup.page.error.address_taken'));
     }
 
-    private static function setting(string $key): ?string
+    /**
+     * The progress JSON: never kept by a browser or a cache, and marked as one of two answers of its address.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function json(array $data, int $status = 200): JsonResponse
     {
-        $value = config($key);
+        $response = response()->json($data, $status)->setVary('Accept', false);
+        $response->headers->set('Cache-Control', 'no-store, private');
 
-        return is_string($value) && trim($value) !== '' ? trim($value) : null;
+        return $response;
     }
 
     private function slug(?string $own): Closure

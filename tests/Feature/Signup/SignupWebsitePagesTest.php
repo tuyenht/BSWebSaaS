@@ -243,6 +243,41 @@ it('shows the support links of 4c when they are set', function (): void {
         ->toContain('href="https://ho-tro.example.vn">'.__('signup.page.progress.support_request').'</a>');
 });
 
+it('hides a support or sign-in link that is not a web address, and a phone with no digits', function (string $url): void {
+    config(['signup.support_phone' => 'gọi tổng đài', 'signup.support_url' => $url, 'signup.sign_in_url' => $url]);
+    $customer = wpMade();
+    app(SignupProgress::class)->failed($customer, 'paused');
+    $html = (string) wpPage()->getContent();
+
+    expect($html)->not->toContain('tel:')
+        ->not->toContain(e($url))
+        ->not->toContain(__('signup.page.progress.call_support'))
+        ->not->toContain(__('signup.page.progress.support_request'));
+
+    // the sign-in link of «đã dùng thử» (4c, trial_used): the words without a link
+    app(SignupProgress::class)->failed($customer, 'trial_used');
+    expect((string) wpPage()->getContent())->not->toContain(e($url))
+        ->toContain(e(__('signup.page.verify.sign_in')));
+})->with([
+    'javascript:' => ['javascript:alert(1)'],
+    'no scheme' => ['ho-tro.example.vn/yeu-cau'],
+    'a path' => ['/ho-tro'],
+    'another scheme' => ['data:text/html,hi'],
+]);
+
+it('hides the sign-in and reset links of steps 1 and 2 when they are not web addresses', function (): void {
+    config(['signup.sign_in_url' => 'javascript:alert(1)', 'signup.password_reset_url' => 'dang-nhap.example.vn']);
+    $html = (string) wpSend('GET', '/dang-ky')->assertOk()->getContent();
+
+    expect($html)->not->toContain('javascript:')
+        ->not->toContain('dang-nhap.example.vn')
+        ->not->toContain(__('signup.page.have_account'));
+
+    config(['signup.sign_in_url' => 'https://dang-nhap.example.vn']);
+    $GLOBALS['wpSession'] = null;
+    expect((string) wpSend('GET', '/dang-ky')->getContent())->toContain('href="https://dang-nhap.example.vn"');
+});
+
 it('treats a run lost on the way as failed, so «Thử lại» takes it', function (): void {
     wpMade();
     $this->travel(SignupProgress::STALE_MINUTES + 1)->minutes();
@@ -364,6 +399,40 @@ it('checks «Địa chỉ xem thử» while typing, only at step 3 or 4, and cou
     $check('tanphat')->assertStatus(429)->assertJson(['ok' => null, 'message' => __('signup.page.error.too_fast')]);
     $this->travel(61)->seconds();
     $check('tanphat')->assertOk();
+});
+
+it('checks no address for a proof that expired, nor for a session at step 2', function (): void {
+    $check = fn (): TestResponse => wpSend('GET', '/dang-ky/kiem-dia-chi?slug=tanphat', json: true);
+
+    // step 2: the sign-up started, its code not proved
+    wpSessionPut(SignupController::TOKEN, spProved());
+    $check()->assertNotFound()->assertExactJson(['ok' => false]);
+
+    // step 3, then the proof expires
+    $GLOBALS['wpSession'] = null;
+    wpProved();
+    $check()->assertOk();
+    $this->travel(PendingSignups::PENDING_MINUTES + 1)->minutes();
+    $check()->assertNotFound()->assertExactJson(['ok' => false]);
+});
+
+it('marks the progress page and its JSON as two answers of one address, and never keeps the JSON', function (): void {
+    wpMade();
+
+    $page = wpPage();
+    expect($page->headers->get('Vary'))->toContain('Accept')
+        ->and($page->headers->get('Content-Type'))->toContain('text/html');
+
+    $json = wpSend('GET', '/dang-ky/tien-do', json: true)->assertOk();
+    expect($json->headers->get('Vary'))->toContain('Accept')
+        ->and($json->headers->get('Cache-Control'))->toContain('no-store');
+
+    // not found, too
+    $GLOBALS['wpSession'] = null;
+    $gone = wpSend('GET', '/dang-ky/tien-do', json: true)->assertNotFound();
+    expect($gone->headers->get('Vary'))->toContain('Accept')
+        ->and($gone->headers->get('Cache-Control'))->toContain('no-store')
+        ->and(wpSend('GET', '/dang-ky/tien-do')->assertNotFound()->headers->get('Vary'))->toContain('Accept');
 });
 
 it('does not call the address its own website holds taken, when the run is tried again', function (): void {
