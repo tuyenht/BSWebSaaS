@@ -22,7 +22,8 @@
 #   2e864016: signup.per_ip_per_hour, signup.store, tenancy.primary_base, admin.prefix, admin.brand.name). Env: no
 #   new key (the plan's env scan). Classes: code, view, text, routes, assets, tooling; none needs a declaration.
 #   Assets: admin-search-page.js (a new lazy chunk), admin-lazy.js and admin-search-quick.js; the smoke reads the
-#   new chunk app.js names. No BUILD_DYNAMIC or BUILD_MARKERS: the engine needs neither for this range.
+#   new chunk app.js names. BUILD_DYNAMIC names both search chunks, so step 6 (before the reload, resumable)
+#   stops on a missing or merged chunk instead of step 8 after it.
 # Step 0: release 65's standing checks (both switches, no website paused, the billing gates, the AI writing guide
 #   check, the platform outbox gate; av1's noindex, robots.txt, home page noindex, consent tools, domain kind; the
 #   queued jobs of the four encrypted mails, printed; an unpublished av1 address that answers 404 to a guest; the
@@ -64,7 +65,7 @@ SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
 SCHEMA_REMOVED_OK=()
 SCHEMA_REMOVED_NONE=
-BUILD_DYNAMIC=()
+BUILD_DYNAMIC=(resources/js/admin-search-page.js resources/js/admin-search-quick.js)
 BUILD_MARKERS=()
 ONEOFFS_PRE=()
 ONEOFFS=()
