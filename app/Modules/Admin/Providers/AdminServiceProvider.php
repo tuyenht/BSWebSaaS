@@ -203,7 +203,8 @@ final class AdminServiceProvider extends ServiceProvider
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
 
-        // The top-bar search's quick results: per member and website.
+        // The top-bar search's quick results (and the results page): per member, over every website. The throttle
+        // runs before the website is resolved, so the key's site part is always 0.
         RateLimiter::for(QuickSearchController::LIMITER, static function (Request $request): Limit {
             $site = app(CurrentSite::class);
 

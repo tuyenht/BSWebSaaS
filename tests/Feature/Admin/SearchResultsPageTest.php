@@ -383,7 +383,7 @@ it('answers 429 past 60 searches a minute for one member on one site', function 
     $other = ksPageMember(1, ['entries.view']);
     $page = ksPageTest($member, ['q' => 'ab']);   // the first search
     for ($i = 2; $i <= SearchResults::PER_MINUTE; $i++) {
-        ksPageOn(fn () => $page->set('q', 'ab'.$i));
+        ksPageOn(fn () => $page->set('q', 'ab'.$i))->assertOk();   // the 60th still passes
     }
     ksPageOn(fn () => $page->set('q', 'abc'))->assertStatus(429);
     ksPageTest($other, ['q' => 'ab'])->assertOk();
@@ -505,9 +505,10 @@ it('shares one limit between the page and the top bar drop-down', function (): v
     expect(RateLimiter::attempts($key))->toBe(1);
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertOk();
     expect(RateLimiter::attempts($key))->toBe(2);
-    for ($i = 2; $i < QuickSearchController::PER_MINUTE; $i++) {
+    for ($i = 2; $i < QuickSearchController::PER_MINUTE - 1; $i++) {
         $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertOk();
     }
+    ksPageTest($member, ['q' => 'ab'])->assertOk();   // the 60th, on the page
     // the 60 are used up between the two
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertStatus(429);
     ksPageTest($member, ['q' => 'ab'])->assertStatus(429);

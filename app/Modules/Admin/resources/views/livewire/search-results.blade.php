@@ -7,7 +7,7 @@
     $busy = ['q', 'pickType', 'pickLang', 'clearFilters'];
     $chip = 'inline-flex min-h-control min-w-control any-pointer-coarse:min-h-hit any-pointer-coarse:min-w-hit items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small transition-colors';
     $chipOff = 'border-border-input bg-surface text-text hover:bg-surface-hover';
-    $chipOn = 'border-transparent bg-admin-primary font-semibold text-white';
+    $chipOn = 'border-transparent bg-primary font-semibold text-white';
     // the words typed, marked in a row's title (only escaped text goes between the tags)
     $mark = 'rounded-xs bg-[color-mix(in_srgb,var(--color-warning-base)_35%,var(--color-surface))] px-px text-inherit';
 @endphp
@@ -96,7 +96,7 @@
                                 <li wire:key="{{ $g['id'] }}-r{{ $loop->index }}">
                                     <a href="{{ $r['url'] }}" wire:navigate data-ks-row @if ($g['focusAt'] === $loop->index) data-ks-new @endif
                                        class="grid min-h-14 w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-inherit no-underline hover:bg-surface-hover hover:no-underline @max-[37.4375rem]/ks:grid-cols-[2rem_minmax(0,1fr)] @max-[37.4375rem]/ks:px-3">
-                                        <span class="flex size-8 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-surface))] text-primary-text" aria-hidden="true">
+                                        <span class="flex size-8 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-primary-text)_10%,var(--color-surface))] text-primary-text" aria-hidden="true">
                                             <x-bs-admin::icon :name="$r['icon']" class="size-[calc(1rem+var(--user-text-boost))]" />
                                         </span>
                                         <span class="min-w-0">
@@ -114,7 +114,7 @@
                         </ul>
                         @if ($g['more'] !== null)
                             <button type="button" wire:click="showMore(@js($g['key']))" wire:loading.attr="aria-busy" wire:target="showMore(@js($g['key']))"
-                                    class="flex min-h-control any-pointer-coarse:min-h-hit w-full items-center justify-center gap-1.5 border-0 border-t border-border bg-transparent font-medium text-primary-text hover:bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)]">
+                                    class="flex min-h-control any-pointer-coarse:min-h-hit w-full items-center justify-center gap-1.5 border-0 border-t border-border bg-transparent font-medium text-primary-text hover:bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]">
                                 <span>{{ $g['more'] }}</span><x-bs-admin::icon name="ri-arrow-down-s" class="size-ic" />
                             </button>
                         @endif

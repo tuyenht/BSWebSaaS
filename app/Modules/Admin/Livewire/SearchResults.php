@@ -48,12 +48,12 @@ use Livewire\Component;
  *    the next rows, a filter of the groups reads nothing. New words or a language search again.
  *  - Every action that reads the search (typing, a language, «Xem thêm», a group chosen) counts once toward
  *    the member's per-minute allowance; it is the drop-down's own (QuickSearchController::LIMITER, the same
- *    counter), so the page and the drop-down share one limit of PER_MINUTE a minute per member and site.
+ *    counter), so the page and the drop-down share one limit of PER_MINUTE a minute per member, over every website.
  */
 #[Layout('admin::layouts.app')]
 final class SearchResults extends Component
 {
-    /** Searches a member may run a minute on one site: typing, «Xem thêm», a language (as the drop-down's). */
+    /** Searches a member may run a minute, over every website: typing, «Xem thêm», a language (as the drop-down's). */
     public const int PER_MINUTE = QuickSearchController::PER_MINUTE;
 
     /**
