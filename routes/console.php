@@ -182,8 +182,8 @@ Schedule::command('domains:recheck')->daily()->withoutOverlapping();
 // never holds back the every-minute look at new names. In the background so a slow resolver never
 // holds back the tasks after it. Each lock lapses should its run die: the every-minute run stops
 // taking new names after 45 seconds, the 15-minute one after
-// tenancy.custom_domains.recheck_budget_seconds; a run still going when its next one is due makes
-// that one skip, never pile up.
+// tenancy.custom_domains.recheck_budget_seconds; the HTTPS requests that follow stop after 10 and
+// 240 seconds. A run still going when its next one is due makes that one skip, never pile up.
 Schedule::command('domains:recheck-waiting --recent')->everyMinute()->withoutOverlapping(5)->runInBackground();
 Schedule::command('domains:recheck-waiting')->everyFifteenMinutes()->withoutOverlapping(20)->runInBackground();
 

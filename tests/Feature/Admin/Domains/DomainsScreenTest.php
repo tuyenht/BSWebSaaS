@@ -404,7 +404,7 @@ it('says the certificate was not issued this time, never that a name just verifi
     dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'failed', 'failure_reason' => 'certificate_not_issued']);
 
     dsScreen(dsMember(1, 'owner'))
-        ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại. Sửa xong, bạn cũng có thể bấm Thử lại.')
+        ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại khi dòng trỏ đã tắt proxy và trỏ đúng. Sửa xong, bạn cũng có thể bấm Thử lại.')
         ->assertDontSee('Tên miền chưa trỏ về hệ thống nên chưa bật được');
 });
 

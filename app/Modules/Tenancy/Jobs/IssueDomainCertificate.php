@@ -37,8 +37,10 @@ use Throwable;
  *    a `pending` row without a job; inFlight() tells whether the hold is taken.
  *  - The certificate authority's limit is per name over a rolling hour, across jobs. The rule: a
  *    job that made a try that failed holds the name until HOLD_SECONDS (an hour) after its LAST try
- *    (heldUntil, written as it ends: failed, got its certificate after failed tries, or found its
- *    row gone); EnableHttps asks for nothing new before then. That keeps every rolling hour at 5
+ *    (heldUntil, moved on at every failed try and again as the job ends: failed, got its
+ *    certificate after failed tries, or found its row gone); EnableHttps asks for nothing new
+ *    before then, on any site — the hold is per name, so a site that takes the name over while
+ *    this job still runs waits too. That keeps every rolling hour at 5
  *    failed tries or fewer however late a busy queue runs the tries: one job makes at most 5, and
  *    the next job's first try comes at least an hour after the previous job's last one, so no hour
  *    holds failed tries of both. (An hour from the first try would not: tries the queue ran late
@@ -138,6 +140,9 @@ final class IssueDomainCertificate implements ShouldBeUnique, ShouldQueue
         $problem = $provisioner->ensureCertificate($this->host);
 
         if ($problem !== null && $this->attempts() < $this->tries) {
+            // Held from this failed try already, not only when the job ends: another site taking
+            // the name over meanwhile must not start its own tries inside this hour.
+            $this->holdName();
             $this->release(self::BACKOFF[min($this->attempts(), count(self::BACKOFF)) - 1]);
 
             return;

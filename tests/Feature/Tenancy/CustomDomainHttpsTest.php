@@ -689,6 +689,18 @@ it('tells the site once when the secure connection could not be turned on, on th
     Event::assertDispatched(DomainNeedsAttention::class, fn (DomainNeedsAttention $e): bool => $e->siteId === 1 && $e->variant === 'https_failed' && $e->hostnames === ['shop.example']);
 });
 
+it('holds the name from the first failed try, so another site taking it over waits too', function (): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    provisioner('certificate_not_issued');
+
+    $job = certificateJob(1);
+    app()->call([$job, 'handle']);
+
+    $job->assertReleased();
+    expect(IssueDomainCertificate::heldUntil('shop.example'))->toBeGreaterThanOrEqual(now()->getTimestamp() + 3500);
+});
+
 it('stays quiet when an automatic retry fails again', function (): void {
     liveDomain(1, 'shop.example', $this->dns);
     httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
