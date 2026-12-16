@@ -169,6 +169,56 @@ it('walks the newest websites for a broad search found only in their addresses',
     expect(wssPages('example.vn', 100)['ids'])->toBe($expected);
 });
 
+it('walks for a broad code-shaped search, and finds the website holding the code beside those whose names hold it', function (): void {
+    // the newest website's code, put into the names of the 5,200 old ones: the gather overflows on names,
+    // and only the walk's code check finds the newest website, whose own name does not hold its code
+    $code = (string) DB::table('sites')->where('name', 'Lò hơi mới 30')->value('code');
+    expect($code)->toMatch('/^[0-9a-z]{6}$/');
+    DB::connection('pgsql_admin')->statement("update sites set name = 'Trang {$code} ' || id where name like 'Trang %'");
+    DB::connection('pgsql_admin')->statement('analyze sites');
+
+    $expected = wssExpected($code);
+    expect(count($expected))->toBeGreaterThan(5000);
+    $newest = (int) DB::table('sites')->where('name', 'Lò hơi mới 30')->value('id');
+    $first = wssPages($code, 5, 3);
+
+    expect($expected[0])->toBe($newest)
+        ->and($first['ids'])->toBe(array_slice($expected, 0, 15))
+        ->and(array_map(wssShape(...), $first['statements'][0]))->toBe(['gather', 'walk']);
+});
+
+it('finds the live websites of a trashed customer, in the gather and in the walk', function (): void {
+    DB::connection('pgsql_admin')->table('tenants')->where('ulid', 'TENANT0000000000000000002')->update(['deleted_at' => now()]);
+
+    // narrow: gathered
+    $narrow = wssPages('lo hoi viet', 5);
+    expect($narrow['ids'])->toBe(wssExpected('lo hoi viet'))->toHaveCount(10)
+        ->and(array_map(wssShape(...), $narrow['statements'][0]))->toBe(['gather']);
+
+    // broad: walked (the customers' websites are among the newest thirty)
+    $expected = wssExpected('lo hoi');
+    $broad = wssPages('lo hoi', 5, 6);
+    expect($broad['ids'])->toBe(array_slice($expected, 0, 30))
+        ->and(array_map(wssShape(...), $broad['statements'][0]))->toBe(['gather', 'walk'])
+        ->and(array_intersect($broad['ids'], wssExpected('lo hoi viet')))->toHaveCount(10);
+});
+
+it('takes % and _ in a broad search as the characters they are, on the walk path', function (string $mark): void {
+    // half of the old websites hold "xyz{mark}abc" (three letters a side: a search needs a trigram), the other half "xyzXabc" (what an unescaped wildcard would also match)
+    DB::connection('pgsql_admin')->statement(
+        "update sites set name = 'Trang xyz' || case when id % 2 = 0 then ? else 'X' end || 'abc ' || id where name like 'Trang %'", [$mark]);
+    DB::connection('pgsql_admin')->statement('analyze sites');
+
+    $search = "xyz{$mark}abc";
+    $expected = wssExpected($search);
+    expect(count($expected))->toBeGreaterThan(2000);
+    $first = wssPages($search, 5, 6);
+
+    expect($first['ids'])->toBe(array_slice($expected, 0, 30))
+        ->and(array_map(wssShape(...), $first['statements'][0]))->toBe(['gather', 'walk'])
+        ->and(DB::table('sites')->whereIn('id', $first['ids'])->where('name', 'like', 'Trang xyzXabc%')->count())->toBe(0);
+})->with(['percent' => ['%'], 'underscore' => ['_']]);
+
 it('counts up to the cap from the gathered candidates, exactly below it', function (string $search, int $expected): void {
     expect(min(count(wssExpected($search)), 101))->toBe($expected);
     $sent = [];
