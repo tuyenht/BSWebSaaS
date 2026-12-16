@@ -112,7 +112,14 @@ it('returns a page that never names the host untouched', function (): void {
     expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
 });
 
-it('keeps an unquoted address whole, query included', function (): void {
-    expect(OwnHostLinks::rewrite('<a href=https://ckanvinh.vn/p?a=b&c=d class=x>x</a>', OWN_HOSTS))
-        ->toBe('<a href="/p?a=b&amp;c=d" class=x>x</a>');
+it('leaves an unquoted address exactly as written', function (): void {
+    $html = '<a href=https://ckanvinh.vn/p?a=b&c=d class=x>x</a>'
+        .'<p title="<img src=https://ckanvinh.vn/x onerror=alert(1) >">t</p>';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
+});
+
+it('keeps an address with a broken byte instead of emptying it', function (): void {
+    expect(OwnHostLinks::rewrite("<a href=\"https://ckanvinh.vn/a\xff\">x</a>", OWN_HOSTS))
+        ->toBe("<a href=\"/a\u{FFFD}\">x</a>");
 });

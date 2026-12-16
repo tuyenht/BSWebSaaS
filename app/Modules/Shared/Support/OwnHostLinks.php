@@ -24,7 +24,7 @@ final class OwnHostLinks
      * One whole attribute, read in order from where the last one ended (`\G`): a quoted value is taken
      * as one piece, so `alt="see src='…'"` is never read as a `src`, and an unexpected character ends
      * the reading, leaving the rest of the tag as it is. An unquoted value runs, as in a browser, to the
-     * next white space or `>`, so `href=/p?a=b` keeps its `=b`.
+     * next white space or `>`, so the rest of the tag is still read in the right place.
      */
     private const string ATTRIBUTE = '~\G(\s+)([^\s"\'>/=]+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s>]+))?~';
 
@@ -77,15 +77,19 @@ final class OwnHostLinks
                 if ($raw === '' || ! in_array($name, $names, true)) {
                     return $a[0];
                 }
-                $quoted = $raw[0] === '"' || $raw[0] === "'";
-                $quote = $quoted ? $raw[0] : '"';
-                $value = html_entity_decode($quoted ? substr($raw, 1, -1) : $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                // Sanitised content always quotes its values. An unquoted one is left exactly as written:
+                // adding quotes to it could close an outer attribute this "tag" was only text inside.
+                if ($raw[0] !== '"' && $raw[0] !== "'") {
+                    return $a[0];
+                }
+                $quote = $raw[0];
+                $value = html_entity_decode(substr($raw, 1, -1), ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $new = $name === 'srcset' ? self::srcset($value, $hosts) : self::relative($value, $hosts);
                 if ($new === $value) {
                     return $a[0];
                 }
 
-                return $a[1].$a[2].($a[3] ?? '=').$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8').$quote;
+                return $a[1].$a[2].($a[3] ?? '=').$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5 | ENT_SUBSTITUTE, 'UTF-8').$quote;
             }, $tag[2]) ?? $tag[2];
 
             return '<'.$tag[1].$attributes.'>';
