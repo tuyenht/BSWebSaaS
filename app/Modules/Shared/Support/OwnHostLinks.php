@@ -21,13 +21,26 @@ final class OwnHostLinks
     private const string TAG = '~<(a|img)\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>~i';
 
     /**
+     * One whole attribute, read in order from where the last one ended (`\G`): a quoted value is taken
+     * as one piece, so `alt="see src='…'"` is never read as a `src`, and an unexpected character ends
+     * the reading, leaving the rest of the tag as it is.
+     */
+    private const string ATTRIBUTE = '~\G(\s+)([^\s"\'>/=]+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?~';
+
+    /** What a browser counts as white space between `srcset` candidates. */
+    private const string SPACE = " \t\n\r\f";
+
+    /**
      * The path form of $url when it is an absolute http(s) address on one of $hosts, else $url unchanged.
      *
      * @param  list<string>  $hosts  lower-case, no trailing dot
      */
     public static function relative(string $url, array $hosts): string
     {
-        if ($hosts === [] || preg_match('~\A\s*https?://([^/?#\\\\@\s]+)([/?#].*)?\z~is', $url, $m) !== 1) {
+        // A browser deletes tab, CR and LF anywhere in an address, so a path `/<LF>/x` would open host x:
+        // an address holding one is never touched.
+        if ($hosts === [] || strpbrk($url, "\t\n\r") !== false
+            || preg_match('~\A\s*https?://([^/?#\\\\@\s]+)([/?#].*)?\z~is', $url, $m) !== 1) {
             return $url;
         }
         $host = rtrim(strtolower($m[1]), '.');
@@ -56,40 +69,63 @@ final class OwnHostLinks
         }
 
         return preg_replace_callback(self::TAG, static function (array $tag) use ($hosts): string {
-            $attributes = (string) preg_replace_callback(
-                '~(\s)(href|src|srcset)=("([^"]*)"|\'([^\']*)\')~i',
-                static function (array $a) use ($tag, $hosts): string {
-                    $name = strtolower($a[2]);
-                    $isLink = strtolower($tag[1]) === 'a';
-                    if (($isLink && $name !== 'href') || (! $isLink && $name === 'href')) {
-                        return $a[0];
-                    }
-                    $quote = $a[3][0];
-                    $value = html_entity_decode(($a[5] ?? '') !== '' ? $a[5] : ($a[4] ?? ''), ENT_QUOTES | ENT_HTML5);
-                    $new = $name === 'srcset' ? self::srcset($value, $hosts) : self::relative($value, $hosts);
-                    if ($new === $value) {
-                        return $a[0];
-                    }
+            $names = strtolower($tag[1]) === 'a' ? ['href'] : ['src', 'srcset'];
+            $attributes = (string) preg_replace_callback(self::ATTRIBUTE, static function (array $a) use ($names, $hosts): string {
+                $raw = $a[4] ?? '';
+                $name = strtolower($a[2]);
+                if ($raw === '' || ! in_array($name, $names, true)) {
+                    return $a[0];
+                }
+                $quoted = $raw[0] === '"' || $raw[0] === "'";
+                $quote = $quoted ? $raw[0] : '"';
+                $value = html_entity_decode($quoted ? substr($raw, 1, -1) : $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $new = $name === 'srcset' ? self::srcset($value, $hosts) : self::relative($value, $hosts);
+                if ($new === $value) {
+                    return $a[0];
+                }
 
-                    return $a[1].$a[2].'='.$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8', false).$quote;
-                },
-                $tag[2],
-            );
+                return $a[1].$a[2].$a[3].$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8').$quote;
+            }, $tag[2]);
 
             return '<'.$tag[1].$attributes.'>';
         }, $html) ?? $html;
     }
 
     /**
+     * A `srcset` read as browsers read it: a candidate's address runs to the next white space (a comma
+     * inside it, as in `?w=400,q=80`, belongs to it; commas at its end close the candidate), then its
+     * descriptor runs to the next comma. The value comes back unchanged when no address moved.
+     *
      * @param  list<string>  $hosts
      */
     private static function srcset(string $value, array $hosts): string
     {
-        return implode(', ', array_map(static function (string $candidate) use ($hosts): string {
-            $parts = preg_split('~\s+~', trim($candidate), 2) ?: [''];
+        $length = strlen($value);
+        $at = 0;
+        $changed = false;
+        $out = [];
+        while (true) {
+            $at += strspn($value, self::SPACE.',', $at);
+            if ($at >= $length) {
+                break;
+            }
+            $url = substr($value, $at, strcspn($value, self::SPACE, $at));
+            $at += strlen($url);
+            $descriptor = '';
+            if (str_ends_with($url, ',')) {
+                $url = rtrim($url, ',');
+            } else {
+                $end = strpos($value, ',', $at);
+                $end = $end === false ? $length : $end;
+                $descriptor = trim(substr($value, $at, $end - $at));
+                $at = $end;
+            }
+            $new = self::relative($url, $hosts);
+            $changed = $changed || $new !== $url;
+            $out[] = trim($new.' '.$descriptor);
+        }
 
-            return trim(self::relative($parts[0], $hosts).' '.($parts[1] ?? ''));
-        }, explode(',', $value)));
+        return $changed ? implode(', ', $out) : $value;
     }
 
     /**

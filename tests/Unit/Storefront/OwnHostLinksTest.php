@@ -62,6 +62,50 @@ it('rewrites links and pictures in a page and nothing else', function (): void {
         ->and($out)->toContain('<p>https://ckanvinh.vn/text stays</p>');
 });
 
+it('leaves an address holding a tab or line break untouched, since the browser drops those and could read another host', function (string $url): void {
+    expect(OwnHostLinks::relative($url, OWN_HOSTS))->toBe($url);
+})->with([
+    'line feed between the slashes' => ["https://ckanvinh.vn/\n/example.com/x"],
+    'carriage return between the slashes' => ["https://ckanvinh.vn/\r/example.com/x"],
+    'tab before a backslash' => ["https://ckanvinh.vn/\t\\example.com/x"],
+    'line feed in a plain path' => ["https://ckanvinh.vn/tin-\ntuc"],
+]);
+
+it('leaves an encoded line break in a link untouched', function (): void {
+    $html = '<a href="https://ckanvinh.vn/&#10;/example.com/x">x</a>';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
+});
+
+it('writes an ampersand back exactly as it was encoded', function (): void {
+    $out = OwnHostLinks::rewrite('<a href="https://ckanvinh.vn/a?x=&amp;amp;y=&lt;b">x</a>', OWN_HOSTS);
+
+    expect($out)->toBe('<a href="/a?x=&amp;amp;y=&lt;b">x</a>');
+});
+
+it('reads only whole attributes, never an address quoted inside another attribute', function (): void {
+    $html = '<img alt="see src=\'https://ckanvinh.vn/p.jpg\'" src="https://files.baoson.net/c.jpg">'
+        .'<a title="x href=\'https://ckanvinh.vn/a\'" href="https://ckanvinh.vn/b">x</a>';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))
+        ->toBe('<img alt="see src=\'https://ckanvinh.vn/p.jpg\'" src="https://files.baoson.net/c.jpg">'
+            .'<a title="x href=\'https://ckanvinh.vn/a\'" href="/b">x</a>');
+});
+
+it('keeps commas inside a srcset address with that address', function (): void {
+    $html = '<img srcset="https://ckanvinh.vn/a.jpg?w=400,q=80 400w, https://ckanvinh.vn/b.jpg?w=800,q=80 800w,https://files.baoson.net/c.jpg?w=1,q=2 1200w">';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))
+        ->toBe('<img srcset="/a.jpg?w=400,q=80 400w, /b.jpg?w=800,q=80 800w, https://files.baoson.net/c.jpg?w=1,q=2 1200w">');
+});
+
+it('leaves a srcset with no own address exactly as written', function (): void {
+    $html = '<img src="https://ckanvinh.vn/a.jpg" srcset="https://files.baoson.net/a.jpg 1x,https://files.baoson.net/b.jpg 2x">';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))
+        ->toBe('<img src="/a.jpg" srcset="https://files.baoson.net/a.jpg 1x,https://files.baoson.net/b.jpg 2x">');
+});
+
 it('returns a page that never names the host untouched', function (): void {
     $html = '<a href="https://example.com/">x</a>';
 
