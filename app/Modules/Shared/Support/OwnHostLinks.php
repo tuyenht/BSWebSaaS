@@ -84,7 +84,7 @@ final class OwnHostLinks
                     return $a[0];
                 }
 
-                return $a[1].$a[2].$a[3].$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8').$quote;
+                return $a[1].$a[2].($a[3] ?? '=').$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8').$quote;
             }, $tag[2]);
 
             return '<'.$tag[1].$attributes.'>';
