@@ -83,3 +83,28 @@ it('keeps the shared icon paths in a hidden <svg> that screen readers skip and L
 it('sends text with no closing tag as it is', function () {
     expect(CompactListHtml::apply("<div wire:id=\"x\">\n   <br>\n   <br>"))->toBe("<div wire:id=\"x\">\n   <br>\n   <br>");
 });
+
+it('leaves an icon inside a wire:ignore element whole and uncounted, since the page keeps that element from an earlier answer', function () {
+    $icon = '<svg class="size-4"><path d="M1 1"/></svg>';
+    $kept = '<div hidden wire:ignore data-guide-box><template data-guide-icons><span>'.$icon.'</span></template><div>'.$icon.'</div></div>';
+    $out = CompactListHtml::apply('<div wire:id="x">'.$kept.$icon.'</div>');
+
+    // the one icon outside is drawn once there, so it stays whole too and no shared copy is sent
+    expect($out)->toBe('<div wire:id="x">'.$kept.$icon.'</div>');
+
+    $out = CompactListHtml::apply('<div wire:id="x">'.$kept.$icon.$icon.'</div>');
+    $use = '<svg class="size-4"><use href="#lmi-'.substr(md5('M1 1'), 0, 10).'"/></svg>';
+
+    // the element left alone ends at its own end tag, past the <div> inside it
+    expect($out)->toStartWith('<div wire:id="x">'.$kept.$use.$use.'<svg aria-hidden="true"');
+});
+
+it('reads wire:ignore only as an attribute: a quoted value holding it or a ">" is skipped, and wire:ignore.self is redrawn', function () {
+    $icon = '<svg class="size-4"><path d="M1 1"/></svg>';
+    $use = '<svg class="size-4"><use href="#lmi-'.substr(md5('M1 1'), 0, 10).'"/></svg>';
+    $out = CompactListHtml::apply('<div wire:id="x"><div x-show="a > b" title=" wire:ignore">'.$icon.'</div>'
+        .'<p wire:ignore.self>'.$icon.'</p><span class="a" wire:ignore.children>'.$icon.'</span></div>');
+
+    expect($out)->toStartWith('<div wire:id="x"><div x-show="a > b" title=" wire:ignore">'.$use.'</div><p wire:ignore.self>'.$use.'</p>'
+        .'<span class="a" wire:ignore.children>'.$icon.'</span><svg aria-hidden="true"');
+});

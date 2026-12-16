@@ -11,7 +11,9 @@ namespace App\Modules\Admin\Support;
  *  - an icon drawn more than once (the admin icon's one-path <svg>) keeps its own <svg> with every
  *    attribute and points at one copy of its path (<use href="#…">), the copies kept once in a
  *    hidden <svg> at the end of the list. The path takes the colours and line of its own icon, as
- *    it did inside it.
+ *    it did inside it. An icon inside a wire:ignore element stays whole and is not counted: the
+ *    page keeps that element from an earlier answer (a screen's guide is printed on the first one
+ *    only), so it must not point at a copy a later answer may no longer send.
  *
  * Only what comes before the list's menu kit (ListMenuKit::html(), the last part of the list) is
  * changed: the kit is copied into the rows' menus as it is.
@@ -72,10 +74,17 @@ final class CompactListHtml
     private static function icons(string $html): array
     {
         $pattern = '/(<svg\b[^>]*>)\s*<path d="([^"]*)"\s*\/>\s*<\/svg>/';
-        if (preg_match_all($pattern, $html, $all) < 2) {
-            return [$html, ''];
+        // the parts a later answer does not redraw are left as they are: [text, may change]
+        $parts = self::ignored($html);
+        $counts = [];
+        foreach ($parts as [$part, $open]) {
+            if ($open && preg_match_all($pattern, $part, $all) > 0) {
+                foreach ($all[2] as $d) {
+                    $counts[$d] = ($counts[$d] ?? 0) + 1;
+                }
+            }
         }
-        $repeated = array_filter(array_count_values($all[2]), static fn (int $n): bool => $n > 1);
+        $repeated = array_filter($counts, static fn (int $n): bool => $n > 1);
         if ($repeated === []) {
             return [$html, ''];
         }
@@ -83,14 +92,66 @@ final class CompactListHtml
         foreach (array_keys($repeated) as $d) {
             $ids[$d] = 'lmi-'.substr(md5((string) $d), 0, 10);
         }
-        $html = preg_replace_callback($pattern, static fn (array $m): string => isset($ids[$m[2]])
-            ? $m[1].'<use href="#'.$ids[$m[2]].'"/></svg>'
-            : $m[0], $html) ?? $html;
+        $out = '';
+        foreach ($parts as [$part, $open]) {
+            $out .= $open ? preg_replace_callback($pattern, static fn (array $m): string => isset($ids[$m[2]])
+                ? $m[1].'<use href="#'.$ids[$m[2]].'"/></svg>'
+                : $m[0], $part) ?? $part : $part;
+        }
         $defs = '';
         foreach ($ids as $d => $id) {
             $defs .= '<path id="'.$id.'" d="'.$d.'"/>';
         }
 
-        return [$html, '<svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute" wire:key="lmi-'.md5($defs).'"><defs>'.$defs.'</defs></svg>'];
+        return [$out, '<svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute" wire:key="lmi-'.md5($defs).'"><defs>'.$defs.'</defs></svg>'];
+    }
+
+    /**
+     * The HTML cut at each element Livewire's morph leaves alone (wire:ignore, wire:ignore.children;
+     * not wire:ignore.self, whose children are redrawn), from its start tag to its end tag.
+     *
+     * @return list<array{0: string, 1: bool}> each part and whether a later answer redraws it
+     */
+    private static function ignored(string $html): array
+    {
+        if (! str_contains($html, 'wire:ignore')) {
+            return [[$html, true]];
+        }
+        $attrs = '(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
+        // a start tag with wire:ignore among its attributes (a quoted value is skipped whole)
+        $found = preg_match_all('/<([a-z][a-z0-9-]*)(?=(?:[^>"\']|"[^"]*"|\'[^\']*\')*?\swire:ignore(?!\.self\b)[\s=>\/.])'.$attrs.'/i',
+            $html, $starts, PREG_OFFSET_CAPTURE);
+        if ($found === false) {
+            return [[$html, false]];
+        }
+        $parts = [];
+        $at = 0;
+        foreach ($starts[0] as $i => [, $from]) {
+            if ($from < $at) {
+                continue; // inside an element already left alone
+            }
+            // its end tag: the same name's start and end tags counted from it
+            $same = '/<(\/?)'.preg_quote($starts[1][$i][0], '/').'(?=[\s>\/])'.$attrs.'/i';
+            $depth = 0;
+            $end = strlen($html);
+            $pos = $from;
+            while (($hit = preg_match($same, $html, $m, PREG_OFFSET_CAPTURE, $pos)) === 1) {
+                $depth += $m[1][0] === '/' ? -1 : (str_ends_with($m[0][0], '/>') ? 0 : 1);
+                $pos = $m[0][1] + strlen($m[0][0]);
+                if ($depth <= 0) {
+                    $end = $pos;
+                    break;
+                }
+            }
+            if ($hit === false) {
+                return [[$html, false]];
+            }
+            $parts[] = [substr($html, $at, $from - $at), true];
+            $parts[] = [substr($html, $from, $end - $from), false];
+            $at = $end;
+        }
+        $parts[] = [substr($html, $at), true];
+
+        return $parts;
     }
 }
