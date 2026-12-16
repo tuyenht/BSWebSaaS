@@ -5,6 +5,7 @@ namespace App\Modules\Theme\Rendering;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ListDisplay;
@@ -606,7 +607,9 @@ final readonly class PageRenderer
         // Videos stored in the description render as the click-to-load façade (VideoFacades).
         ['html' => $descriptionHtml, 'videos' => $videos] = $this->videos->render($descriptionHtml);
         // A specification table gets the same narrow-column layout as one in a post body.
-        $descriptionHtml = ProseTables::apply($descriptionHtml);
+        // A link or picture naming one of the site's own hostnames prints as a site path, as in a post body
+        // (OwnHosts is scoped to the request, so it is taken from the container per call).
+        $descriptionHtml = app(OwnHosts::class)->html(ProseTables::apply($descriptionHtml));
         // The description is drawn as a formatted-text section (the shape the section bar reads), and
         // the site's shared parts (the product_tabs slot) follow it. With two or more headings each
         // one gets an anchor and a link on the bar; the bar's script marks the part being read.

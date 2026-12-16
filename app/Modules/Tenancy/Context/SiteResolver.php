@@ -37,6 +37,11 @@ final readonly class SiteResolver
 
     private const int MISS_TTL = 60;
 
+    private const string HOSTS_KEY = 'tenancy:site-hosts:v1:';
+
+    /** Short on purpose: no write path has to forget it, a change shows within a minute. */
+    private const int HOSTS_TTL = 60;
+
     private const string SUBDOMAIN_KEY = 'tenancy:subdomain:v1:';
 
     public function __construct(private Cache $cache) {}
@@ -125,6 +130,29 @@ final readonly class SiteResolver
         return $host;
     }
 
+    /**
+     * Every verified host name of the site (platform subdomain, custom domains, spellings that
+     * only redirect), lower-case, remembered in the shared cache for a minute: one lookup per
+     * request however many links a page holds.
+     *
+     * @return list<string>
+     */
+    public function verifiedHostsFor(int $siteId): array
+    {
+        $known = $this->cache->get(self::HOSTS_KEY.$siteId);
+        if (is_array($known)) {
+            return Cast::strings($known);
+        }
+
+        $hosts = array_values(array_unique(array_map(
+            strtolower(...),
+            Cast::strings(Domain::query()->where('site_id', $siteId)->whereNotNull('verified_at')->orderBy('id')->pluck('hostname')->all()),
+        )));
+        $this->cache->put(self::HOSTS_KEY.$siteId, $hosts, self::HOSTS_TTL);
+
+        return $hosts;
+    }
+
     /** Drop what is remembered about these hosts — call after any write to `domains`. */
     public function forget(string ...$hosts): void
     {
@@ -159,6 +187,7 @@ final readonly class SiteResolver
     public function forgetSite(int $siteId): void
     {
         $this->cache->forget(self::SUBDOMAIN_KEY.$siteId);
+        $this->cache->forget(self::HOSTS_KEY.$siteId);
         $this->forget(...Cast::strings(Domain::query()->where('site_id', $siteId)->pluck('hostname')->all()));
     }
 
