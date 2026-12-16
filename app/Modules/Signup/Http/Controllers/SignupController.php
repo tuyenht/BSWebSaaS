@@ -32,8 +32,8 @@ use Throwable;
  * The only state kept in the session is the opaque token of the sign-up waiting for its code
  * (PendingSignups holds the rest, in the shared cache), and, once its code is proved, the token of
  * the proved sign-up. Nothing is written to the database here: the account is made from a proved
- * sign-up by the step that follows (not built yet), which also refuses an address that got an
- * account in the meantime.
+ * sign-up by the step that follows (SignupWebsiteController::complete, CompleteSignup), which also
+ * refuses an address that got an account in the meantime.
  *
  * What a new and an already-used email are answered at step 1 is the same (a code is mailed either
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
@@ -58,7 +58,8 @@ final readonly class SignupController
 
     private const string TRIAL_USED = 'signup.trial_used';
 
-    private const string EMAIL_TAKEN = 'signup.email_taken';
+    /** Flashed when the proved email got an account meanwhile: step 1 says so (step 3 sets it too). */
+    public const string EMAIL_TAKEN = 'signup.email_taken';
 
     private const string SENT = 'signup.sent';
 
