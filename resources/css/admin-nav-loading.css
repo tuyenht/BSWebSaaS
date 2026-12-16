@@ -28,17 +28,20 @@
     display: block;
 }
 
-/* The layer covers the content area and stays under the top bar (its own stacking layer). */
+/* The layer covers the content area (<main> holds it) and stacks in the page's own order: under the top bar
+   (z-20) and the bar (19), over the content and its sticky bars (.ped-bar: 10). It makes no stacking layer of
+   its own on <main>: a dialog or drawer open inside <main> (z-60 / z-90) would then sink under the top bar and
+   the side menu while the page loads. */
 :root:is([data-nav-load='veil'], [data-nav-load='slow']) [data-nav-area] {
     position: relative;
-    isolation: isolate;
 }
 
 .nvb-bar {
     --nvb-top: calc(var(--topbar-height) + var(--support-bar-h, 0rem));
     position: sticky;
     top: var(--nvb-top);
-    z-index: 60;
+    /* under the top bar (z-20) and its drop-downs, above the content's own sticky bars (.ped-bar: 10) */
+    z-index: 19;
     height: 0.1875rem;
     margin-bottom: -0.1875rem;
     overflow: hidden;
@@ -58,7 +61,7 @@
 .nvb-veil {
     position: absolute;
     inset: 0;
-    z-index: 55;
+    z-index: 18;
     background: color-mix(in srgb, var(--color-bg) 88%, transparent);
     cursor: progress;
 }

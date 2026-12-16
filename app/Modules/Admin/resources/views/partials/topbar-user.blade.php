@@ -15,7 +15,8 @@
     $currentLocale = collect($locales)->firstWhere('active', true)
         ?? ['code' => app()->getLocale(), 'label' => strtoupper(app()->getLocale())];
 @endphp
-<div class="relative" x-data="{ userOpen: false, langOpen: false }">
+{{-- A link that starts opening another page closes the menu (bs-nav-start, admin-nav-loading.js), as board 01 does. --}}
+<div class="relative" x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="userOpen = false">
     {{-- Velzon reference 1:1 — .header-item sets an EXPLICIT height: $header-height (not a
          percentage chain), so the gray slab spans the full 70px topbar regardless of the
          flex cluster around it, and ENDS at the header's 1.5rem end-padding; 32px avatar,

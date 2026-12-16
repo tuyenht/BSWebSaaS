@@ -18,8 +18,9 @@
         : null;
 @endphp
 
-{{-- Language (from 768px; below it the user menu carries the choice) --}}
-<div class="relative hidden md:block" x-data="{ langOpen: false }">
+{{-- Language (from 768px; below it the user menu carries the choice). A link that starts opening another page
+     closes it (bs-nav-start, admin-nav-loading.js), as design board 01 does. --}}
+<div class="relative hidden md:block" x-data="{ langOpen: false }" @bs-nav-start.window="langOpen = false">
     <x-bs-admin::topbar-button wide :label="__('admin.language')" @click="langOpen = ! langOpen" ::aria-expanded="langOpen">
         @if ($flag($current['code']))
             <img src="{{ $flag($current['code']) }}" alt="{{ $current['label'] }}" class="size-5 rounded-full object-cover">

@@ -9,6 +9,9 @@
 // Left alone: a navigation a leave guard stopped (preventDefault on livewire:navigate), and a step back to
 // a page Livewire keeps in its cache (it shows at once). While offline Livewire stays on the page without a
 // word, so nothing is shown then, and going offline mid-way clears it (the frame's offline strip says why).
+// A request for the page that fails while online (connection reset, server out of reach) leaves Livewire on
+// the old page without livewire:navigated either: watchFetch() sees it and clears everything too. The board
+// draws no failure state, so the page simply stays as it was.
 // `node --test tests/js/admin-nav-loading.test.mjs`.
 
 export const VEIL_MS = 400;
@@ -19,6 +22,10 @@ let veilTimer = null;
 let slowTimer = null;
 // the wire:navigate link last pressed: the name of the page it opens is its own label
 let pressed = null;
+// the page on its way (path + query, from livewire:navigate), or null when unknown
+let target = null;
+// Livewire page requests (X-Livewire-Navigate) still waiting for their answer
+let inFlight = 0;
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
 export function navLinkOf(target) {
@@ -48,6 +55,19 @@ export function labelOf(link) {
         }
     }
     return '';
+}
+
+// path + query of a URL or a URI string, or null
+function pageKey(url) {
+    if (! url) {
+        return null;
+    }
+    try {
+        const u = new URL(url.href ?? String(url), document.baseURI);
+        return u.origin + u.pathname + u.search;
+    } catch {
+        return null;
+    }
 }
 
 function sameTarget(link, url) {
@@ -112,6 +132,7 @@ export function begin(name = '') {
 export function end() {
     stopTimers();
     pressed = null;
+    target = null;
     document.documentElement.removeAttribute('data-nav-load');
     document.querySelectorAll('[data-nav-area][aria-busy]').forEach((el) => el.removeAttribute('aria-busy'));
     document.querySelectorAll('[data-nvb-to]').forEach((el) => {
@@ -130,6 +151,72 @@ export function onNavigate(e) {
         return;
     }
     begin(sameTarget(pressed, detail.url) ? labelOf(pressed) : '');
+    target = pageKey(detail.url);
+}
+
+// a Livewire page request (wire:navigate, a prefetch, a back/forward step not in its cache)
+export function isNavigateRequest(input, init) {
+    try {
+        const headers = new Headers(init?.headers ?? (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined));
+        return headers.has('X-Livewire-Navigate');
+    } catch {
+        return false;
+    }
+}
+
+// A page request failed. Cancelled ones (a new link replaced it) and failures while offline are left to
+// their own paths. A failed prefetch makes Livewire ask again at once, so wait a turn and clear only when no
+// page request is still on its way and the failed one was for the page being opened.
+function failed(error, uri) {
+    if (error?.name === 'AbortError') {
+        return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+    }
+    setTimeout(() => {
+        if (! document.documentElement.hasAttribute('data-nav-load') || inFlight > 0) {
+            return;
+        }
+        if (target === null || target === pageKey(uri)) {
+            end();
+        }
+    }, 0);
+}
+
+// Watch the window's fetch for Livewire's page requests; every other request passes untouched.
+export function watchFetch(win) {
+    const original = win?.fetch;
+    if (typeof original !== 'function' || original.bsNavWatched) {
+        return;
+    }
+    const watched = function (input, init) {
+        const request = original.apply(this, arguments);
+        if (! isNavigateRequest(input, init)) {
+            return request;
+        }
+        const uri = typeof input === 'string' || input instanceof URL ? input : input?.url;
+        inFlight += 1;
+        request.then((response) => {
+            inFlight -= 1;
+            // the page's words can still be cut off on their way
+            const text = response?.text;
+            if (typeof text === 'function') {
+                response.text = function () {
+                    return text.call(this).catch((error) => {
+                        failed(error, uri);
+                        throw error;
+                    });
+                };
+            }
+        }, (error) => {
+            inFlight -= 1;
+            failed(error, uri);
+        });
+        return request;
+    };
+    watched.bsNavWatched = true;
+    win.fetch = watched;
 }
 
 // a press on a wire:navigate link (mouse, touch, Enter): remember the link for its label
@@ -148,6 +235,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             onPress(e);
         }
     }, true);
+    watchFetch(window);
     window.addEventListener('livewire:navigate', onNavigate);
     document.addEventListener('livewire:navigated', end);
     window.addEventListener('offline', end);

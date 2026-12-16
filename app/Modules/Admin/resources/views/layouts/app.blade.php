@@ -253,8 +253,9 @@
                         \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]),
                     ))->implode('');
             @endphp
+            {{-- A link that starts opening another page closes the result list (bs-nav-start), as board 01 does. --}}
             <div x-data="bsTopSearch" @keydown.escape="esc($event)" @bs-top-search-open.window="show()"
-                 @click.outside="drop = false; active = -1"
+                 @click.outside="drop = false; active = -1" @bs-nav-start.window="drop = false; active = -1"
                  data-quick="{{ route('admin.search.quick') }}" data-all="{{ $searchAll }}" data-quick-text="{{ json_encode($searchText, JSON_UNESCAPED_UNICODE) }}"
                  class="flex min-w-0 items-center max-sm:hidden sm:relative sm:flex-[0_1_440px]">
                     <svg class="hidden" aria-hidden="true">{!! $searchGlyphs !!}</svg>

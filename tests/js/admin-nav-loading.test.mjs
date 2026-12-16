@@ -30,7 +30,7 @@ globalThis.CustomEvent = window.CustomEvent;
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true, writable: true });
 
 mock.timers.enable({ apis: ['setTimeout'] });
-const { VEIL_MS, SLOW_MS, NAME_MAX, begin, end, labelOf, navLinkOf, onNavigate, onPress } = await import('../../resources/js/admin-nav-loading.js');
+const { VEIL_MS, SLOW_MS, NAME_MAX, begin, end, isNavigateRequest, labelOf, navLinkOf, onNavigate, onPress, watchFetch } = await import('../../resources/js/admin-nav-loading.js');
 const doc = window.document;
 const $ = (id) => doc.getElementById(id);
 const root = doc.documentElement;
@@ -187,4 +187,134 @@ test('onNavigate tolerates an event with no detail', () => {
     onNavigate({ defaultPrevented: false });
     assert.equal(root.getAttribute('data-nav-load'), 'busy');
     end();
+});
+
+// A window whose fetch answers from a queue the test controls, watched as the module watches the real one.
+function fakeWindow() {
+    const calls = [];
+    const win = {
+        fetch(input, init) {
+            let settle;
+            const promise = new Promise((resolve, reject) => {
+                settle = { resolve, reject };
+            });
+            calls.push({ input, init, ...settle });
+            return promise;
+        },
+    };
+    watchFetch(win);
+    return { win, calls };
+}
+const NAV = { headers: { 'X-Livewire-Navigate': '1' } };
+// what is left of the current turn, then the module's one-turn wait
+const settle = async () => {
+    await new Promise((r) => setImmediate(r));
+    mock.timers.tick(1);
+};
+const networkError = () => new TypeError('Failed to fetch');
+const abortError = () => Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+
+// Livewire's page request (sendNavigateRequest): a failure goes to its error callback, which may ask again
+function livewireRequest(win, uri, onError = () => {}) {
+    return (async () => {
+        try {
+            const response = await win.fetch(uri, NAV);
+            await response.text();
+        } catch (error) {
+            onError(error);
+        }
+    })();
+}
+
+test('a page request that fails while online clears everything (Livewire stays on the page without a word)', async () => {
+    const { win, calls } = fakeWindow();
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    livewireRequest(win, '/admin/content?section=posts');
+    mock.timers.tick(VEIL_MS);
+    assert.equal(root.getAttribute('data-nav-load'), 'veil');
+    assert.equal(liveText(), 'Đang mở trang Tin tức…');
+
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(root.hasAttribute('data-nav-load'), false, 'the layer and the bar go');
+    assert.equal(area().hasAttribute('aria-busy'), false);
+    assert.equal(liveText(), '');
+    assert.equal(nameText(), '');
+    mock.timers.tick(SLOW_MS);
+    assert.equal(root.hasAttribute('data-nav-load'), false, 'the 8 s line never comes');
+});
+
+test('the page cut off on its way clears it too', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/settings');
+    livewireRequest(win, '/admin/settings');
+    calls[0].resolve({ text: () => Promise.reject(networkError()) });
+    await settle();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+});
+
+test('a failed prefetch that Livewire asks again for keeps it until that answer', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/media');
+    // the prefetch fails; Livewire's fallback asks for the same page at once (prefetchHtml → whenFailed)
+    livewireRequest(win, '/admin/media', () => livewireRequest(win, '/admin/media'));
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(calls.length, 2, 'Livewire asked again');
+    assert.equal(root.getAttribute('data-nav-load'), 'busy', 'still on its way');
+
+    calls[1].reject(networkError());
+    await settle();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+});
+
+test('a cancelled request, another page\'s prefetch, other requests and an offline failure leave it', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/content?section=posts');
+
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[0].reject(abortError()); // a new link replaced it
+    livewireRequest(win, '/admin/help'); // a hover prefetch of another link
+    calls[1].reject(networkError());
+    win.fetch('/livewire/update', { method: 'POST' }).catch(() => {}); // not a page request
+    calls[2].reject(networkError());
+    await settle();
+    assert.equal(root.getAttribute('data-nav-load'), 'busy');
+
+    globalThis.navigator.onLine = false; // Livewire then opens the page natively
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[3].reject(networkError());
+    await settle();
+    globalThis.navigator.onLine = true;
+    assert.equal(root.getAttribute('data-nav-load'), 'busy');
+
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[4].resolve({ text: () => Promise.resolve('<html></html>') });
+    await settle();
+    assert.equal(root.getAttribute('data-nav-load'), 'busy', 'an answer waits for the new page');
+    navigated();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+});
+
+test('a failed prefetch with nothing on its way changes nothing', async () => {
+    const { win, calls } = fakeWindow();
+    livewireRequest(win, '/admin/help');
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(root.hasAttribute('data-nav-load'), false);
+});
+
+test('only requests carrying X-Livewire-Navigate are page requests; fetch is watched once', () => {
+    assert.equal(isNavigateRequest('/a', NAV), true);
+    assert.equal(isNavigateRequest('/a', { headers: new Headers({ 'x-livewire-navigate': '1' }) }), true);
+    assert.equal(isNavigateRequest(new Request('https://a.test/a', NAV)), true);
+    assert.equal(isNavigateRequest('/a'), false);
+    assert.equal(isNavigateRequest('/a', { headers: { 'X-Livewire': '1' } }), false);
+
+    const { win } = fakeWindow();
+    const once = win.fetch;
+    watchFetch(win);
+    assert.equal(win.fetch, once);
+    watchFetch({});
 });

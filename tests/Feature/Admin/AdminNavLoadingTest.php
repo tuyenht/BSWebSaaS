@@ -75,8 +75,14 @@ it('draws the bar, the status line and the layer in each admin frame', function 
         ->and(trim((string) $veil?->querySelector('.nvb-t2')?->textContent))->toBe('')
         ->and(trim((string) $veil?->querySelector('.nvb-slow')?->textContent))->toBe('Mạng chậm, vẫn đang mở…');
 
-    // A link that starts opening another page closes the drawer, so the layer shows.
-    expect($html)->toContain('@bs-nav-start.window="close()"');
+    // A link that starts opening another page closes what board 01's _navTo closes: the drawer (and the menu
+    // laid over the console's rail), the top bar's drop-downs and, on a website, the search's result list.
+    expect($html)->toContain('@bs-nav-start.window="close()"')
+        ->and($html)->toContain('x-data="{ langOpen: false }" @bs-nav-start.window="langOpen = false"')
+        ->and($html)->toContain('x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="userOpen = false"');
+    if ($frame === 'website') {
+        expect($html)->toContain('@bs-nav-start.window="drop = false; active = -1"');
+    }
 })->with(['website', 'console']);
 
 it('names the page a logo link opens, not the brand', function (): void {
@@ -120,7 +126,12 @@ it('styles the parts with tokens only, motion only for readers who did not ask f
         ->and($rules)->toContain('var(--color-primary)', 'var(--color-bg)', 'var(--color-surface)', 'var(--color-text)', 'var(--color-text-muted)')
         ->and($rules)->toContain('backdrop-filter: blur(0.375rem) saturate(0.9)')
         ->and($rules)->toContain('color-mix(in srgb, var(--color-bg) 88%, transparent)')
-        ->and($rules)->toContain('color-mix(in srgb, var(--color-bg) 62%, transparent)');
+        ->and($rules)->toContain('color-mix(in srgb, var(--color-bg) 62%, transparent)')
+        // the bar stays under the top bar (z-20) and the drop-downs it holds
+        ->and($rules)->toMatch('/\.nvb-bar \{[^}]*z-index: 19;/')
+        // the layer under the bar, and no stacking layer on <main>: a dialog open inside it stays on top
+        ->and($rules)->toMatch('/\.nvb-veil \{[^}]*z-index: 18;/')
+        ->and($rules)->not->toContain('isolation');
 
     // every animation sits inside the no-preference block
     $motion = strpos($rules, '@media (prefers-reduced-motion: no-preference)');
