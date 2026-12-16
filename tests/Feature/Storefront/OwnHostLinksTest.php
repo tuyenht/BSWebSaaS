@@ -4,6 +4,7 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
@@ -99,9 +100,10 @@ function ownHostSetting(int $siteId, string $group, string $key, array $value): 
 
 it('prints a "view all" link on the own host as a path and leaves another host absolute', function (string $url, string $expected): void {
     app(Tenancy::class)->enter($this->siteId, function () use ($url): void {
-        StorefrontCards::category('Dịch vụ', 'dich-vu');
+        $services = StorefrontCards::category('Dịch vụ', 'dich-vu');
+        StorefrontCards::post($services, 'Gia công CNC', 'gia-cong-cnc', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), [], 'Phay, tiện.');
         StorefrontCards::page('/gioi-thieu', 'Giới thiệu', [
-            ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'dich-vu', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url]],
+            ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'dich-vu', 'variant' => 'icon-cards', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url]],
         ]);
     });
 

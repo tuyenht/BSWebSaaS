@@ -821,7 +821,7 @@ final class StorefrontChrome
     /** A typed address on one of the site's own hostnames as a path on the site (OwnHosts); anything else as it is. */
     private static function own(?string $href): ?string
     {
-        return $href === null ? null : app(OwnHosts::class)->relative($href);
+        return $href === null ? null : OwnHosts::path($href);
     }
 
     /**

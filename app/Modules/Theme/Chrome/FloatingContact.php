@@ -252,7 +252,7 @@ final class FloatingContact
         }
         if ($type === 'url' || $type === 'custom') {
             // a web address an editor typed: on the site's own host it prints as a path (other channels build their own hosts)
-            $href = app(OwnHosts::class)->relative($href);
+            $href = OwnHosts::path($href);
         }
 
         $meta = self::CHANNELS[$key] ?? null;
@@ -750,7 +750,7 @@ final class FloatingContact
             $label ??= self::label($text);
         }
         $href = is_string($cta['url'] ?? null) ? SafeLink::href(trim($cta['url'])) : null;
-        $href = $href === null ? null : app(OwnHosts::class)->relative($href);
+        $href = $href === null ? null : OwnHosts::path($href);
 
         return $label === null || $href === null ? null : ['href' => $href, 'label' => $label];
     }
