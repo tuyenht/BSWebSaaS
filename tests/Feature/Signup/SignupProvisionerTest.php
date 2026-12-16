@@ -379,8 +379,14 @@ it('pauses a website already open when judging it again fails, and lets the erro
     $site = Site::query()->where('tenant_id', Tenant::query()->where('ulid', $result->customer)->value('id'))->sole();
     expect($site->status)->toBe('paused')
         ->and(DB::table('audit_logs')->where('action', 'billing.site.paused_unpaid')->where('site_id', $site->id)->exists())->toBeTrue()
-        // it was reported ready: the record now says the run failed, so the page never offers a closed website
-        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'error']);
+        // it was reported ready: the record now says the run failed, so the page never offers a closed website,
+        // nor a retry that could only find it paused
+        ->and(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'paused']);
+
+    // its tries spent: the reason stays one no retry can change
+    $job->failed(new RuntimeException('judge down'));
+    expect(spProgress((string) $result->customer))->toMatchArray(['state' => SignupProgress::FAILED, 'reason' => 'paused'])
+        ->and(app(RetrySignupWebsite::class)->handle((string) $result->customer, (int) $result->user, SP_IP))->toBe(RetrySignupWebsite::REFUSED);
 });
 
 it('never opens again a website a refusal paused, when its run is tried again', function (): void {
