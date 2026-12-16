@@ -7,6 +7,7 @@ namespace App\Modules\Signup\Notifications;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Support\MailSafeText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -79,21 +80,11 @@ final class SignupCodeNotification extends Notification implements ShouldBeEncry
     }
 
     /**
-     * The name for the greeting, or null when it could carry a link or markup into the mail: Markdown
-     * or HTML characters, a web address, or anything shaped like a domain (mail apps turn
-     * "example.com" into a link by themselves).
+     * The name for the greeting, or null when it could carry a link or markup into the mail
+     * (MailSafeText).
      */
     public function safeName(): ?string
     {
-        $name = trim((string) preg_replace('/\s+/u', ' ', $this->name));
-        if ($name === '' || mb_strlen($name) > 80) {
-            return null;
-        }
-
-        if (preg_match('/[\[\]()<>*_`#|!~\\\\{}=@:\/]/u', $name) === 1 || preg_match('/\w\.\w/u', $name) === 1) {
-            return null;
-        }
-
-        return $name;
+        return MailSafeText::of($this->name);
     }
 }
