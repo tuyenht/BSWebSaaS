@@ -377,7 +377,7 @@ it('shows «100+» where the search stopped counting', function (): void {
     ksPageTest($admin, ['q' => 'lo hoi'])->assertSeeText('100+ kết quả cho “lo hoi”')->assertSeeText('Xem thêm 95+ kết quả trang');
 });
 
-it('answers 429 past 60 searches a minute for one member on one site', function (): void {
+it('answers 429 past 60 searches a minute for one member', function (): void {
     expect(SearchResults::PER_MINUTE)->toBe(60);
     $member = ksPageMember(1, ['entries.view']);
     $other = ksPageMember(1, ['entries.view']);
