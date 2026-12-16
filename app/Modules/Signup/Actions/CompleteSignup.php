@@ -65,11 +65,34 @@ final readonly class CompleteSignup
         $done = SignupCompletion::fromArray($store->get($this->resultKey($key)));
         if ($done !== null && $done->ok() && ! $store->has($this->claimKey($key))
             && ! DB::table('tenants')->where('ulid', $done->customer)->exists()) {
-            // written just before a commit that never came (the process was killed): nothing was made.
-            // Checked only once the claim has lapsed: a press still committing holds it, and is never undone.
-            $store->forget($this->resultKey($key));
-            $this->progress->forget((string) $done->customer);
-            $done = null;
+            // written just before a commit that never came (the process was killed), or by a press whose
+            // transaction is still open past its claim: only the lock that press holds tells them apart
+            $customer = (string) $done->customer;
+            /** @var array{0: string, 1: SignupCompletion|null} $judged */
+            $judged = DB::transaction(function () use ($key, $customer, $store): array {
+                if (! $this->lockPress($key, wait: false)) {
+                    return ['busy', null];
+                }
+                // read again under the lock: another press may have forgotten it, or put its own since
+                $now = SignupCompletion::fromArray($store->get($this->resultKey($key)));
+                if ($now !== null && $now->customer !== $customer) {
+                    return ['newer', $now];
+                }
+                // committed between the first look and the lock: the kept result stands
+                if ($now !== null && DB::table('tenants')->where('ulid', $customer)->exists()) {
+                    return ['made', $now];
+                }
+                // forgotten while the lock is held, and only the result that named this customer
+                $store->forget($this->resultKey($key));
+                $this->progress->forget($customer);
+
+                return ['gone', null];
+            });
+            [$state, $now] = $judged;
+            if ($state === 'busy') {
+                return SignupCompletion::refused(SignupCompletion::BUSY);
+            }
+            $done = $now;
         }
         if ($done !== null) {
             return $done;
@@ -97,6 +120,9 @@ final readonly class CompleteSignup
         $written = new ArrayObject;
         try {
             $made = DB::transaction(function () use ($signup, $website, $key, $locale, $written): ?array {
+                // held until this transaction ends, however long it runs: a later press reads it to know
+                // whether a result kept for this sign-up is still being committed
+                $this->lockPress($key, wait: true);
                 $made = $this->customers->handle(
                     name: $signup->name,
                     email: $signup->email,
@@ -164,6 +190,21 @@ final readonly class CompleteSignup
         $this->signups->forget($token);
 
         return $result;
+    }
+
+    /**
+     * The press's transaction-scoped advisory lock on this sign-up: taken (waiting) by the press that makes
+     * the account, tried (never waiting) by a later press; true when it is held.
+     */
+    private function lockPress(string $key, bool $wait): bool
+    {
+        if ($wait) {
+            DB::select("select pg_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
+
+            return true;
+        }
+
+        return (bool) DB::scalar("select pg_try_advisory_xact_lock(hashtext('signup-complete'), hashtext(?))", [$key]);
     }
 
     /**
