@@ -279,7 +279,10 @@ release_schema() { # step 4, right after the migrations (old code serving)
     n=$(q "$LEGAL_SQL")
     [[ "$n" =~ ^[0-9]+$ ]] || die "đếm trang văn bản pháp lý không ra số: '$n'"
     w=$(cat "$STATE/toc-pages")
-    expect "trang văn bản pháp lý (${n}) không ít hơn trang page-toc ở bước 0 (${w})" "$([ "$n" -ge "$w" ] && echo 1 || echo 0)" "1"
+    # printed only: a page-toc page emptied from the trash or moved to another template between step 0 and here
+    # (the nightly purge-trash at 00:00 UTC, an admin) lowers it, and a stop here could neither resume (the file is
+    # pinned) nor restart (step 0 stops once the column exists); the line above is the real check
+    note "trang văn bản pháp lý: ${n} (trang page-toc ở bước 0: ${w})"
 }
 
 release_smoke() {
@@ -428,15 +431,16 @@ release_smoke() {
     expect "ràng buộc entries_page_kind_check đã VALIDATE" "$(q "$KIND_CHECK_SQL")" "validated"
     note "trang page-toc chưa có loại lúc này (chỉ báo; mỗi trang như vậy hiện bố cục thường, không mục lục): $(q "$TOC_UNKINDED_SQL"); trang văn bản pháp lý: $(q "$LEGAL_SQL")"
     # #1582: av1's privacy page keeps its contents list, now by its kind: the app's own render, then the public
-    # address (Cloudflare may still hold the old render until the queued purge runs; both must list it)
+    # address, printed only
     c=$(cat "$STATE/av1-toc-links")
     if [ "$c" -ge 2 ]; then
         t=$(page "$REL_TOC_PATH") || die "không gọi được ${REL_TOC_PATH} của av1"
         n=$(rel_count "$t" "$REL_TOC_LINK")
         expect "${REL_TOC_PATH} của av1 (qua app) có mục lục, ít nhất 2 mục (được ${n}; bước 0: ${c})" "$([ "$n" -ge 2 ] && echo 1 || echo 0)" "1"
+        # printed only: the edge may still serve the old render (the purge is queued) or answer this path its own
+        # way, so it proves nothing about the new code and step 8 cannot be rerun; the app's render above is the check
         t=$(rel_get "https://${HOST}${REL_TOC_PATH}" || true)
-        n=$(rel_count "$t" "$REL_TOC_LINK")
-        expect "${REL_TOC_PATH} của av1 (địa chỉ công khai) có mục lục, ít nhất 2 mục (được ${n}; bước 0: ${c})" "$([ "$n" -ge 2 ] && echo 1 || echo 0)" "1"
+        note "${REL_TOC_PATH} của av1 qua địa chỉ công khai: $(rel_count "$t" "$REL_TOC_LINK") mục lục"
     else
         note "chưa kiểm: mục lục của ${REL_TOC_PATH} trên av1 có ${c} mục ở bước 0 (dưới 2), không so được"
     fi
