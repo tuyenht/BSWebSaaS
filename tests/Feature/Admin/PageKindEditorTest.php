@@ -564,6 +564,27 @@ it('stores no kind on the Home page when «Trang chủ» is picked again, and th
     });
 });
 
+it('refuses «Trang thường» and «Trang pháp lý» on a Home page that stores another kind, and lets a non-Home page that stores «Trang chủ» leave it', function (): void {
+    $user = kindEdMember();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $home = kindEdPage(null, 'home');
+        $home->forceFill(['page_kind' => PageKind::About])->save();
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $home->ulid]);
+        foreach (['standard', 'legal'] as $kind) {
+            $editor->set('pageKind', $kind)->assertHasErrors(['pageKind'])->assertSet('pageKind', 'about');
+        }
+        expect($home->fresh()->page_kind)->toBe(PageKind::About);
+
+        // a page that stores «Trang chủ» without being the Home page is offered every other kind and may leave it
+        $other = kindEdPage(null, 'trang-khac');
+        $other->forceFill(['page_kind' => PageKind::Home])->save();
+        $editor = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $other->ulid]);
+        expect(array_column($editor->viewData('pageKinds'), 'value'))->not->toContain('home');
+        $editor->set('pageKind', 'about')->call('save')->assertHasNoErrors();
+        expect($other->fresh()->page_kind)->toBe(PageKind::About);
+    });
+});
+
 it('shows no «Loại trang» row in an approval when the Home page\'s kind is picked back to «Trang chủ»', function (): void {
     $publisher = kindEdMember();
     $writer = kindEdMember(['entries.view', 'entries.edit.any'], 'kind-writer');

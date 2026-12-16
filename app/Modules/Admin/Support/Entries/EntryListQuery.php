@@ -77,13 +77,13 @@ final class EntryListQuery
 
     /**
      * The binding of KIND_SQL: the website's Home page ids (an entry with the home slug, or an empty one,
-     * in some language), read once per list query.
+     * in some enabled language: the locale bound lets the index (site_id, locale, (slug::text)) seek, as the slug is compared as text), read once per list query.
      */
     private function homeKindBinding(): string
     {
         if ($this->homeIds === null) {
             $this->homeIds = [];
-            foreach (DB::select('select entry_id from entry_translations where site_id = ? and slug in (\''.PathBuilder::HOME_SLUG."', '')", [$this->siteId]) as $row) {
+            foreach (DB::select('select entry_id from entry_translations where site_id = ? and locale = any(?::text[]) and slug::text in (\''.PathBuilder::HOME_SLUG."', '')", [$this->siteId, self::pgArray($this->filter->locales)]) as $row) {
                 $this->homeIds[] = Cast::int(((array) $row)['entry_id']);
             }
         }

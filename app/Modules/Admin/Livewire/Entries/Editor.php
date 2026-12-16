@@ -3751,15 +3751,15 @@ final class Editor extends Component
 
     /**
      * «Loại trang» as the rules judge it: one of the kinds (or none: a form that did not read it), on a
-     * page only, «Trang chủ» only on the website's Home page (the page at its root address, in any language)
-     * or on a page that already has it, and nothing but «Trang chủ» there.
+     * page only, «Trang chủ» only on the website's Home page (the page at its root address, in any language),
+     * and nothing but «Trang chủ» there.
      *
      * @return list<mixed>
      */
     private function kindRules(): array
     {
         return ['nullable', 'string', Rule::enum(PageKind::class), function (string $attribute, mixed $value, Closure $fail): void {
-            $onHome = $this->kindHome || $this->pageKindLoaded === PageKind::Home->value;
+            $onHome = $this->kindHome;
             // «Trang chủ» only on the Home page, and nothing else there (leaving it is picking another page as the Home page)
             // a Home page that already stores another kind keeps it until saved as «Trang chủ» (the one move offered)
             $refused = $value !== null && $value !== '' && ($onHome ? $value !== PageKind::Home->value && $value !== $this->pageKindLoaded : $value === PageKind::Home->value);
@@ -3770,15 +3770,14 @@ final class Editor extends Component
     }
 
     /**
-     * The kinds the picker lists, in the board's order: only «Trang chủ» on the Home page or on a page that
-     * has it already, every other kind elsewhere (leaving Home is picking another page as the Home page,
+     * The kinds the picker lists, in the board's order: only «Trang chủ» on the Home page, every other kind elsewhere (leaving Home is picking another page as the Home page,
      * which moves addresses: not done from here).
      *
      * @return list<string>
      */
     private function kindChoices(): array
     {
-        $home = $this->kindHome || $this->pageKindLoaded === PageKind::Home->value;
+        $home = $this->kindHome;
 
         return array_values(array_map(
             static fn (PageKind $kind): string => $kind->value,
@@ -3869,7 +3868,7 @@ final class Editor extends Component
             default => HomePages::is($entry),
         };
         // the kind reads the Home page in any language, as the list does: what frameRights asked is reused, else one query
-        $this->kindHome = $this->mayTrash || $entry->status === EntryStatus::Published->value ? $this->homePage : ($this->pageHome || HomePages::is($entry));
+        $this->kindHome = $this->mayTrash || $entry->status === EntryStatus::Published->value ? $this->homePage : ($translation instanceof EntryTranslation ? $this->pageHome || HomePages::is($entry) : $this->pageHome);
         $parent = $entry->parent_id === null ? null : Entry::withTrashed()->whereKey($entry->parent_id)->first(['id', 'site_id', 'ulid', 'type']);
         $this->parentUlid = $parent?->ulid;
         $this->parentLoaded = $parent?->ulid;
