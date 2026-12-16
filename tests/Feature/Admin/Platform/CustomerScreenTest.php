@@ -248,6 +248,24 @@ it('finds one or two letters at the start of a word of the customer\'s or the ow
     $page->set('search', 'xy')->assertSee(__('admin.customers_nomatch_title'));
 });
 
+it('leaves a customer in the trash out of a short search, whether found by name, owner, code or phone', function (): void {
+    $owner = User::factory()->create(['name' => 'Bình Zed', 'email' => 'zed@example.test']);
+    $kept = khCustomer('Zed Giữ Lại', ['contact_phone' => '+84901230000', 'customer_no' => 4012]);
+    $byName = khCustomer('Zed Đã Xóa');
+    $byOwner = khCustomer('Spa Đã Xóa', ['owner_user_id' => $owner->id]);
+    $byCode = khCustomer('Quán Đã Xóa', ['customer_no' => 12]);
+    $byPhone = khCustomer('Tiệm Đã Xóa', ['contact_phone' => '+84901239999']);
+    DB::connection('pgsql_admin')->table('tenants')->whereIn('ulid', [$byName, $byOwner, $byCode, $byPhone])->update(['deleted_at' => now()]);
+    $page = Livewire::actingAs(khStaff('support'))->test(Index::class);
+    $found = fn (string $q): array => $page->set('search', $q)->viewData('rows')->pluck('ulid')->map(fn ($u): string => trim((string) $u))->sort()->values()->all();
+
+    // each lookup of the short search (name, owner, code, phone) would find its trashed row
+    expect($found('ze'))->toBe([$kept])
+        ->and($found('bi'))->toBe([])
+        ->and($found('12'))->toBe([])
+        ->and($found('09 01 23'))->toBe([$kept]);
+});
+
 it('runs no search for text with no letter or digit, and says what to type', function (): void {
     khCustomer('An Phát');
     $page = Livewire::actingAs(khStaff('support'))->test(Index::class);
