@@ -119,7 +119,15 @@ it('leaves an unquoted address exactly as written', function (): void {
     expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
 });
 
-it('keeps an address with a broken byte instead of emptying it', function (): void {
-    expect(OwnHostLinks::rewrite("<a href=\"https://ckanvinh.vn/a\xff\">x</a>", OWN_HOSTS))
-        ->toBe("<a href=\"/a\u{FFFD}\">x</a>");
+it('leaves an address with a broken byte exactly as written', function (): void {
+    $html = "<a href=\"https://ckanvinh.vn/a\xff\">x</a>";
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
+});
+
+it('leaves a quoted value that runs past an outer attribute exactly as written', function (): void {
+    $html = '<p title="<img src=\'https://ckanvinh.vn/x">it\'s fine</p><a title=" onmouseover=alert(1) x=">k</a>'
+        .'<p title=\'<a href="https://ckanvinh.vn/y\'>it"s</p><b title=\' onclick=alert(1) \'>k</b>';
+
+    expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
 });

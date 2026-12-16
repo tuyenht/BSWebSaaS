@@ -83,7 +83,14 @@ final class OwnHostLinks
                     return $a[0];
                 }
                 $quote = $raw[0];
-                $value = html_entity_decode(substr($raw, 1, -1), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $inner = substr($raw, 1, -1);
+                // A real address never holds a raw quote or angle bracket, nor bytes that are not UTF-8.
+                // Such a value may run across what a browser reads as the end of an outer attribute, so
+                // it is left exactly as written.
+                if (strpbrk($inner, '"\'<>') !== false || ! mb_check_encoding($inner, 'UTF-8')) {
+                    return $a[0];
+                }
+                $value = html_entity_decode($inner, ENT_QUOTES | ENT_HTML5, 'UTF-8');
                 $new = $name === 'srcset' ? self::srcset($value, $hosts) : self::relative($value, $hosts);
                 if ($new === $value) {
                     return $a[0];
