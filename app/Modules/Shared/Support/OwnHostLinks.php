@@ -23,9 +23,10 @@ final class OwnHostLinks
     /**
      * One whole attribute, read in order from where the last one ended (`\G`): a quoted value is taken
      * as one piece, so `alt="see src='…'"` is never read as a `src`, and an unexpected character ends
-     * the reading, leaving the rest of the tag as it is.
+     * the reading, leaving the rest of the tag as it is. An unquoted value runs, as in a browser, to the
+     * next white space or `>`, so `href=/p?a=b` keeps its `=b`.
      */
-    private const string ATTRIBUTE = '~\G(\s+)([^\s"\'>/=]+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?~';
+    private const string ATTRIBUTE = '~\G(\s+)([^\s"\'>/=]+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s>]+))?~';
 
     /** What a browser counts as white space between `srcset` candidates. */
     private const string SPACE = " \t\n\r\f";
@@ -70,7 +71,7 @@ final class OwnHostLinks
 
         return preg_replace_callback(self::TAG, static function (array $tag) use ($hosts): string {
             $names = strtolower($tag[1]) === 'a' ? ['href'] : ['src', 'srcset'];
-            $attributes = (string) preg_replace_callback(self::ATTRIBUTE, static function (array $a) use ($names, $hosts): string {
+            $attributes = preg_replace_callback(self::ATTRIBUTE, static function (array $a) use ($names, $hosts): string {
                 $raw = $a[4] ?? '';
                 $name = strtolower($a[2]);
                 if ($raw === '' || ! in_array($name, $names, true)) {
@@ -85,7 +86,7 @@ final class OwnHostLinks
                 }
 
                 return $a[1].$a[2].($a[3] ?? '=').$quote.htmlspecialchars($new, ENT_QUOTES | ENT_HTML5, 'UTF-8').$quote;
-            }, $tag[2]);
+            }, $tag[2]) ?? $tag[2];
 
             return '<'.$tag[1].$attributes.'>';
         }, $html) ?? $html;

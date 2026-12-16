@@ -111,3 +111,8 @@ it('returns a page that never names the host untouched', function (): void {
 
     expect(OwnHostLinks::rewrite($html, OWN_HOSTS))->toBe($html);
 });
+
+it('keeps an unquoted address whole, query included', function (): void {
+    expect(OwnHostLinks::rewrite('<a href=https://ckanvinh.vn/p?a=b&c=d class=x>x</a>', OWN_HOSTS))
+        ->toBe('<a href="/p?a=b&amp;c=d" class=x>x</a>');
+});
