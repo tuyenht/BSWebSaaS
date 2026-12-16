@@ -402,7 +402,9 @@ trait ShowsEntryRevisions
 
         $blocks = data_get($snap, 'body.blocks');
         $then = $this->revisionLines($this->normalizeBlocks(is_array($blocks) ? $blocks : []));
-        $now = $this->prose ? $this->revisionHtmlLines($this->bodyHtml) : $this->revisionLines($this->normalizeBlocks($this->blocks));
+        $now = $this->prose
+            ? [...($this->proseHead !== null ? app(EntryBodyLines::class)->blockLines($this->normalizeBlocks([$this->proseHead])) : []), ...$this->revisionHtmlLines($this->bodyHtml)]
+            : $this->revisionLines($this->normalizeBlocks($this->blocks));
         $nowTexts = array_flip(array_column($now, 't'));
         $thenTexts = array_flip(array_column($then, 't'));
         $lines = array_map(static fn (array $line): array => $line + ['differs' => ! isset($nowTexts[$line['t']])], $then);
