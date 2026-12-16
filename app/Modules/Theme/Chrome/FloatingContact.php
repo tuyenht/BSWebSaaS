@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Theme\Chrome;
 
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Theme\Theming\ReadableColor;
 
@@ -248,6 +249,10 @@ final class FloatingContact
         $href = $clean === null ? null : self::href($type, $clean);
         if ($href === null) {
             return null;
+        }
+        if ($type === 'url' || $type === 'custom') {
+            // a web address an editor typed: on the site's own host it prints as a path (other channels build their own hosts)
+            $href = app(OwnHosts::class)->relative($href);
         }
 
         $meta = self::CHANNELS[$key] ?? null;
@@ -745,6 +750,7 @@ final class FloatingContact
             $label ??= self::label($text);
         }
         $href = is_string($cta['url'] ?? null) ? SafeLink::href(trim($cta['url'])) : null;
+        $href = $href === null ? null : app(OwnHosts::class)->relative($href);
 
         return $label === null || $href === null ? null : ['href' => $href, 'label' => $label];
     }

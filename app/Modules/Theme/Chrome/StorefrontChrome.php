@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Chrome;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MenuPath;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Tenancy\Support\BusinessHours;
 use Illuminate\Container\Container;
 use Illuminate\Support\HtmlString;
@@ -116,7 +117,7 @@ final class StorefrontChrome
             $href = match ($kind) {
                 'phone' => SafeLink::tel($item['value'] ?? null),
                 'email' => SafeLink::mailto($item['value'] ?? null),
-                'link' => SafeLink::href($item['url'] ?? null),
+                'link' => self::own(SafeLink::href($item['url'] ?? null)),
                 default => null,
             };
             if ($kind === 'link' && $href === null) {
@@ -815,6 +816,12 @@ final class StorefrontChrome
         $value = trim($value);
 
         return $value === '' ? null : mb_substr($value, 0, $max);
+    }
+
+    /** A typed address on one of the site's own hostnames as a path on the site (OwnHosts); anything else as it is. */
+    private static function own(?string $href): ?string
+    {
+        return $href === null ? null : app(OwnHosts::class)->relative($href);
     }
 
     /**

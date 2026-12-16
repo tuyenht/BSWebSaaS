@@ -3,6 +3,7 @@
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Domain;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
@@ -85,4 +86,67 @@ it('looks the hosts up once per request, never once per link', function (): void
     $domainQueries = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains((string) $q['query'], '"domains"'))->count();
 
     expect($domainQueries)->toBeLessThanOrEqual(2);
+});
+
+/** @param  array<string, mixed>  $value */
+function ownHostSetting(int $siteId, string $group, string $key, array $value): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => $group, 'key' => $key],
+        ['value' => $value],
+    ));
+}
+
+it('prints a "view all" link on the own host as a path and leaves another host absolute', function (string $url, string $expected): void {
+    app(Tenancy::class)->enter($this->siteId, function () use ($url): void {
+        StorefrontCards::category('Dịch vụ', 'dich-vu');
+        StorefrontCards::page('/gioi-thieu', 'Giới thiệu', [
+            ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'dich-vu', 'view_all_label' => 'Xem tất cả', 'view_all_url' => $url]],
+        ]);
+    });
+
+    $html = $this->get('https://mau.example.vn/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain('<a class="sf-view-all__link" href="'.$expected.'">Xem tất cả</a>');
+})->with([
+    'own host' => ['https://mau.platform.test/dich-vu?p=2#top', '/dich-vu?p=2#top'],
+    'other host' => ['https://other-site.example.com/dich-vu', 'https://other-site.example.com/dich-vu'],
+]);
+
+it('prints a top-bar link on the own host as a path and leaves another host absolute', function (string $url, string $expected): void {
+    app(Tenancy::class)->enter($this->siteId, fn () => StorefrontCards::page('/gioi-thieu', 'Giới thiệu', [
+        ['type' => 'richtext_html', 'props' => ['html' => '<p>x</p>']],
+    ]));
+    ownHostSetting($this->siteId, 'storefront', 'header', ['top_bar' => ['items' => [['kind' => 'link', 'text' => 'Liên kết nhanh', 'url' => $url]]]]);
+
+    $html = $this->get('https://mau.example.vn/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain('href="'.$expected.'"')
+        ->and($html)->toContain('Liên kết nhanh');
+})->with([
+    'own host' => ['https://mau.platform.test/lien-he?a=1', '/lien-he?a=1'],
+    'other host' => ['https://other-site.example.com/lien-he', 'https://other-site.example.com/lien-he'],
+]);
+
+it('prints floating-contact links on the own host as paths and leaves other hosts and channels alone', function (): void {
+    app(Tenancy::class)->enter($this->siteId, fn () => StorefrontCards::page('/gioi-thieu', 'Giới thiệu', [
+        ['type' => 'richtext_html', 'props' => ['html' => '<p>x</p>']],
+    ]));
+    ownHostSetting($this->siteId, 'storefront', 'floating_contact', [
+        'enabled' => true, 'theme' => 'vertical', 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+        'channels' => [
+            ['key' => 'c1', 'on' => true, 'value' => 'https://mau.platform.test/bao-gia?x=1', 'name' => 'Báo giá', 'icon' => 'ri-global-line'],
+            ['key' => 'c2', 'on' => true, 'value' => 'https://other-site.example.com/bao-gia', 'name' => 'Khác', 'icon' => 'ri-global-line'],
+            ['key' => 'phone', 'on' => true, 'value' => '0912345678'],
+            ['key' => 'zalo', 'on' => true, 'value' => '0912345678'],
+        ],
+    ]);
+
+    $html = $this->get('https://mau.example.vn/gioi-thieu')->assertOk()->getContent();
+
+    expect($html)->toContain('href="/bao-gia?x=1"')
+        ->and($html)->not->toContain('https://mau.platform.test/bao-gia')
+        ->and($html)->toContain('href="https://other-site.example.com/bao-gia"')
+        ->and($html)->toContain('href="tel:')
+        ->and($html)->toContain('href="https://zalo.me/');
 });
