@@ -53,7 +53,8 @@ use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Genesis: provision a site end-to-end and leave it active. Idempotent (anchored on
+ * Genesis: provision a site end-to-end and leave it active (unless the caller opens it itself:
+ * `deferActivation`, see ProvisionSiteData). Idempotent (anchored on
  * the unique primary domain), so it is safe for An Vinh and for site #2..#10000.
  * A re-run must name the site's own customer (HostnameOwnedByAnotherTenantException) and one of
  * its own owners (OwnerChangeRefusedException): provisioning never changes who owns a website.
@@ -305,10 +306,13 @@ final readonly class ProvisionSite
 
         $this->registrar->forgetCachedPermissions();
 
-        // 3) Activate.
-        $site->update(['status' => 'active']);
-        if ($site->wasChanged('status')) {
-            event(new PublicSiteChanged($site->id));
+        // 3) Activate, unless the caller opens the website itself once it has judged it: then a new
+        // website stays at `provisioning` and an existing one keeps its status.
+        if (! $data->deferActivation) {
+            $site->update(['status' => 'active']);
+            if ($site->wasChanged('status')) {
+                event(new PublicSiteChanged($site->id));
+            }
         }
 
         Audit::record('provisioning.site.provisioned', [

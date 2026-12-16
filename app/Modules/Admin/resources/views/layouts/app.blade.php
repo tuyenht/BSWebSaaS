@@ -22,8 +22,9 @@
      Tab stays inside and the page behind does not scroll. Esc or the overlay closes it and focus
      goes back to the menu button; the page stays readable to screen readers, so they can also
      close it with the menu button (the open drawer covers it for touch and mouse, as in the
-     design). Opening the theme panel closes the drawer. The closed drawer is inert. `open` resets
-     when the width crosses 1024px. --}}
+     design). Opening the theme panel closes the drawer, and so does a link that starts opening another
+     page (bs-nav-start, admin-nav-loading.js), so the «Đang mở trang…» layer shows. The closed drawer is
+     inert. `open` resets when the width crosses 1024px. --}}
 <div x-data="{
         open: false,
         mobile: false,
@@ -58,7 +59,7 @@
             this.$nextTick(() => this.$refs.menuButton?.focus());
         },
      }"
-     @keydown.escape.window="close()" class="admin-shell-wrapper min-h-screen">
+     @keydown.escape.window="close()" @bs-nav-start.window="close()" class="admin-shell-wrapper min-h-screen">
 
     {{-- Mobile overlay --}}
     <div x-show="open" @click="close()" x-cloak
@@ -82,7 +83,7 @@
 
         {{-- Brand (from config — white-label safe) --}}
         <div class="flex h-[var(--spacing-header)] shrink-0 items-center px-4">
-            <a href="{{ route('admin.dashboard') }}" wire:navigate class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-title="{{ __('admin.dashboard') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
                 <x-bs-admin::brand-logo />
             </a>
         </div>
@@ -232,7 +233,7 @@
 
             {{-- Below 1024px the menu button is followed by the brand mark (the sidebar holds it from 1024px). --}}
             {{-- Owner rule (04/12/2026): the logo keeps its look on hover — no background or colour change; keyboard focus keeps its ring. --}}
-            <a href="{{ route('admin.dashboard') }}" wire:navigate aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-title="{{ __('admin.dashboard') }}" aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
                class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
@@ -252,8 +253,9 @@
                         \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]),
                     ))->implode('');
             @endphp
+            {{-- A link that starts opening another page closes the result list (bs-nav-start), as board 01 does. --}}
             <div x-data="bsTopSearch" @keydown.escape="esc($event)" @bs-top-search-open.window="show()"
-                 @click.outside="drop = false; active = -1"
+                 @click.outside="drop = false; active = -1" @bs-nav-start.window="drop = false; active = -1"
                  data-quick="{{ route('admin.search.quick') }}" data-all="{{ $searchAll }}" data-quick-text="{{ json_encode($searchText, JSON_UNESCAPED_UNICODE) }}"
                  class="flex min-w-0 items-center max-sm:hidden sm:relative sm:flex-[0_1_440px]">
                     <svg class="hidden" aria-hidden="true">{!! $searchGlyphs !!}</svg>
@@ -318,7 +320,10 @@
         </header>
 
         {{-- Page content --}}
-        <main @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
+        {{-- «Đang mở trang…» while a wire:navigate page is on its way: the bar here, the layer over <main> (admin-nav-loading.js). --}}
+        <x-bs-admin::nav-loading />
+        <main data-nav-area @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
+            <x-bs-admin::nav-loading part="veil" />
             @include('admin::partials.session-guard')
             {{-- One trail per page: none on the dashboard, nor where the screen draws its own header or trail. --}}
             @if ($trail !== [])

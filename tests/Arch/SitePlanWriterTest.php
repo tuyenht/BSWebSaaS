@@ -30,6 +30,8 @@ use Illuminate\Support\Facades\File;
 
 /** @var array<string, int> file => how many plan writes it may make */
 const SITE_PLAN_WRITERS = [
+    // a customer made at sign-up starts on the free trial plan (its history row records it)
+    'app/Modules/Provisioning/Actions/CreateSignupCustomer.php' => 1,
     'app/Modules/Provisioning/Actions/ProvisionSite.php' => 2,
     'app/Modules/Tenancy/Actions/ChangeCustomerPlan.php' => 3,
     'app/Modules/Tenancy/Actions/SetSitePlan.php' => 1,

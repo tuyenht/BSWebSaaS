@@ -80,3 +80,14 @@ Không port lại. Đối chiếu website đo với bảng project/c-dong-y-cook
 ```
 Không port lại. Đối chiếu /dang-ky với bảng project/c-dang-ky-tao-website.dc.html (canvas bản 1797094423-2ea5 trở lên): đủ các khung 1a–4c, bước 2 là xác minh email (không phải số điện thoại), thư mã đúng khung 2f, đăng nhập Google bỏ qua bước 2, Dùng thử không hiện bước Thanh toán.
 ```
+
+## Việc 8. Bảng 07: ghi chú 16/12 về gộp khối chữ (owner sửa canvas 16/12/2026)
+
+- **Issue:** mở issue mới «Bảng 07 · gộp khối chữ theo kiểu trình bày (16/12)» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** đã comment đối chiếu; lệch nào có thì có PR sửa đã merge (tầng theo nội dung sửa).
+
+```
+Canvas bản 1797396263-e8c4, project/07-trinh-sua-trang.dc.html, ghi chú 16/12: chỉ gộp các khối chữ thành «Soạn thảo» khi mọi khối cùng kiểu trình bày (nền, khoảng cách, độ rộng, neo…); khác nhau thì giữ là bố cục; kiểu trình bày chung đi theo bài và được trả lại cho khối khi mở Trình dựng.
+#1577 (đã merge) đã khoá «Trình dựng» khi các khối khác kiểu (StyleProps::RESERVED). Kiểm phần còn lại: khi gộp, kiểu chung có được lưu cùng bài không, và khi mở Trình dựng khối có nhận lại đúng kiểu đó không (lưu → mở lại → mở Trình dựng → so khoá kiểu). Thiếu thì sửa kèm test hồi quy trong PageProseTextOnlyTest. Không sửa canvas.
+```

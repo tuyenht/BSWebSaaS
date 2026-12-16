@@ -30,6 +30,7 @@ const PARTS = {
     bsSaveBar: () => import('./admin-save-bar.js'),
     bsBell: () => import('./admin-bell.js'),
     bsNotifications: () => import('./admin-notifications.js'),
+    bsSearchPage: () => import('./admin-search-page.js'),
     bsMediaDrawer: () => import('./admin-media-drawer.js'),
     bsMediaReplace: () => import('./admin-media-drawer.js'),
     bsMediaFolders: () => import('./admin-media-folders.js'),
