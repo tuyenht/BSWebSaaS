@@ -228,6 +228,16 @@ test('↓ ↑ choose a row in the field, Enter opens it; with none chosen Enter 
     assert.equal(h.went.length, 2);
 });
 
+test('with nothing typed Enter opens the results page at its start', () => {
+    const h = harness();
+    assert.equal(h.ctl.allUrl(), '/admin/search');
+    h.type('   ');
+    const enter = key('Enter');
+    assert.equal(h.ctl.key(enter), true);
+    assert.equal(enter.prevented, true);
+    assert.deepEqual(h.went, ['/admin/search']);
+});
+
 test('without a results page Enter with no row chosen goes nowhere', async () => {
     const h = harness({ allUrl: '' });
     h.type('an vinh');

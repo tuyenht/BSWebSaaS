@@ -211,11 +211,15 @@ export function attach(view, env = {}) {
             return false;
         },
 
-        // The results page with the words, or null when there is none to go to.
+        // The results page with the words (its start state when there are none, as board 01's
+        // «searchAll»), or null when there is no results page to go to.
         allUrl() {
             const words = String(view.q || '').trim();
-            if (!view.allUrl || words === '') {
+            if (!view.allUrl) {
                 return null;
+            }
+            if (words === '') {
+                return view.allUrl;
             }
 
             return `${view.allUrl}${view.allUrl.includes('?') ? '&' : '?'}q=${encodeURIComponent(words)}`;

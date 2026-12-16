@@ -35,6 +35,16 @@ final class QuickSearchController
     /** The drop-down sends one request per settled input (a 250 ms debounce): typing stays well under it. */
     public const int PER_MINUTE = 60;
 
+    /**
+     * The counter of the limiter LIMITER for one member, as its throttle middleware keeps it: the middleware
+     * runs before the website is resolved, so the limiter's key ends in site 0 (one counter per member, over
+     * every website). The results page counts against this same counter; a test fails if the order changes.
+     */
+    public static function limiterKey(int $userId): string
+    {
+        return md5(self::LIMITER.$userId.':0');
+    }
+
     public function quick(Request $request, AdminSearch $search): JsonResponse
     {
         $user = Auth::user();
