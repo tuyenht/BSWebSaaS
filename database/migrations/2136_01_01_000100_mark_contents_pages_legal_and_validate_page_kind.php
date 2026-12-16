@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  *     can fail. Validating a validated constraint does nothing.
  *
  * Outside a transaction (each chunk and the VALIDATE commit on their own); each step gives up on a
- * lock after 5s rather than queue requests behind it. down() puts no kind back to NULL on its own:
+ * lock after 3s rather than queue requests behind it. down() puts no kind back to NULL on its own:
  * the column and the CHECK go with 2136_01_01_000000's down(), which keeps the legal pages' layout.
  */
 return new class extends Migration
@@ -36,6 +36,8 @@ return new class extends Migration
         if (DB::getDriverName() !== 'pgsql') {
             return;
         }
+
+        $this->assertSeesEveryRow();
 
         $after = 0;
         do {
@@ -63,11 +65,27 @@ return new class extends Migration
         // Nothing to undo here: 2136_01_01_000000's down() drops the column and the CHECK.
     }
 
-    /** One short transaction that gives up on a lock after 5s instead of queueing requests. */
+    /**
+     * Row-level security would hide every website's pages from a restricted role: the walk would find
+     * nothing, VALIDATE would still pass, and every page with a table of contents would quietly lose it.
+     */
+    private function assertSeesEveryRow(): void
+    {
+        $role = DB::selectOne('SELECT rolsuper OR rolbypassrls AS sees_all FROM pg_roles WHERE rolname = current_user');
+
+        if (! is_object($role) || ! property_exists($role, 'sees_all') || ($role->sees_all !== true && $role->sees_all !== 't')) {
+            throw new RuntimeException(
+                'Run this migration as the privileged role (php artisan migrate --database=pgsql_admin): '.
+                'it must read every website\'s pages, which row-level security hides from other roles.'
+            );
+        }
+    }
+
+    /** One short transaction that gives up on a lock after 3s instead of queueing requests. */
     private function briefly(Closure $step): void
     {
         DB::transaction(function () use ($step): void {
-            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement("SET LOCAL lock_timeout = '3s'");
             $step();
         });
     }

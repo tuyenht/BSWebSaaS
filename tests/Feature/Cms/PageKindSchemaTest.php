@@ -195,3 +195,10 @@ it('rolls back keeping the legal pages’ layout for the old code, and up() puts
     // back up: the page that drew the contents layout is a legal text again
     expect(DB::connection('pgsql_admin')->table('entries')->where('id', $legal)->value('page_kind'))->toBe('legal');
 });
+
+it('refuses to map the pages as a role that row-level security limits, instead of quietly finding none', function (): void {
+    pageKindRow(1, 'page', 'page-toc');
+    $migration = require database_path('migrations/2136_01_01_000100_mark_contents_pages_legal_and_validate_page_kind.php');
+
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'privileged role');
+});

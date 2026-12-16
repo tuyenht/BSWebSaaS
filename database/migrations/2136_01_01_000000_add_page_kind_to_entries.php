@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\DB;
  * so app_user reads and writes the column with nothing granted here. template_override stays as it
  * is: code from before this release still reads it.
  *
- * Locks: one short transaction that gives up on the table lock after 5s rather than queue requests
+ * Locks: one short transaction that gives up on the table lock after 3s rather than queue requests
  * behind it. Guarded (IF [NOT] EXISTS, the constraint looked up first), so it can be run again.
  * A column is added: PgBouncer must be restarted after this file (cached `select *` plans).
  *
@@ -46,7 +46,7 @@ return new class extends Migration
         }
 
         DB::transaction(function (): void {
-            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement("SET LOCAL lock_timeout = '3s'");
             DB::statement('ALTER TABLE entries ADD COLUMN IF NOT EXISTS page_kind varchar(20) NULL');
             if (! $this->hasConstraint()) {
                 DB::statement('ALTER TABLE entries ADD CONSTRAINT '.self::CHECK
@@ -62,7 +62,7 @@ return new class extends Migration
         }
 
         DB::transaction(function (): void {
-            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement("SET LOCAL lock_timeout = '3s'");
             if ($this->hasColumn()) {
                 DB::statement("UPDATE entries SET template_override = 'page-toc' WHERE page_kind = 'legal' AND type = 'page' AND template_override IS NULL");
             }
