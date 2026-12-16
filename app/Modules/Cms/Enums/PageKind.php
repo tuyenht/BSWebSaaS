@@ -35,4 +35,23 @@ enum PageKind: string
     {
         return ($kind ?? self::Standard)->layout();
     }
+
+    /**
+     * The kind as stored: a plain page is stored as no kind (null), so «Trang thường» is one value in
+     * the database, never two.
+     */
+    public static function stored(?self $kind): ?self
+    {
+        return $kind === self::Standard ? null : $kind;
+    }
+
+    /**
+     * The template_override a page of this kind keeps beside it: the layout with a table of contents for
+     * a legal text, none for every other kind. Code that still reads that column (an older release after
+     * a rollback, the page_kind migration's down()) then draws the layout the kind gives.
+     */
+    public static function templateOf(?self $kind): ?string
+    {
+        return $kind === self::Legal ? TemplateCatalog::PAGE_TOC : null;
+    }
 }
