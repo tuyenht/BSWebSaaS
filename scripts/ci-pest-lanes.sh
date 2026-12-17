@@ -13,12 +13,15 @@
 #   - its own copy of the working tree (Storage::fake, compiled views and the bootstrap cache write under
 #     storage/ and bootstrap/), and its own TMPDIR (tests count files in the system temp directory).
 # Each lane writes one log, $LANES_ROOT/lane-K.log, and its exit code, $LANES_ROOT/lane-K.exit. The script
-# waits for every lane (a red lane never stops the others) and exits non-zero when any lane failed.
+# waits for every lane (a red lane never stops the others) and exits non-zero when any lane failed. A lane
+# passes only when Pest exits 0 and its log shows that shard K of N ran and passed tests.
 # scripts/ci-print-lane-logs.sh prints the logs.
 #
 # Needs, from the job's env: DB_DATABASE, DB_ADMIN_USERNAME, DB_ADMIN_PASSWORD, and DB_PORT and REDIS_PORT
 # (the job's own services; the lanes take the ports after them).
-# Optional: LANES_ROOT, POSTGRES_IMAGE, VALKEY_IMAGE, PEST_MEMORY_LIMIT.
+# And the images: POSTGRES_SERVICE and VALKEY_SERVICE, the ids of the job's own service containers (the lanes run
+# the same images, so a version is written once, in ci.yml), or POSTGRES_IMAGE and VALKEY_IMAGE.
+# Optional: LANES_ROOT, PEST_MEMORY_LIMIT.
 set -uo pipefail
 
 if [[ $# -ne 3 || ! "$1" =~ ^[0-9]+$ || ! "$2" =~ ^[0-9]+$ || ! "$3" =~ ^[0-9]+$ ]] || (($1 < 1 || $1 > $2 || $2 > $3)); then
@@ -35,8 +38,12 @@ root=${LANES_ROOT:-${RUNNER_TEMP:?RUNNER_TEMP or LANES_ROOT must be set}/lanes}
 db_base=${DB_PORT:?}
 kv_base=${REDIS_PORT:?}
 : "${DB_DATABASE:?}" "${DB_ADMIN_USERNAME:?}" "${DB_ADMIN_PASSWORD:?}"
-pg_image=${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
-kv_image=${VALKEY_IMAGE:-valkey/valkey:8.1-alpine}
+pg_image=${POSTGRES_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${POSTGRES_SERVICE:-}" 2> /dev/null)}
+kv_image=${VALKEY_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${VALKEY_SERVICE:-}" 2> /dev/null)}
+if [[ -z "$pg_image" || -z "$kv_image" ]]; then
+    echo "::error::no image for the lanes' servers: set POSTGRES_SERVICE and VALKEY_SERVICE, or the images" >&2
+    exit 2
+fi
 memory=${PEST_MEMORY_LIMIT:-1G}
 
 rm -rf "$root"
@@ -135,6 +142,13 @@ while :; do
     fi
 done
 
+# An exit code of 0 alone would also let a lane pass that ended early or ran nothing.
+ran_its_shard() {
+    local text
+    text=$(sed 's/\x1b\[[0-9;]*m//g' "$root/lane-$1.log")
+    grep -qE "^ *Shard: +$1 of $total " <<< "$text" && grep -qE '^ *Tests: .*[1-9][0-9]* passed' <<< "$text"
+}
+
 failed=0
 for idx in "${!lanes[@]}"; do
     k=${lanes[$idx]}
@@ -144,6 +158,9 @@ for idx in "${!lanes[@]}"; do
     if ((code != 0)); then
         failed=$((failed + 1))
         echo "::error::Pest lane for shard $k/$total failed (exit $code)"
+    elif ! ran_its_shard "$k"; then
+        failed=$((failed + 1))
+        echo "::error::Pest lane for shard $k/$total ended without an error but its log does not show that the shard ran"
     else
         echo "Pest lane for shard $k/$total passed"
     fi

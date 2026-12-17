@@ -305,8 +305,8 @@ jobs:
       # working tree (scripts/ci-pest-lanes.sh). That keeps a run at seven Pest jobs where eleven
       # one-process jobs plus Arch took twelve of the account's twenty concurrent slots, and the merge
       # line runs one run at a time, so six jobs rather than three keep the slowest job near the
-      # old per-shard time (measured over 23 runs: longest job 13.8 minutes median, Pest shards 8.6 to
-      # 11.6). Pest splits the
+      # old per-shard time (17/12/2026: over 23 runs of the eleven shards the longest job took 13.8 minutes
+      # at the median, over the Pest shards 8.6 to 11.6; the first green run with lanes took 7.1 to 10.7). Pest splits the
       # test classes by the times recorded in tests/.pest/shards.json (rebuilt from green CI runs by
       # scripts/ci-shard-timings.py; the file holds one time per class, so it serves any number of
       # shards); split by count, one shard ran 13 of its 20 minutes and timed out on slow runners
@@ -354,6 +354,9 @@ jobs:
           JOB: ${{ matrix.shard }}
           # The matrix has one more entry than there are Pest jobs: arch.
           JOBS: ${{ strategy.job-total }}
+          # The lanes' own servers run the images of these two.
+          POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+          VALKEY_SERVICE: ${{ job.services.valkey.id }}
         run: |
           total=$(((JOBS - 1) * PEST_LANES))
           first=$(((JOB - 1) * PEST_LANES + 1))
