@@ -16,6 +16,12 @@ on:
     - cron: '30 19 * * *'
   workflow_dispatch:
 
+# The job token only reads the repository: no job writes to it, and the token is handed to every
+# step, including the dependency installs that run third-party code. A job that ever needs more
+# names that one permission on itself.
+permissions:
+  contents: read
+
 # A newer push to a pull request cancels that pull request's older run. A nightly or manual run
 # is never stopped once it has started; a second one for the same ref waits its turn, and a third
 # replaces the one still waiting.
