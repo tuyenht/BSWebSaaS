@@ -24,7 +24,8 @@ use Livewire\Component;
  * user id is stashed in the session by Login; the user is only authenticated here once a
  * valid code is verified by TwoFactorService (an app code passes once: the same code again, here
  * or in any later check, reads as a wrong one), or one of their passkeys for this host signs
- * (PasskeySecondStep, the owner's board «Bước 2 khi đăng nhập»).
+ * (PasskeySecondStep, the owner's board «Bước 2 khi đăng nhập»). A recovery code is taken only once
+ * it was picked from «Dùng cách khác».
  */
 #[Layout('admin::layouts.auth')]
 final class TwoFactorChallenge extends Component
@@ -34,8 +35,6 @@ final class TwoFactorChallenge extends Component
     use SwitchesLocale;
 
     public string $code = '';
-
-    public bool $useRecovery = false;
 
     public function mount(): mixed
     {
@@ -55,9 +54,10 @@ final class TwoFactorChallenge extends Component
         // one message at a time: the last try's line goes
         $this->resetErrorBag();
         // a code that cannot be one is said so, and costs no try
+        $recovery = $this->currentMethod() === 'recovery';
         $code = trim($this->code);
-        if ($this->useRecovery ? ! TwoFactorService::looksLikeRecoveryCode($code) : preg_match('/^\d{6}$/', (string) preg_replace('/\s+/', '', $code)) !== 1) {
-            $this->addError('code', __($this->useRecovery ? 'auth.step2_err_recovery_format' : 'auth.step2_err_format'));
+        if ($recovery ? ! TwoFactorService::looksLikeRecoveryCode($code) : preg_match('/^\d{6}$/', (string) preg_replace('/\s+/', '', $code)) !== 1) {
+            $this->addError('code', __($recovery ? 'auth.step2_err_recovery_format' : 'auth.step2_err_format'));
             $this->focusField('code');
 
             return null;
@@ -87,7 +87,7 @@ final class TwoFactorChallenge extends Component
         // «Tài khoản của tôi» (SecondFactorGuesses). Each try is counted before its code is
         // checked, so codes sent side by side get no more than the budget between them.
         if (! SecondFactorGuesses::take($user)) {
-            SecondFactorGuesses::recordLocked($user, $this->useRecovery ? 'recovery' : 'totp');
+            SecondFactorGuesses::recordLocked($user, $recovery ? 'recovery' : 'totp');
             $this->addError('code', __('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]));
             $this->focusField('code');
 
@@ -96,14 +96,14 @@ final class TwoFactorChallenge extends Component
 
         $service = app(TwoFactorService::class);
 
-        $ok = $this->useRecovery
+        $ok = $recovery
             ? $service->consumeRecoveryCode($user, $code)
             : $service->verifyOnce($user, (string) preg_replace('/\s+/', '', $code));
 
         if (! $ok) {
             // an app code says what to type: a code just used is refused too, and the hint to take
             // the one showing now (it changes every 30 seconds) covers it
-            $this->addError('code', __($this->useRecovery ? 'auth.two_factor_invalid' : 'auth.step2_err_app'));
+            $this->addError('code', __($recovery ? 'auth.two_factor_invalid' : 'auth.step2_err_app'));
             $this->focusField('code');
 
             return null;
@@ -118,7 +118,7 @@ final class TwoFactorChallenge extends Component
         Audit::record('auth.login.succeeded', [
             'actor_id' => $user->getAuthIdentifier(),
             'actor_label' => $user->email,
-            'meta' => array_filter(['factor' => $this->useRecovery ? 'recovery' : 'totp', 'provider' => $via]),
+            'meta' => array_filter(['factor' => $recovery ? 'recovery' : 'totp', 'provider' => $via]),
         ]);
         // A code just passed: the member may add a passkey here in the next minutes without typing
         // the password again (once; AccountPasskeys::optionsAfterSignIn), offered on this screen.
@@ -130,25 +130,13 @@ final class TwoFactorChallenge extends Component
         return $this->afterCodePassed($user);
     }
 
-    /**
-     * Between the app's code and a recovery code: the other kind's text and error no longer
-     * apply, so the field starts empty with the cursor in it. A lock covers both kinds, so its
-     * wait stays on screen.
-     */
-    public function switchMode(): void
+    /** Another way picked while the shared budget is spent: the wait stays on screen, as it covers every way. */
+    protected function methodChosen(): void
     {
-        if ($this->phase !== 'code') {
-            return;
-        }
-        $this->useRecovery = ! $this->useRecovery;
-        $this->pkMsg = $this->lockedNow() ? 'locked' : '';
-        $this->reset('code');
-        $this->resetErrorBag();
-        $user = User::find(session('2fa.user_id'));
+        $user = $this->stagedMember();
         if ($user instanceof User && RateLimiter::tooManyAttempts(SecondFactorGuesses::key($user), SecondFactorGuesses::ATTEMPTS)) {
             $this->addError('code', __('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]));
         }
-        $this->focusField('code');
     }
 
     public function render(): View
