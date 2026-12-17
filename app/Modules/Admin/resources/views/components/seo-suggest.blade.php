@@ -35,7 +35,7 @@
          busy: false,
          get noBody() {
              if (! $wire.prose) return Object.keys($wire.blocks ?? {}).length === 0;
-             return ! $wire.proseHead && String($wire.bodyHtml ?? '').replace(/<[^>]*>|&nbsp;/g, ' ').trim() === '';
+             return ! $wire.proseHead && String($wire.bodyHtml ?? '').replace(/<[^>]*>|&amp;nbsp;/g, ' ').trim() === '';
          },
          get filled() { return String($wire.seoTitle ?? '').trim() !== '' && String($wire.seoDescription ?? '').trim() !== '' },
          get why() { const ai = $wire.seoAi; return ai.off ?? (this.noBody ? this.t.noBody : ai.short) ?? '' },
@@ -66,7 +66,7 @@
         <div class="ms-auto inline-flex min-w-0">
             <x-bs-admin::button size="sm" data-seo-ask x-ref="ask" title="{{ $tip }}" x-bind:title="tip"
                                 aria-disabled="{{ $why !== null ? 'true' : 'false' }}" x-bind:aria-disabled="off ? 'true' : 'false'" x-bind:aria-busy="busy ? 'true' : 'false'"
-                                aria-describedby="{{ $why !== null ? $id.'-ai-why' : '' }}" x-bind:aria-describedby="off ? '{{ $id }}-ai-why' : null"
+                                :aria-describedby="$why !== null ? $id.'-ai-why' : null" x-bind:aria-describedby="off ? '{{ $id }}-ai-why' : null"
                                 x-on:click="ask()">
                 <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="! busy" />
                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="busy" x-cloak />
