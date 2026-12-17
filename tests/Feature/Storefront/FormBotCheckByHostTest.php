@@ -11,6 +11,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter as Limiter;
@@ -354,6 +355,17 @@ it('takes a Turnstile token for one lead only, even from another address', funct
     botSend(extra: ['cf-turnstile-response' => 'one-token'], ip: '203.0.113.2');
 
     expect(botLeads()->pluck('status')->all())->toBe(['new', 'spam']);
+    Http::assertSentCount(1);
+});
+
+it('takes no token a second time for another purpose: one used to sign in files no lead', function (): void {
+    onWidgetHosts();
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'a.test'])]);
+
+    expect(app(TurnstileVerifier::class)->verify('one-token', '203.0.113.1', hostname: 'a.test'))->toBeTrue();
+    botSend(extra: ['cf-turnstile-response' => 'one-token'], ip: '203.0.113.2');
+
+    expect(botLeads()->pluck('status')->all())->toBe(['spam']);
     Http::assertSentCount(1);
 });
 

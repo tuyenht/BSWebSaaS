@@ -20,8 +20,9 @@ use Throwable;
  *
  * Each token is taken once here before it is sent: Cloudflare's own «already redeemed» state
  * spreads over its network with a delay, so two posts of one token side by side could both pass.
- * The first one adds a replay key (sha256 of the token, in the limiter's cache store, for a
- * token's whole life); a second one is refused, and so is any token when that store fails.
+ * The first one adds a replay key (sha256 of the token alone, in the limiter's cache store, for a
+ * token's whole life); a second one is refused whatever it is used for (a sign-in, a lead, a sign-up),
+ * and so is any token when that store fails.
  */
 final class TurnstileVerifier
 {
@@ -51,10 +52,8 @@ final class TurnstileVerifier
      * @param  string|null  $hostname  When given, the token must have been solved on that host (the
      *                                 `hostname` Cloudflare reports): one site key serves several hosts,
      *                                 and a token solved on another of them is refused here.
-     * @param  string  $scope  what the token was solved for (e.g. `login:{host}`, `lead:{site id}`): the
-     *                         replay key is kept per scope
      */
-    public function verify(?string $token, ?string $ip = null, bool $failOpenOnTransportError = false, ?string $hostname = null, string $scope = 'any'): bool
+    public function verify(?string $token, ?string $ip = null, bool $failOpenOnTransportError = false, ?string $hostname = null): bool
     {
         $secret = Cast::string(config('services.turnstile.secret_key'));
 
@@ -66,7 +65,7 @@ final class TurnstileVerifier
             return false; // A missing/blank/oversized token is a hard fail — never fail-open on this.
         }
 
-        if (! $this->firstUse($token, $scope)) {
+        if (! $this->firstUse($token)) {
             return false;
         }
 
@@ -110,13 +109,13 @@ final class TurnstileVerifier
     }
 
     /** Takes the token's replay key; false when it was taken before or the store cannot say. */
-    private function firstUse(string $token, string $scope): bool
+    private function firstUse(string $token): bool
     {
         $store = config('cache.limiter');
 
         try {
             return Cache::store(is_string($store) && $store !== '' ? $store : null)
-                ->add('turnstile-used:'.$scope.':'.hash('sha256', $token), 1, self::TOKEN_LIFE_SECONDS);
+                ->add('turnstile-used:'.hash('sha256', $token), 1, self::TOKEN_LIFE_SECONDS);
         } catch (Throwable $e) {
             report($e);
 

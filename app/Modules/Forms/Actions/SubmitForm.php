@@ -76,7 +76,7 @@ final readonly class SubmitForm
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
-        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host, 'lead:'.Cast::int($form->site_id));
+        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
         $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight);
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
@@ -200,7 +200,7 @@ final readonly class SubmitForm
         return mb_substr($value, 0, $limit);
     }
 
-    private function isSpam(?string $honeypot, ?string $token, ?string $ip, ?string $host, string $scope): bool
+    private function isSpam(?string $honeypot, ?string $token, ?string $ip, ?string $host): bool
     {
         // A bot filled the hidden honeypot field — a human never sees it.
         if ($honeypot !== null && trim($honeypot) !== '') {
@@ -213,7 +213,7 @@ final readonly class SubmitForm
         }
 
         // Turnstile fails closed when a secret IS configured; skipped (passes) in dev.
-        return ! $this->turnstile->verify($token, $ip, hostname: $host !== null ? rtrim($host, '.') : null, scope: $scope);
+        return ! $this->turnstile->verify($token, $ip, hostname: $host !== null ? rtrim($host, '.') : null);
     }
 
     private function notify(Form $form, FormSubmission $submission): void

@@ -10,9 +10,9 @@ use Illuminate\Support\Facades\Http;
 /*
  * Turnstile's server check. A caller may let a sign-in through when Cloudflare is out (no
  * connection, or a 5xx); any answer Cloudflare gives (a 4xx, a 429) is a refusal, never an outage.
- * A token longer than Cloudflare ever issues is refused before any call. A token counts once per
- * scope: Cloudflare's own «already redeemed» state spreads with a delay, so a second post of the
- * same token is refused here, and so is every token when the store that remembers them fails.
+ * A token longer than Cloudflare ever issues is refused before any call. A token counts once,
+ * whatever it is used for: Cloudflare's own «already redeemed» state spreads with a delay, so a second
+ * post of the same token is refused here, and so is every token when the store that remembers them fails.
  */
 
 beforeEach(function (): void {
@@ -20,9 +20,9 @@ beforeEach(function (): void {
     config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret-key']);
 });
 
-function verifyOnce(string $token = 'a-token', bool $failOpen = true, string $scope = 'login:av1.baoson.net'): bool
+function verifyOnce(string $token = 'a-token', bool $failOpen = true): bool
 {
-    return app(TurnstileVerifier::class)->verify($token, '203.0.113.10', failOpenOnTransportError: $failOpen, scope: $scope);
+    return app(TurnstileVerifier::class)->verify($token, '203.0.113.10', failOpenOnTransportError: $failOpen);
 }
 
 it('refuses a token Cloudflare answers with a 4xx or a 429, even for a caller that lets an outage through', function (int $status): void {
@@ -50,13 +50,13 @@ it('refuses a token longer than Cloudflare issues without calling Cloudflare', f
     Http::assertSentCount(1);
 });
 
-it('takes a token once per scope and refuses it the second time without calling Cloudflare', function (): void {
+it('takes a token once and refuses it the second time, for any purpose, without calling Cloudflare', function (): void {
     Http::fake(['*siteverify*' => Http::response(['success' => true])]);
 
     expect(verifyOnce())->toBeTrue()
         ->and(verifyOnce())->toBeFalse()
-        ->and(verifyOnce(scope: 'lead:1'))->toBeTrue();
-    Http::assertSentCount(2);
+        ->and(app(TurnstileVerifier::class)->verify('a-token', '203.0.113.10', hostname: 'av1.baoson.net'))->toBeFalse();
+    Http::assertSentCount(1);
 
     $this->travel(301)->seconds(); // past a token's life Cloudflare refuses it anyway; the key is gone
     expect(verifyOnce())->toBeTrue();
