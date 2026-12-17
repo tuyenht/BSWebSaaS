@@ -16,7 +16,9 @@ use App\Modules\Storefront\Support\PageChrome;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\PageRenderer;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -101,9 +103,18 @@ final readonly class SearchController
 
         $group = $request->query('nhom');
         $after = $request->query('sau');
-        $results = $q->searchable()
-            ? $this->page->build($q, $locale, $base, is_string($group) ? $group : null, is_string($after) ? $after : null)
-            : null;
+        $failed = false;
+        $results = null;
+        if ($q->searchable()) {
+            try {
+                // a savepoint inside the request's tenant transaction: a failed query rolls back to it alone,
+                // so the page's own header and footer can still be read afterwards
+                $results = DB::transaction(fn (): array => $this->page->build($q, $locale, $base, is_string($group) ? $group : null, is_string($after) ? $after : null));
+            } catch (QueryException $e) {
+                report($e);
+                $failed = true;
+            }
+        }
 
         $quick = NotFoundPage::suggestions(is_array($chrome['menu'] ?? null) ? $chrome['menu'] : [], is_string($chrome['homeUrl'] ?? null) ? $chrome['homeUrl'] : '/', 6);
         $empty = $results !== null && $results['groups'] === [];
@@ -116,7 +127,17 @@ final readonly class SearchController
             'quick' => $quick,
             'tips' => $empty ? $this->tips($q, $locale) : [],
             'cta' => $empty ? self::mainAction($chrome) : null,
+            'searchError' => $failed ? array_filter(['q' => $q->text, 'nhom' => is_string($group) ? $group : null, 'sau' => is_string($after) ? $after : null], static fn (?string $v): bool => $v !== null && $v !== '') : null,
         ];
+
+        if ($failed) {
+            // the same page with the words kept in the box and the banner where the results go; answered
+            // 503 so a visitor's browser, a cache and a crawler all know it is temporary
+            $response = response($this->renderer->renderSearch(__('storefront.search.title'), $extra), 503);
+            $response->headers->set('Retry-After', '5');
+
+            return $this->private($response);
+        }
 
         return $this->private(response($this->renderer->renderSearch(
             $empty ? __('storefront.search.none_title', ['q' => $q->text]) : __('storefront.search.title'),
