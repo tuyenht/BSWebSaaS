@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -198,4 +200,169 @@ it('keeps the tools of a website that loses the feature, prints none, and lets i
         $page->set('strategy.ga4', 'idle')->call('toggle', 'ga4')->call('save')->assertReturned(true);
     });
     expect(iplRows(1)['ga4']->enabled)->toBeFalse();
+});
+
+/*
+ * The release path for an install whose trial plan was composed before the catalog held the tools back
+ * (prod: the trial's table says `tracking.integrations` true, from the feature sold in every plan).
+ * The gate queries below are the release's, word for word (PR #1766 «Release notes»).
+ */
+
+/** Trial websites (trashed ones too) whose own value, else their plan's, gives the tools: 0 after the release. */
+const IPL_TRIAL_TOOLS_ON_SQL = "select count(*) from sites s join tenants t on t.id = s.tenant_id join plans p on p.id = coalesce(s.plan_id, t.plan_id) where p.is_free and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations'), (select pf.value from plan_features pf where pf.plan_id = p.id and pf.feature_key = 'tracking.integrations')) = 'true'::jsonb";
+
+/** Websites not on the trial with a tool or the embed code switched on whose value is not true: 0 at step 0 and step 3. */
+const IPL_PAID_TOOLS_AT_RISK_SQL = "select count(*) from sites s join tenants t on t.id = s.tenant_id left join plans p on p.id = coalesce(s.plan_id, t.plan_id) where p.is_free is not true and (exists (select 1 from site_integrations i where i.site_id = s.id and i.enabled) or exists (select 1 from site_settings ss where ss.site_id = s.id and ss.group_name = 'storefront' and ss.key = 'embed_code' and ss.value->>'on' = 'true')) and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations'), (select pf.value from plan_features pf where pf.plan_id = p.id and pf.feature_key = 'tracking.integrations')) is distinct from 'true'::jsonb";
+
+/** Websites with no plan (neither their own nor their customer's) holding no value of the key: 0 after the keep run. */
+const IPL_PLANLESS_NO_VALUE_SQL = "select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations')";
+
+function iplCount(string $sql): int
+{
+    return (int) DB::connection('pgsql_admin')->scalar($sql);
+}
+
+/** The extra embed code switched on for $siteId, written straight to its row. */
+function iplEmbed(int $siteId, bool $on = true): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'embed_code'], ['value' => [
+        'on' => $on, 'code' => ['head' => '<meta name="ipl-embed" content="1">', 'body_top' => '', 'body_end' => '', 'foot' => ''], 'acknowledged_at' => '2026-11-22T03:00:00Z', 'acknowledged_by' => null,
+    ]]));
+}
+
+/** Whether $host's home page prints the embed code. */
+function iplEmbedPrinted(string $host): bool
+{
+    app()->forgetScopedInstances();
+    $html = (string) test()->get("http://{$host}/")->assertOk()->getContent();
+    app()->forgetScopedInstances();
+
+    return str_contains($html, 'name="ipl-embed"');
+}
+
+it('holds the tools back from a trial plan composed before, customers on it, through the release\'s two commands', function (): void {
+    // the install as prod has it: the trial's own grants without the key, its table derived with it on
+    test()->seed(BillingCatalogSeeder::class);
+    $admin = DB::connection('pgsql_admin');
+    $free = $admin->table('billing_items')->where('code', 'plan.free')->first(['id', 'plan_id']);
+    $admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->delete();
+    // and one trial grant someone took away by hand: never put back by the fill
+    $admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', 'trial.footer_notice')->delete();
+    Artisan::call('billing:rederive-plans');
+    expect(PlanComposition::stored((int) $free->plan_id)[SiteIntegrations::FEATURE_INTEGRATIONS])->toBeTrue();
+
+    // a customer on the trial, its website with a tool and embed code it saved, both printed today
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $free->plan_id]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $free->plan_id]);
+    Cache::flush();
+    iplStored(1);
+    iplEmbed(1);
+    expect(iplPrinted(1, 'a.test')[0])->toBeTrue()
+        ->and(iplEmbedPrinted('a.test'))->toBeTrue()
+        // both websites of the customer: website 2 carries no plan of its own
+        ->and(iplCount(IPL_TRIAL_TOOLS_ON_SQL))->toBe(2);
+
+    // 1. the catalog's missing trial grant; a second run adds nothing
+    Artisan::call('billing:fill-catalog-defaults', ['--preview' => true]);
+    expect(Artisan::output())->toContain('Rows to change: 1 (feature roles to set: 0; AI costing to add: 0; custom plan to add: 0; trial grants to add: 1)');
+    Artisan::call('billing:fill-catalog-defaults');
+    expect(Artisan::output())->toContain('trial grants added: 1 — plan.free tracking.integrations')
+        ->and($admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->value('value'))->toBe('false')
+        ->and($admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', 'trial.footer_notice')->exists())->toBeFalse()
+        ->and(array_intersect_key(BillingCatalogSeeder::data()['trial_overrides'], array_flip(FillCatalogDefaults::TRIAL_GRANTS)))->toBe([SiteIntegrations::FEATURE_INTEGRATIONS => false]);
+    Artisan::call('billing:fill-catalog-defaults', ['--preview' => true]);
+    expect(Artisan::output())->toContain('Rows to change: 0');
+
+    // 2. a plain rederive leaves a plan its customers would lose a key on…
+    Artisan::call('billing:rederive-plans');
+    expect(Artisan::output())->toContain('plan.free: left as it is, its customers would lose tracking.integrations.')
+        ->and(PlanComposition::stored((int) $free->plan_id)[SiteIntegrations::FEATURE_INTEGRATIONS])->toBeTrue();
+    // …only a key whose lowering keeps what was stored may be named…
+    expect(Artisan::call('billing:rederive-plans', ['--lower' => ['module.catalog']]))->toBe(1);
+    // …and naming it writes the trial, which a re-preview then counts as done
+    Artisan::call('billing:rederive-plans', ['--dry-run' => true, '--lower' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+    expect(Artisan::output())->toContain('Would write 1 plan(s): plan.free.');
+    Artisan::call('billing:rederive-plans', ['--lower' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+    expect(Artisan::output())->toContain('Wrote 1 plan(s); refused 0.');
+    Artisan::call('billing:rederive-plans', ['--dry-run' => true, '--lower' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+    expect(trim(Artisan::output()))->toEndWith("\n0");
+
+    Cache::flush();
+    expect(PlanComposition::stored((int) $free->plan_id)[SiteIntegrations::FEATURE_INTEGRATIONS])->toBeFalse()
+        ->and(PlanComposition::inStep((int) $free->id, (int) $free->plan_id))->toBeTrue()
+        ->and(iplCount(IPL_TRIAL_TOOLS_ON_SQL))->toBe(0)
+        // what the website stored is kept, and printed no more
+        ->and(iplPrinted(1, 'a.test'))->toBe([false, []])
+        ->and(iplEmbedPrinted('a.test'))->toBeFalse()
+        ->and(iplRows(1)['ga4']->only(['enabled', 'public_id']))->toBe(['enabled' => true, 'public_id' => IPL_GA4])
+        ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'embed_code')->value('value'))['on'])->toBeTrue();
+});
+
+it('keeps the tools and the embed code of a website with no plan once the keep run has given it the key, and gives the trial nothing', function (): void {
+    test()->seed(BillingCatalogSeeder::class);
+    Artisan::call('billing:rederive-plans');
+    $free = (int) DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.free')->value('plan_id');
+    // website 1 with no plan (nor its customer), website 2 on the trial of its own
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['plan_id' => $free]);
+    Cache::flush();
+    iplStored(1);
+    iplEmbed(1);
+    iplStored(2);
+    expect(iplCount(IPL_PLANLESS_NO_VALUE_SQL))->toBe(1)
+        ->and(iplCount(IPL_PAID_TOOLS_AT_RISK_SQL))->toBe(1);
+
+    Artisan::call('billing:keep-existing-features', ['--key' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+    Cache::flush();
+
+    expect(iplCount(IPL_PLANLESS_NO_VALUE_SQL))->toBe(0)
+        ->and(iplCount(IPL_PAID_TOOLS_AT_RISK_SQL))->toBe(0)
+        ->and(iplCount(IPL_TRIAL_TOOLS_ON_SQL))->toBe(0)
+        ->and(iplPrinted(1, 'a.test'))->toBe([true, ['analytics' => ['Google Analytics 4']]])
+        ->and(iplEmbedPrinted('a.test'))->toBeTrue()
+        ->and(iplPrinted(2, 'b.test'))->toBe([false, []])
+        ->and(app(Tenancy::class)->enter(2, fn () => SiteFeature::query()->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->exists()))->toBeFalse();
+});
+
+it('refuses switching on, adding or changing the embed code on the free trial, keeps what is saved unprinted, and lets it be switched off', function (): void {
+    iplTrialAndPaid();
+    iplEmbed(1);
+    $owner = blockLibraryUser(1, 'owner');
+    $before = app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'embed_code')->value('value'));
+    expect(iplEmbedPrinted('a.test'))->toBeFalse();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $page = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('codeOn', true);
+        // a change to the code switched on is refused, before the confirm dialog
+        $page->set('code.foot', '<script src="https://www.googletagmanager.com/gtm.js?id=GTM-IPL"></script>')
+            ->call('save', true)->assertReturned(false)->assertSet('askCode', false)->assertSet('toastTone', 'error')
+            ->assertSee('Gói hiện tại của website chưa có công cụ theo dõi và mã nhúng');
+        // switched off, new code is still refused
+        $page->call('toggleCode')->call('save')->assertReturned(false)->assertSet('toastTone', 'error');
+        // switching off what is saved is not
+        $page->set('code.foot', '')->call('save')->assertReturned(true);
+    });
+    $after = app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'embed_code')->value('value'));
+    expect($after['on'])->toBeFalse()
+        ->and($after['code'])->toBe($before['code']);
+
+    // nor may it be switched on again
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->call('toggleCode')->call('save', true)->assertReturned(false)->assertSet('toastTone', 'error');
+    });
+    expect(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'embed_code')->value('value'))['on'])->toBeFalse();
+});
+
+it('saves and prints the embed code on a paid plan', function (): void {
+    iplTrialAndPaid();
+    $owner = blockLibraryUser(2, 'owner');
+
+    app(Tenancy::class)->enter(2, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->call('toggleCode')->set('code.head', '<meta name="ipl-embed" content="1">')
+            ->call('save')->assertSet('askCode', true)
+            ->call('save', true)->assertReturned(true);
+    });
+
+    expect(iplEmbedPrinted('b.test'))->toBeTrue();
 });
