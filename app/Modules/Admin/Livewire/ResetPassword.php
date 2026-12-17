@@ -5,9 +5,11 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
+use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -42,6 +44,18 @@ use LogicException;
  * visitor types a new password. That check only reads the token (never spends it), answers every bad
  * case after the same floor as the submit, and has its own per-IP limit; the submit checks again, as the
  * link may run out in between, and a link it finds dead takes the form away too.
+ *
+ * A dead link says why where the page can truly tell: an ordinary link whose token is the account's
+ * latest one, refused only for its age, is «expired» (only the holder of the mailed token learns
+ * that). Anything else (wrong, cut short, used, replaced by a newer link, not a member here) reads as
+ * one «broken» line; a used link cannot be told apart, as a reset deletes its row. An invitation has
+ * its own single line.
+ *
+ * Under a dead ordinary link the page offers one new link, sent to the link's own address (fixed
+ * on opening, never taken from the browser) through the «Quên mật khẩu» send path and its hourly
+ * caps, after the same floor, with the same reply whether or not the address has an account. One
+ * ask per address and source address per RESEND_EVERY_S; asking again sooner shows the wait. An
+ * invitation is not resent here (staff make those): it points to «Quên mật khẩu» instead.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -49,8 +63,14 @@ final class ResetPassword extends Component
     use FocusesAuthField;
     use SwitchesLocale;
 
+    /** Seconds before the same address may ask this page for another new link. */
+    public const int RESEND_EVERY_S = 600;
+
+    /** From the link, read once on opening; the browser never changes them. */
+    #[Locked]
     public string $token = '';
 
+    #[Locked]
     public string $email = '';
 
     public string $password = '';
@@ -68,6 +88,18 @@ final class ResetPassword extends Component
     #[Locked]
     public bool $linkValid = false;
 
+    /** Why a dead link cannot be used: 'broken' (any case the page cannot tell apart) or 'expired'. */
+    #[Locked]
+    public string $deadReason = 'broken';
+
+    /** A new link was asked for from this page («Kiểm tra hộp thư»). */
+    #[Locked]
+    public bool $sent = false;
+
+    /** Minutes before this page may ask for a new link again; 0 when it may now. */
+    #[Locked]
+    public int $resendWait = 0;
+
     public function mount(): void
     {
         // Broken bytes or control characters in either one make no link (and would break the page's
@@ -76,6 +108,12 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
+
+        if (! $this->linkValid) {
+            $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
+            // A screen reader hears why before anything else.
+            $this->focusField('rp-h');
+        }
     }
 
     private static function clean(string $value): string
@@ -115,8 +153,24 @@ final class ResetPassword extends Component
 
         $broker = $this->broker();
         $user = $broker->getUser(['email' => $this->email]);
+        if (! $user instanceof CanResetPassword) {
+            return false;
+        }
 
-        return $user instanceof CanResetPassword && $broker->tokenExists($user, $this->token);
+        if ($broker->tokenExists($user, $this->token)) {
+            return true;
+        }
+
+        $this->deadReason = $this->reasonFor($user);
+
+        return false;
+    }
+
+    /** 'expired' only for an ordinary link whose token is the account's latest; 'broken' otherwise. */
+    private function reasonFor(?CanResetPassword $user): string
+    {
+        return ! $this->invite && $user !== null && app(ResetLinks::class)->onlyAgeRefuses($user, $this->token)
+            ? 'expired' : 'broken';
     }
 
     /** The owner invitation broker for a link marked as one, the ordinary reset broker otherwise. */
@@ -136,6 +190,10 @@ final class ResetPassword extends Component
 
     public function resetPassword(): mixed
     {
+        // The two are fixed on opening; cleaned again so nothing broken ever reaches the lookup.
+        $this->token = self::clean($this->token);
+        $this->email = self::clean($this->email);
+
         // First, before the checks: the new password's breach check calls out and holds a worker too.
         if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
             $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
@@ -159,8 +217,7 @@ final class ResetPassword extends Component
     private function attempt(): mixed
     {
         if (! $this->mayResetHere()) {
-            $this->linkValid = false;
-            $this->addError('email', __('auth.reset_failed'));
+            $this->linkGoneOnSubmit('broken');
 
             return null;
         }
@@ -192,10 +249,87 @@ final class ResetPassword extends Component
         }
 
         // The link did not hold (used, run out or wrong since the page opened): no form to fill in again.
-        $this->linkValid = false;
-        $this->addError('email', __('auth.reset_failed'));
+        $user = $this->broker()->getUser(['email' => $this->email]);
+        $this->linkGoneOnSubmit($this->reasonFor($user instanceof CanResetPassword ? $user : null));
 
         return null;
+    }
+
+    private function linkGoneOnSubmit(string $reason): void
+    {
+        $this->linkValid = false;
+        $this->deadReason = $reason;
+        $this->addError('email', __('auth.reset_failed'));
+        $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
+        $this->focusField('rp-h');
+    }
+
+    /**
+     * «Gửi liên kết mới»: one new link to the link's own address, offered only under a dead ordinary
+     * link that carries an address. The reply is the same whether or not the address has an account
+     * (the send path decides that, after the floor); only the wait, keyed on the address and the
+     * source address alone, is ever shown.
+     */
+    public function resend(): void
+    {
+        if (! $this->mayOfferResend()) {
+            return;
+        }
+
+        // The same per-minute guard as «Quên mật khẩu»: the floor below holds a worker.
+        if (ForgotPassword::tooFast('admin-forgot-ip-minute:')) {
+            $this->resendWait = self::waitMinutes(ForgotPassword::fastKey('admin-forgot-ip-minute:'), ForgotPassword::FLOORS_PER_IP_MINUTE);
+
+            return;
+        }
+
+        $key = self::resendKey($this->email);
+        if (RateLimiter::tooManyAttempts($key, 1)) {
+            $this->resendWait = self::waitMinutes($key, 1);
+
+            return;
+        }
+        RateLimiter::hit($key, self::RESEND_EVERY_S);
+
+        $email = $this->email;
+        app(Timebox::class)->call(static fn () => ForgotPassword::sendLink($email), ForgotPassword::REPLY_FLOOR_US);
+
+        $this->sent = true;
+        $this->resendWait = 0;
+        $this->focusField('rp-h');
+    }
+
+    private function mayOfferResend(): bool
+    {
+        return ! $this->linkValid && ! $this->invite && ! $this->sent && self::isAddress($this->email);
+    }
+
+    private static function isAddress(string $email): bool
+    {
+        return $email !== '' && validator(['email' => $email], ['email' => 'email'])->passes();
+    }
+
+    private static function resendKey(string $email): string
+    {
+        return 'admin-reset-resend:'.sha1(Str::lower($email).'|'.ClientAddress::current());
+    }
+
+    /** Whole minutes left on a limiter key that has reached $max; 0 when it has not. */
+    private static function waitMinutes(string $key, int $max): int
+    {
+        return RateLimiter::tooManyAttempts($key, $max) ? max(1, (int) ceil(RateLimiter::availableIn($key) / 60)) : 0;
+    }
+
+    /** The address as the page shows it: the first letters of the name, then the whole domain. */
+    private static function masked(string $email): string
+    {
+        $at = mb_strrpos($email, '@');
+        if ($at === false) {
+            return '';
+        }
+        $name = mb_substr($email, 0, $at);
+
+        return mb_substr($name, 0, mb_strlen($name) > 2 ? 2 : 1).'***'.mb_substr($email, $at);
     }
 
     /** No website (the platform console) serves every account; a website only its members. */
@@ -212,8 +346,22 @@ final class ResetPassword extends Component
 
     public function render(): View
     {
-        $view = view('admin::livewire.reset-password');
-        $view->title(__('auth.reset_title'));
+        $state = $this->linkValid ? 'form' : ($this->sent ? 'sent' : 'dead');
+        $title = match ($state) {
+            'form' => __('auth.reset_title'),
+            'sent' => __('auth.reset_sent_title'),
+            'dead' => __('auth.reset_dead_title'),
+        };
+
+        $view = view('admin::livewire.reset-password', [
+            'state' => $state,
+            'title' => $title,
+            'masked' => self::masked($this->email),
+            'minutes' => app(ResetLinks::class)->minutes(),
+            'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
+            'offerResend' => $this->mayOfferResend(),
+        ]);
+        $view->title($title);
 
         return $view;
     }

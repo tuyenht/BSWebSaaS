@@ -23,8 +23,7 @@ it('confirms a completed password reset on the login page', function (): void {
     $token = Password::createToken($user);
 
     app(Tenancy::class)->enter(1, function () use ($user, $token): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $user->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword')
             ->assertRedirect(route('admin.login'));
