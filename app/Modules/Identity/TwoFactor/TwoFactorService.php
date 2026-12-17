@@ -101,11 +101,14 @@ final readonly class TwoFactorService
     }
 
     /**
-     * A short fingerprint of a secret: lets a step started on one secret check, later, that the
-     * account still uses that same secret, without keeping the secret itself.
+     * A short fingerprint of the account's secret: lets a step started on one secret check, later,
+     * that the account still uses that same secret, without keeping the secret itself. A secret that
+     * no longer decrypts is known by its stored text, so its owner can still replace it.
      */
-    public function fingerprint(string $secret): string
+    public function fingerprint(User $user): string
     {
+        $secret = $user->authenticatorSecret() ?? Cast::string($user->getRawOriginal('two_factor_secret'));
+
         return substr(hash('sha256', $secret), 0, 16);
     }
 
@@ -201,7 +204,7 @@ final readonly class TwoFactorService
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
             if (! $locked instanceof User
                 || $locked->two_factor_confirmed_at === null
-                || ! hash_equals($from, $this->fingerprint(Cast::string($locked->two_factor_secret)))) {
+                || ! hash_equals($from, $this->fingerprint($locked))) {
                 return self::MOVE_CHANGED;
             }
 

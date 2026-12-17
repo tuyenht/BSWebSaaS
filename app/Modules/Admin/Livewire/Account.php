@@ -704,7 +704,7 @@ final class Account extends Component
             'user' => Cast::int($user->getKey()),
             'step' => 2,
             'secret' => $service->generateSecret(),
-            'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
+            'from' => $service->fingerprint($user),
             'recovery' => $isApp ? null : TwoFactorService::recoveryDigest($typed),
             'at' => now()->getTimestamp(),
         ]);

@@ -169,7 +169,7 @@ it('stops a move whose recovery code became unreadable before the last step, wri
     $new = $service->generateSecret();
 
     // $user still holds the set as it was when the page loaded
-    expect($service->moveTo($user, $service->fingerprint($secret), $new, totpCode($new), TwoFactorService::recoveryDigest($codes[0])))
+    expect($service->moveTo($user, $service->fingerprint($user), $new, totpCode($new), TwoFactorService::recoveryDigest($codes[0])))
         ->toBe(TwoFactorService::MOVE_RECOVERY_GONE)
         ->and($user->fresh()->two_factor_secret)->toBe($secret)
         ->and(rawCodes($user))->toBe($value);
@@ -182,7 +182,7 @@ it('moves the app with a code of the old one while the recovery codes are unread
     $user = storeRaw($user, 'two_factor_recovery_codes', $value);
     $new = $service->generateSecret();
 
-    expect($service->moveTo($user, $service->fingerprint($secret), $new, totpCode($new), null))->toBe(TwoFactorService::MOVED)
+    expect($service->moveTo($user, $service->fingerprint($user), $new, totpCode($new), null))->toBe(TwoFactorService::MOVED)
         ->and($user->fresh()->two_factor_secret)->toBe($new)
         ->and(rawCodes($user))->toBe($value);
 });
@@ -253,4 +253,30 @@ it('refuses an app code as a wrong one when the authenticator secret is unreadab
         ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(1)
         ->and(app(ConfirmIdentity::class)->code($user, totpCode($secret)))->toBe(IdentityCheck::Wrong)
         ->and(RateLimiter::attempts('confirm-identity:'.$user->id))->toBe(1);
+});
+
+it('moves the app with a recovery code while the old secret is unreadable, and refuses once that secret changes', function (): void {
+    [$user, , $codes] = unreadableMember();
+    $start = function (string $code) use ($user): mixed {
+        $this->actingAs($user->fresh());
+
+        return Livewire::test(Account::class)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', $code)->call('checkMove');
+    };
+    $user = storeRaw($user, 'two_factor_secret', underAnotherKey('JBSWY3DPEHPK3PXP'));
+
+    $start($codes[0].'x')->assertHasErrors(['mvOld'])->assertSet('mvStep', 1);
+
+    // the stored secret is replaced while the move is open: the move no longer counts
+    $page = $start($codes[0])->assertHasNoErrors()->assertSet('mvStep', 2)->call('moveNext');
+    $user = storeRaw($user, 'two_factor_secret', $other = underAnotherKey('JBSWY3DPEHPK3PXP'));
+    $page->set('mvNew', totpCode(session('account.tfa_move')['secret']))->call('confirmMove')->assertNotSet('mvStep', 4);
+    expect($user->fresh()->getRawOriginal('two_factor_secret'))->toBe($other)
+        ->and($user->fresh()->recoveryCodes())->toHaveCount(count($codes));
+
+    $page = $start($codes[0])->assertSet('mvStep', 2)->call('moveNext');
+    $new = session('account.tfa_move')['secret'];
+    $page->set('mvNew', totpCode($new))->call('confirmMove')->assertHasNoErrors()->assertSet('mvStep', 4);
+    expect($user->fresh()->authenticatorSecret())->toBe($new)
+        ->and($user->fresh()->recoveryCodes())->toBe(array_slice($codes, 1));
 });
