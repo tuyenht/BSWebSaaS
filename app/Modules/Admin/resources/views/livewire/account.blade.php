@@ -181,6 +181,42 @@
 
                     {{-- ─────────────── security ─────────────── --}}
                     @if ($tab === 'security')
+                        {{-- «Kiểm tra bảo mật» (board 23): safest first, the same tasks as the account menu's reminder (SecurityCheck).
+                             A task to do has its button (none in a support session, or while adding a passkey is locked); a done one reads «Đã xong». --}}
+                        <section class="ac-card" aria-labelledby="ac-h-chk">
+                            <div class="ac-ch">
+                                <h2 class="ac-h3" id="ac-h-chk">{{ $t('chk_title') }}</h2>
+                                @if ($checkTodo === 0)
+                                    <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-shield-check" class="{{ $small }}" />{{ $t('chk_safe') }}</span>
+                                @else
+                                    <span class="ac-chip" data-t="{{ $checkWarn ? 'warn' : 'info' }}"><x-bs-admin::icon name="ri-shield-flash" class="{{ $small }}" />{{ $t('chk_todo', ['count' => $checkTodo]) }}</span>
+                                @endif
+                            </div>
+                            <div class="ac-cb">
+                                <p class="ac-rule">{{ $t('chk_rule') }}</p>
+                                <ul class="ac-chk" role="list">
+                                    @foreach ($checkRows as $c)
+                                        <li class="ac-chki" data-t="{{ $c['tone'] }}" data-chk="{{ $c['key'] }}" wire:key="chk-{{ $c['key'] }}">
+                                            <x-bs-admin::icon :name="$c['icon']" class="ac-chkic" />
+                                            <div class="ac-chkt"><b>{{ $c['name'] }}</b><span>{{ $c['desc'] }}</span></div>
+                                            @if ($c['done'])
+                                                <span class="ac-chkok"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ $t('chk_done') }}</span>
+                                            @elseif ($c['key'] === 'passkey' && $passkeyLock === null)
+                                                <x-bs-admin::button size="sm" data-chk-btn="passkey" wire:click="openPasskeyAdd">{{ __('admin.sec_todo_passkey') }}</x-bs-admin::button>
+                                            @elseif ($c['key'] === 'app' && ! $readOnly && $tfaStep === 0)
+                                                {{-- not while the app is being set up below: starting again would make a new key the scanned code no longer matches --}}
+                                                <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="app" wire:click="openDialog('enable')">{{ __('admin.sec_todo_app') }}</x-bs-admin::button>
+                                            @elseif ($c['key'] === 'codes' && ! $readOnly)
+                                                <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="codes" wire:click="openDialog('regen')">{{ $t('regen') }}</x-bs-admin::button>
+                                            @elseif ($c['key'] === 'devices')
+                                                <x-bs-admin::button size="sm" variant="ghost" data-chk-btn="devices" wire:click="$set('tab', 'sessions')">{{ $t('chk_dev_btn') }}</x-bs-admin::button>
+                                            @endif
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        </section>
+
                         <section class="ac-card" aria-labelledby="ac-h-pw"
                                  x-data="{
                                      show: { cur: false, nw: false, cf: false },
