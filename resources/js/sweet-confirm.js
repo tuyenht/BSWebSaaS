@@ -25,6 +25,8 @@ function adminColor(token, fallback = undefined) {
     return getComputedStyle(document.documentElement).getPropertyValue(token).trim() || fallback;
 }
 
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 /**
  * @param {object} opts
  * @param {'warning'|'trash'|'trash-danger'|'logout'|'publish'} [opts.icon] warning "!" (default), a trash bin
@@ -37,8 +39,6 @@ function adminColor(token, fallback = undefined) {
  * @param {string} [opts.deny] a third button between the two (e.g. «Thoát không lưu»); with it the answer is
  *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-
 async function bsConfirm(opts = {}) {
     const { default: Swal } = await import('sweetalert2');
     const danger = opts.danger !== false; // default: destructive styling

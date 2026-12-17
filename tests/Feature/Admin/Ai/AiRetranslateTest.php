@@ -867,3 +867,13 @@ it('moves a product\'s draft on with every replace, even when the AI gives the s
             ->and(artUsed())->toBe($words * 2);
     });
 });
+
+it('ships the note styles in a stylesheet every admin page loads, not only the builder one', function () {
+    $app = (string) file_get_contents(resource_path('css/app.css'));
+    $bar = (string) file_get_contents(resource_path('css/admin-lang-bar.css'));
+    $builder = (string) file_get_contents(resource_path('css/admin-builder.css'));
+
+    expect($app)->toContain("@import './admin-lang-bar.css'")
+        ->and($bar)->toContain('.bs-swal-note')->toContain('.bs-swal-text')
+        ->and($builder)->not->toContain('.bs-swal-note');
+});

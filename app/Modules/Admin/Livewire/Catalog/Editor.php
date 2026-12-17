@@ -50,6 +50,7 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -2896,7 +2897,7 @@ final class Editor extends Component
     }
 
     /** A product's version translated again is saved as its draft: the line is in the confirmation, the done notice says it itself. */
-    private function aiAgainNote(bool $done): string
+    private function aiAgainNote(bool $done, ?Model $item = null): string
     {
         return $done ? '' : Cast::string(__('catalog.ai.again_draft'));
     }

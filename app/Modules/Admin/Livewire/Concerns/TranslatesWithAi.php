@@ -13,6 +13,7 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Json;
 use Livewire\Attributes\Locked;
 use Throwable;
@@ -224,7 +225,7 @@ trait TranslatesWithAi
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
      * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
-    private function readAiBar(Closure $mayEdit, array $items): array
+    private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null): array
     {
         // AI off: the button is drawn disabled with the reason, at no cost (no query); on, it is drawn
         // only for a member who may edit this item, with the month's words read beside it
@@ -260,6 +261,7 @@ trait TranslatesWithAi
             $label = Cast::string(__($current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
         }
         $replace = ! $current['source'] && $current['kind'] !== 'empty';
+        $note = $replace ? $this->aiAgainNote(false, $owner) : '';
 
         $why = null;
         $quota = null;
@@ -314,9 +316,9 @@ trait TranslatesWithAi
                 'title' => Cast::string(__('entries.ai.again_title', ['lang' => $current['label']])),
                 'text' => Cast::string(__('entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
                 // the line under it (board 09: a product's draft; board 07: a member who may not publish)
-                'note' => $this->aiAgainNote(false),
+                'note' => $note,
                 // drawn beside the line when the editor's confirmation carries it on its own line (board 07)
-                'noteIcon' => $this->aiAgainNoteIcon(),
+                'noteIcon' => $note === '' ? '' : $this->aiAgainNoteIcon(),
                 // board 09: the shared `.sx-ud` dialog; board 07: the editor's confirmation
                 'panel' => $this->aiLockable(),
                 'ok' => Cast::string(__('entries.ai.again_ok')),
@@ -343,7 +345,7 @@ trait TranslatesWithAi
      * The extra line of «Dịch lại bản X»: what a version translated again becomes for this member. In the
      * confirmation it stands alone; after the run it follows the done notice (a leading space).
      */
-    abstract private function aiAgainNote(bool $done): string;
+    abstract private function aiAgainNote(bool $done, ?Model $item = null): string;
 
     /** The icon beside that line in the editor's confirmation; empty where the line is drawn another way. */
     abstract private function aiAgainNoteIcon(): string;

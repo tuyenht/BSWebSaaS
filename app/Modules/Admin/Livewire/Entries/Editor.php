@@ -107,6 +107,7 @@ use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -1547,7 +1548,7 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar);
+        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
     }
 
     /**
@@ -5825,9 +5826,9 @@ final class Editor extends Component
      * a version translated again becomes a change waiting for approval on a live post that has a workflow,
      * an open change, or a member without the publish right; on a post not on the website it is written directly.
      */
-    private function aiAgainNote(bool $done): string
+    private function aiAgainNote(bool $done, ?Model $item = null): string
     {
-        $entry = Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
+        $entry = $item ?? Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
         if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
             return '';
         }

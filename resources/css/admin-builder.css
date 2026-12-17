@@ -1224,25 +1224,6 @@ html.pb-lock body {
     }
 }
 
-/* a confirmation's own note line (bsConfirm `note`): icon + text, left-aligned under the question */
-.bs-swal-text {
-    margin: 0;
-}
-
-.bs-swal-note {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    margin: 0.75rem 0 0;
-    text-align: start;
-    color: var(--color-text);
-
-    & > svg {
-        flex: none;
-        margin-top: 0.125rem;
-    }
-}
-
 /* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
    lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
 .bs-swal-out {

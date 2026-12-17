@@ -14,7 +14,7 @@
      is the only thing charged). «Dịch lại bản X» (a version that holds text) asks first with the editor's
      confirmation ($bsConfirm): the version's text is replaced, using the plan's words; only a confirmed
      run is sent, with `replace` and the plan's fingerprint of the version (refused once it changed). The wrapper only shares the run's state between the card and the button. --}}
-<div class="contents" @if ($aiRuns) x-data="{
+<div class="contents" wire:key="ai-bar-{{ md5(($aiBar['ask']['note'] ?? '').'|'.$locale) }}" @if ($aiRuns) x-data="{
          aiBusy: false, aiAsking: false, aiAskText: '', aiAskDone: null, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
          aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
          aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
