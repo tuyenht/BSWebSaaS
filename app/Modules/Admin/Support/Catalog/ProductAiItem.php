@@ -184,9 +184,9 @@ final readonly class ProductAiItem implements AiTranslatable
             'seo_title' => $values['seo_title'] ?? null,
             'seo_description' => $values['seo_description'] ?? null,
         ]);
-        if ($replace && ! $draft->wasRecentlyCreated && ! $draft->wasChanged()) {
-            // the same text again: the draft is still saved, so the language's fingerprint moves on
-            $draft->touch();
+        if ($replace) {
+            // saved again, even with the same text: the language's fingerprint moves on
+            AiTranslationRun::movedOn($draft);
         }
 
         return [

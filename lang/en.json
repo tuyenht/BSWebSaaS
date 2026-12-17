@@ -10689,6 +10689,7 @@
     "entries.ai.err_busy": "Another AI translation is running — no AI words were used. Try again in a few minutes.",
     "entries.ai.err_paused": "The website's last few AI translations failed, so AI translation is paused for about :minutes min — no AI words were used. Try again after that.",
     "entries.ai.err_failed": "The translation did not go through — no AI words were used. Try again in a few minutes.",
+    "entries.ai.err_partial": "The AI could not translate all of this version, so nothing was replaced and no words were used. Try again in a few minutes.",
     "entries.ai.done": "The :lang version is translated — :words AI words used, :left left.",
     "entries.ai.r_blocks": ":lang version: kept :blocks blocks in the source layout · translated :texts texts",
     "entries.ai.r_prose": ":lang version: translated :texts texts",

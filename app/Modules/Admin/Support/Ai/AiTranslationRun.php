@@ -11,7 +11,9 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Carbon\CarbonInterface;
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -341,6 +343,15 @@ final readonly class AiTranslationRun
 
             return self::refuse(__('entries.ai.err_failed'));
         }
+        if ($version !== null && count($answered) < count($texts)) {
+            // «Dịch lại» is all or nothing: a text that did not come back would leave the source's text
+            // over the version's own, so nothing is written and nothing charged; the paid call counts
+            // toward the pause and is recorded, and its hold goes with the record
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'skipped', 'partial');
+
+            return self::refuse(__('entries.ai.err_partial'));
+        }
 
         // the item's row first, as every writer of it takes it; then the target must still be empty, or
         // (a confirmed «Dịch lại») still be the version confirmed, one the member may write over now
@@ -555,6 +566,25 @@ final readonly class AiTranslationRun
     public static function fingerprint(array $rows): string
     {
         return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * After «Dịch lại» saved $row (a version, a draft or a pending change it already held): when its
+     * updated_at did not move — the AI gave the same text back, or it was saved in the second it
+     * already held (the column keeps whole seconds) — it is set a second past the one stored, so the
+     * version's fingerprint (which hashes the row with its updated_at) is new after every replace and
+     * the confirmation that ran it can never pass again. A row just created is new anyway.
+     */
+    public static function movedOn(Model $row): void
+    {
+        $column = $row->getUpdatedAtColumn();
+        if ($column === null || $row->wasRecentlyCreated || $row->wasChanged($column)) {
+            return;
+        }
+        $was = $row->getAttribute($column);
+        $now = now()->startOfSecond();
+        $row->setAttribute($column, $was instanceof CarbonInterface && $now->lte($was) ? $was->copy()->startOfSecond()->addSecond() : $now);
+        $row->save();
     }
 
     /**

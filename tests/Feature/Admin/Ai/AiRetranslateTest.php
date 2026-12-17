@@ -601,3 +601,130 @@ it('keeps a translated title to what the editor saves (200 characters)', functio
             ->and(mb_strlen(artEn($page)->title))->toBeLessThanOrEqual(200);
     });
 });
+
+/** The AI faked as in beforeEach, except that $missing comes back untranslated (an empty answer). */
+function artPartial(string $missing): stdClass
+{
+    $calls = new stdClass;
+    $calls->n = 0;
+    TextTranslationAgent::fake(function (string $prompt) use ($calls, $missing): array {
+        $calls->n++;
+
+        return ['translations' => array_map(fn (string $text): string => match (true) {
+            $text === $missing => '',
+            preg_match('/^\s*</', $text) === 1 => (string) preg_replace('/>([^<>]+)</u', '>EN: $1<', $text),
+            default => 'EN: '.$text,
+        }, json_decode($prompt, true))];
+    });
+
+    return $calls;
+}
+
+/** A post of site 1 in a category, in Vietnamese and in English (which holds text); on the website when $live. */
+function artPost(User $by, bool $live): Entry
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+    $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-'.Str::lower(Str::random(6))]);
+    $status = $live ? 'published' : 'draft';
+    $post = Entry::query()->create(['type' => 'post', 'status' => $status, 'published_at' => $live ? now() : null, 'author_id' => $by->id, 'meta' => []]);
+    $post->translations()->create(['locale' => 'vi', 'title' => 'Bản tin công ty', 'slug' => 'ban-tin-'.Str::lower(Str::random(6)), 'status' => $status,
+        'excerpt' => 'Tóm tắt bản tin', 'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Mở đầu']]]]]);
+    $post->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news-'.Str::lower(Str::random(6)), 'status' => $status,
+        'excerpt' => 'Old news summary', 'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Opening']]]]]);
+    $post->assignCategories([$category->id]);
+
+    return $post->fresh() ?? $post;
+}
+
+/** Nothing charged for the call, recorded as skipped for its partial answer, and its hold let go. */
+function artNothingCharged(): void
+{
+    $events = DB::connection('pgsql_admin')->table('ai_usage_events')->where('site_id', 1);
+    expect(artUsed())->toBe(0)
+        ->and((int) (clone $events)->sum('units_charged'))->toBe(0)
+        ->and((clone $events)->where('status', 'skipped')->where('error_code', 'partial')->count())->toBe(1)
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+}
+
+it('replaces nothing and charges nothing when the AI leaves a text of a live post untranslated', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $post = artPost($member, true);
+        $before = artEn($post)->only(['title', 'slug', 'excerpt', 'body', 'status', 'updated_at']);
+        $calls = artPartial('Tóm tắt bản tin');
+
+        $c = artConfirm(artOpen($member, $post));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_partial'))
+            ->and($calls->n)->toBeGreaterThan(0)
+            ->and(artEn($post)->only(['title', 'slug', 'excerpt', 'body', 'status', 'updated_at']))->toEqual($before)
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->exists())->toBeFalse()
+            ->and(EntryRevision::query()->where('entry_id', $post->id)->count())->toBe(0);
+    });
+    artNothingCharged();
+});
+
+it('replaces nothing and charges nothing when the AI leaves a text of a post not on the website untranslated', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $post = artPost($member, false);
+        $before = artEn($post)->only(['title', 'slug', 'excerpt', 'body', 'status', 'updated_at']);
+        artPartial('Mở đầu');
+
+        $c = artConfirm(artOpen($member, $post));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_partial'))
+            ->and(artEn($post)->only(['title', 'slug', 'excerpt', 'body', 'status', 'updated_at']))->toEqual($before)
+            ->and(json_encode(artEn($post)->body, JSON_UNESCAPED_UNICODE))->toContain('Opening')->not->toContain('Mở đầu');
+    });
+    artNothingCharged();
+});
+
+it('replaces nothing and charges nothing when the AI leaves a text of a product untranslated', function (): void {
+    [$member, $product] = artProduct();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
+        artPartial('Khoan thép nhanh');
+
+        $c = artConfirm(Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'en']));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_partial'))
+            ->and(ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->exists())->toBeFalse()
+            ->and(ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->sole()->name)->toBe('Old drill bit');
+    });
+    artNothingCharged();
+});
+
+it('moves the version on with every replace, even when the AI gives the same text back within the same second', function (): void {
+    $member = artMember();
+    $this->freezeSecond();
+    $words = AiWordQuota::words(artSent());
+
+    // each request commits on its own, as in the browser (a written part keeps its slot until then)
+    $page = app(Tenancy::class)->enter(1, function () use ($member): Entry {
+        artEnglish();
+        $page = artPage($member);
+        expect(artReturned(artConfirm(artOpen($member, $page)))['ok'])->toBeTrue();
+
+        return $page;
+    });
+    $version = app(Tenancy::class)->enter(1, function () use ($member, $page): ?string {
+        // the AI gives the text it gave before: the stored text does not change
+        $c = artOpen($member, $page);
+        $version = artVersion($c);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['ok'])->toBeTrue();
+
+        return $version;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $page, $version, $words): void {
+        // that confirmation sent again is refused: the version it was read from has moved on
+        $c = artOpen($member, $page);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['message'])->toBe(__('entries.ai.err_changed'))
+            ->and(artUsed())->toBe($words * 2);
+    });
+});

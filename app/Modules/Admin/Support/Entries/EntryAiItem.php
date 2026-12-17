@@ -216,15 +216,16 @@ final readonly class EntryAiItem implements AiTranslatable
             } catch (AuthorizationException $e) {
                 throw new AiWriteRefused($e->getMessage() !== '' ? $e->getMessage() : Cast::string(__('entries.err_update_forbidden')), previous: $e);
             }
-            if (! $change->wasRecentlyCreated && ! $change->wasChanged()) {
-                // the same text again: the change is still saved, so its fingerprint moves on
-                $change->touch();
-            }
+            // the change is saved again, even with the same text: its fingerprint moves on
+            AiTranslationRun::movedOn($change);
 
             return;
         }
 
-        $target = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $to)->firstOrFail();
+        // gone since the fingerprint was read (it is read under the same row lock, so not expected):
+        // refused in plain words, the charge going back with the part's savepoint
+        $target = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $to)->first()
+            ?? throw new AiWriteRefused(Cast::string(__('entries.ai.err_changed')));
         $live = $entry->status === 'published';
         $revisions = app(RecordEntryRevision::class);
         if ($live) {
@@ -232,10 +233,8 @@ final readonly class EntryAiItem implements AiTranslatable
             $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);
         }
         $target->fill($text)->save();
-        if (! $target->wasChanged()) {
-            // the same text again: the version is still saved, so its fingerprint moves on
-            $target->touch();
-        }
+        // saved again, even with the same text: its fingerprint moves on
+        AiTranslationRun::movedOn($target);
         $this->media->reconcile($entry);
         if ($live) {
             $revisions->forLocale($entry, $target, RevisionKind::Edit, $actor);

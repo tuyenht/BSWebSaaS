@@ -10689,6 +10689,7 @@
     "entries.ai.err_busy": "Đang có bản dịch AI khác chạy — chưa trừ từ AI nào. Thử lại sau ít phút.",
     "entries.ai.err_paused": "Mấy lần dịch AI vừa rồi của website đều lỗi nên dịch AI tạm dừng khoảng :minutes phút — chưa trừ từ AI nào. Thử lại sau khoảng thời gian đó.",
     "entries.ai.err_failed": "Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.",
+    "entries.ai.err_partial": "AI chưa dịch được hết bản này nên chưa thay gì và không tính từ nào. Thử lại sau ít phút.",
     "entries.ai.done": "Đã dịch bản :lang — dùng :words từ AI, còn :left từ.",
     "entries.ai.r_blocks": "Bản :lang: giữ :blocks khối đúng bố cục bản nguồn · dịch :texts đoạn chữ",
     "entries.ai.r_prose": "Bản :lang: dịch :texts đoạn chữ",

@@ -10689,6 +10689,7 @@
     "entries.ai.err_busy": "另一个 AI 翻译正在进行 — 未扣除 AI 字词。请几分钟后重试。",
     "entries.ai.err_paused": "本网站最近几次 AI 翻译均失败，AI 翻译暂停约 :minutes 分钟 — 未扣除 AI 字词。请稍后再试。",
     "entries.ai.err_failed": "暂时无法翻译 — 未扣除 AI 字词。请几分钟后重试。",
+    "entries.ai.err_partial": "AI 未能翻译此版本的全部内容，因此未做任何替换，也未扣除字词。请几分钟后重试。",
     "entries.ai.done": ":lang版本已翻译 — 用了 :words 个 AI 字词，剩余 :left 个。",
     "entries.ai.r_blocks": ":lang版本：按源版本布局保留 :blocks 个区块 · 翻译了 :texts 段文字",
     "entries.ai.r_prose": ":lang版本：翻译了 :texts 段文字",

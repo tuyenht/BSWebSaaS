@@ -10689,6 +10689,7 @@
     "entries.ai.err_busy": "別のAI翻訳が実行中です。AI語数は使われていません。数分後にもう一度お試しください。",
     "entries.ai.err_paused": "このウェブサイトの直近のAI翻訳が続けて失敗したため、AI翻訳を約:minutes分間停止しています。AI語数は使われていません。その後もう一度お試しください。",
     "entries.ai.err_failed": "今は翻訳できませんでした。AI語数は使われていません。数分後にもう一度お試しください。",
+    "entries.ai.err_partial": "AIがこの版をすべて翻訳できなかったため、何も置き換えず、語数も使われていません。数分後にもう一度お試しください。",
     "entries.ai.done": "「:lang」版を翻訳しました。AI語数:words語を使用、残り:left語。",
     "entries.ai.r_blocks": "「:lang」版: 元の版のレイアウトで:blocks個のブロックを保持 · :texts個のテキストを翻訳",
     "entries.ai.r_prose": "「:lang」版: :texts個のテキストを翻訳",
