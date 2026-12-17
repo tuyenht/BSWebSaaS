@@ -210,10 +210,10 @@ it('writes a link in the website colour, deepened when that colour is too light 
     $r = app(MailTemplateRenderer::class);
     $body = '<p>Xem <a href="https://a.test/">trang của chúng tôi</a> nhé.</p>';   // a link inside a sentence (a link alone on its line becomes a button)
 
-    $dark = $r->html($body, [], '#2050a0', '#ffffff');
+    $dark = $r->html($body, [], '#2050a0');
     expect($dark)->toContain('style="color:#2050a0;text-decoration:underline;"');   // a readable colour stays as chosen
 
-    $amber = $r->html($body, [], '#f59e0b', '#212529');
+    $amber = $r->html($body, [], '#f59e0b');
     preg_match('/<a [^>]*style="color:(#[0-9a-f]{6});/', $amber, $m);
     expect($m[1] ?? null)->not->toBeNull()->not->toBe('#f59e0b')
         ->and(ReadableColor::ratio($m[1], '#ffffff'))->toBeGreaterThanOrEqual(4.5);   // the amber link is deepened until it reads
@@ -227,7 +227,7 @@ it('fills the variables after cleaning: a link only with a web address, every ot
         '{customer_name}' => '<b>An</b> <script>x()</script>',
         '{reset_url}' => 'https://a.test/dat-lai?t=1&u=2',
         '{site_url}' => 'javascript:alert(1)',
-    ], '#2050a0', '#ffffff');
+    ], '#2050a0');
 
     expect($html)
         ->toContain('href="https://a.test/dat-lai?t=1&amp;u=2"')     // the token in the address works
@@ -511,10 +511,10 @@ it('previews the typed template with sample values, cleaned', function (): void 
 it('never lets a variable ride inside another address, nor count as present from an image\'s words', function (): void {
     $r = app(MailTemplateRenderer::class);
     $sneaky = $r->clean('<p><a href="https://evil.test/r?u={reset_url}">Đặt lại</a> <a href="https://evil.test/{reset_url}">Mở</a></p>');
-    $html = $r->html($sneaky, ['{reset_url}' => 'https://a.test/dat-lai/abc'], '#2050a0', '#ffffff');
+    $html = $r->html($sneaky, ['{reset_url}' => 'https://a.test/dat-lai/abc'], '#2050a0');
     expect($html)->not->toContain('evil.test')->not->toContain('a.test/dat-lai')->toContain('Đặt lại');
     // only a link variable may be a link's address: a value the public typed never becomes one
-    $typed = $r->html('<p><a href="{customer_name}">Mở</a></p>', ['{customer_name}' => 'https://evil.test/phish'], '#2050a0', '#ffffff');
+    $typed = $r->html('<p><a href="{customer_name}">Mở</a></p>', ['{customer_name}' => 'https://evil.test/phish'], '#2050a0');
     expect($typed)->not->toContain('evil.test')->not->toContain('<a')->toContain('Mở');
 
     mailTplModules('users');

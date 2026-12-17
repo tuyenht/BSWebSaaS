@@ -448,7 +448,7 @@
                                              data-lock="{{ $category['locked'] ? '1' : '0' }}" x-show="hit(@js($category['path'].$category['label']))">
                                             <label for="entry-cat-{{ $i }}">
                                                 <input id="entry-cat-{{ $i }}" type="checkbox" @checked($category['on']) @disabled($category['locked'])
-                                                       @if ($category['locked']) aria-describedby="entry-cat-why-{{ $i }}" @endif
+                                                       @if ($category['why'] !== null) aria-describedby="entry-cat-why-{{ $i }}" @endif
                                                        wire:click="toggleCategory('{{ $category['ulid'] }}')" wire:loading.attr="disabled" wire:target="toggleCategory,setMainCategory,addCategory">
                                                 @if ($category['locked'])
                                                     <x-bs-admin::icon name="ri-lock" class="size-3.5 shrink-0 text-text-muted" />
@@ -458,10 +458,8 @@
                                             @if ($category['section'] !== null)
                                                 <x-bs-admin::badge color="secondary" soft pill class="relative z-[1]">{{ $category['section'] }}</x-bs-admin::badge>
                                             @endif
-                                            @if ($category['locked'])
+                                            @if ($category['why'] !== null)
                                                 <span class="entry-cat-why" id="entry-cat-why-{{ $i }}">{{ $category['why'] }}</span>
-                                            @elseif ($category['moves'])
-                                                <span class="entry-cat-why">{{ __('entries.ed.cat_moves', ['section' => $category['section']]) }}</span>
                                             @endif
                                         </div>
                                     @endforeach
@@ -478,7 +476,6 @@
                                 <x-bs-admin::icon name="ri-arrow-down" class="mt-0.5 size-3.5 shrink-0" />
                                 <span class="min-w-0 [overflow-wrap:anywhere]" x-text="{{ Js::from(__('entries.ed.cat_more')) }}.replace(':n', below)"></span>
                             </p>
-                            @error('categoryId') <p id="entry-category-e" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @error('categoryIds') <p id="entry-categories-e" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @error('categoryIds.*') <p id="entry-categories-ie" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @if ($categoryCard['primary'] !== [])
@@ -546,6 +543,9 @@
                                     </div>
                                 @endif
                             @endif
+                            @error('categoryId')
+                                <x-bs-admin::field-error id="entry-category-e" class="[overflow-wrap:anywhere]">{{ $message }}</x-bs-admin::field-error>
+                            @enderror
                             <p class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ $categoryCard['note'] }}</p>
                         </div>
                     </section>
