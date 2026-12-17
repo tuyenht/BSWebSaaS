@@ -13,9 +13,10 @@ use App\Modules\Theme\Rendering\TemplateCatalog;
 use Illuminate\Database\Query\JoinClause;
 
 /**
- * The post editor's «Chuyên mục» card (board 07): every post category of the website, read once,
- * grouped by the post section it belongs to — the section the post is in first, then the others in
- * menu order, then categories no section is built on. A section's own category is not a row: a post
+ * The post editor's «Chuyên mục» card (board 07): every post category of the website is read once,
+ * but the card offers only the categories of the section the post is in (a post of no section is
+ * offered the categories no section is built on). A category of another section shows only while the
+ * post is already filed under it (old data), ticked, so it can be taken out. A section's own category is not a row: a post
  * filed on it reads as «no category ticked» (it shows only on the section's page), and its children
  * are the top of that section's tree.
  *
@@ -219,9 +220,10 @@ final class PostCategoryChoices
      * @param  list<int>  $categoryIds  the post's categories, the main one first
      * @param  (callable(int): bool)|null  $inside
      * @param  string  $unit  what the post is called in the sentences ("tin tức")
+     * @param  bool  $looseHome  the post is under a category no section is built on: those categories are offered too
      * @return list<array{ulid: string, label: string, depth: int, path: string, on: bool, main: bool, section: string|null, locked: bool, why: string|null, moves: bool}>
      */
-    public function rows(?string $homeKey, array $categoryIds, ?callable $inside, bool $governed, string $unit): array
+    public function rows(?string $homeKey, array $categoryIds, ?callable $inside, bool $governed, string $unit, bool $looseHome = false): array
     {
         $on = array_flip($categoryIds);
         $main = $categoryIds[0] ?? null;
@@ -230,11 +232,12 @@ final class PostCategoryChoices
             $ulid = $this->nodes[$id]['ulid'];
             $ticked = isset($on[$id]);
             $outside = $inside !== null && ! $inside($id);
-            if ($ulid === null || ($outside && ! $ticked)) {
-                continue;
-            }
             $section = $this->sectionOf($id);
             $other = $section !== $homeKey;
+            // only the post's own section is offered; another section's category shows only while the post is still filed under it
+            if ($ulid === null || ($outside && ! $ticked) || ($other && ! $ticked && ! ($looseHome && $section === null))) {
+                continue;
+            }
             $locked = $outside || ($governed && $other);
             $above = $this->nodes[$id]['parent'];
             $rows[] = [

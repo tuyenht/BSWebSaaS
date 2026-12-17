@@ -69,6 +69,7 @@
     "entries.ed.cat_more": "あと :n 件のカテゴリ — スクロールか検索で表示",
     "entries.ed.cat_why_scope": "あなたの担当範囲外 — そのまま残ります",
     "entries.ed.cat_why_workflow": "このカテゴリを選ぶと記事が :section の承認フローから外れます — :unit は :section のカテゴリだけを選べます。",
+    "entries.ed.cat_other_section": "このカテゴリは別のセクションのものです。:unit は :section のカテゴリだけを選べます。",
     "entries.ed.cat_moves": "メインカテゴリにすると記事は :section に移ります。",
     "entries.ed.cat_main": "メインカテゴリ",
     "entries.ed.cat_main_hint": "記事はメインカテゴリのページに表示されます。メインカテゴリは記事の「カテゴリ」行とパンくずリストに使われます。",

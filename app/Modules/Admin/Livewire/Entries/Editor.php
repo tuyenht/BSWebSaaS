@@ -548,6 +548,14 @@ final class Editor extends Component
     #[Locked]
     public ?string $sectionKey = null;
 
+    /**
+     * A stored post whose main category no section is built on: it is listed under the site's first
+     * post section (sectionKey), and the categories no section is built on count as its own too, so
+     * the card keeps offering what it was filed under.
+     */
+    #[Locked]
+    public bool $looseHome = false;
+
     /** The member may publish this entry (the publish right and the right to edit it, inside their category limits), as of the last open or save. */
     #[Locked]
     public bool $mayPublish = false;
@@ -780,6 +788,7 @@ final class Editor extends Component
         }
         $this->address = $this->previewAddress($entry, $category);
         $this->placeInList($this->type === 'post' ? $this->sectionOf($category) : null);
+        $this->looseHome = $this->type === 'post' && $liveCategories !== [] && $this->choices()->sectionOf($liveCategories[0]) === null;
         // A save that changes no shared field leaves the entry row alone: this language's own row
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
@@ -883,6 +892,12 @@ final class Editor extends Component
         if ($id === $this->categoryId || $this->refuseFiling($choices, $id)) {
             return;
         }
+        if (! $this->ownCategory($choices, $id)) {
+            // an old filing in another section may stay, but it cannot lead: the main category decides the post's section
+            $this->dispatch('bs-toast', text: $this->otherSectionWords($choices), stay: true, close: Cast::string(__('admin.close')));
+
+            return;
+        }
         $this->categoriesChanged($choices, [$id, ...array_values(array_filter($this->categoryIds, static fn (int $at): bool => $at !== $id))]);
         $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.cat_main_set')));
     }
@@ -940,6 +955,12 @@ final class Editor extends Component
     private function refuseFiling(PostCategoryChoices $choices, int $id): bool
     {
         abort_unless(app(CategoryScopes::class)->coversId($this->user(), $id), 403);
+        // a category of another section is never newly filed under; one the post already has can be taken out
+        if (! $this->ownCategory($choices, $id) && ! in_array($id, $this->categoryIds, true)) {
+            $this->dispatch('bs-toast', text: $this->otherSectionWords($choices), stay: true, close: Cast::string(__('admin.close')));
+
+            return true;
+        }
         if (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey) {
             return false;
         }
@@ -947,6 +968,19 @@ final class Editor extends Component
             stay: true, close: Cast::string(__('admin.close')));
 
         return true;
+    }
+
+    /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
+    private function ownCategory(PostCategoryChoices $choices, int $id): bool
+    {
+        $section = $choices->sectionOf($id);
+
+        return $section === $this->sectionKey || ($section === null && $this->looseHome);
+    }
+
+    private function otherSectionWords(PostCategoryChoices $choices): string
+    {
+        return Cast::string(__('entries.ed.cat_other_section', ['section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel, 'unit' => Str::ucfirst($this->unit())]));
     }
 
     /**
@@ -1030,6 +1064,8 @@ final class Editor extends Component
                 // a section's own category is no row: only this section's, as «no category ticked»
                 || ($choices->isSectionRoot($id) && $id !== $home)
                 || ! ($scopes->coversId($user, $id) || $mine)
+                // another section's category only while the post is already under it
+                || (! $this->ownCategory($choices, $id) && ! $mine)
                 // another section's category stays as it is while a workflow governs this one
                 || ($governed && $choices->sectionOf($id) !== $this->sectionKey && ! $mine)) {
                 continue;
@@ -1104,13 +1140,19 @@ final class Editor extends Component
         $choices = $this->choices();
         // a section's own category means «no category»: only ever the main one
         $ids = array_values(array_filter($ids, static fn (int $id, int $at): bool => $at === 0 || ! $choices->isSectionRoot($id), ARRAY_FILTER_USE_BOTH));
-        $stored = null;
+        // only the post's own section may be newly filed under; a category of another section the
+        // post is stored under now stays (and can be taken out), the main one never leads there
+        $stored = $this->storedCategories($entry);
+        foreach ($ids as $at => $id) {
+            if (! $this->ownCategory($choices, $id) && ($at === 0 || ! in_array($id, $stored, true))) {
+                throw ValidationException::withMessages(['categoryId' => $this->otherSectionWords($choices)]);
+            }
+        }
         if ($this->homeGoverned()) {
             // while an approval workflow governs the post's section, its categories in other
             // sections stay exactly as stored (read now, under the save), whatever path the list
             // came by: one the form adds is dropped, one it lost is kept (the main one is held by
             // the rules on categoryId)
-            $stored = $this->storedCategories($entry);
             $held = [];
             foreach ($ids as $id) {
                 if ($choices->sectionOf($id) === $this->sectionKey || in_array($id, $stored, true)) {
@@ -1214,7 +1256,7 @@ final class Editor extends Component
         $limited = $scopes->isLimited($user);
         // the same answer the save gives (CategoryScopes::coversId), category by category
         $inside = $limited ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
-        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit());
+        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit(), $this->looseHome);
         // «Chuyên mục chính» offers the ticked rows in the post's order, the main one first
         $byUlid = array_column($rows, null, 'ulid');
         $primary = [];

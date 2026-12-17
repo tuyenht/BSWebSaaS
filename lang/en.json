@@ -69,6 +69,7 @@
     "entries.ed.cat_more": ":n more categories — scroll or search to see them",
     "entries.ed.cat_why_scope": "Outside your limits — kept as it is",
     "entries.ed.cat_why_workflow": "This category would take the post out of :section's approval workflow — :unit can only use :section categories.",
+    "entries.ed.cat_other_section": "This category belongs to another section. :unit can only be filed under :section categories.",
     "entries.ed.cat_moves": "As the main category, it moves the post to :section.",
     "entries.ed.cat_main": "Main category",
     "entries.ed.cat_main_hint": "The post shows on its main category's page. The main category is used for the “Category” line on the post and its breadcrumb.",

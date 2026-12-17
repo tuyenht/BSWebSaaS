@@ -69,6 +69,7 @@
     "entries.ed.cat_more": "Còn :n chuyên mục, cuộn hoặc tìm để thấy",
     "entries.ed.cat_why_scope": "Ngoài phạm vi của bạn — giữ nguyên",
     "entries.ed.cat_why_workflow": "Chuyên mục này sẽ đưa bài ra khỏi quy trình duyệt của :section — :unit chỉ chọn được chuyên mục của :section.",
+    "entries.ed.cat_other_section": "Chuyên mục này thuộc mục khác. :unit chỉ chọn được chuyên mục của :section.",
     "entries.ed.cat_moves": "Đặt làm chuyên mục chính thì bài chuyển sang :section.",
     "entries.ed.cat_main": "Chuyên mục chính",
     "entries.ed.cat_main_hint": "Bài hiện ở trang của chuyên mục chính. Chuyên mục chính dùng cho dòng “Chuyên mục” trên bài và đường dẫn phân cấp.",

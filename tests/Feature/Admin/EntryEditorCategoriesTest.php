@@ -297,22 +297,24 @@ it('opens a new post of a limited member on the first category of the section in
     expect(eccCategoriesOf(app(Tenancy::class)->enter(1, fn () => Entry::query()->sole())))->toBe([$events->id]);
 });
 
-it('locks another section\'s categories while an approval workflow governs the post\'s section, and lets them move it otherwise', function (): void {
+it('keeps an old filing in another section ticked and removable, locking it only while an approval workflow governs the post\'s section', function (): void {
     $news = eccSection('tin-tuc', 'Tin tức');
     $events = eccCategory('Sự kiện', $news);
     $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
     $it = eccCategory('Kỹ thuật', $jobs);
     $editor = eccMember('editor');
-    $post = eccPost($editor, $events);
+    $post = eccPost($editor, $events, $it);
 
-    // not governed: another section's category is a row with its section beside it, and as the main one it moves the post
+    // not governed: the old filing is a ticked row with its section beside it, and can be taken out
     app(Tenancy::class)->enter(1, function () use ($editor, $post, $it, $events): void {
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
-        expect(eccRows($form)[$it->ulid])->toMatchArray(['locked' => false, 'section' => 'Tuyển dụng']);
-        $form->call('toggleCategory', $it->ulid)->call('setMainCategory', $it->ulid)->assertSet('categoryIds', [$it->id, $events->id])
-            ->assertSee(__('entries.ed.cat_moves', ['section' => 'Tuyển dụng']));
+        expect(eccRows($form)[$it->ulid])->toMatchArray(['locked' => false, 'on' => true, 'section' => 'Tuyển dụng']);
+        $form->call('toggleCategory', $it->ulid)->assertSet('categoryIds', [$events->id])
+            ->call('save')->assertHasNoErrors();
     });
+    expect(eccCategoriesOf($post))->toBe([$events->id]);
 
+    app(Tenancy::class)->enter(1, fn () => $post->assignCategories([$events->id, $it->id]));
     app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-tuc', active: true));
     app()->forgetScopedInstances();
 
@@ -320,8 +322,49 @@ it('locks another section\'s categories while an approval workflow governs the p
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
         expect(eccRows($form)[$it->ulid])->toMatchArray(['locked' => true, 'section' => 'Tuyển dụng'])
             ->and(eccRows($form)[$it->ulid]['why'])->toContain('Tin tức');
-        $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast')->assertSet('categoryIds', [$events->id])
+        $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast')->assertSet('categoryIds', [$events->id, $it->id])
             ->call('save')->assertHasNoErrors();
+    });
+
+    expect(eccCategoriesOf($post))->toBe([$events->id, $it->id]);
+});
+
+it('lists only the categories of the post\'s own section, none of another section\'s nor of the ones no section is built on', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $it = eccCategory('Kỹ thuật', $jobs);
+    $loose = eccCategory('Chưa xếp mục');
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $post, $events, $it): void {
+        $rows = eccRows(Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]));
+        expect(array_keys($rows))->toBe([$events->ulid]);
+        $new = eccRows(Livewire::actingAs($editor)->test(Editor::class, ['section' => 'tuyen-dung']));
+        expect(array_keys($new))->toBe([$it->ulid]);
+    });
+});
+
+it('refuses to file a post under another section\'s category on the server, by every path, nothing changed', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $it = eccCategory('Kỹ thuật', $jobs);
+    $loose = eccCategory('Chưa xếp mục');
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $post, $events, $it, $loose): void {
+        $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
+        $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast')->assertSet('categoryIds', [$events->id])
+            ->call('toggleCategory', $loose->ulid)->assertSet('categoryIds', [$events->id])
+            ->call('restoreKept', ['categoryIds' => [$events->id, $it->id]])->assertSet('categoryIds', [$events->id]);
+
+        // the one-category field the earlier picker used: the save refuses, in words, and files nothing
+        $other = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
+            ->set('categoryId', $it->id)->call('save');
+        expect($other->errors()->first('categoryId'))->toContain('Tin tức')->toContain('chuyên mục của');
     });
 
     expect(eccCategoriesOf($post))->toBe([$events->id]);
@@ -387,24 +430,6 @@ it('keeps another section\'s categories as stored while a workflow governs, what
             ->call('toggleCategory', $events->ulid)->assertSet('categoryIds', [$news->id, $it->id])->assertSet('categoryId', $news->id)
             ->call('save')->assertHasNoErrors();
         expect(eccCategoriesOf($post))->toBe([$news->id, $it->id]);
-    });
-});
-
-it('moves a post to the section of a main category in another one when it is saved', function (): void {
-    $news = eccSection('tin-tuc', 'Tin tức');
-    $events = eccCategory('Sự kiện', $news);
-    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
-    $it = eccCategory('Kỹ thuật', $jobs);
-    $editor = eccMember('editor');
-    $post = eccPost($editor, $events);
-
-    app(Tenancy::class)->enter(1, function () use ($editor, $post, $events, $it): void {
-        Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
-            ->assertSet('sectionKey', 'tin-tuc')
-            ->call('toggleCategory', $it->ulid)->call('setMainCategory', $it->ulid)
-            ->call('save')->assertHasNoErrors()
-            ->assertSet('sectionKey', 'tuyen-dung');
-        expect(eccCategoriesOf($post))->toBe([$it->id, $events->id]);
     });
 });
 
@@ -528,15 +553,15 @@ it('does not lock the rows of a post whose main category no section is built on,
         // listed under the site's first post section, but that section's workflow does not govern it
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionKey', 'tin-tuc');
         $rows = eccRows($form);
-        expect($rows[$it->ulid]['locked'])->toBeFalse()
+        expect($rows)->not->toHaveKey($it->ulid)
             ->and($rows[$events->ulid]['locked'])->toBeFalse()
             ->and($rows[$loose->ulid]['locked'])->toBeFalse();
-        $form->call('toggleCategory', $it->ulid)->assertNotDispatched('bs-toast')
-            ->assertSet('categoryIds', [$loose->id, $it->id])
+        $form->call('toggleCategory', $events->ulid)->assertNotDispatched('bs-toast')
+            ->assertSet('categoryIds', [$loose->id, $events->id])
             ->call('save')->assertHasNoErrors();
     });
 
-    expect(eccCategoriesOf($post))->toBe([$loose->id, $it->id]);
+    expect(eccCategoriesOf($post))->toBe([$loose->id, $events->id]);
 });
 
 it('refuses «Thêm chuyên mục mới» to a limited member whose main category is in another section, nothing made', function (): void {
@@ -547,15 +572,15 @@ it('refuses «Thêm chuyên mục mới» to a limited member whose main categor
     $lan = eccMember('editor');
     eccLimit($lan, $events, $it);
 
-    app(Tenancy::class)->enter(1, function () use ($lan, $events, $it): void {
+    app(Tenancy::class)->enter(1, function () use ($lan, $it): void {
         $form = Livewire::actingAs($lan)->test(Editor::class, ['section' => 'tin-tuc'])
-            ->call('toggleCategory', $it->ulid)->call('setMainCategory', $it->ulid)
+            ->set('categoryId', $it->id)
             ->assertSet('categoryId', $it->id)
             ->assertSee(__('entries.ed.cat_add_lock_scope'));
         $count = Taxonomy::query()->count();
         expect($form->call('addCategory', 'Bảo trì')->errors()->first('catNew'))->toBe(__('entries.ed.cat_add_lock_scope'))
             ->and(Taxonomy::query()->count())->toBe($count);
-        $form->assertSet('categoryIds', [$it->id, $events->id]);
+        $form->assertSet('categoryIds', [$it->id]);
     });
 });
 
@@ -617,7 +642,7 @@ it('keeps a governed post\'s lock when the main category field is emptied', func
         // the one-category field emptied: the stored post is still governed, another section's category refused
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
             ->set('categoryId', null)->assertSet('categoryIds', []);
-        expect(eccRows($form)[$it->ulid]['locked'])->toBeTrue();
+        expect(eccRows($form))->not->toHaveKey($it->ulid);
         $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast')->assertSet('categoryIds', [])
             ->call('toggleCategory', $events->ulid)->assertSet('categoryIds', [$events->id])
             ->call('save')->assertHasNoErrors();
