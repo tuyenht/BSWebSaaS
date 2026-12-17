@@ -11,6 +11,7 @@ use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
@@ -21,6 +22,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use LogicException;
 
 /**
  * Tenant admin password reset (token from the emailed link). Uses Laravel's password
@@ -35,6 +37,11 @@ use Livewire\Component;
  * is checked by the owner invitation broker (OwnerInvites), whose links live longer; any other by the
  * ordinary reset broker. Each broker accepts only its own tokens, so the mark changes nothing for a
  * link of the other kind but which broker turns it down.
+ *
+ * The link is checked as soon as the page opens, so a used, expired or wrong one says so before the
+ * visitor types a new password. That check only reads the token (never spends it), answers every bad
+ * case after the same floor as the submit, and has its own per-address limit; the submit checks again,
+ * as the link may run out in between.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -54,11 +61,65 @@ final class ResetPassword extends Component
     #[Locked]
     public bool $invite = false;
 
+    /**
+     * The link held when the page opened: the form shows only then. Set on the server alone; the submit
+     * never trusts it and checks the link again.
+     */
+    #[Locked]
+    public bool $linkValid = false;
+
     public function mount(): void
     {
         $this->token = Cast::string(request('token'));
         $this->email = Cast::string(request('email'));
         $this->invite = Cast::string(request('invite')) === '1';
+        $this->linkValid = $this->linkHoldsOnOpen();
+    }
+
+    /**
+     * A link with no token or no address carries nothing to look up, so it is refused without a lookup.
+     * Any other goes through the per-address limit (over it: refused like a bad link, no distinct line)
+     * and then the same floor as the submit, whatever is wrong with it.
+     */
+    private function linkHoldsOnOpen(): bool
+    {
+        if ($this->token === '' || $this->email === '') {
+            return false;
+        }
+
+        if (ForgotPassword::tooFast('admin-reset-open-ip-minute:')) {
+            return false;
+        }
+
+        return (bool) app(Timebox::class)->call(fn (): bool => $this->linkHolds(), ForgotPassword::REPLY_FLOOR_US);
+    }
+
+    /** Read only: asks the link's broker whether the token is still there; never spends it. */
+    private function linkHolds(): bool
+    {
+        if (! $this->mayResetHere()) {
+            return false;
+        }
+
+        $broker = $this->broker();
+        $user = $broker->getUser(['email' => $this->email]);
+
+        return $user instanceof CanResetPassword && $broker->tokenExists($user, $this->token);
+    }
+
+    /** The owner invitation broker for a link marked as one, the ordinary reset broker otherwise. */
+    private function broker(): PasswordBroker
+    {
+        if ($this->invite) {
+            return app(OwnerInvites::class)->broker();
+        }
+
+        $broker = Password::broker();
+        if (! $broker instanceof PasswordBroker) {
+            throw new LogicException('The reset broker is not a token password broker.');
+        }
+
+        return $broker;
     }
 
     public function resetPassword(): mixed
@@ -91,8 +152,7 @@ final class ResetPassword extends Component
             return null;
         }
 
-        $broker = $this->invite ? app(OwnerInvites::class)->broker() : Password::broker();
-        $status = $broker->reset(
+        $status = $this->broker()->reset(
             [
                 'email' => $this->email,
                 'password' => $this->password,
