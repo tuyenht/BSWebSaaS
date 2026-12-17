@@ -63,6 +63,17 @@ final class EmailOtpChallenge extends Component
         return null;
     }
 
+    protected function codeByEmail(): bool
+    {
+        return true;
+    }
+
+    /** The code way of a passkey holder starts with «Gửi mã 6 số tới …» until a code went out. */
+    protected function codeFocusId(): string
+    {
+        return $this->codeSent || ! $this->passkeyReady() ? 'code' : 'step2-send';
+    }
+
     /** No passkey way here after all (a browser without passkeys, or none left): the code goes out now. */
     protected function passkeyGone(): void
     {
