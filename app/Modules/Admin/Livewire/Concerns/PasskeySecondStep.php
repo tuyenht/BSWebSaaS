@@ -14,8 +14,11 @@ use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteDirectory;
+use Carbon\CarbonImmutable;
+use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\RateLimiter;
@@ -36,10 +39,16 @@ use Livewire\Attributes\Locked;
  * click itself opens it (Safari opens a passkey prompt only straight from a click). Every answer is
  * checked by PasskeySignIn::attempt(), which counts it in the budget the app's codes share.
  *
- * After a right CODE the member is signed in, and may be offered a passkey for this host right
- * here (AccountPasskeys::optionsAfterSignIn(), no password): only when they hold none here, the
- * browser can make one, it is not a support session and this device did not ask «Không hỏi lại».
- * The offer's state is the member's own, already signed in: leaving the page loses nothing.
+ * After a right CODE the member is signed in, and may be reminded of ONE missing safety step, the
+ * safest first: a passkey for this host right here (AccountPasskeys::optionsAfterSignIn(), no
+ * password; only when they hold none here, the browser can make one and this device did not ask
+ * «Không hỏi lại»), else the authenticator app instead of the emailed code, else a new set of
+ * recovery codes when fewer than FEW_RECOVERY_CODES are left. The last two open «Tài khoản của tôi ›
+ * Bảo mật», whose own dialogs ask for the password. Never in a support session, never after a
+ * passkey sign-in, never to console staff without the app (the console sends them to «Bảo mật»),
+ * and not while the member's «Để sau» holds (LATER_DAYS, kept in their own preferences, so it
+ * follows them to every browser). The reminder's state is the member's own, already signed in:
+ * leaving the page loses nothing.
  */
 trait PasskeySecondStep
 {
@@ -48,6 +57,20 @@ trait PasskeySecondStep
 
     /** How long the device keeps «Không hỏi lại» (minutes): 400 days, the longest a browser keeps a cookie. */
     public const int NO_OFFER_MINUTES = 400 * 24 * 60;
+
+    /** How long «Để sau» keeps every reminder after the step away from the member (days). */
+    public const int LATER_DAYS = 7;
+
+    /** Fewer unused recovery codes than this, and the step reminds the member to make a new set. */
+    public const int FEW_RECOVERY_CODES = 3;
+
+    /**
+     * Where «Để sau» is kept in the member's own users.preferences: when the reminders may show again
+     * (UTC, ISO 8601).
+     *
+     * @var non-empty-list<string>
+     */
+    public const array LATER_PATH = ['signin_nudge', 'later_until'];
 
     /** Cleared by admin-passkey.js when this browser cannot use passkeys; it only changes what is drawn. */
     public bool $pkSupported = true;
@@ -83,6 +106,14 @@ trait PasskeySecondStep
     /** Whether the offer's last prompt ended without a passkey. */
     #[Locked]
     public bool $offerError = false;
+
+    /** The reminder on screen once a code passed: '' (none), 'pk' (make a passkey), 'app' (the authenticator app) or 'rc' (new recovery codes). */
+    #[Locked]
+    public string $offerKind = '';
+
+    /** The member's unused recovery codes, said by the 'rc' reminder. */
+    #[Locked]
+    public int $offerCodesLeft = 0;
 
     /** «Không hỏi lại trên máy này», read when «Để sau» is pressed. */
     public bool $offerNoAsk = false;
@@ -334,22 +365,62 @@ trait PasskeySecondStep
     }
 
     /**
-     * A code passed and the member is signed in: the offer to make a passkey here when it fits,
-     * else on to the page they came for.
+     * A code passed and the member is signed in: the one reminder that fits, safest first, else on
+     * to the page they came for.
      */
     protected function afterCodePassed(User $user): mixed
     {
+        // On the console, staff without the authenticator app reach only «Tài khoản của tôi › Bảo mật»
+        // (RequireConsoleAuthenticator, which also refuses this screen's updates): no reminder, the
+        // console takes them there itself.
+        $consoleWithoutApp = AdminPlane::isPlatform() && $user->two_factor_confirmed_at === null;
+        if ($consoleWithoutApp || app(SupportSession::class)->active() || self::laterHolds($user)) {
+            return $this->continueSignedIn();
+        }
+
         if ($this->offerFits($user)) {
             $options = app(AccountPasskeys::class)->optionsAfterSignIn($user);
             if ($options !== null) {
                 $this->offerOptions = $options;
+                $this->offerKind = 'pk';
                 $this->phase = 'offer';
 
                 return null;
             }
         }
 
-        return $this->continueSignedIn();
+        $left = count(Cast::strings($user->two_factor_recovery_codes));
+        $kind = match (true) {
+            $this->codeByEmail() => 'app',
+            $left < self::FEW_RECOVERY_CODES => 'rc',
+            default => '',
+        };
+        if ($kind === '') {
+            return $this->continueSignedIn();
+        }
+
+        // no passkey is offered: the grant for adding one without the password ends here
+        session()->forget([PasskeyService::REGISTER, AccountPasskeys::FRESH_GRANT]);
+        $this->offerKind = $kind;
+        $this->offerCodesLeft = $kind === 'rc' ? $left : 0;
+        $this->phase = 'offer';
+
+        return null;
+    }
+
+    /** Whether the member's «Để sau» still keeps the reminders away. */
+    private static function laterHolds(User $user): bool
+    {
+        $mark = Cast::arr($user->preferences[self::LATER_PATH[0]] ?? null)[self::LATER_PATH[1]] ?? null;
+        if (! is_string($mark)) {
+            return false;
+        }
+
+        try {
+            return now()->lt(CarbonImmutable::parse($mark));
+        } catch (InvalidFormatException) {
+            return false;
+        }
     }
 
     private function offerFits(User $user): bool
@@ -415,23 +486,53 @@ trait PasskeySecondStep
         $this->offerError = true;
     }
 
-    /** «Để sau», with «Không hỏi lại trên máy này» remembered on this device when ticked. */
+    /**
+     * «Để sau»: no reminder for LATER_DAYS, kept in the signed-in member's own preferences (never
+     * another member's: the browser names no one), and for the passkey offer «Không hỏi lại trên
+     * máy này» remembered on this device when ticked.
+     */
     public function offerLater(): mixed
     {
-        if ($this->phase !== 'offer') {
+        $user = Auth::user();
+        if ($this->phase !== 'offer' || ! $user instanceof User) {
             return null;
         }
 
-        if ($this->offerNoAsk) {
+        UserPreferences::set($user, self::LATER_PATH, now()->addDays(self::LATER_DAYS)->utc()->toIso8601ZuluString());
+        if ($this->offerKind === 'pk' && $this->offerNoAsk) {
             // host-only, the same for whoever signs in here, and nothing about them in it
             Cookie::queue(Cookie::make(self::NO_OFFER_COOKIE, '1', self::NO_OFFER_MINUTES, '/', null, true, true, false, 'lax'));
             session()->flash('admin.notice', __('auth.step2_offer_no_ask_toast'));
+        } else {
+            session()->flash('admin.notice', __('auth.step2_offer_later_toast', ['days' => self::LATER_DAYS]));
         }
 
         return $this->continueSignedIn();
     }
 
+    /**
+     * «Bật ứng dụng xác thực» / «Tạo lại mã khôi phục»: on to «Tài khoản của tôi › Bảo mật», where
+     * each is done behind the password as always.
+     */
+    public function offerOpen(): mixed
+    {
+        if ($this->phase !== 'offer' || ! in_array($this->offerKind, ['app', 'rc'], true) || ! Auth::user() instanceof User) {
+            return null;
+        }
+
+        $this->endOffer();
+
+        return $this->redirect(AdminPlane::route('account', ['tab' => 'security']), navigate: false);
+    }
+
     private function continueSignedIn(): mixed
+    {
+        $this->endOffer();
+
+        return $this->redirectIntended(AdminErrorPages::home(), navigate: false);
+    }
+
+    private function endOffer(): void
     {
         $this->phase = 'done';
         $this->offerOptions = '';
@@ -440,8 +541,6 @@ trait PasskeySecondStep
         session()->forget([PasskeyService::REGISTER, AccountPasskeys::FRESH_GRANT]);
         $this->offerBusy = false;
         $this->dispatch('step2-passkey-abort');
-
-        return $this->redirectIntended(AdminErrorPages::home(), navigate: false);
     }
 
     /** The member holds no passkey here any more (removed meanwhile): the button goes, the code stays. */

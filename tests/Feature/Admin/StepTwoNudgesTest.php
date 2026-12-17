@@ -1,0 +1,297 @@
+<?php
+
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\TwoFactor\TwoFactorService;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * What the second step of sign-in says once a code passed, as the owner's board «Bước 2 khi đăng
+ * nhập» draws it: ONE missing safety step, safest first (a passkey for this host › the authenticator
+ * app instead of the emailed code › a new set of recovery codes when fewer than three are left).
+ * «Để sau» keeps every reminder away from the member for seven days, kept in their own preferences.
+ * Nothing shows before the step passed, and nothing stands between the member and the admin.
+ */
+
+beforeEach(function (): void {
+    seedTenancy();
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    app()->instance('request', Request::create('https://site-a.test/admin/two-factor-challenge'));
+    Notification::fake();
+});
+
+/** A member with the authenticator app on, holding $codes unused recovery codes (null: the full set). @return array{User, string} */
+function ndAppMember(?int $codes = null): array
+{
+    $user = User::factory()->create();
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    $service->enable($user, $secret, totpCode($secret, -1));
+    $user = $user->fresh();
+    if ($codes !== null) {
+        $user->forceFill(['two_factor_recovery_codes' => array_slice($service->generateRecoveryCodes(), 0, $codes)])->save();
+    }
+
+    return [$user->fresh(), $secret];
+}
+
+function ndStage(User $user): void
+{
+    Auth::logout();
+    session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
+    session(['2fa.user_id' => $user->id]);
+}
+
+/** Passes the app's step with the code $step steps away (each one passes once), in a browser without passkeys unless $pk. */
+function ndPassApp(User $user, string $secret, int $step = 0, bool $pk = false): Testable
+{
+    ndStage($user);
+
+    return Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', $pk)
+        ->set('code', totpCode($secret, $step))
+        ->call('verify')
+        ->assertHasNoErrors();
+}
+
+/** Passes the emailed step with a fresh code, in a browser without passkeys unless $pk. */
+function ndPassEmail(User $user, bool $pk = false): Testable
+{
+    ndStage($user);
+
+    return app(Tenancy::class)->enter(1, function () use ($user, $pk): Testable {
+        app(EmailOtp::class)->send($user);
+        $note = Notification::sent($user, EmailOtpNotification::class)->last();
+        $code = (string) (new ReflectionProperty($note, 'code'))->getValue($note);
+
+        return Livewire::test(EmailOtpChallenge::class)
+            ->set('pkSupported', $pk)
+            ->set('code', $code)
+            ->call('verify')
+            ->assertHasNoErrors();
+    });
+}
+
+function ndLaterMark(User $user): mixed
+{
+    $prefs = json_decode((string) DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->value('preferences'), true);
+
+    return is_array($prefs) ? ($prefs['signin_nudge']['later_until'] ?? null) : null;
+}
+
+function ndAccountSecurity(): string
+{
+    return route('admin.account', ['tab' => 'security']);
+}
+
+it('reminds a member who came in by the emailed code to turn on the authenticator app', function (): void {
+    $user = User::factory()->create(['email' => 'nd'.Str::lower(Str::random(8)).'@anvinh.vn']);
+
+    ndPassEmail($user)
+        ->assertNoRedirect()
+        ->assertSet('phase', 'offer')
+        ->assertSet('offerKind', 'app')
+        ->assertSee(__('auth.step2_done'))
+        ->assertSee(__('auth.step2_nudge_app_title'))
+        ->assertSee(__('auth.step2_nudge_app_line'))
+        ->assertSee(__('auth.step2_nudge_app_btn'))
+        ->assertSee(__('auth.step2_offer_later'))
+        ->assertSee(__('auth.step2_offer_later_hint', ['days' => 7]))
+        ->assertDontSee(__('auth.step2_offer_no_ask'))
+        ->assertDontSeeHtml('id="code"')
+        // «Bật ứng dụng xác thực» opens Tài khoản của tôi › Bảo mật, where turning it on asks for the password
+        ->call('offerOpen')
+        ->assertRedirect(ndAccountSecurity());
+    $this->assertAuthenticatedAs($user);
+    expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+});
+
+it('reminds a member with fewer than three recovery codes to make a new set, with the real count', function (int $left): void {
+    [$user, $secret] = ndAppMember($left);
+
+    ndPassApp($user, $secret)
+        ->assertNoRedirect()
+        ->assertSet('offerKind', 'rc')
+        ->assertSet('offerCodesLeft', $left)
+        ->assertSee(__('auth.step2_nudge_rc_title', ['count' => $left]))
+        ->assertSee(__('auth.step2_nudge_rc_line'))
+        ->assertSee(__('auth.step2_nudge_rc_btn'))
+        ->assertSee(__('auth.step2_offer_later_hint', ['days' => 7]))
+        ->assertDontSee(__('auth.step2_offer_no_ask'))
+        ->call('offerOpen')
+        ->assertRedirect(ndAccountSecurity());
+})->with([2, 1]);
+
+it('counts the recovery code just used to pass the step', function (): void {
+    [$user] = ndAppMember(3);
+    $code = $user->two_factor_recovery_codes[0];
+    ndStage($user);
+
+    Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
+        ->call('useMethod', 'recovery')
+        ->set('code', $code)
+        ->call('verify')
+        ->assertHasNoErrors()
+        ->assertSet('offerKind', 'rc')
+        ->assertSee(__('auth.step2_nudge_rc_title', ['count' => 2]));
+});
+
+it('goes straight on when nothing is missing', function (?int $codes): void {
+    [$user, $secret] = ndAppMember($codes);
+    // the full set is the real batch size the account screen makes
+    expect(count($user->two_factor_recovery_codes))->toBe($codes ?? count(app(TwoFactorService::class)->generateRecoveryCodes()));
+
+    ndPassApp($user, $secret)
+        ->assertSet('phase', 'done')
+        ->assertSet('offerKind', '')
+        ->assertRedirect(route('admin.dashboard'));
+    $this->assertAuthenticatedAs($user);
+})->with(['the full set' => [null], 'three left' => [3]]);
+
+it('offers the passkey first, the safest, and the next reminder only when no passkey can be made', function (): void {
+    [$user, $secret] = ndAppMember(2);
+    ndPassApp($user, $secret, pk: true)->assertSet('offerKind', 'pk')
+        ->assertSee(__('auth.step2_offer_title'))
+        ->assertSee(__('auth.step2_offer_line', ['host' => 'site-a.test']))
+        ->assertSee(__('auth.step2_offer_no_ask'))
+        ->assertDontSee(__('auth.step2_nudge_rc_btn'));
+
+    $email = User::factory()->create(['email' => 'nd'.Str::lower(Str::random(8)).'@anvinh.vn']);
+    ndPassEmail($email, pk: true)->assertSet('offerKind', 'pk');
+
+    // «Không hỏi lại trên máy này» is about passkeys: the next reminder still shows on that device
+    [$other, $otherSecret] = ndAppMember(2);
+    ndStage($other);
+    Livewire::withCookie(TwoFactorChallenge::NO_OFFER_COOKIE, '1')->test(TwoFactorChallenge::class)
+        ->set('code', totpCode($otherSecret))->call('verify')
+        ->assertSet('offerKind', 'rc');
+});
+
+it('keeps every reminder away for seven days after «Để sau», for that member only', function (): void {
+    $this->freezeSecond();
+    [$user, $secret] = ndAppMember(2);
+    [$other, $otherSecret] = ndAppMember(2);
+
+    ndPassApp($user, $secret, 0)
+        ->call('offerLater')
+        ->assertRedirect(route('admin.dashboard'));
+    expect(session('admin.notice'))->toBe(__('auth.step2_offer_later_toast', ['days' => 7]))
+        ->and(ndLaterMark($user))->toBe(now()->addDays(7)->utc()->toIso8601ZuluString())
+        ->and(ndLaterMark($other))->toBeNull();
+
+    // the other member is still reminded
+    ndPassApp($other, $otherSecret, 0)->assertSet('offerKind', 'rc');
+
+    // a second before the seven days: straight on, the passkey offer included
+    $this->travelTo(now()->addDays(7)->subSecond());
+    ndPassApp($user, $secret, 1, pk: true)->assertSet('phase', 'done')->assertSet('offerKind', '')->assertRedirect(route('admin.dashboard'));
+
+    // seven days on: the reminder is back
+    $this->travelTo(now()->addSecond());
+    ndPassApp($user, $secret, 2)->assertSet('phase', 'offer')->assertSet('offerKind', 'rc');
+});
+
+it('remembers «Để sau» for seven days after the passkey offer too, and «Không hỏi lại» on the device besides', function (bool $noAsk): void {
+    $this->freezeSecond();
+    [$user, $secret] = ndAppMember();
+
+    ndPassApp($user, $secret, pk: true)->assertSet('offerKind', 'pk')
+        ->set('offerNoAsk', $noAsk)
+        ->call('offerLater')
+        ->assertRedirect(route('admin.dashboard'));
+
+    expect(ndLaterMark($user))->toBe(now()->addDays(7)->utc()->toIso8601ZuluString())
+        ->and(Cookie::queued(TwoFactorChallenge::NO_OFFER_COOKIE) !== null)->toBe($noAsk)
+        ->and(session('admin.notice'))->toBe($noAsk ? __('auth.step2_offer_no_ask_toast') : __('auth.step2_offer_later_toast', ['days' => 7]));
+})->with(['ticked' => [true], 'not ticked' => [false]]);
+
+it('shows nothing and writes nothing for someone who has not passed the step', function (): void {
+    [$user, $secret] = ndAppMember(2);
+    ndStage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)
+        ->assertDontSee(__('auth.step2_nudge_rc_btn'))
+        ->assertDontSee(__('auth.step2_offer_later'))
+        ->call('offerLater')->assertNoRedirect()
+        ->call('offerOpen')->assertNoRedirect()
+        ->assertSet('phase', 'code');
+    expect(ndLaterMark($user))->toBeNull();
+    $this->assertGuest();
+
+    // a wrong code passes nothing either
+    $page->set('code', '000000')->call('verify')->assertHasErrors('code')->assertSet('phase', 'code')
+        ->assertDontSee(__('auth.step2_nudge_rc_btn'));
+    $this->assertGuest();
+});
+
+it('lets the browser set neither the reminder nor its count', function (string $prop, mixed $value): void {
+    [$user, $secret] = ndAppMember(2);
+
+    expect(fn () => ndPassApp($user, $secret)->set($prop, $value))->toThrow(CannotUpdateLockedPropertyException::class);
+})->with([
+    'the kind' => ['offerKind', 'app'],
+    'the count' => ['offerCodesLeft', 0],
+]);
+
+it('opens the account screen only from the app or recovery reminder', function (): void {
+    [$user, $secret] = ndAppMember();
+
+    // the passkey offer has its own button; offerOpen does nothing there
+    ndPassApp($user, $secret, pk: true)->assertSet('offerKind', 'pk')
+        ->call('offerOpen')
+        ->assertNoRedirect()
+        ->assertSet('phase', 'offer');
+});
+
+it('reminds console staff who came in by the emailed code of nothing: the console takes them to «Bảo mật» itself', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+    app()->instance('request', Request::create('http://platform.bswebsaas.test/otp/challenge'));
+
+    // a browser that could make a passkey: still no offer, whose buttons the console would refuse
+    ndPassEmail($user, pk: true)
+        ->assertSet('phase', 'done')
+        ->assertSet('offerKind', '')
+        ->assertRedirect(route('platform.tenants.index'));
+    $this->assertAuthenticatedAs($user);
+});
+
+it('reminds no one in a support sign-in-as session', function (): void {
+    [$user, $secret] = ndAppMember(2);
+    ndStage($user);
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    app(SupportSession::class)->start(User::factory()->create(), $user, 1, 'Kiểm tra', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+
+    Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret))->call('verify')
+        ->assertSet('phase', 'done')
+        ->assertSet('offerKind', '')
+        ->assertRedirect(route('admin.dashboard'));
+});

@@ -464,8 +464,9 @@ it('sends a passkey holder the code when they ask, said in a toast, once within 
         $page->call('sendCode');
         Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
 
+        // signed in by the emailed code: the step then reminds them of the authenticator app (StepTwoNudgesTest)
         $page->set('pkSupported', false)->set('code', s2MailedCode($user))->call('verify')->assertHasNoErrors()
-            ->assertRedirect(route('admin.dashboard'));
+            ->assertSet('phase', 'offer')->assertSet('offerKind', 'app');
     });
     $this->assertAuthenticatedAs($user);
 });
@@ -636,7 +637,8 @@ it('goes on with «Để sau», and remembers «Không hỏi lại» on this dev
 
     $cookie = Cookie::queued(TwoFactorChallenge::NO_OFFER_COOKIE);
     if (! $noAsk) {
-        expect($cookie)->toBeNull()->and(session('admin.notice'))->toBeNull();
+        // «Để sau» alone: the member is reminded again in seven days (StepTwoNudgesTest)
+        expect($cookie)->toBeNull()->and(session('admin.notice'))->toBe(__('auth.step2_offer_later_toast', ['days' => 7]));
 
         return;
     }

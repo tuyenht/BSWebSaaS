@@ -189,7 +189,8 @@ it('logs the user in with a recovery code issued earlier as 10 small letters and
         ->set('code', 'ABCDE 12345')
         ->call('verify')
         ->assertHasNoErrors()
-        ->assertRedirect(route('admin.dashboard'));
+        // signed in with one code left: the step reminds them to make a new set (StepTwoNudgesTest)
+        ->assertSet('offerKind', 'rc');
 
     $this->assertAuthenticatedAs($user);
     expect($user->fresh()->two_factor_recovery_codes)->toBe(['fghij-67890']);
@@ -518,10 +519,11 @@ it('counts each emailed code before checking it, burns the code on the sixth try
         // one wrong code, then the right one: both looked at only after being counted
         $right = $code();
         $seen = [];
-        // a browser without passkeys: no offer to make one, straight on
+        // a browser without passkeys: no offer to make one; signed in by the emailed code, the step
+        // reminds them of the authenticator app (StepTwoNudgesTest)
         $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false);
         $page->set('code', '000000')->call('verify')->assertHasErrors('code');
-        $page->set('code', $right)->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
+        $page->set('code', $right)->call('verify')->assertHasNoErrors()->assertSet('phase', 'offer')->assertSet('offerKind', 'app');
         expect($seen)->toBe([1, 2])->and(RateLimiter::attempts($key))->toBe(0);
 
         // five wrong codes, then the sixth try is refused before the code is looked at, even a
