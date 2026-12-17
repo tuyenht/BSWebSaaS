@@ -43,6 +43,9 @@ const pass = [
   'Would you like me to draw a sequence diagram of the tenancy flow?',
   'Should I update the board count in roadmap.md, or do you want to?',
   'Anh cần em thêm board 07 vào danh sách port trong roadmap không?',
+  'Đã mở canvas-request #12. Khi anh vẽ lại board 03 trên canvas em sẽ port theo nhé.',
+  'Đã mở canvas-request #12. Anh vẽ lại board 03 trên canvas em sẽ port theo nhé.',
+  'Nếu anh vẽ lại màn Kho, em cần biết trước để port nhé.',
   'UI marked ⏸ awaiting the owner\'s design — can you confirm the screen list?',
 ];
 for (const s of block) test(`block: ${s}`, () => assert.equal(shouldBlock(s), true));

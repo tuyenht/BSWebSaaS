@@ -21,6 +21,8 @@ const CANVAS = new RegExp(`${word('canvas|board|artboard|bảng thiết kế')}|
 const REQUEST = new RegExp(`\\?\\s*$|${word('nhé|giúp|giùm|nhờ|please|có muốn|có cần|cần|could you|can you|would you')}`, 'iu');
 // The room itself would act («em thiết kế…», «me to draw…», «should I update…»): an offer, not a drawing ask.
 const ACTOR = new RegExp(`${word('em|me to|I|I\'ll|I will|I can|let me')}\\s+(?:(?:có thể|sẽ|cũng)\\s+)?(?:${VERBS})(?![${L}])`, 'iu');
+// «nếu/khi anh vẽ…», «if/when you draw…»: a condition, not an ask.
+const COND = /^(?:nếu|khi|if|when)(?![\p{L}])/iu;
 // Diagrams in docs are not the canvas.
 const DIAGRAM = new RegExp(word('diagram|sơ đồ|mermaid|flowchart'), 'iu');
 // Per clause: the repo's waiting markers, an already-opened request, finished work, review/merge requests.
@@ -28,9 +30,11 @@ const EXEMPT = new RegExp(`⏸|chờ owner thiết kế|awaiting the owner'?s de
 
 export function shouldBlock(text) {
   if (!text) return false;
+  // Once the room has opened the request, later talk about the drawing is follow-up, unless it is still a question.
+  const opened = /canvas-request\s*#\d+/iu.test(text);
   const sentences = text.replace(/https?:\/\/\S+/g, ' ').split(/(?<=[.!?…])\s+|\n+/u);
-  return sentences.some((s) => ADDRESS.test(s) && REQUEST.test(s.trim())
-    && s.split(/[,;—–]|\s-\s|(?<![\p{L}])để(?![\p{L}])/u).some((c) => !EXEMPT.test(c) && !ACTOR.test(c) && !DIAGRAM.test(c)
+  return sentences.some((s) => ADDRESS.test(s) && REQUEST.test(s.trim()) && !(opened && !/\?\s*$/u.test(s.trim()))
+    && s.split(/[,;—–]|\s-\s|(?<![\p{L}])để(?![\p{L}])/u).some((c) => !EXEMPT.test(c) && !COND.test(c.trim()) && !ACTOR.test(c) && !DIAGRAM.test(c)
       && (DRAW.test(c) || (GENERIC.test(c) && CANVAS.test(c)))));
 }
 
