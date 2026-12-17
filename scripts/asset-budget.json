@@ -222,6 +222,10 @@
       "js": 2642,
       "css": 0
     },
+    "resources/js/media-picker-camera.js": {
+      "js": 1020,
+      "css": 0
+    },
     "resources/js/media-picker-uploader.js": {
       "js": 62473,
       "css": 920

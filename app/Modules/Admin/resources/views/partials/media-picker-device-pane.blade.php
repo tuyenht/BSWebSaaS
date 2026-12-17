@@ -1,4 +1,4 @@
-{{-- "Thiết bị của tôi" upload pane (handoff screen 3, upload list from board 13). The island
+{{-- «Ảnh trong máy» upload pane (handoff screen 3, upload list from board 13). The island
      (wire:ignore + x-data) drives the shared DAM pipeline (presign → R2 → register) with a custom
      dropzone + the upload list (a row per file, its reason in plain words, «Thử lại») —
      NOT Uppy's Dashboard. On a finished batch it dispatches `media-uploaded`; the trait's
@@ -21,7 +21,7 @@
             class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-[12.5px] text-body-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
-    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in oklab, var(--color-admin-primary) 10%, transparent); color: var(--color-admin-primary);">
+    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-accent) 10%, transparent); color: var(--color-accent);">
         <x-bs-admin::icon name="ri-image" class="size-4" />
     </span>
     <span class="text-sm font-semibold text-heading">{{ __('media.picker_source_device') }}</span>
@@ -55,7 +55,7 @@
         <div class="text-[11.5px] text-body-muted">{{ __('media.picker_device_hint', ['size' => \App\Modules\Media\Actions\UploadMedia::MAX_KB / 1024]) }}</div>
     </div>
 
-    <input type="file" data-input multiple accept="image/*,application/pdf" class="hidden">
+    <input type="file" data-input multiple accept="{{ implode(',', $ext) }}" class="hidden">
 
     {{-- the upload list (board 13): drawn by media-upload-rows.js; the icons it needs, ready to clone --}}
     @foreach (['image' => 'ri-image-2', 'pdf' => 'ri-file-pdf-2', 'err' => 'ri-error-warning', 'running' => 'ri-loader-4', 'done' => 'ri-checkbox-circle', 'failed' => 'ri-close-circle', 'retry' => 'ri-refresh', 'remove' => 'ri-close'] as $key => $icon)

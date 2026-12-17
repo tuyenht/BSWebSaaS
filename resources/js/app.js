@@ -157,13 +157,6 @@ window.bsStagePickerFiles = (files, type = '') => {
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerQuickUpload', () => ({
-        pick() {
-            this.$refs.quickInput?.click();
-        },
-        onChange(event) {
-            this.stage(event.target.files);
-            event.target.value = ''; // allow re-picking the same file
-        },
         onDrop(event) {
             this.stage(event.dataTransfer?.files);
         },
@@ -194,6 +187,27 @@ document.addEventListener('alpine:init', () => {
         destroy() {
             this._uploader?.destroy();
             this._uploader = null;
+        },
+    }));
+});
+
+// Picker «Chụp ảnh» pane: loaded only when the pane renders; a shot is staged like a dropped file
+// and handed to the «Ảnh trong máy» uploader, so it goes up through the same pipeline.
+document.addEventListener('alpine:init', () => {
+    window.Alpine.data('pickerCamera', () => ({
+        _camera: null,
+        async init() {
+            const { createPickerCamera } = await import('./media-picker-camera.js');
+            if (this.$el.isConnected) {
+                this._camera = createPickerCamera(this.$el, (file) => {
+                    window.bsStagePickerFiles([file], 'image/');
+                    this.$wire.openPickerSource('device');
+                });
+            }
+        },
+        destroy() {
+            this._camera?.destroy();
+            this._camera = null;
         },
     }));
 });

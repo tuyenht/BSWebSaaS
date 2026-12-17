@@ -1,9 +1,9 @@
-{{-- Upload tab — source-select screen (handoff screen 1). Phase 2 renders the full grid; the
-     tiles activate per phase (device+camera → Phase 3, clouds/Unsplash → Phase 5 behind their
-     OAuth keys). Until wired, a tile is visibly inert (muted + tooltip) — never a silent no-op. --}}
+{{-- Upload tab — source-select screen (board 13 «Chọn ảnh»). Two big buttons «Ảnh trong máy» /
+     «Chụp ảnh» sit above the drop zone at every width; the grid below holds only the six cloud
+     sources. A cloud tile stays visibly inert (muted + tooltip) until its OAuth keys are wired —
+     never a silent no-op. Narrow box (<600px, a container query in admin-upload.css): the drop
+     block hides and the line «Hoặc lấy từ nguồn khác bên dưới» shows under the two buttons. --}}
 @php($sources = [
-    ['key' => 'device',   'icon' => 'ri-image',         'label' => __('media.picker_source_device'), 'color' => 'var(--color-primary)'],
-    ['key' => 'camera',   'icon' => 'ri-camera',        'label' => __('media.picker_source_camera'), 'color' => '#0ab39c'],
     ['key' => 'dropbox',  'icon' => 'ri-dropbox',       'label' => 'Dropbox',       'color' => '#0061FF'],
     ['key' => 'gdrive',   'icon' => 'ri-drive',         'label' => 'Google Drive',  'color' => '#1a73e8'],
     ['key' => 'gphotos',  'icon' => 'ri-google',        'label' => 'Google Photos', 'color' => '#EA4335'],
@@ -11,48 +11,40 @@
     ['key' => 'unsplash', 'icon' => 'ri-camera-lens',   'label' => 'Unsplash',      'color' => '#111827'],
     ['key' => 'box',      'icon' => 'ri-inbox-archive', 'label' => 'Box',           'color' => '#0061D5'],
 ])
-{{-- Compact geometry (handoff Fidelity "KHÔNG CUỘN"): hero 46px, tile icon 44px, tile pad
-     13/8 — the hero + 4×2 grid + URL row all fit the standard modal height with no scrollbar.
-     A short viewport (<620px) still scrolls as a fallback via the parent's overflow-auto. --}}
 @php($canUpload = auth()->user()?->can('media.upload'))
-<div class="flex flex-1 p-[18px]">
-    {{-- The whole dashed box doubles as a quick-upload dropzone (drag-drop OR "browse files") for
-         media.upload users: it stages the files client-side and jumps to the device pane's uploader. --}}
-    <div class="flex flex-1 flex-col justify-center rounded-2xl border-2 border-dashed border-[#dfe3ea] bg-surface-muted px-[22px] py-7 transition-colors"
+<div class="mp-srcwrap flex flex-1 flex-col">
+<div class="mp-srcpad flex flex-1 p-[18px]">
+    {{-- The whole dashed box doubles as a quick-upload dropzone for media.upload users: dropped
+         files are staged client-side and handed to the «Ảnh trong máy» pane's uploader. --}}
+    <div class="mp-srcbox flex flex-1 flex-col justify-center rounded-md border-2 border-dashed border-[#dfe3ea] bg-surface-muted px-[22px] py-6 transition-colors"
          @if ($canUpload) x-data="pickerQuickUpload" x-on:dragover.prevent x-on:drop.prevent="onDrop($event)" @endif>
-        <div class="mb-4 flex flex-col items-center gap-[5px] text-center">
+        <div class="mp-mob">
+            <button type="button" data-mp-big="device" class="mp-big mp-big-device" @disabled(! $canUpload)
+                    @if ($canUpload) wire:click="openPickerSource('device')" @endif>
+                <x-bs-admin::icon name="ri-image" class="mp-big-ic" />{{ __('media.picker_source_device') }}
+            </button>
+            <button type="button" data-mp-big="camera" class="mp-big mp-big-camera" @disabled(! $canUpload)
+                    @if ($canUpload) wire:click="openPickerSource('camera')" @endif>
+                <x-bs-admin::icon name="ri-camera" class="mp-big-ic" />{{ __('media.picker_source_camera') }}
+            </button>
+            <div class="mp-mobnote">{{ __('media.picker_or_other_sources') }}</div>
+        </div>
+        <div class="mp-dnd mb-4 flex flex-col items-center gap-[5px] text-center">
             <div class="flex size-[46px] items-center justify-center rounded-full bg-admin-primary/8">
                 <x-bs-admin::icon name="ri-upload-cloud-2" class="size-[22px] text-accent" />
             </div>
             <div class="text-[15px] font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
-            <div class="text-[12.5px] text-body-muted">
-                {{ __('media.picker_drop_or') }}
-                @if ($canUpload)
-                    <button type="button" x-on:click="pick()" class="cursor-pointer font-semibold text-accent underline">{{ __('media.picker_drop_browse') }}</button>
-                    <input type="file" x-ref="quickInput" multiple accept="image/*,application/pdf" class="hidden" x-on:change="onChange($event)">
-                @else
-                    <span class="font-semibold text-accent underline opacity-60">{{ __('media.picker_drop_browse') }}</span>
-                @endif
-                · {{ __('media.picker_drop_import') }}
-            </div>
+            <div class="text-[12.5px] text-body-muted">{{ __('media.picker_drop_sub') }}</div>
         </div>
-        <div class="mx-auto grid w-full max-w-[640px] grid-cols-2 gap-3 min-[480px]:grid-cols-3 min-[720px]:grid-cols-4">
+        <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3">
             @foreach ($sources as $source)
-                @php($active = $source['key'] === 'device' && $canUpload)
-                <button type="button" wire:key="mp-src-{{ $source['key'] }}" @disabled(! $active)
-                        @if ($active) wire:click="openPickerSource('device')" @else title="{{ __('media.picker_source_soon') }}" @endif
-                        @class([
-                            'relative flex min-w-0 flex-col items-center gap-2 rounded-[13px] border bg-surface px-2 py-[13px] transition-all',
-                            'cursor-pointer border-border hover:-translate-y-0.5 hover:border-accent hover:shadow-[0_6px_16px_-8px_color-mix(in_oklab,var(--color-accent)_40%,transparent)]' => $active,
-                            'cursor-not-allowed border-border opacity-60' => ! $active,
-                        ])>
-                    {{-- Our own 'device' source is the admin-brand token (its hex is not fixed, so
-                         it can't be alpha-suffixed like the third-party brand hexes below). --}}
+                <button type="button" wire:key="mp-src-{{ $source['key'] }}" disabled title="{{ __('media.picker_source_soon') }}"
+                        class="relative flex min-w-0 cursor-not-allowed flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] opacity-60">
                     <span class="flex size-11 items-center justify-center rounded-xl"
-                          style="background: {{ $source['key'] === 'device' ? 'color-mix(in oklab, var(--color-admin-primary) 10%, transparent)' : $source['color'].'1a' }}; color: {{ $source['color'] }};">
+                          style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
-                    <span class="max-w-full truncate text-center text-xs font-medium leading-snug text-body-text">{{ $source['label'] }}</span>
+                    <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-body-text">{{ $source['label'] }}</span>
                 </button>
             @endforeach
         </div>
@@ -85,4 +77,5 @@
             @enderror
         @endcan
     </div>
+</div>
 </div>
