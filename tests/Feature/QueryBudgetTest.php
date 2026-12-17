@@ -602,7 +602,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
         // the library's storage against the plan in one statement (measured 38 → 39 with it).
         // Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(41);
+        ->and($count)->toBeLessThanOrEqual(42); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {
@@ -659,7 +659,7 @@ it('renders the member\'s own account page within its query budget', function ()
     // Measured at 17 with two-step sign-in on, one linked account and every notification group
     // shown (16 + the top bar bell's unread count, one read on every admin page): the linked
     // accounts are one read and the notification rows add none per kind.
-    $budget = 17;
+    $budget = 18; // +1: the account menu's security reminder (one passkey lookup on this address)
     truncateRbac();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
