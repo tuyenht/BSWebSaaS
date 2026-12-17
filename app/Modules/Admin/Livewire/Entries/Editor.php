@@ -1510,6 +1510,7 @@ final class Editor extends Component
         }
         $entry->refresh();
         $this->takeStatus($entry);
+        $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
         if (! $moved) {
             // published or moved meanwhile: left as it is, and the form now says so
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.unsched_gone', ['unit' => $this->unit()])), stay: true, close: Cast::string(__('admin.close')));
@@ -2873,16 +2874,18 @@ final class Editor extends Component
     /**
      * The cover kept on this device put back: in the website's default language only (it is every
      * language's) and only a picture still in this site's library — the kept copy is the browser's word.
+     * A cover the kept form never changed ($touched false) stays as stored, whoever changed it since; a
+     * copy that does not say ($touched null, kept before it was noted) never takes a picture off.
      */
-    private function restoreKeptCover(mixed $ulid, mixed $key): void
+    private function restoreKeptCover(mixed $ulid, mixed $key, mixed $touched): void
     {
         // a copy kept before covers were named by their row holds the picture's key instead
         $value = is_string($ulid) ? $ulid : $key;
-        if (! is_string($value) || $this->locale !== app(SiteLocale::class)->default() || ! Gate::allows('media.view')) {
+        if (! is_string($value) || $touched === false || $this->sharedLocked() || ! Gate::allows('media.view')) {
             return;
         }
         if ($value === '') {
-            if ($this->coverUlid !== '') {
+            if ($touched === true && $this->coverUlid !== '') {
                 $this->coverUlid = '';
                 $this->coverTouched = true;
             }
@@ -3032,14 +3035,14 @@ final class Editor extends Component
         return ['og_image_id' => $row->id];
     }
 
-    /** The share picture kept on this device put back: in the default language only, and only one still in this site's library. */
-    private function restoreKeptShare(mixed $ulid): void
+    /** The share picture kept on this device put back, under the cover's rules (restoreKeptCover()). */
+    private function restoreKeptShare(mixed $ulid, mixed $touched): void
     {
-        if (! is_string($ulid) || $this->sharedLocked() || ! Gate::allows('media.view')) {
+        if (! is_string($ulid) || $touched === false || $this->sharedLocked() || ! Gate::allows('media.view')) {
             return;
         }
         if ($ulid === '') {
-            if ($this->shareUlid !== '') {
+            if ($touched === true && $this->shareUlid !== '') {
                 $this->shareUlid = '';
                 $this->shareRow = null;
                 $this->shareTouched = true;
@@ -3309,8 +3312,8 @@ final class Editor extends Component
                 $this->{$field} = $kept[$field];
             }
         }
-        $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null);
-        $this->restoreKeptShare($kept['shareUlid'] ?? null);
+        $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null, $kept['coverTouched'] ?? null);
+        $this->restoreKeptShare($kept['shareUlid'] ?? null, $kept['shareTouched'] ?? null);
         // a post's own look and shown day, in the website's default language (they are every language's)
         if ($this->type === 'post' && ! $this->sharedLocked()) {
             $template = $kept['templateKey'] ?? null;
@@ -4923,6 +4926,13 @@ final class Editor extends Component
             if ($this->overwrite !== null) {
                 $this->overwrite += $later;
             }
+            // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+            if ($this->sharedLocked() && $this->storedPrint !== []) {
+                $this->storedPrint['share'] = $stored['print']['share'];
+                if ($this->overwrite !== null) {
+                    $this->overwrite['share'] = $stored['print']['share'];
+                }
+            }
             // in the stored print's order, so a field read as stored above compares as the same print
             $this->storedPrint = array_replace(array_intersect_key($stored['print'], $this->storedPrint), $this->storedPrint);
             if ($this->overwrite !== null) {
@@ -5978,26 +5988,51 @@ final class Editor extends Component
     /**
      * What the write does for this member, by the very decision the write makes (SaveEntryDraft::holdsBack):
      * a version translated again becomes a change waiting for approval on a live post that has a workflow,
-     * an open change, or a member without the publish right; on a post not on the website it is written directly.
+     * an open change, or a member without the publish right. Otherwise it is written directly, and visitors
+     * see it at once when that language's version is on the website.
      */
-    private function aiAgainNote(bool $done, ?Model $item = null): string
+    private function aiAgainEffect(string $code, ?Model $item = null): string
     {
         $entry = $item ?? Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
-        if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+        if (! $entry instanceof Entry) {
             return '';
         }
-        if ($done) {
-            return ' '.Cast::string(__('entries.ai.done_pending'));
+        if (app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+            return 'pending';
+        }
+        if ($entry->status !== EntryStatus::Published->value || $entry->trashed()) {
+            return '';
+        }
+        foreach ($this->langBar as $version) {
+            if ($version['code'] === $code) {
+                return $version['live'] && $version['public'] ? 'live' : '';
+            }
         }
 
-        // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
-        return Cast::string(__($this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending'));
+        return '';
     }
 
-    /** The icon drawn beside the line of a confirmation that says the translation waits for approval (board 07). */
-    private function aiAgainNoteIcon(): string
+    private function aiAgainNote(bool $done, string $effect): string
     {
-        return Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
+        $key = match (true) {
+            $effect === 'live' => $done ? 'entries.ai.done_live' : 'entries.ai.again_live',
+            // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
+            $effect === 'pending' => $done || $this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending',
+            default => null,
+        };
+        if ($key === null) {
+            return '';
+        }
+
+        return ($done ? ' ' : '').Cast::string(__($key, ['lang' => LangBar::name($this->locale)]));
+    }
+
+    /** The icon drawn beside the line of a confirmation (board 07): a change waiting for approval, or the website. */
+    private function aiAgainNoteIcon(string $effect): string
+    {
+        return $effect === 'live'
+            ? Blade::render('<x-bs-admin::icon name="ri-global-line" class="size-5" />')
+            : Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
     }
 
     private function user(): User

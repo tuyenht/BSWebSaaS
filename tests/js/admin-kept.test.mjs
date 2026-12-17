@@ -34,6 +34,17 @@ test('records older than a week go, newer ones and other keys stay', () => {
     assert.equal(store.getItem('other'), 'x');
 });
 
+test('the kept values carry the share image, and whether each picture was changed in the form', () => {
+    const form = { title: 'Mới', coverUlid: 'C1', coverTouched: false, shareUlid: 'S1', shareTouched: true, blocks: [] };
+    const values = kept.valuesOf(form);
+    assert.equal(values.shareUlid, 'S1');
+    assert.equal(values.shareTouched, true);
+    assert.equal(values.coverUlid, 'C1');
+    assert.equal(values.coverTouched, false);
+    // a form that does not say changed nothing
+    assert.equal(kept.valuesOf({ blocks: [] }).coverTouched, false);
+});
+
 test('clearAll removes only the kept records', () => {
     store.clear();
     kept.write('bs-entry-kept:m1:e1:vi', {});

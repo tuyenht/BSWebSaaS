@@ -11349,6 +11349,8 @@
     "entries.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用、残り :left 語。",
     "entries.ai.again_pending": "公開する権限がありません — 翻訳し直した内容は承認待ちの変更になります。",
     "entries.ai.done_pending": "翻訳し直した内容は承認待ちの変更になります。",
+    "entries.ai.again_live": ":lang版は公開中です — 翻訳が終わるとすぐに新しい文章が閲覧者に表示されます。",
+    "entries.ai.done_live": "閲覧者には新しい文章が表示されています。",
     "catalog.ai.again_draft": "翻訳し直した内容は下書きとして保存されます — 「公開」を押すまで、お客様には以前の版が表示されます。",
     "catalog.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用。翻訳し直した内容は下書きとして保存され、「公開」を押すまでお客様には以前の版が表示されます。"
 }
