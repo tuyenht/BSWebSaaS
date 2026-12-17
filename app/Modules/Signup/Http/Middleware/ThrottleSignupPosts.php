@@ -24,7 +24,10 @@ final readonly class ThrottleSignupPosts
     public function handle(Request $request, Closure $next): Response
     {
         if (! $this->signups->mayPost((string) $request->ip())) {
-            $page = SignupMade::read($request->session()) === null ? 'signup.start' : 'signup.progress';
+            // step 4 only for a pair its account still owns (else step 4 is not found, and step 1
+            // drops the pair)
+            $made = SignupMade::read($request->session());
+            $page = $made !== null && SignupMade::customerOf($made) !== null ? 'signup.progress' : 'signup.start';
 
             return redirect()->route($page, status: 303)->withErrors(['form' => __('signup.page.error.too_fast')]);
         }
