@@ -15,10 +15,23 @@
 //    or the results page with the words when none is chosen; Esc and Tab are the bar part's;
 //  - a lost or refused answer shows the board's «Chưa tìm được — …» with «Thử lại» instead of rows (the
 //    words stay); «Thử lại», typing or focusing the field again asks again.
+//  - a 429 («searching too often») shows the board's «Tìm hơi nhanh — đợi một chút.» (status 'limit', no «Thử lại»):
+//    `view.wait` counts down from the server's Retry-After seconds, the words stay in the field and, when it
+//    reaches 0, they are asked again by themselves as typing would; nothing is sent while it counts.
 // Texts and addresses come from the page (data-quick on the part's root); rows are text only (x-text).
 
 export const WAIT = 250;
 export const MIN_LENGTH = 2;
+/** Seconds to wait when a 429 does not say how long (the limit is per minute) and the most it may ask for. */
+export const WAIT_FALLBACK = 30;
+export const WAIT_MAX = 120;
+
+/** The seconds of a 429's Retry-After header, kept within 1..WAIT_MAX; the fallback when it is missing or not a number. */
+export function retryAfter(value) {
+    const seconds = Number.parseInt(String(value ?? ''), 10);
+
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, WAIT_MAX) : WAIT_FALLBACK;
+}
 
 const TILES = {
     screens: ['screen', 'primary'],
@@ -96,6 +109,7 @@ export function attach(view, env = {}) {
     let turn = 0;
     let asked = '';
     let wanted = '';
+    let ticker = null;
 
     const drop = () => {
         turn++;
@@ -110,6 +124,11 @@ export function attach(view, env = {}) {
         const url = `${view.quickUrl}${view.quickUrl.includes('?') ? '&' : '?'}q=${encodeURIComponent(words)}`;
         doFetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin', signal: request?.signal })
             .then((res) => {
+                if (res.status === 429) {
+                    const error = new Error('quick search 429');
+                    error.wait = retryAfter(res.headers?.get?.('retry-after'));
+                    throw error;
+                }
                 if (!res.ok || !String(res.headers?.get?.('content-type') || '').includes('json')) {
                     throw new Error(`quick search ${res.status}`);
                 }
@@ -133,13 +152,52 @@ export function attach(view, env = {}) {
                 asked = '';
                 view.rows = [];
                 view.active = -1;
+                if (error?.wait) {
+                    wait(error.wait);
+
+                    return;
+                }
                 view.status = 'error';
             });
     };
 
+    // Count down the seconds a 429 asked for; at 0 the words typed by then are asked again.
+    const tick = () => {
+        ticker = later(() => {
+            ticker = null;
+            view.wait -= 1;
+            if (view.wait > 0) {
+                tick();
+
+                return;
+            }
+            view.wait = 0;
+            ctl.input();
+        }, 1000);
+    };
+
+    const wait = (seconds) => {
+        cancel(ticker);
+        wanted = '';
+        view.wait = seconds;
+        view.status = 'limit';
+        view.drop = true;
+        tick();
+    };
+
+    const waiting = () => view.status === 'limit' && ticker !== null;
+
     const ctl = {
         // The field's words changed (or the field took the focus again): ask after the pause.
         input(again = false) {
+            if (waiting()) {
+                // the words stay as typed; they are asked when the countdown ends
+                cancel(timer);
+                timer = null;
+                view.drop = true;
+
+                return;
+            }
             const words = String(view.q || '').trim().replace(/\s+/g, ' ');
             if (words.length < MIN_LENGTH) {
                 cancel(timer);
@@ -183,6 +241,9 @@ export function attach(view, env = {}) {
 
         // «Thử lại» on the error line: ask again for the same words at once (no pause).
         retry() {
+            if (waiting()) {
+                return;
+            }
             const words = String(view.q || '').trim().replace(/\s+/g, ' ');
             if (words.length < MIN_LENGTH) {
                 ctl.input();
@@ -258,6 +319,8 @@ export function attach(view, env = {}) {
         },
 
         destroy() {
+            cancel(ticker);
+            ticker = null;
             cancel(timer);
             timer = null;
             drop();

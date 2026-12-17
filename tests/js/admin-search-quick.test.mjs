@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { attach, quickRows, step, WAIT } from '../../resources/js/admin-search-quick.js';
+import { attach, quickRows, retryAfter, step, WAIT, WAIT_FALLBACK, WAIT_MAX } from '../../resources/js/admin-search-quick.js';
 
 const TEXT = { status: { published: 'Đã đăng', draft: 'Bản nháp' } };
 
@@ -60,7 +60,7 @@ function harness({ allUrl = '/admin/search', abort = true } = {}) {
             t.fn();
         });
     };
-    const json = (body, status = 200, type = 'application/json') => ({ ok: status < 400, status, headers: { get: () => type }, json: async () => body });
+    const json = (body, status = 200, type = 'application/json', retry = null) => ({ ok: status < 400, status, headers: { get: (name) => (String(name).toLowerCase() === 'retry-after' ? retry : type) }, json: async () => body });
     const type = (q) => {
         view.q = q;
         ctl.input();
@@ -208,8 +208,8 @@ test('a lost or refused answer is not silent: the error state, the words kept; t
     h.ctl.input(true);
     h.advance(WAIT);
     assert.equal(h.calls.length, 2);
-    // a 429, and a sign-in page answered in place of JSON (an ended session), count as lost too
-    h.calls[1].resolve(h.json({}, 429));
+    // a server fault, and a sign-in page answered in place of JSON (an ended session), count as lost too
+    h.calls[1].resolve(h.json({}, 500));
     await h.flush();
     assert.equal(h.view.status, 'error');
     h.ctl.input(true);
@@ -520,4 +520,73 @@ test('a refocus keeps the running pause and never resends or drops a request alr
     h.calls[0].resolve(h.json(ANSWER));
     await h.flush();
     assert.equal(h.view.status, 'done');
+});
+
+test('a 429 shows the wait line, counts the server\'s seconds down, keeps the words and asks again by itself at 0', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '3'));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.wait, 3);
+    assert.equal(h.view.q, 'gia cong');
+    assert.equal(h.view.drop, true);
+    h.advance(1000);
+    assert.equal(h.view.wait, 2);
+    // typing and refocusing while it counts send nothing and keep the line; «Thử lại» does not exist there
+    h.view.q = 'gia cong inox';
+    h.ctl.input();
+    h.ctl.input(true);
+    h.ctl.retry();
+    h.advance(250);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.view.status, 'limit');
+    h.advance(750);
+    assert.equal(h.view.wait, 1);
+    h.advance(1000);
+    // at 0 the words typed meanwhile are asked, with the usual pause
+    assert.equal(h.view.status, 'loading');
+    assert.equal(h.view.q, 'gia cong inox');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    assert.match(h.calls[1].url, /q=gia%20cong%20inox$/);
+    h.calls[1].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.ok(h.view.rows.length > 0);
+});
+
+test('a 429 without Retry-After waits the fallback; the header is kept within 1..WAIT_MAX', async () => {
+    assert.equal(retryAfter(null), WAIT_FALLBACK);
+    assert.equal(retryAfter('abc'), WAIT_FALLBACK);
+    assert.equal(retryAfter('0'), WAIT_FALLBACK);
+    assert.equal(retryAfter('45'), 45);
+    assert.equal(retryAfter('9999'), WAIT_MAX);
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.wait, WAIT_FALLBACK);
+});
+
+test('a countdown that ends with fewer than two characters left in the field shows the hints, and leaving the page stops it', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    h.view.q = '';
+    h.advance(1000);
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.calls.length, 1);
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({}, 429, 'application/json', '5'));
+    await h.flush();
+    h.ctl.destroy();
+    h.advance(10000);
+    assert.equal(h.view.wait, 5);
 });

@@ -869,6 +869,8 @@
     "admin.search_quick_none": "没有匹配的项目。按 Enter 在全部内容中搜索。",
     "admin.search_quick_all": "按 Enter 查看全部结果",
     "admin.search_quick_error": "暂时无法搜索 — 连接已断开或服务器未响应。",
+    "admin.search_quick_limit_title": "搜索有点快 — 请稍等。",
+    "admin.search_quick_limit_text": ":seconds 秒后可以再次搜索；已输入的文字会保留。",
     "admin.search_quick_found": "结果：:count 个",
     "admin.search_quick_hint": "输入页面、文章、产品、客户或设置的名称。例如：“营业时间”“标志”“新订单”。",
     "admin.search_quick_post": "文章",

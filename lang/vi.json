@@ -869,6 +869,8 @@
     "admin.search_quick_none": "Không thấy mục nào khớp. Bấm Enter để tìm trong mọi nội dung.",
     "admin.search_quick_all": "Nhấn Enter để xem tất cả kết quả",
     "admin.search_quick_error": "Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.",
+    "admin.search_quick_limit_title": "Tìm hơi nhanh — đợi một chút.",
+    "admin.search_quick_limit_text": "Tìm lại được sau :seconds giây, chữ đã gõ vẫn giữ nguyên.",
     "admin.search_quick_found": "Có :count kết quả",
     "admin.search_quick_hint": "Gõ tên trang, bài viết, sản phẩm, khách hoặc cài đặt. Ví dụ: «giờ làm việc», «logo», «đơn mới».",
     "admin.search_quick_post": "Bài viết",

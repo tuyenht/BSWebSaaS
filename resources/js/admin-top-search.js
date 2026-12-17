@@ -21,6 +21,7 @@ function bsTopSearch() {
         q: '',
         rows: [],
         status: 'idle',
+        wait: 0,
         active: -1,
         drop: false,
         kbdLabel: 'Ctrl K',

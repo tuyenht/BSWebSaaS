@@ -869,6 +869,8 @@
     "admin.search_quick_none": "一致する項目がありません。Enter を押すとすべてのコンテンツから検索します。",
     "admin.search_quick_all": "Enter ですべての結果を表示",
     "admin.search_quick_error": "検索できませんでした — 接続が切れたか、サーバーが応答していません。",
+    "admin.search_quick_limit_title": "検索が少し速すぎます — 少しお待ちください。",
+    "admin.search_quick_limit_text": ":seconds 秒後にもう一度検索できます。入力した文字はそのままです。",
     "admin.search_quick_found": "結果：:count 件",
     "admin.search_quick_hint": "ページ・投稿・製品・顧客・設定の名前を入力してください。例:「営業時間」「ロゴ」「新しい注文」。",
     "admin.search_quick_post": "投稿",

@@ -167,3 +167,26 @@ it('draws each row kind\'s tile glyph once as a symbol, so no list row is left w
     }
     expect($html)->toContain(':href="\'#admin-search-ic-\' + r.icon"');
 });
+
+it('draws the board\'s «Tìm hơi nhanh» line for a refused search: a status with the timer icon, the count in the text, no «Thử lại»', function (): void {
+    $html = quickSearchPage($this);
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $drop = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"] [x-show="drop"]');
+    $limit = $drop->querySelector('[x-show="status === \'limit\'"]');
+
+    expect($limit?->getAttribute('role'))->toBe('status')
+        ->and($limit?->getAttribute('class'))->toContain('text-text')->not->toContain('text-danger-text')
+        ->and($limit?->querySelector('svg')?->getAttribute('class'))->toContain('text-warning-text')
+        ->and(trim((string) $limit?->querySelector('b')?->textContent))->toBe('Tìm hơi nhanh — đợi một chút.')
+        ->and($limit?->querySelector('button'))->toBeNull()
+        // the countdown text is swapped each second without being read out each time
+        ->and($limit?->querySelector('[x-text]')?->getAttribute('aria-live'))->toBe('off')
+        ->and($html)->toContain('Tìm lại được sau __N__ giây, chữ đã gõ vẫn giữ nguyên.');
+});
+
+it('words the refused-search line in each language', function (): void {
+    $html = quickSearchPage($this, 'en');
+
+    expect($html)->toContain('Searching a little fast — wait a moment.')->toContain('You can search again in 1 second; your words are kept.')
+        ->toContain('You can search again in __N__ seconds; your words are kept.');
+});

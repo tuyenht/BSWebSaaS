@@ -8,7 +8,9 @@
     tile glyphs are the layout's <symbol>s, drawn once for both lists.
     The board's other states, in place of the rows: the hints with nothing typed (the drop-down's only),
     «Đang tìm…» while the answer is awaited (role=status), and «Chưa tìm được — …» in the danger ink with
-    its icon and «Thử lại» when the answer is lost (read out once, by the shared live region below, not by a second alert; the cursor goes back to the field).
+    its icon and «Thử lại» when the answer is lost (read out once, by the shared live region below, not by a second alert; the cursor goes back to the field),
+    and «Tìm hơi nhanh — đợi một chút.» (role=status, the timer icon in the warn tone, no «Thử lại») when the server refused with 429: the
+    seconds count down and the words are asked again by themselves (the countdown line is not read out each second).
 --}}
 @php
     $id = $full ? 'admin-search-full' : 'admin-search-list';
@@ -34,6 +36,11 @@
     <x-bs-admin::button variant="outline" color="secondary" x-on:mousedown.prevent x-on:click="retry()" x-on:keydown.tab="retryTab($event)">
         <x-bs-admin::icon name="ri-refresh" class="size-ic" /><span>{{ __('admin.search_page.retry') }}</span>
     </x-bs-admin::button>
+</div>
+@php($limitText = [trans_choice('admin.search_quick_limit_text', 1, ['seconds' => 1]), trans_choice('admin.search_quick_limit_text', 2, ['seconds' => '__N__'])])
+<div x-show="status === 'limit'" role="status" data-ks-state="quick-limit" @class([$pad, 'flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 pb-3 text-small text-text'])>
+    <x-bs-admin::icon name="ri-timer" class="size-[1.25em] shrink-0 text-warning-text" />
+    <span class="min-w-0 flex-[1_1_11.25rem]"><b class="font-bold text-text-strong">{{ __('admin.search_quick_limit_title') }}</b> <span aria-live="off" x-text="({{ Js::from($limitText) }})[wait === 1 ? 0 : 1].replace('__N__', wait)"></span></span>
 </div>
 <div id="{{ $id }}" role="listbox" aria-labelledby="{{ $id }}-head" x-show="status === 'done' && rows.length > 0">
     <template x-for="(r, i) in rows" :key="r.id + r.url">
