@@ -91,3 +91,32 @@ Không port lại. Đối chiếu /dang-ky với bảng project/c-dang-ky-tao-we
 Canvas bản 1797396263-e8c4, project/07-trinh-sua-trang.dc.html, ghi chú 16/12: chỉ gộp các khối chữ thành «Soạn thảo» khi mọi khối cùng kiểu trình bày (nền, khoảng cách, độ rộng, neo…); khác nhau thì giữ là bố cục; kiểu trình bày chung đi theo bài và được trả lại cho khối khi mở Trình dựng.
 #1577 (đã merge) đã khoá «Trình dựng» khi các khối khác kiểu (StyleProps::RESERVED). Kiểm phần còn lại: khi gộp, kiểu chung có được lưu cùng bài không, và khi mở Trình dựng khối có nhận lại đúng kiểu đó không (lưu → mở lại → mở Trình dựng → so khoá kiểu). Thiếu thì sửa kèm test hồi quy trong PageProseTextOnlyTest. Không sửa canvas.
 ```
+
+## Việc 9. Chân trang các màn đăng nhập không đạt tương phản AA (audit 17/12/2026)
+
+- **Issue:** mở issue mới «Chân trang màn đăng nhập: tương phản 2,1:1» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** PR merge (tầng session: sửa lỗi giao diện, không chạm §2); có số đo tương phản trước/sau.
+
+```
+public/assets/css/auth.css `.auth-footer { color: rgba(255,255,255,.4) }` trên nền xanh (#2359ce) đo được 2,1:1 (ảnh owner chụp /two-factor/challenge 17/12) — dưới mức AA 4,5:1. Áp cho mọi trang dùng layouts/auth và platform-intro. Sửa: màu chữ đạt ≥ 4,5:1 trên điểm sáng nhất của nền gradient (đo cả hai đầu gradient), liên kết tên công ty có gạch chân để phân biệt với chữ thường, giữ cỡ 12px. Không đổi bố cục. Thêm cặp màu này vào scripts/contrast-check.mjs để CI bắt lần sau (axe trong jsdom không tính được màu trên nền gradient nên đã lọt).
+```
+
+## Việc 10. Bước 2 khi đăng nhập: mỗi lúc một cách, an toàn nhất trước (owner 17/12/2026 08:48)
+
+- **Issue:** mở issue mới «Bước 2 đăng nhập: một cách mỗi lúc, xếp theo độ an toàn» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay (độc lập với Việc 9).
+- **Xong khi:** PR merge theo **tầng owner** (§2 đăng nhập: review Opus + Fable 5.2 trên đúng head); ảnh so với bảng ở đủ trạng thái dưới đây; admin preview + axe + contrast đạt.
+
+```
+Owner: «ưu tiên những phương án đã có, tốt nhất, bảo mật nhất trước rồi mới đến các phương án kém hơn».
+Bảng: canvas bản 1797472322-1089, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
+Quy tắc:
+ - Mỗi lúc chỉ hiện MỘT cách. Mặc định là cách an toàn nhất tài khoản đang có: khóa truy cập (có khóa cho đúng địa chỉ + trình duyệt hỗ trợ) › mã trên ứng dụng xác thực hoặc mã qua email › mã khôi phục. Không nhớ cách yếu hơn đã dùng lần trước, không thêm cookie.
+ - «Dùng cách khác» mở danh sách các cách còn lại, xếp từ an toàn nhất xuống; khóa truy cập có nhãn «An toàn nhất»; mã khôi phục luôn cuối; «Quay lại <cách đang dùng>» đóng danh sách. Danh sách là các nút thật (≥ 44px), đọc được bằng bàn phím.
+ - Khóa truy cập bị hủy hoặc khóa không khớp: thông báo + tự mở cách kế tiếp ngay dưới (đường «hoặc nhập mã…»), không bắt tìm. Trình duyệt không hỗ trợ: vào thẳng cách mã kèm thông báo. Tạm khóa: giữ thông báo, không cho thử.
+ - Tài khoản mã qua email: có khóa truy cập thì thư chỉ gửi khi bấm «Gửi mã 6 số tới …» (như cũ); không có khóa thì thư gửi ngay khi vào bước 2 (như cũ).
+ - Câu chữ theo bảng: dòng đầu thẻ = tên nơi đăng nhập, tên miền dòng riêng (chữ mono nhỏ); câu phụ khóa truy cập «Dùng vân tay, khuôn mặt, mã PIN của máy hoặc điện thoại.» (bỏ «trên máy này»); gợi ý dưới nút «Cách nhanh và an toàn nhất».
+ - Không đổi: bộ đếm 5 lần sai dùng chung mọi cách, lời mời tạo khóa sau khi qua bằng mã, route, schema.
+Test: mặc định đúng cách mạnh nhất theo từng tổ hợp (có/không khóa × ứng dụng/email × trình duyệt hỗ trợ/không); thứ tự danh sách; hủy khóa → hiện mã; mã khôi phục chỉ đến từ danh sách; bộ đếm chung không đổi; quyền và Query Budget như cũ.
+```
