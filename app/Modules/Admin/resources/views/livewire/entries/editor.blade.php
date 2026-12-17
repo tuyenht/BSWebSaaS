@@ -544,9 +544,7 @@
                                 @endif
                             @endif
                             @error('categoryId')
-                                <p id="entry-category-e" role="alert" class="m-0 flex items-start gap-1.5 text-small text-danger-text [overflow-wrap:anywhere]">
-                                    <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-3.5 shrink-0" /><span>{{ $message }}</span>
-                                </p>
+                                <x-bs-admin::field-error id="entry-category-e" class="[overflow-wrap:anywhere]">{{ $message }}</x-bs-admin::field-error>
                             @enderror
                             <p class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ $categoryCard['note'] }}</p>
                         </div>

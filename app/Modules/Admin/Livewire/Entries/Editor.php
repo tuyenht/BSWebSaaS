@@ -1042,7 +1042,7 @@ final class Editor extends Component
         $name = $choices->name($id);
         if ($name === null) {
             $category = Taxonomy::query()->whereKey($id)->first();
-            $name = $category?->translationFor($this->locale)?->name ?? $category?->translationFor(app(SiteLocale::class)->default())?->name;
+            $name = $category?->translationFor($this->locale)->name ?? $category?->translationFor(app(SiteLocale::class)->default())?->name;
         }
 
         return Cast::string($name ?? '');
@@ -1267,7 +1267,6 @@ final class Editor extends Component
         if (! $scopes->isLimited($user)) {
             return $ids;
         }
-        $stored ??= $this->storedCategories($entry);
         $form = array_values(array_filter($ids, static fn (int $id): bool => $scopes->coversId($user, $id) || in_array($id, $stored, true)));
         if ($ids !== [] && ($form[0] ?? null) !== $ids[0]) {
             throw ValidationException::withMessages(['categoryId' => $scopes->refusal($user)]);
