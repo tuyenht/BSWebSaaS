@@ -11,11 +11,13 @@ Nguồn: canvas `b61448fc-653a-4911-9029-f9b5d165d8fd` bản 1797492727-073e (58
   - (c) dữ liệu mẫu trên bảng (tên công ty, bài mẫu…);
   - (d) bảng mới vẽ hoặc tính năng chưa tới lượt, đã có issue riêng.
 - Phòng được giao phải phân loại từng nhãn. Chỉ loại (a) mới thành việc sửa.
-- Đã xác minh tay, đúng là lệch thật:
-  - #1691: trường `html` của Trình dựng hiện mã thô (`block-form.blade.php:137`), trong khi bảng 27 vẽ trình soạn có thanh định dạng + «Thấy gì, sửa đó».
-  - Màn «Duyệt & đăng» (bảng 19) chưa có trong mã.
-  - «Nâng cấp bài viết» (c-nang-cap-noi-dung) chưa có trong mã.
-  - Các tuỳ chọn trình bày khối trên bảng 27 chưa có trong mã: Bo góc, Bóng đổ, Mật độ khoảng cách.
+- Đã xác minh tay (phiên điều phối):
+  - **Lệch thật:** #1691 — trường `html` của Trình dựng hiện mã thô (`block-form.blade.php:137`), trong khi bảng 27 vẽ trình soạn có thanh định dạng + «Thấy gì, sửa đó».
+  - **Lệch thật:** khối «Bố cục cột (tự do)» (`columns`) có trong thư viện khối của bảng 27 nhưng `BlockKinds` không có.
+  - **Lệch thật:** màn «Duyệt & đăng» (bảng 19: hàng chờ tự đăng, «Sắp tự đăng trong 24 giờ», «Nhật ký đăng bài») chưa có trong mã.
+  - **Nhiều khả năng lệch:** «Nâng cấp bài viết» (c-nang-cap-noi-dung) không thấy trong mã. Phòng TT3 xác nhận.
+  - **Ví dụ loại (b), không phải lệch:** «Bo góc» và «Bóng đổ» trên bảng 27 có trong mã với chữ khác: `entries.look_corner` = «Bo góc mềm», `entries.look_shadow` = «Đổ bóng nhẹ».
+  - **Khớp đủ:** 55 mẫu trang (`templates.json`) và 28 khối dựng sẵn (`block-presets.json`) trùng khóa 1:1 với `page-presets.js` của canvas.
 
 ## Bảng tổng (xếp theo % nhãn tìm thấy, thấp trước)
 
