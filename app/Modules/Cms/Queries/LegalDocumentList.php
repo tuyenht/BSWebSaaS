@@ -4,23 +4,26 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Queries;
 
+use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Read side of the «Văn bản» section's documents (legal_document_details) of the current website.
  *
  * The list pages by keyset on (issued_on DESC, entry_id ASC), the order of the table's index
- * (site_id, issued_on DESC, entry_id), never OFFSET: the newest first. It filters by issuer (the stored
- * spelling, compared as text, so the index (site_id, issuer::text, …) serves it: citext's `=` is not
- * leakproof and could not be an index condition under RLS) and by the year issued (a range on
- * issued_on). It selects only the columns a list shows, and loads the posts (with their language's
- * title and address) in two more queries, whatever the page holds: three queries, four from the second
- * page on (the cursor is read first). Posts in the Trash are left out.
+ * (site_id, issued_on DESC, entry_id), never OFFSET: the newest first. It filters by issuer, tidied as a
+ * save tidies it (LegalDocumentData::normalized()) and case ignored, through the lower-cased issuer_key
+ * so the index (site_id, issuer_key, …) serves it (citext's `=` is not leakproof and could not be an
+ * index condition under RLS), and by the year issued (a range on issued_on). It selects only the
+ * columns a list shows, and loads the posts (with their language's title and address) in two more
+ * queries, whatever the page holds: three queries, four from the second page on (the cursor is read
+ * first). Posts in the Trash are left out.
  *
  * The cursor is the ulid of the last post shown, so no bigint id leaves the server. An unknown cursor
  * (another website's, or a post purged since) gives an empty page, never a silent restart at page one.
@@ -61,7 +64,7 @@ final readonly class LegalDocumentList
             ->orderBy('entry_id');
 
         if ($issuer !== null) {
-            $query->whereRaw('legal_document_details.issuer::text = ?', [$issuer]);
+            $query->whereRaw('legal_document_details.issuer_key = lower(?)', [LegalDocumentData::normalized($issuer)]);
         }
         if ($year !== null) {
             $query->where('issued_on', '>=', sprintf('%04d-01-01', $year))->where('issued_on', '<', sprintf('%04d-01-01', $year + 1));
@@ -92,18 +95,24 @@ final readonly class LegalDocumentList
     }
 
     /**
-     * The issuers the website has used, as stored, in alphabetical order (the filter's and the form's
-     * suggestions), at most $limit of them.
+     * The issuers the website has used, each once (case ignored) as stored, in Vietnamese alphabetical
+     * order (the filter's and the form's suggestions), at most $limit of them. Saves keep one spelling
+     * per issuer; should two ever be stored, the one of the newest document is offered.
      *
      * @return list<string>
      */
     public function issuers(int $limit = 200): array
     {
-        $values = LegalDocumentDetail::query()
-            ->selectRaw('distinct issuer::text as name')
+        $issuers = LegalDocumentDetail::query()
+            ->selectRaw('distinct on (issuer_key) issuer::text as name')
+            ->orderBy('issuer_key')
+            ->orderByDesc('issued_on')
+            ->orderBy('entry_id');
+        $values = DB::query()->fromSub($issuers->toBase(), 'i')
+            ->select('name')
+            ->orderByRaw('name collate "vi-VN-x-icu"')
             ->orderBy('name')
             ->limit(max(1, $limit))
-            ->toBase()
             ->pluck('name')
             ->all();
 

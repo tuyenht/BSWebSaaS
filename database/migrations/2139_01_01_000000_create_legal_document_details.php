@@ -29,10 +29,12 @@ use Illuminate\Support\Facades\DB;
  * Indexes (ADR-18, each led by site_id as the list queries are shaped):
  *  - (site_id, issued_on DESC, entry_id): the newest first, keyset by (issued_on, entry_id), and the
  *    year filter (a range on issued_on).
- *  - (site_id, (issuer::text), issued_on DESC, entry_id): the same, for one issuer. On the binary text
- *    cast, not on the citext column: under RLS only a leakproof operator can be an index condition for
- *    app_user, and citext's `=` is not one, text's is (.claude/rules/migrations.md). The filter passes
- *    the issuer as stored (the screen offers the stored spellings).
+ *  - (site_id, issuer_key, issued_on DESC, entry_id): the same, for one issuer, case ignored, and the
+ *    lookup of the spelling a website already uses for an issuer (SaveLegalDocument keeps it). Under RLS
+ *    only a leakproof operator can be an index condition for app_user: citext's `=` and lower() are not,
+ *    text's `=` is (.claude/rules/migrations.md). So the lower-cased issuer is kept as plain text beside
+ *    it (issuer_key, a stored generated column: the same lower() citext compares with, so it never
+ *    differs from the unique key's idea of "the same issuer") and matched against lower-cased input.
  *  - UNIQUE (site_id, issuer, doc_number, year of issued_on): one number per issuer per year, case
  *    ignored. The year is in the key because a number that carries no year (`123/QĐ-UBND`) starts again
  *    from 1 every year; one that carries it is still refused. `EXTRACT(year FROM date)` is IMMUTABLE on
@@ -60,6 +62,7 @@ return new class extends Migration
                 issued_on    date NOT NULL,
                 effective_on date,
                 issuer       citext NOT NULL,
+                issuer_key   text GENERATED ALWAYS AS (lower(issuer::text)) STORED,
                 validity     varchar(16) NOT NULL DEFAULT 'in_force',
                 created_at   timestamptz,
                 updated_at   timestamptz,
@@ -69,7 +72,7 @@ return new class extends Migration
             )
             SQL);
         DB::statement('CREATE INDEX IF NOT EXISTS legal_document_details_site_issued_idx ON legal_document_details (site_id, issued_on DESC, entry_id)');
-        DB::statement('CREATE INDEX IF NOT EXISTS legal_document_details_site_issuer_issued_idx ON legal_document_details (site_id, (issuer::text), issued_on DESC, entry_id)');
+        DB::statement('CREATE INDEX IF NOT EXISTS legal_document_details_site_issuer_issued_idx ON legal_document_details (site_id, issuer_key, issued_on DESC, entry_id)');
         DB::statement('CREATE UNIQUE INDEX IF NOT EXISTS legal_document_details_number_unique ON legal_document_details (site_id, issuer, doc_number, (EXTRACT(year FROM issued_on)))');
         DB::statement('ALTER TABLE legal_document_details ENABLE ROW LEVEL SECURITY');
         DB::statement('ALTER TABLE legal_document_details FORCE ROW LEVEL SECURITY');

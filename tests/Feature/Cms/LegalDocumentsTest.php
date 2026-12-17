@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\NavItem;
 use App\Modules\Cms\Actions\SaveLegalDocument;
@@ -25,6 +26,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 
 /*
  * The «Văn bản» section's documents (legal_document_details beside a post): number, day issued, day in
@@ -411,4 +413,80 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
 
     // another website's list is its own
     expect(app(Tenancy::class)->enter(2, fn (): int => app(LegalDocumentList::class)->page('vi')['rows']->count()))->toBe(0);
+});
+
+it('keeps one spelling per issuer, case ignored: one suggestion, and the filter finds every post under either spelling', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $category = ldSection();
+        $first = ldPost($category, 'Thông tư 1');
+        $second = ldPost($category, 'Thông tư 2');
+        ldSave($first, ldData('01/2026/TT-BTC', '2026-02-01', 'Bộ Tài chính'), $editor);
+        ldSave($second, ldData('02/2026/TT-BTC', '2026-03-01', ' BỘ  TÀI CHÍNH '), $editor);
+
+        // the second is stored as the website already spells the issuer
+        expect(LegalDocumentDetail::query()->whereKey($second->id)->value('issuer'))->toBe('Bộ Tài chính');
+
+        // a second spelling stored anyway (two first saves at once) is still one issuer
+        $third = ldPost($category, 'Thông tư 3');
+        DB::table('legal_document_details')->insert([
+            'entry_id' => $third->id, 'site_id' => 1, 'doc_number' => '03/2026/TT-BTC', 'issued_on' => '2026-01-15',
+            'issuer' => 'BỘ TÀI CHÍNH', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach (['Đài Truyền hình', 'Dự án ODA'] as $i => $issuer) {
+            ldSave(ldPost($category, "Văn bản {$i}"), ldData("0{$i}/QĐ", '2025-06-01', $issuer), $editor);
+        }
+
+        $list = app(LegalDocumentList::class);
+        // one suggestion per issuer, in Vietnamese alphabetical order (D before Đ)
+        expect($list->issuers())->toBe(['Bộ Tài chính', 'Dự án ODA', 'Đài Truyền hình']);
+        foreach (['Bộ Tài chính', 'BỘ TÀI CHÍNH', '  bộ   tài chính '] as $typed) {
+            expect($list->page('vi', issuer: $typed)['rows']->pluck('doc_number')->all())
+                ->toBe(['02/2026/TT-BTC', '01/2026/TT-BTC', '03/2026/TT-BTC']);
+        }
+
+        // the only post naming an issuer may still correct its capitals
+        $only = ldPost($category, 'Quyết định');
+        ldSave($only, ldData('9/QĐ-UBND', '2026-05-01', 'ubnd xã'), $editor);
+        ldSave($only, ldData('9/QĐ-UBND', '2026-05-01', 'UBND xã'), $editor);
+        expect(LegalDocumentDetail::query()->whereKey($only->id)->value('issuer'))->toBe('UBND xã');
+    });
+});
+
+it('reads the post\'s categories again under the lock, so a post moved out of the section meanwhile is refused', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Công văn');
+        $post->load('taxonomies');
+        expect($post->primaryCategory()?->id)->not->toBeNull();
+
+        $elsewhere = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
+        $elsewhere->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-ld']);
+        Entry::query()->findOrFail($post->id)->assignCategories([$elsewhere->id]);
+
+        expect(ldRejection(fn () => ldSave($post, ldData('12/CV'), $editor)))->toBe('not_in_section')
+            ->and(LegalDocumentDetail::query()->count())->toBe(0);
+    });
+});
+
+it('opens the section\'s list from an address only while the plan includes it', function (): void {
+    ldSwitch(1, false);
+    [$editor, $post] = app(Tenancy::class)->enter(1, function (): array {
+        $editor = ldEditor();
+
+        return [$editor, ldPost(ldSection(), 'Nghị định riêng')];
+    });
+
+    $open = fn () => app(Tenancy::class)->enter(1, fn () => Livewire::withQueryParams(['section' => LegalDocumentSection::KEY])
+        ->actingAs($editor)->test(Index::class));
+
+    // off: the address opens what a section the website does not have opens (the pages list)
+    $open()->assertSet('entryType', 'page')->assertSet('viewKey', 'entries.page')->assertDontSee('Nghị định riêng');
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY)))->toBeTrue();
+
+    ldSwitch(1, true);
+    $open()->assertSet('entryType', 'post')->assertSet('viewKey', 'entries.post.'.LegalDocumentSection::KEY)->assertSee('Nghị định riêng');
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY)))->toBeFalse();
 });

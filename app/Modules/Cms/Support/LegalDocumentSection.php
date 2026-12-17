@@ -31,7 +31,11 @@ final readonly class LegalDocumentSection
         return $this->entitlement->featureEnabled(self::FEATURE);
     }
 
-    /** Whether the section with $key is hidden from the current website: only this section, and only while it is off. */
+    /**
+     * Whether the section with $key is hidden from the current website: only this section, and only
+     * while it is off. Every screen that lists, opens or counts a section asks this with the section's
+     * key, and treats a hidden one as a section the website does not have.
+     */
     public function hides(string $key): bool
     {
         return $key === self::KEY && ! $this->enabled();

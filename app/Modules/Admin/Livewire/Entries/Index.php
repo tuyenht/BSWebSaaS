@@ -54,6 +54,7 @@ use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -4033,7 +4034,9 @@ final class Index extends Component
         // asked once per request (mount and render both need it); never kept across requests
         if ($this->sectionFor !== $this->section) {
             $this->sectionFor = $this->section;
-            $this->sectionRow = ContentSection::query()->where('key', $this->section)->first();
+            $row = ContentSection::query()->where('key', $this->section)->first();
+            // a section the website's plan leaves out opens as one it does not have
+            $this->sectionRow = $row instanceof ContentSection && app(LegalDocumentSection::class)->hides($row->key) ? null : $row;
         }
 
         return $this->sectionRow;

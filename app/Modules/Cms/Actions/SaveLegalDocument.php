@@ -38,6 +38,7 @@ use Illuminate\Support\Facades\Gate;
  *   - The number is unique per issuer and year on the website, case ignored (the table's unique key, so
  *     two saves at once cannot both pass); a clash is DuplicateLegalDocumentException, written in a
  *     savepoint so the caller's transaction goes on. A post in the Trash still holds its number.
+ *   - An issuer the website already uses, in other capitals, is stored as it is already spelt there.
  *   - Nothing changed, nothing written. The model writes the post's search words again when the number
  *     is new or changed (EntrySearchWords).
  *
@@ -69,6 +70,7 @@ final readonly class SaveLegalDocument
             $locked = Entry::query()->whereKey($entry->id)->lockForUpdate()->first()
                 ?? throw (new ModelNotFoundException)->setModel(Entry::class, [$entry->id]);
             $entry->setRawAttributes($locked->getAttributes(), true);
+            $entry->unsetRelation('taxonomies'); // categories loaded before the lock may be stale: the section check reads them again
 
             if (! Gate::forUser($actor)->allows('update', $entry)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
@@ -89,7 +91,7 @@ final readonly class SaveLegalDocument
                 'doc_number' => $data->docNumber,
                 'issued_on' => $data->issuedOn->toDateString(),
                 'effective_on' => $data->effectiveOn?->toDateString(),
-                'issuer' => $data->issuer,
+                'issuer' => $this->spellingOf($data->issuer, $entry->id),
                 'validity' => $data->validity,
             ]);
             if ($detail->exists && ! $detail->isDirty()) {
@@ -111,12 +113,30 @@ final readonly class SaveLegalDocument
         });
     }
 
+    /**
+     * The spelling the website already stores for $issuer on another post, case ignored, or $issuer when
+     * none does, so one issuer is shown and suggested under one spelling. One lookup on the index
+     * (site_id, issuer_key, …).
+     */
+    private function spellingOf(string $issuer, int $entryId): string
+    {
+        $stored = LegalDocumentDetail::query()
+            ->whereRaw('issuer_key = lower(?)', [$issuer])
+            ->where('entry_id', '<>', $entryId)
+            ->selectRaw('issuer::text as spelling')
+            ->limit(1)
+            ->toBase()
+            ->value('spelling');
+
+        return is_string($stored) ? $stored : $issuer;
+    }
+
     /** The ulid of the other post (in the Trash too) that holds this issuer's number for that year, or null. */
     private function holderOf(LegalDocumentData $data, int $year, int $entryId): ?string
     {
         $ulid = Entry::withTrashed()
             ->join('legal_document_details as d', static fn (JoinClause $join) => $join->on('d.entry_id', '=', 'entries.id')->on('d.site_id', '=', 'entries.site_id'))
-            ->where('d.issuer', $data->issuer)
+            ->whereRaw('d.issuer_key = lower(?)', [$data->issuer])
             ->where('d.doc_number', $data->docNumber)
             ->where('d.issued_on', '>=', sprintf('%04d-01-01', $year))
             ->where('d.issued_on', '<', sprintf('%04d-01-01', $year + 1))

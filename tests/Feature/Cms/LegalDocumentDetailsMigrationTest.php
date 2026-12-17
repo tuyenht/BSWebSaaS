@@ -64,7 +64,7 @@ it('rolls legal_document_details back and forward on a real database', function 
             ->and($shape['grants'])->toBe(['DELETE', 'INSERT', 'SELECT', 'UPDATE'])
             ->and($shape['columns'])->toBe([
                 'entry_id:int8:NO', 'site_id:int8:NO', 'doc_number:citext:NO', 'issued_on:date:NO', 'effective_on:date:YES',
-                'issuer:citext:NO', 'validity:varchar:NO', 'created_at:timestamptz:YES', 'updated_at:timestamptz:YES',
+                'issuer:citext:NO', 'issuer_key:text:YES', 'validity:varchar:NO', 'created_at:timestamptz:YES', 'updated_at:timestamptz:YES',
             ])
             ->and($shape['checks'])->toBe([
                 'legal_document_details_doc_number_check', 'legal_document_details_entry_id_fkey', 'legal_document_details_issuer_check',
@@ -72,7 +72,7 @@ it('rolls legal_document_details back and forward on a real database', function 
             ])
             ->and(implode("\n", $shape['indexes']))
             ->toContain('legal_document_details_site_issued_idx ON public.legal_document_details USING btree (site_id, issued_on DESC, entry_id)')
-            ->toContain('legal_document_details_site_issuer_issued_idx ON public.legal_document_details USING btree (site_id, ((issuer)::text), issued_on DESC, entry_id)')
+            ->toContain('legal_document_details_site_issuer_issued_idx ON public.legal_document_details USING btree (site_id, issuer_key, issued_on DESC, entry_id)')
             ->toContain('UNIQUE INDEX legal_document_details_number_unique ON public.legal_document_details USING btree (site_id, issuer, doc_number, EXTRACT(year FROM issued_on))');
 
         $migration->down();
@@ -160,7 +160,11 @@ it('serves the list and its issuer filter from their indexes for app_user under 
         $newest = LegalDocumentDetail::query()->where('issued_on', '<', '2026-01-01')->orderByDesc('issued_on')->orderBy('entry_id')->limit(21)->toBase();
         expect($plan($newest))->toContain('legal_document_details_site_issued_idx')->toMatch('/Index Cond: .*site_id = .*issued_on < /');
 
-        $byIssuer = LegalDocumentDetail::query()->whereRaw('legal_document_details.issuer::text = ?', ['Chính phủ'])->orderByDesc('issued_on')->orderBy('entry_id')->limit(21)->toBase();
-        expect($plan($byIssuer))->toContain('legal_document_details_site_issuer_issued_idx')->toMatch('/Index Cond: .*issuer\)::text = /');
+        $byIssuer = LegalDocumentDetail::query()->whereRaw('legal_document_details.issuer_key = lower(?)', ['CHÍNH PHỦ'])->orderByDesc('issued_on')->orderBy('entry_id')->limit(21)->toBase();
+        expect($plan($byIssuer))->toContain('legal_document_details_site_issuer_issued_idx')->toMatch('/Index Cond: .*issuer_key = /');
+
+        // the save's lookup of the spelling the website already uses
+        $spelling = LegalDocumentDetail::query()->whereRaw('issuer_key = lower(?)', ['CHÍNH PHỦ'])->where('entry_id', '<>', 1)->limit(1)->toBase()->select(DB::raw('issuer::text'));
+        expect($plan($spelling))->toContain('legal_document_details_site_issuer_issued_idx')->toMatch('/Index Cond: .*issuer_key = /');
     });
 });
