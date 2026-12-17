@@ -735,11 +735,12 @@ it('works on the queue kept apart for slow receivers, within its supervisor\'s t
         ->and($job->timeout)->toBeLessThan(config('horizon.defaults.supervisor-tracking.timeout'));
 });
 
-it('holds every website back while the service is busy or down, without using up their tries', function (int $status, ?string $asked, int $seconds): void {
+it('holds every website back while the service is busy or down, without using up their tries', function (?int $status, ?string $asked, int $seconds): void {
     inPage(1, 'mot');
     inPage(2, 'hai');
     inEmptyQueue();
-    inAnswers($status, $asked === null ? [] : ['Retry-After' => $asked]);
+    Http::swap(new Factory);
+    Http::fake(fn () => $status === null ? throw new ConnectionException('Hết giờ chờ') : Http::response('', $status, $asked === null ? [] : ['Retry-After' => $asked]));
     inRun(new AnnounceSitePages(1));
 
     inAnswers(200);
@@ -759,6 +760,7 @@ it('holds every website back while the service is busy or down, without using up
     'a longer time' => [429, '900', 900],
     'a time beyond reason' => [429, '999999', 1800],
     'a fault of theirs' => [503, null, 300],
+    'no connection' => [null, null, 300],
 ]);
 
 it('counts the tries made before it was held back', function (): void {
