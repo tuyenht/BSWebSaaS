@@ -38,7 +38,7 @@ use Throwable;
  * (filed as spam) at 5 a minute, and every post that passed validation at 20 a minute, so the many
  * people behind one mobile carrier's address are not refused for each other's clean leads.
  * Past the website's hourly ceiling (`forms.lead_ceilings.submissions_per_site_per_hour`, counted
- * per site_id by SubmitForm for a lead that passed the honeypot and the bot check, each file sent
+ * per site_id by SubmitForm for a lead that passed the honeypot and the bot check, each file kept
  * counting one more) a person is never refused: the lead is saved, flagged for review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
  *
@@ -118,9 +118,9 @@ final readonly class FormSubmissionController
             ],
             files: $files,
             host: $request->getHost(),
-            // The lead and each file it carries count toward the website's hour, once SubmitForm has
+            // The lead and each file kept with it count toward the website's hour, once SubmitForm has
             // found the lead clean: a post that fails the checks never uses the hour up.
-            ceilingWeight: 1 + $sent,
+            ceilingWeight: 1,
         );
         if ($failures !== null && $lead->status === 'spam') {
             RateLimiter::hit($failures, self::DECAY_SECONDS);

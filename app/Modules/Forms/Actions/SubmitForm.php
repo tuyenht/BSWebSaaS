@@ -33,7 +33,8 @@ use Throwable;
  * lead), up to the website's hourly mail ceiling (LeadMailCeiling: past it the lead is kept and
  * listed, only the email is held back). The website's hourly submission ceiling
  * (`forms.lead_ceilings.submissions_per_site_per_hour`, per site_id) counts only a lead that passed
- * the honeypot and the bot check, weighed by $ceilingWeight (the lead and each file it carries), so
+ * the honeypot and the bot check, weighed by $ceilingWeight plus each file kept with it (at most the
+ * field's «Số tệp tối đa» per field, whatever the sender sends; a refused file is given back), so
  * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
  * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
  * controller's cross-site check). A lead past the ceiling is never refused: it is stored 'new' with
@@ -61,8 +62,8 @@ final readonly class SubmitForm
      * @param  array{ip?: string|null, user_agent?: string|null, source_url?: string|null}  $meta
      * @param  array<string, list<UploadedFile>>  $files  the files sent, by file field key
      * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
-     * @param  int  $ceilingWeight  what this lead weighs on the website's hourly submission ceiling (1 + the
-     *                              files sent); 0 counts nothing (no request: an import, a test)
+     * @param  int  $ceilingWeight  what the lead itself weighs on the website's hourly submission ceiling (1 from a
+     *                              request; each file kept with it adds one); 0 counts nothing (no request: an import, a test)
      */
     public function handle(
         Form $form,
@@ -77,7 +78,10 @@ final readonly class SubmitForm
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
         $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
-        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight);
+        // Each file counts up to its field's number (the most that can be kept): what the sender sends
+        // past it weighs nothing; the files then not kept are given back below.
+        $fileWeight = $ceilingWeight > 0 ? $this->keepableFiles($form, $files) : 0;
+        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight + $fileWeight);
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -96,6 +100,9 @@ final readonly class SubmitForm
         ]);
 
         $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
+        if (! $isSpam) {
+            $this->giveBack($form, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+        }
 
         if ($overCeiling) {
             LeadMailCeiling::heldBack($form);
@@ -174,6 +181,39 @@ final readonly class SubmitForm
         }
 
         return $rows;
+    }
+
+    /**
+     * How many of the files sent the form could keep: per file field, at most its «Số tệp tối đa».
+     *
+     * @param  array<string, list<UploadedFile>>  $files
+     */
+    private function keepableFiles(Form $form, array $files): int
+    {
+        $count = 0;
+        foreach ($form->fields as $field) {
+            if ($field->type === FormFieldTypes::FILE && FormFieldTypes::isCollectable($field)) {
+                $count += min(count($files[$field->key] ?? []), FormFieldTypes::maxFiles($field));
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Takes the files counted but not kept (refused, not written, or a lead past the ceiling) off the
+     * website's hour. A counter store that fails keeps the higher count: reported, never thrown.
+     */
+    private function giveBack(Form $form, int $files): void
+    {
+        if ($files <= 0) {
+            return;
+        }
+        try {
+            RateLimiter::decrement('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $files);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**
