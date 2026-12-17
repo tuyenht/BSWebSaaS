@@ -144,12 +144,12 @@ trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
 trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
 trap 'die "cửa sổ hoặc phiên tmux bị đóng (HUP)"' HUP
 expect() { if [ "$2" = "$3" ]; then printf 'OK   %s = %s\n' "$1" "$2"; else die "$1: được '$2', cần '$3'"; fi; }
-need_state() { [ -s "$STATE/$1" ] || die "thiếu $STATE/$1 (bước $2 chưa chạy xong lần nào); chạy lại từ bước $2"; }
+need_state() { [ -s "$STATE/$1" ] || refuse "thiếu $STATE/$1 (bước $2 chưa chạy xong lần nào); chạy lại từ bước $2"; }
 fresh() {
     local age m
-    m=$(stat -c %Y "$1" 2>/dev/null) || die "thiếu $1; chạy lại từ đầu"
+    m=$(stat -c %Y "$1" 2>/dev/null) || refuse "thiếu $1. Chạy lại từ đầu: bash $SELF run $OLD $TARGET"
     age=$(( $(date +%s) - m ))
-    [ "$age" -le "$MAX_AGE" ] || die "$2 đã cũ ($(( age / 60 )) phút). Chạy lại từ đầu: bash $SELF run $OLD $TARGET"
+    [ "$age" -le "$MAX_AGE" ] || refuse "$2 đã cũ ($(( age / 60 )) phút). Chạy lại từ đầu: bash $SELF run $OLD $TARGET"
 }
 take_lock() {
     [ -z "$LOCKED" ] || return 0
@@ -429,22 +429,24 @@ moved() { # MIXED=1 when part of the wave is on prod; FIN=1 when all of it is an
     return 0
 }
 same_server_files() { git -C "$PROD" diff --quiet "$TARGET" "$1" -- "$CF" "$CTX"; }   # a later release left them as the wave set them
+next_step() { if [ -s "$STATE/s2-ok" ]; then echo 3; else echo 2; fi; }   # where a half-done wave goes on
 no_later() { # steps 2 and 3: not after the wave finished; past TARGET only when a later release left the server files alone
     local h
     h=$(git -C "$PROD" rev-parse HEAD)
     if after_target "$h" && [ -z "$FIN" ]; then
-        [ "$CUR" != 1 ] || refuse "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF 2"
-        same_server_files "$h" || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $CTX: không chạy tiếp bước $CUR. Nhắn AI"
+        [ "$CUR" != 1 ] || refuse "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF $(next_step)"
+        same_server_files "$h" || refuse "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $CTX: không chạy tiếp bước $CUR. Nhắn AI"
         # that release's own restarts and errors are not the wave's: measure from the first resume after it, once per
         # release (a second resume keeps the start, or it would hide the errors of the first)
         if [ "$CUR" = "$START" ] && [ "$(cat "$STATE/measured" 2>/dev/null || true)" != "$h" ]; then
             backends > "$STATE/backends-before"
             date -u +%FT%TZ > "$STATE/t2"
+            rm -f "$STATE/t3-up"
             printf '%s\n' "$h" > "$STATE/measured"
         fi
         echo "LƯU Ý prod đã ở ${h:0:8}, sau đích ${TARGET:0:8} (bộ khung đã deploy tiếp khi đợt này còn dở): chạy tiếp phần còn lại trên commit đó"
     fi
-    [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"): không làm lại bước $CUR. Kiểm tra lại: bash $SELF 4 ; lùi: bash $SELF rollback"
+    [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"): không làm lại bước $CUR.$(after_target "$h" || printf " Kiểm tra lại: bash %s 4 ;" "$SELF") Lùi: bash $SELF rollback"
 }
 
 s0() {
@@ -456,7 +458,7 @@ s0() {
         moved
         [ -z "$MIXED" ] || refuse "prod đã đổi một phần: không làm lại bước 0. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
         [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"); không làm lại"
-        if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ] && after_target "$(git -C "$PROD" rev-parse HEAD)"; then refuse "đợt này còn dở và bộ khung đã deploy tiếp: không làm lại bước 0. Chạy tiếp: bash $SELF 2"; fi
+        if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ] && after_target "$(git -C "$PROD" rev-parse HEAD)"; then refuse "đợt này còn dở và bộ khung đã deploy tiếp: không làm lại bước 0. Chạy tiếp: bash $SELF $(next_step)"; fi
         rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3" "$STATE/keys" "$STATE/vk-after" "$STATE/measured"
         [ -n "$WANT_TARGET" ] || die "thiếu commit đích (TARGET): bash $SELF run <OLD> <TARGET>"
     fi
@@ -632,11 +634,12 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     recreate_apps "$CANDIDATE"
     wait_edge "$t"
     HINT=
-    date -u +%FT%TZ > "$STATE/t3-up"
+    # kept on a second run of this step: a new time would move the errors logged since the first one out of step 4's sight
+    [ -s "$STATE/t3-up" ] || date -u +%FT%TZ > "$STATE/t3-up"
     date '+%F %T' > "$STATE/s3-ok"
 }
 s4() {
-    local x n since
+    local x n since again
     take_lock
     moved; load
     x=$(git -C "$PROD" rev-parse HEAD)
@@ -652,6 +655,7 @@ s4() {
     MIXED=1
     HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
     rm -f "$STATE/done"
+    again=$FIN   # a later look at a finished wave: the app's everyday log errors do not undo it
     FIN=   # a failed check of a finished wave is a wave not finished
     live new
     healthy
@@ -684,12 +688,14 @@ s4() {
     n=$(grep -c . <<<"$x" || true)
     [ "$n" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
     echo "     lỗi trong log app trong lúc đổi (Valkey khởi động lại, app tạo lại): $n"
-    [ "$n" -le 10 ] || { MIXED=; die "log app có $n lỗi trong lúc đổi (quá 10); các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi"; }
+    [ "$n" -le 10 ] || [ -n "$again" ] || { MIXED=; die "log app có $n lỗi trong lúc đổi (quá 10); các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi"; }
     since=$(utc "$(cat "$STATE/t3-up")")
     x=$(errors_since "$since")
     n=$(grep -c . <<<"$x" || true)
-    [ "$n" = 0 ] || { sed -n '1,8s/^/     /p' <<<"$x"; MIXED=; die "log app có $n lỗi mới từ khi app chạy lại ($since UTC); các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi"; }
-    echo "OK   log app: 0 lỗi mới từ khi app chạy lại ($since UTC)"
+    [ "$n" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
+    [ "$n" = 0 ] || [ -n "$again" ] || { MIXED=; die "log app có $n lỗi mới từ khi app chạy lại ($since UTC); các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi"; }
+    if [ "$n" = 0 ]; then echo "OK   log app: 0 lỗi mới từ khi app chạy lại ($since UTC)"
+    else echo "LƯU Ý log app có $n lỗi từ khi app chạy lại ($since UTC); đợt này đã XONG từ trước nên không dừng. Nhắn AI xem giúp"; fi
     MIXED=
     date '+%F %T' > "$STATE/done"
     DONE=1
@@ -783,7 +789,8 @@ case "$START" in
         [ -n "$DONE" ] || die "lệnh lùi chưa chạy tới cuối; không tin kết quả ở trên"
         trap - ERR INT TERM HUP
         if [ -n "$UNCHANGED" ]; then printf '\n===== XONG: prod chưa từng đổi; đã kiểm tra lại đều đạt. Log %s =====\n' "$LOG"
-        elif [ -n "$IMGONLY" ]; then printf '\n===== XONG: đã lùi RIÊNG hộp app (FrankenPHP 1.13.6); code ở %s và Valkey giữ nguyên. Nhắn AI: "đã lùi riêng hộp, xem log %s". Làm nốt đợt này khi AI bảo: bash %s 2 =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$LOG" "$SELF"
+        elif [ -n "$IMGONLY" ]; then printf '\n===== XONG: đã lùi RIÊNG hộp app (FrankenPHP 1.13.6); code ở %s và Valkey giữ nguyên. Nhắn AI: "đã lùi riêng hộp, xem log %s". %s =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$LOG" \
+            "$(if [ "$(ctr_img "$VK")" = "$VK_NEW" ]; then echo "Làm nốt đợt này khi AI bảo: bash $SELF $(next_step)"; else echo "Valkey chưa đổi: script này không làm nốt đợt được nữa, chờ AI"; fi)"
         else printf '\n===== XONG: prod đã lùi về %s, hộp app cũ, Valkey %s. Main vẫn có đợt này: lần deploy tới bằng bộ khung sẽ DỪNG ở tệp compose/docker. Nhắn AI: "đã lùi, xem log %s" =====\n' "${OLD:0:8}" "$VK_OLD_VER" "$LOG"; fi
         exit 0 ;;
 esac
