@@ -646,7 +646,10 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     [ -s "$STATE/t3-up" ] || date -u +%FT%TZ > "$STATE/t3-up"
     date '+%F %T' > "$STATE/s3-ok"
 }
-log_ok() { # both groups of errors are counted and shown before any stop; what is accepted is what a stop has shown, no more
+newest() { # the last 8 lines, told apart from the whole list: the rest is read in the log file
+    awk -v f="$APP_LOG" '{ l[NR] = $0 } END { if (NR > 8) printf "     (8 dòng mới nhất trong %d; đủ ở %s)\n", NR, f; for (i = (NR > 8 ? NR - 7 : 1); i <= NR; i++) print "     " l[i] }'
+}
+log_ok() { # both groups of errors are counted and shown before any stop; what is accepted is the count a stop has shown, no more
     local t2 up all n during since seen= x
     t2=$(utc "$(cat "$STATE/t2")"); up=$(utc "$(cat "$STATE/t3-up")")
     all=$(errors_since "$t2")
@@ -655,16 +658,16 @@ log_ok() { # both groups of errors are counted and shown before any stop; what i
     during=$(grep -c . <<<"$x" || true)
     since=$(( n - during ))
     echo "     lỗi trong log app trong lúc đổi (Valkey khởi động lại, app tạo lại): $during"
-    [ "$during" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
+    [ "$during" = 0 ] || newest <<<"$x"
     echo "     lỗi trong log app từ khi app chạy lại ($up UTC): $since"
-    [ "$since" = 0 ] || awk -v t="$up" 'substr($0, 1, 19) >= t' <<<"$all" | sed -n '1,8s/^/     /p'
+    [ "$since" = 0 ] || awk -v t="$up" 'substr($0, 1, 19) >= t' <<<"$all" | newest
     if [ "$during" -le 10 ] && [ "$since" = 0 ]; then echo "OK   log app: 0 lỗi mới, không quá 10 lỗi trong lúc đổi"; return 0; fi
     [ ! -s "$STATE/log-seen" ] || seen=$(cat "$STATE/log-seen")
     if [ -n "$LOG_READ" ] && [ "$seen" = "$t2|$n" ]; then echo "LƯU Ý log app có $n lỗi như lần dừng trước; đã có người xem, coi là không do đợt này"; return 0; fi
     MIXED=
     printf '%s\n' "$t2|$n" > "$STATE/log-seen"
     x="log app có $during lỗi trong lúc đổi (cho phép 10) và $since lỗi mới từ khi app chạy lại (cho phép 0)"
-    [ -z "$LOG_READ" ] || x="$x; số lỗi đã khác lần dừng trước: xem các lỗi mới rồi chạy lại ngay lệnh dưới đây"
+    [ -z "$LOG_READ" ] || [ -z "$seen" ] || x="$x; lần dừng trước là ${seen#*|} lỗi, có lỗi mới cần xem"
     refuse "$x; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi. Khi AI đã xem log và bảo chạy tiếp: bash $SELF 4 log-da-xem"
 }
 s4() {
@@ -774,7 +777,7 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
         sleep 20   # horizon:status would read the stopped master's records in Valkey for about 15 s
     fi
     live old
-    hold_off   # nothing of the wave is left half changed; a page that fails below must not keep the engine held
+    hold_off; NOHOLD=   # nothing of the wave is left half changed; a page that fails below must not keep the engine held
     pages_ok
     horizon_ok
     no_admin_password
