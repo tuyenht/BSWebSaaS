@@ -118,7 +118,7 @@ Quy tắc:
  - Tài khoản mã qua email: có khóa truy cập thì thư chỉ gửi khi bấm «Gửi mã 6 số tới …» (như cũ); không có khóa thì thư gửi ngay khi vào bước 2 (như cũ).
  - Câu chữ theo bảng: dòng đầu thẻ = tên nơi đăng nhập, tên miền dòng riêng (chữ mono nhỏ); câu phụ khóa truy cập «Dùng vân tay, khuôn mặt, mã PIN của máy hoặc điện thoại.» (bỏ «trên máy này»); gợi ý dưới nút «Cách nhanh và an toàn nhất».
  - Không đổi: bộ đếm 5 lần sai dùng chung mọi cách, lời mời tạo khóa sau khi qua bằng mã, route, schema.
- - Owner 17/12 09:06 «khi load các form này, tự động auto focus vào ô nhập luôn»: vào màn (và sau mỗi lần đổi cách, hủy khóa truy cập) con trỏ ở sẵn ô nhập mã; màn không có ô nhập thì ở nút chính («Dùng khóa truy cập» / «Gửi mã…»). Không dùng autofocus khi đang tạm khóa. Áp dụng cho cả email-otp-challenge và two-factor-challenge (cùng partial step-two) và trang đặt lại mật khẩu (reset-password: ô đầu tiên; hiện chưa có autofocus).
+ - Owner 17/12 09:06 «khi load các form này, tự động auto focus vào ô nhập luôn»: vào màn (và sau mỗi lần đổi cách, hủy khóa truy cập) con trỏ ở sẵn ô nhập mã; lần vào màn đầu tiên mà không có ô nhập (cách khóa truy cập, nút «Gửi mã…») thì KHÔNG tự đặt vào nút; sau khi người dùng đổi cách thì con trỏ vào nút chính hoặc ô nhập của cách đó. Không dùng autofocus khi đang tạm khóa. Áp dụng cho cả email-otp-challenge và two-factor-challenge (cùng partial step-two) và trang đặt lại mật khẩu (reset-password: ô đầu tiên; hiện chưa có autofocus).
  - Owner 17/12 09:06 «tài khoản chưa bật dịch vụ nào thì không đưa ra khuyến nghị đăng nhập bằng dịch vụ đó»: chỉ liệt kê cách tài khoản ĐÃ có — khóa truy cập chỉ khi có khóa cho đúng địa chỉ; mã khôi phục chỉ khi two_factor_recovery_codes còn mã chưa dùng; chỉ còn một cách thì ẩn «Dùng cách khác». Thông báo «trình duyệt chưa dùng được khóa truy cập» chỉ hiện khi tài khoản có khóa.
  - Kiểu dáng (owner 17/12 09:25 «chưa bám sát style của chúng ta»): bảng nay dùng đúng public/assets/css/auth.css của app (bản sao project/auth.css trên canvas) và khung layouts/auth (nền gradient, logo, auth-glass, auth-title, auth-input, auth-submit, auth-step-*) — giữ nguyên các lớp đang có trong step-two.blade.php. Thêm vào auth.css các lớp mới của bảng: .auth-step-where/.auth-step-host (tên nơi đăng nhập + tên miền dòng riêng), .auth-method-head/.auth-method-list/.auth-method/.auth-method-tag (danh sách «Dùng cách khác»), và vòng focus .auth-submit:focus-visible/.auth-step-link:focus-visible. Không đổi giá trị «Golden Standard» sẵn có của auth.css. Sửa chân trang làm theo Việc 9 (bảng vẽ chữ trắng 85% + gạch chân liên kết, đo lại cho đạt AA).
  - Mọi thiết bị/trình duyệt (owner 17/12 09:33): sửa trong auth.css cho MỌI trang đăng nhập — điện thoại (< 768px) lề ngang .auth-bg 16px (thẻ 288px ở màn 320, 358px ở 390); .auth-input 16px trên điện thoại để Safari iPhone không tự phóng to khi con trỏ vào ô (đang 15px, càng quan trọng khi tự đặt con trỏ lúc vào màn); min-height:100vh trước 100dvh làm dự phòng; vùng bấm logo ≥ 44px. Kiểm: Chrome + Firefox + Safari (WebKit, Playwright) ở 320/360/390/768/1366/1920, không cuộn ngang, nút ≥ 44px, chụp ảnh từng cỡ vào PR; thử thật trên một iPhone (Safari) và một Android (Chrome) nếu có.
@@ -128,3 +128,36 @@ Quy tắc:
  - Trình duyệt không hỗ trợ khóa truy cập chỉ biết được ở trình duyệt (admin-passkey.js): trang vẫn vẽ cách khóa truy cập trước, rồi đổi ngay sang cách mã kèm thông báo khi bsPasskeyStep báo không hỗ trợ; không để người dùng bấm vào nút khóa vô dụng.
 Test (Pest + admin-builder kiểu JS test cho phần Alpine): mặc định đúng cách mạnh nhất theo từng tổ hợp (có/không khóa × ứng dụng/email × trình duyệt hỗ trợ/không); thứ tự danh sách; hủy khóa → hiện mã; mã khôi phục chỉ đến từ danh sách; bộ đếm chung không đổi; quyền và Query Budget như cũ; focus đúng ba trường hợp trên (kiểm bằng tay bằng bàn phím, dán ghi chú vào PR).
 ```
+
+## Việc 11. Đối chiếu màn «Tên miền» với bảng 21 owner sửa ngày 17/12
+
+- **Issue:** mở issue mới «Tên miền: đối chiếu bảng 21 bản 17/12» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** đã comment bảng đối chiếu; lệch nào có thì có PR sửa đã merge (chỉ câu chữ → tầng session; đổi thời gian chờ cấp chứng chỉ → tầng owner vì là hạn mức với nơi cấp).
+
+```
+Canvas bản 1797475368-3304, project/21-ten-mien.dc.html (owner sửa sau #1605 «turn HTTPS on by itself»). Bảng nay nói: trỏ xong là xong — hệ thống tự kiểm tra, tự bật kết nối bảo mật, báo qua chuông; không còn bước bấm «Kiểm tra»/«Bật kết nối bảo mật» bắt buộc; trạng thái «Đã trỏ đúng · đang bật bảo mật»; lỗi chứng chỉ ghi «khi tên miền trỏ đúng, hệ thống sẽ tự thử lại; sửa xong, bạn cũng có thể bấm Thử lại»; Cloudflare «chuyển sang DNS only và giữ nguyên như vậy»; giới hạn thử lại «sau 60 phút» (mã hiện tại EnableHttps::RETRY_AFTER_SECONDS = 300 → 5 phút: xác nhận con số đúng theo giới hạn thật của Let's Encrypt rồi khớp mã và bảng; con số nào sai thì ghi vào issue cho owner).
+Không port lại phần đã khớp; chỉ sửa chỗ lệch (lang/*.json đủ khóa theo en.json).
+```
+
+## Việc 12. Nhắc bật bảo mật sau khi đăng nhập: ba lớp, không chặn việc (owner 17/12/2026 09:23, 10:43)
+
+- **Issue:** mở issue mới «Nhắc bật bảo mật sau đăng nhập: ba lớp» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** sau khi PR của Việc 10 merge (cùng partial step-two; không mở hai PR cùng sửa một file). Lớp 2 và 3 (khung, Tài khoản) làm được ngay trong PR riêng.
+- **Xong khi:** PR merge theo **tầng owner** (§2 đăng nhập/tài khoản: review Opus + Fable 5.2 trên đúng head); ảnh so bảng đủ trạng thái; admin preview + axe + contrast đạt.
+
+```
+Owner: «sau khi đăng nhập rồi, nếu người dùng chưa bật các tuỳ chọn nâng cao để bảo mật thì cũng nên có khuyến cáo ở đâu đó … nhưng không được làm ảnh hưởng đến các công việc của người dùng»; 10:43 «tự động xử lý theo khuyến nghị tốt nhất phù hợp».
+Bảng: canvas bản 1797479382-18c7 trở lên — project/c-buoc-2-dang-nhap.dc.html (pha «offer»), project/01-khung-quan-tri.dc.html (chấm ảnh đại diện + dòng menu, prop «secTodo»), project/23-tai-khoan-cua-toi.dc.html (thẻ «Kiểm tra bảo mật», prop «codesLeftSim»).
+Việc nên làm của tài khoản (một nguồn dùng chung cho cả ba lớp, xếp an toàn nhất trước):
+ 1. Chưa có khóa truy cập cho đúng địa chỉ (và trình duyệt hỗ trợ — chỉ biết ở trình duyệt) → «Thêm khóa truy cập».
+ 2. Bước 2 đang là mã qua email → «Bật ứng dụng xác thực» (mức cảnh báo).
+ 3. Đã bật ứng dụng xác thực mà two_factor_recovery_codes còn < 3 mã → «Tạo lại mã khôi phục» (mức cảnh báo).
+ Tính từ dữ liệu sẵn có (passkeys, two_factor_*), không thêm bảng; nếu cần lưu «Để sau» theo người dùng thì đó là cột/schema → COUNCIL trước (đề xuất: dùng lại chỗ lưu offerLater/offerNoAsk hiện có nếu đủ).
+Lớp 1 — sau bước 2 (PasskeySecondStep offerLater/offerNoAsk): chỉ khi vừa qua bằng MÃ (qua bằng khóa truy cập thì không nhắc). Hiện MỘT việc đầu danh sách trên, đúng câu chữ/biểu tượng/nút của bảng. Khóa truy cập: nút tạo ngay như hiện có; hai việc kia: nút đưa tới Tài khoản của tôi › Bảo mật đúng mục. «Để sau» = 7 ngày sau mới nhắc lại (nhắc không giới hạn số lần); «Không hỏi lại trên máy này» chỉ có với việc khóa truy cập (như cũ). Không còn việc → vào thẳng.
+Lớp 2 — khung quản trị: chấm nhỏ trên ảnh đại diện (vàng = việc 2/3, xanh = chỉ còn việc 1) + một dòng «Bảo mật tài khoản» trong menu tài khoản kèm tên việc; aria-label nút tài khoản thêm « · 1 việc bảo mật nên làm». Ẩn khi đang xem với tư cách người khác (impersonation). Không banner, không thẻ trên tổng quan, không popup.
+Lớp 3 — Tài khoản của tôi › Bảo mật: thẻ «Kiểm tra bảo mật» đứng đầu tab: chip «Tài khoản an toàn» / «N việc nên làm», danh sách theo thứ tự trên + «Thiết bị đang đăng nhập» (trung tính); làm xong việc nào thì dòng đó thành «Đã xong» và chấm ở ảnh đại diện tự mất.
+Không ép bật (không chặn đăng nhập vì thiếu khóa/ứng dụng); đo tỉ lệ bật trước khi tính tới bắt buộc.
+Test (Pest): danh sách việc theo từng tổ hợp (khóa có/không × ứng dụng/email × số mã khôi phục); qua bằng khóa → không nhắc; «Để sau» → không nhắc trong 7 ngày, nhắc lại sau đó; impersonation → không chấm; quyền + Query Budget không đổi (không thêm truy vấn N+1 ở khung — tính một lần mỗi request, eager).
+```
+

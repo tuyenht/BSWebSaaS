@@ -5,7 +5,17 @@ Nguồn: phiên điều phối 09/12/2026. Sửa file này = đổi luật cho c
 ```
 Repo tuyenht/BSWebSaaS. Đọc và tuân thủ CLAUDE.md (đặc biệt §2 bảo mật/RLS, §3 D1–D15 + §3.1 ADR-18, §5, §6 guardrails, §8 quy trình, §10.1 ACT/COUNCIL, §10.4 Definition of Done).
 Trước khi code: fetch origin, liệt kê PR mở, issue và nhánh đang sửa cùng file (gh pr list --search, gh issue list --search), dựng trên main mới nhất (§8 bước 0). Việc không tầm thường: chạy /bs:spec trước (CLAUDE.md §10); diff lớn: /bs:review trước khi commit.
-Không thiết kế màn hình (CLAUDE.md §8 «No session designs screens»): chỉ port 1:1 bảng thiết kế của owner — mở bảng theo skill bs-design-canvas (bản sao plans/design-canvas/admin/project/<file>.dc.html), đối chiếu bản sao khớp canvas artifact b61448fc-653a-4911-9029-f9b5d165d8fd trước khi port. Màn nào chưa có bảng thì ghi «⏸ chờ owner thiết kế» và chỉ làm backend + test. Không sửa canvas trừ chỗ prompt này cho phép đích danh.
+Không thiết kế màn hình (CLAUDE.md §8 «No session designs screens»): chỉ port 1:1 bảng thiết kế của owner — mở bảng theo skill bs-design-canvas (bản sao plans/design-canvas/admin/project/<file>.dc.html), đối chiếu bản sao khớp canvas artifact b61448fc-653a-4911-9029-f9b5d165d8fd trước khi port. Màn nào chưa có bảng thì ghi «⏸ chờ owner thiết kế» và chỉ làm backend + test. Không sửa canvas trừ chỗ prompt này cho phép đích danh. Cần vẽ hoặc sửa bảng (màn chưa có bảng, bảng thiếu trạng thái, bảng mâu thuẫn mã): không hỏi owner trong chat — mở issue nhãn `canvas-request` + nhãn `phong:` của chính phòng (bảng nào, cần gì, vì sao, trạng thái nào), xếp việc phụ thuộc vào «Đang chờ: canvas-request #n»; phía Artifact tự vẽ, trả bản canvas trong issue và gỡ nhãn, rồi phòng port theo bản đó (owner 17/12/2026, chi tiết `/bs:phong` bước 5a).
+
+Hết việc «Làm được» mà còn việc chờ bảng canvas (owner 17/12 12:11: «tránh trường hợp có phòng nào đó không có việc làm, dừng chờ thì lại mất thời gian»): không dừng phiên. Chạy vòng chờ rẻ dưới đây; nhãn `canvas-request` được gỡ (bảng đã vẽ) hoặc có việc mới mang nhãn phòng thì quay lại bước 3 của `/bs:phong` và làm ngay. Mỗi lệnh chờ tối đa 9 phút (giới hạn của lệnh); lặp lại tối đa 6 lần (khoảng 1 giờ), hết thì mới comment «đang chờ» và dừng như cũ.
+```bash
+R=repos/tuyenht/BSWebSaaS; ROOM=<TT|TT2|TT3|Design>; WAIT="<số issue đang chờ, cách nhau bởi dấu cách>"
+base=$(gh api "$R/issues?labels=phong:$ROOM&state=open&per_page=100" --jq '[.[].number]|sort|join(",")')
+for i in $(seq 1 27); do sleep 20
+  for n in $WAIT; do gh api "$R/issues/$n" --jq '[.labels[].name]|index("canvas-request")' | grep -q null && { echo "READY #$n"; exit 0; }; done
+  now=$(gh api "$R/issues?labels=phong:$ROOM&state=open&per_page=100" --jq '[.[].number]|sort|join(",")'); [ "$now" != "$base" ] && { echo "NEW WORK"; exit 0; }
+done; echo "STILL WAITING"
+```
 Giá niêm yết CHƯA gồm VAT; thuê bao cloud VAT 10% (docs/notes/billing-pricing-spec.md §12.11, §12.13).
 Bảng đối chiếu tính năng: docs/notes/feature-status.md — khi một tính năng đổi trạng thái, cập nhật dòng tương ứng trong cùng PR; bảng giá chỉ được hứa điều đã ✅.
 Merge (CLAUDE.md §8 bước 9, owner 09/12/2026): PR tầng owner được phòng tự merge khi trên đúng head: CI xanh + review Opus đạt; PR có bảng dữ liệu (schema, migration, index), bảo mật (§2) hoặc tiền thì thêm review Fable đạt. Quyết định merge phải là khuyến nghị đã qua đề xuất → phản biện → chỉnh sửa → chọn lọc (các phương án: merge ngay · sửa trước · tách PR · chờ owner); chỉ merge khi «merge ngay» là khuyến nghị duy nhất còn lại, ghi các phương án và lý do loại vào thân PR hoặc comment. Merge bằng plans/tools/pr-merge.sh. Deploy prod vẫn cần owner OK từng bản; nâng phiên bản lớn (major) vẫn cần owner đồng ý trước (CLAUDE.md §1).

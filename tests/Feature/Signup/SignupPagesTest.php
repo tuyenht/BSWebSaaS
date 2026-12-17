@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
@@ -325,6 +326,12 @@ it('keeps a proved code when a read after it fails, so «Xác minh» again finis
     expect(suText($page))->toContain(__('signup.page.error.check_failed'))
         ->and($page->getContent())->toContain('name="code[]"')->toContain('value="'.$code[0].'"')
         ->and($page->getContent())->not->toContain('su-otp bad')->not->toContain('aria-invalid');
+
+    // it fails again: the session is renewed again, and the proof goes with it
+    suVerify($code)->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    expect($GLOBALS['suSession'])->not->toBe($failed)
+        ->and($session->getHandler()->read($failed))->toBe('');
+    $failed = $GLOBALS['suSession'];
 
     // the key is back: the same press finishes it, with a new session id
     config(['billing.trial_claim_keys.current.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
@@ -644,7 +651,7 @@ it('lets a tab left open on an older sign-up neither check, resend nor drop the 
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($newer);
 });
 
-it('keeps a proved sign-up when step 2 is sent again: Back and resubmit, or a second press that raced the first', function (): void {
+it('keeps a proved sign-up when step 2 is sent again in the proved session, and lets a second press that raced the first finish nothing', function (): void {
     suStart(suEmail());
     $code = suCode();
     $token = (string) suToken();
@@ -661,13 +668,102 @@ it('keeps a proved sign-up when step 2 is sent again: Back and resubmit, or a se
     suSend('POST', '/dang-ky/gui-lai-ma', suKey($key))->assertSessionHasNoErrors();
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
 
-    // the second of two presses at once, read from the session before the first renewed it
+    // the second of two presses at once, read from the session before the first renewed it: it cannot be
+    // told from a copy someone else holds, so it finishes nothing and sets no cookie. The renewed session
+    // still holds the proved sign-up (checked below with its id). A real browser usually ends on the
+    // second answer, with the old id, and starts again at step 1; the once-guard on the form
+    // (resources/js/signup.js) is what keeps a second press from being sent.
+    $new = (string) $GLOBALS['suSession'];
     $handler->write($old, $before);
     $GLOBALS['suSession'] = $old;
+    $second = suVerify($code, $key)->assertStatus(303);
+    expect($second->headers->getCookies())->toBe([])
+        ->and(app('session')->driver()->has(SignupController::VERIFIED))->toBeFalse();
+    $GLOBALS['suSession'] = $new;
+    suPage();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+});
+
+it('hands a proved code to the session it renewed only: a copy of the session from before, written back by a request that raced the renewal, finishes nothing', function (): void {
+    // no session lock on the route: a lock taken before the CSRF check and the per-network limit lets
+    // a few posts with one made-up session id hold the shared workers
+    expect(Route::getRoutes()->getByName('signup.verify')?->locksFor())->toBeNull();
+
+    suStart(suEmail());
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($old);
+
     suVerify($code, $key)->assertSessionHasNoErrors();
-    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
-        ->and($GLOBALS['suSession'])->not->toBe($old)
-        ->and($handler->read($old))->toBe('');
+    $new = (string) $GLOBALS['suSession'];
+    expect($handler->read($old))->toBe('');
+
+    // any request sent with the old id (a page, another post) that read it before the renewal and saved
+    // it after brings the old session back, sign-up and all; a code proved is no longer checked, so any
+    // six digits reach the proof, which is the renewed session's alone
+    $handler->write($old, $before);
+    $GLOBALS['suSession'] = $old;
+    $copy = suVerify('000000', $key);
+    $copy->assertStatus(303)->assertRedirect('https://signup.test/dang-ky');
+    $session = app('session')->driver();
+    expect($copy->headers->getCookies())->toBe([])
+        ->and($session->getId())->toBe($old)
+        ->and($session->has(SignupController::TOKEN))->toBeFalse()
+        ->and($session->has(SignupController::VERIFIED))->toBeFalse();
+
+    // the renewed session still holds the proved sign-up: step 3
+    $GLOBALS['suSession'] = $new;
+    expect(suPage()->getContent())->toContain(__('signup.page.website.title'))
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+});
+
+it('lets a copy of the session from before the renewal neither drop a proved sign-up with «Đổi email» nor read its details back', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($old);
+
+    suVerify($code, $key)->assertSessionHasNoErrors();
+    $new = (string) $GLOBALS['suSession'];
+
+    // the copy written back by a request that raced the renewal still names the sign-up and its form key
+    $handler->write($old, $before);
+    $GLOBALS['suSession'] = $old;
+    $copy = suSend('POST', '/dang-ky/doi-email', suKey($key));
+    $copy->assertStatus(303)->assertRedirect('https://signup.test/dang-ky')
+        ->assertSessionHasErrors(['form' => __('signup.page.error.gone')])
+        ->assertSessionMissing('_old_input');
+    $session = app('session')->driver();
+    expect($copy->headers->getCookies())->toBe([])
+        ->and($session->has(SignupController::TOKEN))->toBeFalse()
+        ->and(app(PendingSignups::class)->find($token))->not->toBeNull();
+
+    // the renewed session still holds the proved sign-up: step 3
+    $GLOBALS['suSession'] = $new;
+    expect(suPage()->getContent())->toContain(__('signup.page.website.title'))
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+});
+
+it('never lets a browser or a cache keep steps 1 to 3, which show the email typed or its masked form', function (): void {
+    expect(suPage()->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+
+    $email = suEmail();
+    suStart($email);
+    $verify = suPage();
+    expect(suText($verify))->toContain(SignupController::mask($email))
+        ->and($verify->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+
+    suVerify(suCode())->assertSessionHasNoErrors();
+    $website = suPage();
+    expect($website->getContent())->toContain(__('signup.page.website.title'))
+        ->and($website->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
 });
 
 it('keeps the browser on its proved session when a second press of «Xác minh» arrives after the first one renewed it', function (): void {

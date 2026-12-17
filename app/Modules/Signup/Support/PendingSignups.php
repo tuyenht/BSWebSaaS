@@ -219,8 +219,9 @@ final class PendingSignups
         }
 
         if ($right) {
-            // one atomic claim: of two checks with the right code at once, only the first passes
-            if (! $this->store()->add($this->usedKey($token), 1, now()->addMinutes(self::PENDING_MINUTES))) {
+            // one atomic claim: of two checks with the right code at once, only the first passes. The proof
+            // is held by no session yet: the caller hands it to the session it renews (holdProof())
+            if (! $this->store()->add($this->usedKey($token), '', now()->addMinutes(self::PENDING_MINUTES))) {
                 return SignupRefusal::Expired;
             }
             $this->dropCode($token);
@@ -251,6 +252,24 @@ final class PendingSignups
         $record = $this->record($token);
 
         return $record !== null && $this->used($token) ? $this->toSignup($token, $record) : null;
+    }
+
+    /**
+     * Hands the proof of a proved sign-up to one session (the one renewed for it): only that session may
+     * go on from the proof again (holdsProof()). A copy of the session from before the renewal, brought
+     * back by any request that read it first and saved it after, holds the sign-up but not its proof.
+     */
+    public function holdProof(string $token, string $session): void
+    {
+        $this->store()->put($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES));
+    }
+
+    /** Whether $session is the one the proof of this sign-up was handed to (holdProof()). */
+    public function holdsProof(string $token, string $session): bool
+    {
+        $holder = $this->store()->get($this->usedKey($token));
+
+        return is_string($holder) && $holder !== '' && hash_equals($holder, $this->sessionKey($session));
     }
 
     /**
