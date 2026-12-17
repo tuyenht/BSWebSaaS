@@ -26,8 +26,9 @@
 # · 4 smoke: versions, init as PID 1 and no zombies, pages, Horizon, session, untouched backends, error log.
 # Downtime: Valkey about 1.4 s (08/12: requests needing the session or cache fail meanwhile); the app recreate gives 502 at
 # the edge until Octane answers (estimated 5-20 s, timed by step 3). PostgreSQL, PgBouncer and Caddy never restart.
-# Rollback = the app image first (it serves the site), then the checkout back to OLD, then Valkey back to 8.1.12. After a
-# later engine release moved prod past TARGET it puts back the app image only, and leaves the checkout and Valkey.
+# Rollback = the checkout back to OLD first (so the app trio is recreated from OLD's compose file; a git that cannot write
+# does not hold the image back), then the app image, then Valkey back to 8.1.12. After a later engine release moved prod
+# past TARGET it puts back the app image only, and leaves the checkout and Valkey.
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
@@ -304,6 +305,36 @@ tree_clean() {
     x=$(git -C "$PROD" status --porcelain --no-renames --untracked-files=no) || die "git status trong $PROD lỗi"
     [ -z "$x" ] || die "cây prod có tệp sửa tay: $(printf '%s' "$x" | cut -c4- | tr '\n' ' '). Nhắn AI"
 }
+added_left() { # files OLD..TARGET adds that sit in the tree while HEAD is OLD: an interrupted merge wrote them, untracked
+    local p
+    while IFS= read -r -d '' p; do [ ! -e "$PROD/$p" ] && [ ! -L "$PROD/$p" ] || printf '%s\n' "$p"; done \
+        < <(git -C "$PROD" diff -z --no-renames --diff-filter=A --name-only "$OLD" "$TARGET")
+}
+GITWHY=
+git_back() { # the prod checkout back to OLD; returns 1 with GITWHY when git cannot (rollback then still puts the app image back)
+    local p x g
+    g=$(git -C "$PROD" rev-parse --absolute-git-dir) || { GITWHY="git trong $PROD báo lỗi. Nhắn AI"; return 1; }
+    for _ in 1 2 3; do
+        x=
+        for p in index HEAD ORIG_HEAD; do [ ! -e "$g/$p.lock" ] || x+="$g/$p.lock "; done
+        [ -n "$x" ] || break
+        sleep 2
+    done
+    [ -z "$x" ] || { GITWHY="khóa git ${x% } còn đó (một lệnh git đang chạy hoặc bị ngắt): ĐỪNG tự xóa khóa; nhắn AI"; return 1; }
+    # OLD..TARGET = compose, docker/, scripts/deploy, tests, docs: nothing the app reads
+    git -C "$PROD" reset -q --hard "$OLD" || { GITWHY="lệnh 'git reset' trong $PROD báo lỗi (dòng của git ở trên; ổ đĩa đầy?). Chạy lại: bash $SELF rollback ; dừng lần nữa thì nhắn AI"; return 1; }
+    # files an interrupted merge wrote before the index knew them: untracked now, and the next merge would refuse them
+    while IFS= read -r p; do
+        if [ -f "$PROD/$p" ] && [ ! -L "$PROD/$p" ] && [ "$(git -C "$PROD" hash-object --no-filters "$p")" = "$(git -C "$PROD" rev-parse "$TARGET:$p")" ]; then rm -f "$PROD/$p"
+        else echo "LƯU Ý tệp $p trong cây prod không thuộc ${OLD:0:8} và khác bản của #$PR: để nguyên, AI xem"; fi
+    done < <(added_left)
+    x=$(git -C "$PROD" status --porcelain --no-renames --untracked-files=no) || x="(git status lỗi)"
+    if [ "$(git -C "$PROD" rev-parse HEAD)" != "$OLD" ] || [ -n "$x" ]; then
+        GITWHY="cây prod chưa về đúng ${OLD:0:8} sau 'git reset'. Nhắn AI"
+        return 1
+    fi
+    echo "OK   commit prod = $OLD"
+}
 target_ok() { # TARGET is the wave PR's merge commit on GitHub
     local j
     [[ "$PR" =~ ^[0-9]+$ ]] || die "số PR trong script còn là chỗ trống"
@@ -512,12 +543,14 @@ s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not tou
     expect "tag $IMAGE vẫn là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
     ids_of "${APPS[@]}" > "$STATE/apps-before-vk"
     [ -s "$STATE/t2" ] || date -u +%FT%TZ > "$STATE/t2"
+    # before the merge: a compose error stops here with prod untouched (at OLD it shows Valkey as it runs; the real
+    # `up` below is --no-deps on valkey alone)
+    [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
     MIXED=1
     HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
     [ "$head" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
     if [ "$(ctr_img "$VK")" != "$VK_NEW" ]; then
-        dry_up valkey
         [ -s "$STATE/keys" ] || { dbsize > "$STATE/keys"; [ "$(cat "$STATE/keys")" -gt 0 ] || die "không đọc được số khóa của Valkey"; }
         echo "     số khóa ngay trước khi đổi: $(cat "$STATE/keys")"
         t=$(date +%s%N)
@@ -591,7 +624,11 @@ s4() {
     x=$(docker inspect -f '{{.State.StartedAt}}' bsweb_prod_scheduler)
     n=$(( 150 - ($(date +%s) - $(date -d "$x" +%s)) ))
     if [ "$n" -gt 0 ]; then echo "     chờ ${n}s cho scheduler chạy đủ 150 giây rồi đếm tiến trình zombie"; sleep "$n"; fi
-    expect "tiến trình zombie trong scheduler" "$(docker top bsweb_prod_scheduler -eo stat | awk 'NR > 1 && $1 ~ /^Z/' | grep -c . || true)" "0"
+    # docker top needs a pid column (`-eo stat` alone is refused); a failed read stops here, it never counts as 0
+    x=$(docker top bsweb_prod_scheduler -eo pid,stat) || die "không đọc được danh sách tiến trình của scheduler (docker top): chưa đếm được zombie"
+    [ "$(awk 'NR == 1 {print $1, $2}' <<<"$x")" = "PID STAT" ] && [ "$(awk 'NR > 1' <<<"$x" | grep -c . || true)" -gt 0 ] \
+        || die "docker top của scheduler trả về dạng lạ: $(head -c 200 <<<"$x" | tr '\n' ' ')"
+    expect "tiến trình zombie trong scheduler" "$(awk 'NR > 1 && $2 ~ /^Z/' <<<"$x" | grep -c . || true)" "0"
     x=$(restarts)
     [ -z "$x" ] || die "container đã tự khởi động lại sau khi đổi ($x): có thể đang sập rồi lên lại liên tục"
     echo "OK   app, horizon, scheduler: chưa lần nào tự khởi động lại từ khi tạo"
@@ -611,8 +648,8 @@ s4() {
     date '+%F %T' > "$STATE/done"
     DONE=1
 }
-rollback() { # app image first, then the checkout, then Valkey; after a later engine release: the app image only
-    local head d x
+rollback() { # the checkout first, then the app image, then Valkey; after a later engine release: the app image only
+    local head d x u gitbad=
     take_lock
     load
     img_id "$OLD_IMAGE" >/dev/null || die "không còn hộp cũ $OLD_IMAGE trên máy: không lùi được. Nhắn AI"
@@ -621,15 +658,24 @@ rollback() { # app image first, then the checkout, then Valkey; after a later en
     else [ "$head" = "$OLD" ] || [ "$head" = "$TARGET" ] || die "prod ở commit lạ $head (không phải ${OLD:0:8} hay đích ${TARGET:0:8}). Nhắn AI"; fi
     d=$(git -C "$PROD" status --porcelain --no-renames --untracked-files=no | cut -c4- || true)
     if [ -n "$d" ]; then
+        need_state files 0   # without the wave's file list every changed file would pass as the wave's own and be wiped
         x=$(grep -vxF -f "$STATE/files" <<<"$d" || true)
         [ -z "$x" ] && [ -z "$IMGONLY" ] || die "cây prod có tệp sửa tay: $(tr '\n' ' ' <<<"${x:-$d}"). Chưa lùi gì; nhắn AI ngay"
     fi
-    if [ "$head" = "$OLD" ] && [ "$(tag_id "$IMAGE")" = "$OLD_IMAGE" ] && [ -z "$(on_image "$OLD_IMAGE")" ] && [ "$(ctr_img "$VK")" = "$VK_OLD" ] && [ -z "$d" ]; then
+    u=
+    if [ -z "$IMGONLY" ] && [ "$head" = "$OLD" ]; then u=$(added_left); fi
+    if [ "$head" = "$OLD" ] && [ "$(tag_id "$IMAGE")" = "$OLD_IMAGE" ] && [ -z "$(on_image "$OLD_IMAGE")" ] && [ "$(ctr_img "$VK")" = "$VK_OLD" ] && [ -z "$d" ] && [ -z "$u" ]; then
         UNCHANGED=1; echo "Prod chưa đổi gì (commit ${OLD:0:8}, hộp app cũ, Valkey $VK_OLD_VER): chỉ kiểm tra lại."
     else
         MIXED=1
         HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
         rm -f "$STATE/done" "$STATE/s3-ok" "$STATE/s4-ok" || true
+        # the checkout first, so compose recreates app, horizon and scheduler from OLD's compose file (the scheduler without
+        # init) and no later `up` recreates them again. Safe while the new image still serves: OLD..TARGET holds nothing
+        # the app reads. A git that cannot write does not hold the app image back: it goes back below, then the stop.
+        if [ -z "$IMGONLY" ] && { [ "$head" != "$OLD" ] || [ -n "$d" ] || [ -n "$u" ]; }; then
+            git_back || { gitbad=1; echo "LƯU Ý chưa đưa được cây code về ${OLD:0:8}: $GITWHY. Vẫn lùi hộp app"; }
+        fi
         if [ "$(tag_id "$IMAGE")" != "$OLD_IMAGE" ] || [ -n "$(on_image "$OLD_IMAGE")" ]; then
             docker tag "$OLD_IMAGE" "$IMAGE"
             expect "tag $IMAGE là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
@@ -639,10 +685,9 @@ rollback() { # app image first, then the checkout, then Valkey; after a later en
         fi
         if [ -n "$IMGONLY" ]; then
             echo "LƯU Ý prod đã ở $head, sau đích (bộ khung đã deploy tiếp): chỉ lùi hộp app; code và Valkey $(vk_ver) giữ nguyên"
+        elif [ -n "$gitbad" ]; then
+            die "app, horizon, scheduler đã chạy hộp cũ; cây code trong prod chưa về ${OLD:0:8} nên Valkey chưa lùi. Lý do: $GITWHY"
         else
-            if [ "$head" != "$OLD" ] || [ -n "$d" ]; then
-                git -C "$PROD" reset -q --hard "$OLD"   # OLD..TARGET = compose, docker/, scripts/deploy, tests, docs: nothing the app reads
-            fi
             expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$OLD"
             if [ "$(ctr_img "$VK")" != "$VK_OLD" ]; then
                 x=$(date +%s%N)
