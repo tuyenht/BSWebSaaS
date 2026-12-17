@@ -22,6 +22,9 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Provisioning\Support\FirstOwner;
+use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
@@ -75,6 +78,9 @@ final readonly class SeedMeasurementSite
 
     public const string COMMERCE_PATH = '/do-kiem-thuong-mai';
 
+    /** A Google Ads id in the documented form; nothing is ever sent to it (no consent is given in CI). */
+    public const string CONSENT_TOOL_ID = 'AW-123456789';
+
     public function __construct(
         private RouteSync $routes,
         private TaxonomyPaths $paths,
@@ -90,6 +96,19 @@ final readonly class SeedMeasurementSite
     public function photoFolder(): string
     {
         return $this->prefix->forNewObject('library');
+    }
+
+    /**
+     * Switch on one tool that waits for consent, so every page of this site prints the consent bar
+     * (Storefront\Tracking\Consent\ConsentBanner) to a first-time visitor: Google Ads, which loads
+     * nothing and sends nothing until a visitor allows ads (GoogleTag), so the measured page fetches no
+     * third-party code. Written the way the «Tích hợp» screen saves it (the tool and the website's
+     * tracking setting, consent asked). Inside the site's tenant context. Idempotent.
+     */
+    public function askConsent(): void
+    {
+        SiteIntegration::query()->updateOrCreate(['provider' => 'gads'], ['enabled' => true, 'public_id' => self::CONSENT_TOOL_ID, 'load_strategy' => TrackingProviders::recommendedStrategy('gads')]);
+        SiteSetting::query()->updateOrCreate(['group_name' => GoogleTag::SETTINGS_GROUP, 'key' => GoogleTag::SETTINGS_KEY], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     }
 
     public function handle(): void

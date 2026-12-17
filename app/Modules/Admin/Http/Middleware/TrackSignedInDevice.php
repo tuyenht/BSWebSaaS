@@ -142,7 +142,7 @@ final readonly class TrackSignedInDevice
         if ($before !== null && ($uid !== $before['u'] || $key !== $before['h'])) {
             $this->devices->forget($before['u'], $before['h']);
         }
-        if (! $user instanceof User || $uid === null) {
+        if (! $user instanceof User) {
             $session->forget(SignedInDevices::MARKER);
 
             return;
