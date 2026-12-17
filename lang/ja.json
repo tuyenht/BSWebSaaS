@@ -2919,6 +2919,8 @@
     "forms.lead_field_message": "内容",
     "forms.submit_success": "ありがとうございます。内容を受け付けました。折り返しご連絡いたします。",
     "forms.rate_limited": "送信回数が多すぎます。:seconds 秒後にもう一度お試しください。",
+    "forms.cross_site": "このフォームはこのウェブサイト上からのみ送信できます。入力した内容は残っています。もう一度「送信する」を押してください。",
+    "forms.site_busy": "現在このウェブサイトへのお問い合わせが集中しています。入力した内容は残っています。:minutes 分後にもう一度送信するか、お電話ください。",
     "forms.err_name_required": "お名前を入力してください。",
     "forms.err_message_required": "お問い合わせ内容を入力してください。",
     "forms.err_email_invalid": "メールアドレスの形式が正しくありません。",

@@ -2919,6 +2919,8 @@
     "forms.lead_field_message": "Message",
     "forms.submit_success": "Thank you! We have received your message and will get back to you soon.",
     "forms.rate_limited": "You have submitted too many times. Please try again in :seconds seconds.",
+    "forms.cross_site": "This form can only be sent from the website itself. What you typed is still here; please press «Send message».",
+    "forms.site_busy": "This website is receiving too many messages right now. What you typed is still here; please send it again in :minutes minutes, or call instead.",
     "forms.err_name_required": "Please enter your name.",
     "forms.err_message_required": "Please enter your message.",
     "forms.err_email_invalid": "That email address looks invalid.",

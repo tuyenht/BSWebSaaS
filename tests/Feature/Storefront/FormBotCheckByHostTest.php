@@ -1,0 +1,252 @@
+<?php
+
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\RateLimiter as Limiter;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Testing\TestResponse;
+
+/*
+ * The lead form's bot check follows the host it is posted to. A host the platform's Turnstile
+ * widget serves (a platform base domain or a name under it) asks for a Turnstile token solved on
+ * that very host; any other host (a customer's own domain, which never passes through our
+ * Cloudflare) asks for none, so a real visitor's lead there is never filed as spam. Every host
+ * refuses a post sent from another website, counts tries per /64, and has two ceilings per
+ * website: submissions per hour, and owner emails per hour (past that, the lead is kept and only
+ * the email is held back).
+ *
+ * In these tests the sites are a.test and b.test. With the platform base `platform.test` they are
+ * customer domains; with the base set to `test` they are hosts the widget serves.
+ */
+
+beforeEach(function (): void {
+    seedTenancy(); // sites 1 (a.test) / 2 (b.test)
+    Notification::fake();
+    Cache::flush();
+    DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
+    config(['services.turnstile.site_key' => 'site-key', 'services.turnstile.secret_key' => 'secret-key']);
+
+    foreach ([1, 2] as $site) {
+        app(Tenancy::class)->enter($site, fn () => Form::query()->create([
+            'key' => 'contact',
+            'name' => ['vi' => 'Liên hệ'],
+            'notify_emails' => ['sales@site'.$site.'.test'],
+            'status' => 'active',
+        ]));
+    }
+});
+
+/**
+ * @param  array<string, string>  $extra
+ * @param  array<string, string>  $headers
+ */
+function botSend(string $host = 'a.test', array $extra = [], array $headers = [], string $ip = '203.0.113.10'): TestResponse
+{
+    return test()->withServerVariables(['REMOTE_ADDR' => $ip])->withHeaders($headers)
+        ->from('http://'.$host.'/lien-he')
+        ->post('http://'.$host.'/forms/contact', [
+            'name' => 'Khách thật',
+            'email' => 'khach@example.test',
+            'message' => 'Cần báo giá',
+            ...$extra,
+        ]);
+}
+
+function botLeads(int $site = 1): Collection
+{
+    return app(Tenancy::class)->enter($site, fn () => FormSubmission::query()->orderBy('id')->get(['id', 'status', 'is_spam'])->map(
+        fn (FormSubmission $lead): array => ['status' => $lead->status, 'is_spam' => $lead->is_spam],
+    ));
+}
+
+/** The platform's widget serves every *.test host. */
+function onWidgetHosts(): void
+{
+    config(['tenancy.base_domains' => ['test'], 'tenancy.primary_base' => 'test']);
+}
+
+// --- Turnstile by host ------------------------------------------------------------------------------
+
+it('takes a lead on a customer domain without a token, files it as new and mails the owner', function (): void {
+    Http::fake();
+
+    botSend()->assertSessionHasNoErrors()->assertSessionHas('form_success');
+
+    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false]]);
+    Notification::assertSentOnDemand(NewLeadNotification::class);
+    Http::assertNothingSent(); // no call to Cloudflare for a host its widget does not serve
+});
+
+it('still files a honeypot hit on a customer domain as spam', function (): void {
+    botSend(extra: ['company_website' => 'https://bot.example']);
+
+    expect(botLeads()->all())->toBe([['status' => 'spam', 'is_spam' => true]]);
+    Notification::assertNothingSent();
+});
+
+it('asks for a token on a host the widget serves', function (): void {
+    onWidgetHosts();
+    Http::fake();
+
+    botSend(); // no token
+
+    expect(botLeads()->all())->toBe([['status' => 'spam', 'is_spam' => true]]);
+    Notification::assertNothingSent();
+});
+
+it('takes a token solved on the same host, and refuses one solved on another host', function (string $solvedOn, string $status): void {
+    onWidgetHosts();
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => $solvedOn])]);
+
+    botSend(extra: ['cf-turnstile-response' => 'a-token']);
+
+    expect(botLeads()->first()['status'])->toBe($status);
+    Http::assertSent(fn (HttpRequest $request): bool => $request['response'] === 'a-token');
+})->with([
+    'same host' => ['a.test', 'new'],
+    'same host in capitals' => ['A.TEST', 'new'],
+    'another site of the platform' => ['b.test', 'spam'],
+]);
+
+// --- Posts from another website ---------------------------------------------------------------------
+
+it('refuses a post sent from another website and gives the form back with what was typed', function (array $headers): void {
+    $response = botSend(headers: $headers);
+
+    $response->assertRedirect()->assertSessionHasErrors(['form' => __('forms.cross_site')])
+        ->assertSessionHasInput('name', 'Khách thật')->assertSessionHasInput('message', 'Cần báo giá');
+    // never back to the other website
+    expect($response->headers->get('Location'))->toStartWith('http://a.test/');
+    expect(botLeads()->all())->toBe([]);
+    Notification::assertNothingSent();
+})->with([
+    'Sec-Fetch-Site cross-site' => [['Sec-Fetch-Site' => 'cross-site', 'Referer' => 'https://evil.example/x']],
+    'a foreign Origin' => [['Origin' => 'https://evil.example', 'Referer' => 'https://evil.example/x']],
+    'a look-alike Origin' => [['Origin' => 'http://a.test.evil.example']],
+    'another site of the platform' => [['Origin' => 'http://b.test', 'Sec-Fetch-Site' => 'same-site']],
+]);
+
+it('takes a post from the page itself, and one from a browser that sends neither header', function (array $headers): void {
+    botSend(headers: $headers)->assertSessionHasNoErrors()->assertSessionHas('form_success');
+
+    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false]]);
+})->with([
+    'same origin' => [['Sec-Fetch-Site' => 'same-origin', 'Origin' => 'http://a.test']],
+    'Origin with a port' => [['Origin' => 'https://a.test:443']],
+    'no header at all' => [[]],
+    'an opaque Origin (privacy setting, sandboxed page)' => [['Origin' => 'null']],
+    'typed into the address bar' => [['Sec-Fetch-Site' => 'none']],
+]);
+
+// --- Limits ----------------------------------------------------------------------------------------
+
+it('counts tries per /64, so one line cannot dodge the limit by changing its address', function (): void {
+    foreach (range(1, 5) as $i) {
+        botSend(ip: '2001:db8:1:2::'.$i)->assertSessionHasNoErrors();
+    }
+
+    botSend(ip: '2001:db8:1:2::99')->assertSessionHasErrors('form');
+    botSend(ip: '2001:db8:1:3::1')->assertSessionHasNoErrors(); // the next /64 is someone else
+
+    expect(botLeads())->toHaveCount(6);
+});
+
+it('stops taking leads past the website\'s hourly ceiling, with the input kept, and only for that website', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 2]);
+
+    botSend(ip: '203.0.113.1')->assertSessionHasNoErrors();
+    botSend(ip: '203.0.113.2')->assertSessionHasNoErrors();
+    botSend(ip: '203.0.113.3')->assertSessionHasErrors('form')->assertSessionHasInput('name', 'Khách thật');
+    expect(botLeads())->toHaveCount(2);
+
+    // the other website is not touched by this one's ceiling
+    botSend('b.test', ip: '203.0.113.4')->assertSessionHasNoErrors();
+    expect(botLeads(2))->toHaveCount(1);
+
+    $this->travel(3601)->seconds();
+    botSend(ip: '203.0.113.5')->assertSessionHasNoErrors();
+    expect(botLeads())->toHaveCount(3);
+});
+
+it('holds back the owner\'s email past the website\'s hourly mail ceiling, keeping every lead', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.owner_mails_per_site_per_hour' => 1]);
+
+    botSend(ip: '203.0.113.1')->assertSessionHas('form_success');
+    botSend(ip: '203.0.113.2')->assertSessionHas('form_success');
+
+    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false], ['status' => 'new', 'is_spam' => false]]);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 1);
+
+    // the other website still mails its owner
+    botSend('b.test', ip: '203.0.113.3');
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 2);
+
+    $this->travel(3601)->seconds();
+    botSend(ip: '203.0.113.4');
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 3);
+});
+
+/** The limiter's counter store fails for the counters whose key starts with $prefix. */
+function breakCounters(string $prefix): void
+{
+    Cache::extend('broken-counters', fn () => Cache::repository(new class($prefix) extends ArrayStore
+    {
+        public function __construct(private string $prefix)
+        {
+            parent::__construct();
+        }
+
+        public function get($key)
+        {
+            return str_starts_with($key, $this->prefix) ? throw new RuntimeException('counter store down') : parent::get($key);
+        }
+
+        public function put($key, $value, $seconds)
+        {
+            return str_starts_with($key, $this->prefix) ? throw new RuntimeException('counter store down') : parent::put($key, $value, $seconds);
+        }
+
+        public function increment($key, $value = 1)
+        {
+            return str_starts_with($key, $this->prefix) ? throw new RuntimeException('counter store down') : parent::increment($key, $value);
+        }
+    }));
+    config(['cache.stores.broken-counters' => ['driver' => 'broken-counters'], 'cache.limiter' => 'broken-counters']);
+    app()->forgetInstance(Limiter::class);
+    RateLimiter::clearResolvedInstance();
+}
+
+it('takes no lead unchecked when the counter store fails', function (string $prefix): void {
+    breakCounters($prefix);
+
+    botSend()->assertServerError();
+
+    expect(botLeads()->all())->toBe([]);
+    Notification::assertNothingSent();
+})->with([
+    'the per-address limit' => ['lead-submit:'],
+    'the website ceiling' => ['lead-site:'],
+]);
+
+it('keeps the lead but holds back the owner\'s email when the mail counter fails', function (): void {
+    Exceptions::fake();
+    breakCounters('lead-owner-mail:');
+
+    botSend()->assertSessionHas('form_success');
+
+    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false]]);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 0);
+    Exceptions::assertReported(RuntimeException::class);
+});

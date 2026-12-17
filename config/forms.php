@@ -35,4 +35,15 @@ return [
     // that added such fields under its kept value gets a value of its own no plan bought later takes away;
     // a website on a plan gets nothing from it, so what it added through its plan stays the plan's.
     'attachments_by_plan' => true,
+
+    // Ceilings per website and hour on the public lead form, on top of the per-address limit (5 a minute
+    // per form and address, an IPv6 line counted by its /64). They keep a bot that rotates addresses on a
+    // domain with no bot check from burying a website: past `submissions_per_site_per_hour` the form
+    // comes back with what was typed and a plain sentence; past `owner_mails_per_site_per_hour` the lead
+    // is still kept and listed, only the owner's email about it is held back. Sized well above a busy
+    // small-business website's real traffic.
+    'lead_ceilings' => [
+        'submissions_per_site_per_hour' => (int) env('FORMS_SUBMISSIONS_PER_SITE_PER_HOUR', 60),
+        'owner_mails_per_site_per_hour' => (int) env('FORMS_OWNER_MAILS_PER_SITE_PER_HOUR', 30),
+    ],
 ];

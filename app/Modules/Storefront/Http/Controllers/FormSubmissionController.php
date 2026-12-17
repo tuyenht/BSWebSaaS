@@ -9,6 +9,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
@@ -28,13 +29,23 @@ use Throwable;
  * passed to SubmitForm apart from the answers; how many did not come through is told on the
  * thank-you card. A clean lead is also queued as one conversion for the website's tracking tools,
  * as far as the visitor's consent allows (Tracking\Leads\LeadConversions). Too many attempts from one IP
- * are throttled with a plain-language message (no 429 dead end) and never leave the page.
+ * (an IPv6 line counted by its /64) are throttled with a plain-language message (no 429 dead end) and
+ * never leave the page; so are tries past the website's hourly ceiling
+ * (`forms.lead_ceilings.submissions_per_site_per_hour`, counted per site_id).
+ *
+ * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
+ * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
+ * missing (an old browser) or an opaque `Origin: null` (a privacy setting, a sandboxed page) is let
+ * through: only a header that is there and names another website refuses. The refusal gives the
+ * form back on this website with what was typed and one plain sentence, never filed silently.
  */
 final readonly class FormSubmissionController
 {
     private const int MAX_ATTEMPTS = 5;
 
     private const int DECAY_SECONDS = 60;
+
+    private const int SITE_DECAY_SECONDS = 3600;
 
     public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions) {}
 
@@ -43,7 +54,11 @@ final readonly class FormSubmissionController
         $form = $request->leadForm();
         abort_if($form === null, 404);
 
-        $throttle = 'lead-submit:'.$form->id.'|'.$request->ip();
+        if ($this->fromAnotherSite($request)) {
+            return redirect()->to($this->ownPage($request))->withInput()->withErrors(['form' => __('forms.cross_site')]);
+        }
+
+        $throttle = 'lead-submit:'.$form->id.'|'.ClientAddress::bucket((string) $request->ip());
 
         if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
             return back()->withInput()->withErrors([
@@ -51,6 +66,13 @@ final readonly class FormSubmissionController
             ]);
         }
         RateLimiter::hit($throttle, self::DECAY_SECONDS);
+
+        $siteCeiling = 'lead-site:'.Cast::int($form->site_id);
+        if (RateLimiter::hit($siteCeiling, self::SITE_DECAY_SECONDS) > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'))) {
+            return back()->withInput()->withErrors([
+                'form' => __('forms.site_busy', ['minutes' => max(1, (int) ceil(RateLimiter::availableIn($siteCeiling) / 60))]),
+            ]);
+        }
 
         [$data, $files] = $request->answersAndFiles();
 
@@ -91,6 +113,33 @@ final readonly class FormSubmissionController
         $missed = $lead->is_spam ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
         return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
+    }
+
+    /**
+     * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
+     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through.
+     */
+    private function fromAnotherSite(StoreLeadRequest $request): bool
+    {
+        if (strtolower((string) $request->headers->get('Sec-Fetch-Site')) === 'cross-site') {
+            return true;
+        }
+        $origin = trim((string) $request->headers->get('Origin'));
+        if ($origin === '' || strtolower($origin) === 'null') {
+            return false;
+        }
+        $host = parse_url($origin, PHP_URL_HOST);
+
+        return ! is_string($host) || strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) !== 0;
+    }
+
+    /** Where a refused post goes back to: the page it came from when that page is on this host, else the home page. */
+    private function ownPage(StoreLeadRequest $request): string
+    {
+        $previous = url()->previous();
+        $host = parse_url($previous, PHP_URL_HOST);
+
+        return is_string($host) && strcasecmp($host, $request->getHost()) === 0 ? $previous : $request->getSchemeAndHttpHost().'/';
     }
 
     /**

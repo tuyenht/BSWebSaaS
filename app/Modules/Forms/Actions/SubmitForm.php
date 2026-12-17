@@ -9,6 +9,7 @@ use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
+use App\Modules\Forms\Support\LeadMailCeiling;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\TurnstileHosts;
@@ -28,7 +29,9 @@ use Throwable;
  * widget serves (TurnstileHosts), with the token bound to that host; a customer's own domain asks
  * for none. A clean lead is stored 'new', its typed columns (name/email/phone) are graduated for
  * the inbox, and recipients are notified best-effort (a mail failure must never lose the captured
- * lead). site_id is stamped by BelongsToSite from the current tenant context (RLS).
+ * lead), up to the website's hourly mail ceiling (LeadMailCeiling: past it the lead is kept and
+ * listed, only the email is held back). site_id is stamped by BelongsToSite from the current
+ * tenant context (RLS).
  *
  * Files sent with a clean lead («Tệp đính kèm») are kept once the lead row exists, field by field:
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
@@ -184,7 +187,7 @@ final readonly class SubmitForm
     private function notify(Form $form, FormSubmission $submission): void
     {
         $recipients = Cast::strings($form->notify_emails);
-        if ($recipients === []) {
+        if ($recipients === [] || ! LeadMailCeiling::take($form)) {
             return;
         }
 

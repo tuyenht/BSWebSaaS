@@ -2919,6 +2919,8 @@
     "forms.lead_field_message": "留言内容",
     "forms.submit_success": "谢谢！我们已收到您的信息，会尽快与您联系。",
     "forms.rate_limited": "提交次数过多，请在 :seconds 秒后重试。",
+    "forms.cross_site": "此表单只能从本网站提交。您填写的内容仍在，请再次点击“发送”。",
+    "forms.site_busy": "本网站当前收到的留言过多。您填写的内容仍在，请在 :minutes 分钟后重新发送，或直接致电。",
     "forms.err_name_required": "请输入您的姓名。",
     "forms.err_message_required": "请输入留言内容。",
     "forms.err_email_invalid": "邮箱格式不正确。",

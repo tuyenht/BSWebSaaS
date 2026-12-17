@@ -2919,6 +2919,8 @@
     "forms.lead_field_message": "Nội dung",
     "forms.submit_success": "Cảm ơn bạn! Chúng tôi đã nhận được thông tin và sẽ liên hệ lại sớm.",
     "forms.rate_limited": "Bạn đã gửi quá nhiều lần. Vui lòng thử lại sau :seconds giây.",
+    "forms.cross_site": "Biểu mẫu này chỉ gửi được từ chính trang web. Nội dung bạn gõ vẫn còn, vui lòng bấm «Gửi liên hệ».",
+    "forms.site_busy": "Trang web đang nhận quá nhiều liên hệ cùng lúc. Nội dung bạn gõ vẫn còn, vui lòng gửi lại sau :minutes phút hoặc gọi điện trực tiếp.",
     "forms.err_name_required": "Vui lòng nhập họ tên.",
     "forms.err_message_required": "Vui lòng nhập nội dung cần liên hệ.",
     "forms.err_email_invalid": "Email chưa đúng định dạng.",
