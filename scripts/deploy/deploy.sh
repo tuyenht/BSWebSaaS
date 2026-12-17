@@ -970,6 +970,8 @@ mode_run() {
     export GIT_TERMINAL_PROMPT=0 CI=true
     exec 9> "$DEPLOY_RUNS/.lock"
     flock -n 9 || die "một lần deploy khác đang chạy (khóa $DEPLOY_RUNS/.lock)"
+    # a one-off server script (runtime image, Valkey…) left half done: nothing is deployed or rolled back over it
+    [ ! -e "$DEPLOY_RUNS/.hold" ] || die "bộ khung đang bị chặn bởi $DEPLOY_RUNS/.hold: $(head -c 300 "$DEPLOY_RUNS/.hold")"
     echo "Log: $LOG   Bắt đầu từ: $start   Bộ khung ${ENGINE_BLOB:0:12} (commit ${ENGINE_COMMIT:0:8})   Tệp khai báo ${RELEASE_SHA:0:12}"
     case "$start" in
         rollback)

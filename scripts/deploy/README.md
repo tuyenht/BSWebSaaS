@@ -18,6 +18,8 @@ The steps and their order are those of `docs/runbooks/prod-deploy.md`, which sta
 The first run records OLD, TARGET, the engine blob and the release sha256 in
 `plans/reports/deploy-runs/<old7>-<target8>/run.env` (mode 0700). A resume or rollback must match that
 record. The log is written next to it, mode 0600. Only one deploy runs at a time (`flock`).
+While `plans/reports/deploy-runs/.hold` exists the engine runs nothing, rollback included, and prints the file's text: a
+one-off server script (`runtime-wave-prod-*.sh`) writes it before it changes prod and removes it when it is done or rolled back.
 
 ## Classes of changed paths
 
