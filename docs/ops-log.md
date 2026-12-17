@@ -312,6 +312,7 @@
   - The change is not persistent: it reverts on reboot.
   - The permanent fix is in the app: PR #1605 reads DNS from the authoritative servers. Once it is deployed, the check no longer depends on the host resolver.
   - Undo by hand: `resolvectl revert ens3`.
+  - Gone since the host reboot of 16/12 23:15. Checked 17/12: `resolvectl dns ens3` lists 203.119.73.106, 117.122.125.106 and 8.8.8.8, the host's own list, and the current server is the ISP's 117.122.125.106. Release 67 (#1605, live 17/12) still reads ckanvinh.vn as pointed through the authoritative servers, so nothing depends on the temporary change and no revert is needed.
 - **Left for the owner** (row 203 in `plans/viec-cua-anh.md`):
   - submit `ckanvinh.vn` to Search Console and Bing;
   - check Cloudflare Web Analytics;
