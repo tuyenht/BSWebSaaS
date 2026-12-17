@@ -285,10 +285,12 @@ it('writes the signature into the plain-text part too', function (): void {
     expect($text)->toContain('An Vinh · 0909 123 456');
 });
 
-it('keeps the framework frame for mail sent without a website', function (): void {
+it('keeps the framework frame for mail sent without a website, signed with the platform\'s brand', function (): void {
+    config(['app.name' => 'TenNoiBo', 'admin.brand.name' => 'Nền Tảng Thử']);
     $html = (string) (new MailMessage)->greeting('Hello')->line('Body')->action('Open', 'https://example.test')->render();
 
-    expect($html)->toContain(config('app.name'))
+    expect($html)->toContain('Nền Tảng Thử')
+        ->not->toContain('TenNoiBo')
         ->not->toContain('#fafbfc');
 });
 
