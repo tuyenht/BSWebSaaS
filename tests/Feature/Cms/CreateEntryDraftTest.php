@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
 use App\Modules\Cms\Actions\CreateEntryDraft;
 use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\EntryDraftTeamMismatchException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
@@ -12,6 +13,7 @@ use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryProseBody;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
@@ -24,9 +26,11 @@ use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * One page or post written as a draft by a content action (an import, a tool), through the editor's
@@ -424,6 +428,22 @@ describe('refusals', function (): void {
             ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
     });
 
+    it('refuses text that is not UTF-8 under its own field, before cleaning it', function (): void {
+        $writer = cedMember();
+        $bad = "\xC3\x28";
+        $refused = [__('entries.err_not_utf8')];
+
+        expect(cedErrors(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: $bad), $writer)))->toBe(['title' => $refused])
+            ->and(cedErrors(fn () => cedCreate(new EntryDraftData(
+                type: $bad, locale: $bad, title: $bad, bodyHtml: '<p>'.$bad.'</p>', slug: $bad, excerpt: $bad,
+                seoDescription: $bad, categoryUlid: $bad, parentUlid: $bad,
+            ), $writer)))->toBe([
+                'type' => $refused, 'locale' => $refused, 'title' => $refused, 'slug' => $refused, 'body' => $refused,
+                'excerpt' => $refused, 'seo_description' => $refused, 'category_id' => $refused, 'parent_id' => $refused,
+            ])
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
+    });
+
     it('refuses the parents the editor refuses: the Home page, a page on the last level, a page in the Trash, a post', function (string $case, string $reason): void {
         $writer = cedMember();
         $a = cedPage('a');
@@ -473,11 +493,88 @@ describe('tenant isolation', function (): void {
             ->and(DB::connection('pgsql_admin')->table('entry_translations')->where('entry_id', $made->id)->pluck('site_id')->all())->toBe([1]);
     });
 
+    it('reads the member\'s rights for the website it runs in, even on a User object already used on another website', function (): void {
+        $member = User::factory()->create();
+        app(Tenancy::class)->enter(2, fn () => grantRole($member, 'ced-writer-2', ['entries.view', 'entries.create', 'entries.edit.any']));
+        app(Tenancy::class)->enter(1, fn () => grantRole($member, 'ced-viewer-1', ['entries.view']));
+        $member = $member->fresh() ?? $member;
+
+        // the same object: first on website 2, where the member may write…
+        $made = cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang B'), $member, site: 2);
+
+        // …then on website 1, where they may only look
+        expect($made->site_id)->toBe(2)
+            ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang A'), $member)))
+            ->toBe(AuthorizationException::class.':'.__('entries.err_create_forbidden'))
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
+    });
+
+    it('refuses to read the rights in a permission team forced to another website', function (): void {
+        $writer2 = cedMember(site: 2);
+
+        $refusal = cedRefusal(fn () => app(Tenancy::class)->enter(1, function () use ($writer2): Entry {
+            app(TeamContext::class)->force(2);
+            try {
+                return app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang'), $writer2);
+            } finally {
+                app(TeamContext::class)->forget();
+            }
+        }));
+
+        expect($refusal)->toBe(EntryDraftTeamMismatchException::class.':'.(new EntryDraftTeamMismatchException(1, 2))->getMessage())
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
+    });
+
     it('writes nothing outside a website\'s context', function (): void {
         $writer = cedMember();
         app(CurrentSite::class)->clear();
 
         expect(fn () => app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang'), $writer))
             ->toThrow(RuntimeException::class);
+    });
+});
+
+describe('one transaction', function (): void {
+    it('undoes its own writes when a later step fails, inside the caller\'s same website context', function (): void {
+        StorefrontCards::pinMediaConfig();
+        $writer = cedMember();
+        $news = cedCategory('Tin tức', 'tin-tuc');
+        $jobs = cedCategory('Tuyển dụng', 'tuyen-dung');
+        $body = app(Tenancy::class)->enter(1, fn (): string => '<p>Máy</p><img src="'
+            .e(app(EntryProseBody::class)->editorUrl(StorefrontCards::media('may-tien-cnc')->storage_key)).'" alt="Máy tiện">');
+        $data = new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài có ảnh', bodyHtml: $body, categoryUlid: $news->ulid);
+        // the member's limits tightened once the entry and its translation are written: the category
+        // writer's own check on the write refuses the post's category
+        $tighten = true;
+        Event::listen('eloquent.created: '.EntryTranslation::class, function () use (&$tighten, $writer, $jobs): void {
+            if ($tighten) {
+                MemberCategoryScope::query()->create(['user_id' => $writer->id, 'taxonomy_id' => $jobs->id]);
+                app(CategoryScopes::class)->forget();
+            }
+        });
+
+        $failed = app(Tenancy::class)->enter(1, function () use ($data, $writer): array {
+            try {
+                app(CreateEntryDraft::class)->handle($data, $writer);
+                $refused = null;
+            } catch (AuthorizationException $e) {
+                $refused = $e::class;
+            }
+
+            // still inside the caller's own transaction
+            return [$refused, Entry::withTrashed()->count(), EntryTranslation::query()->count(), Mediable::query()->count(), MemberCategoryScope::query()->count()];
+        });
+        expect($failed)->toBe([AuthorizationException::class, 0, 0, 0, 0]);
+
+        $tighten = false;
+        app(Tenancy::class)->enter(1, fn () => app(CategoryScopes::class)->forget());
+        $made = cedCreate($data, $writer);
+
+        // the same draft without the late refusal writes all three
+        expect(app(Tenancy::class)->enter(1, fn (): array => [
+            Entry::query()->whereKey($made->id)->count(),
+            EntryTranslation::query()->where('entry_id', $made->id)->count(),
+            Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $made->id)->count(),
+        ]))->toBe([1, 1, 1]);
     });
 });

@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\EntryDraftTeamMismatchException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Writes ONE new page or post as a draft of the current website, on behalf of $actor, through the
@@ -59,19 +61,29 @@ use Illuminate\Validation\ValidationException;
  * EntryWorkflowResolver::originFor). A typed link that another item holds is kept, as the editor
  * keeps it: publishing is where RouteSync refuses it.
  *
- * Refusals: AuthorizationException (rights; its message is the member's sentence),
- * EntryCapReachedException (the cap, in the plan's words), ValidationException (fields, keyed by
- * column: title, slug, body, excerpt, seo_description, type, locale, category_id, parent_id; every
- * refusal of the body, its size included, under `body`) and PageMoveRejectedException (a parent page
- * that is not a live page of this website, the Home page or one level too deep). Holds no state.
+ * Refusals: EntryDraftTeamMismatchException (the member's rights would be read for another website:
+ * the permission team in use is not the current website), AuthorizationException (rights; its message
+ * is the member's sentence), EntryCapReachedException (the cap, in the plan's words),
+ * ValidationException (fields, keyed by column: title, slug, body, excerpt, seo_description, type,
+ * locale, category_id, parent_id; a field that is not UTF-8 text is refused under its key before it is
+ * cleaned; every refusal of the body, its size included, under `body`) and PageMoveRejectedException (a
+ * parent page that is not a live page of this website, the Home page or one level too deep). Holds no
+ * state.
  *
  * What the caller must do first, because the admin's routes do it for the editor and this class does
  * not repeat it:
  *  - run it inside the website's context (Tenancy::enter), and only for a website that may be
  *    changed now: one that is paused, closed or archived is the caller's to turn away;
- *  - pass a User read fresh for that website. The member's roles are loaded once on the User object
- *    and then kept, so a User object already used for another website would answer with that
- *    website's rights.
+ *  - open one Tenancy::enter per item, never one around a whole batch: the cap's lock and the page
+ *    tree's lock are held to the end of the caller's transaction, so one enter around a batch keeps
+ *    every editor of the website from saving until the batch ends;
+ *  - in a long-lived worker (a queue job, a command that runs many items), call PlatformAccess's
+ *    forgetMemo() at the start of each job: it remembers who is a platform super_admin or operator,
+ *    and only the end of a web request clears it, so a role taken away would otherwise still count.
+ *
+ * The member's roles and direct rights are read again on every call (the ones the User object holds
+ * are dropped first), so a User object already used for another website answers with this website's
+ * rights.
  */
 final readonly class CreateEntryDraft
 {
@@ -87,6 +99,7 @@ final readonly class CreateEntryDraft
     ) {}
 
     /**
+     * @throws EntryDraftTeamMismatchException
      * @throws AuthorizationException
      * @throws EntryCapReachedException
      * @throws ValidationException
@@ -95,11 +108,19 @@ final readonly class CreateEntryDraft
     public function handle(EntryDraftData $data, User $actor): Entry
     {
         $siteId = $this->site->id();
+        // the rights are read in this website's team only, and fresh: roles the User object loaded for
+        // another website would answer with that website's rights
+        $team = app(PermissionRegistrar::class)->getPermissionsTeamId();
+        if ($team !== $siteId) {
+            throw new EntryDraftTeamMismatchException($siteId, $team);
+        }
+        $actor->unsetRelation('roles')->unsetRelation('permissions');
         $gate = Gate::forUser($actor);
         if (! $gate->allows('create', Entry::class)) {
             throw new AuthorizationException(__('entries.err_create_forbidden'));
         }
 
+        self::refuseBadEncoding($data);
         $type = $data->type;
         $locale = $data->locale;
         if (! in_array($type, ['page', 'post'], true)) {
@@ -203,6 +224,30 @@ final readonly class CreateEntryDraft
         });
 
         return $entry;
+    }
+
+    /**
+     * Every field that is not UTF-8 text refused under its key (the caller's bytes are never stored or
+     * cleaned as text: the cleaning reads them as UTF-8 and would keep them as they are).
+     *
+     * @throws ValidationException
+     */
+    private static function refuseBadEncoding(EntryDraftData $data): void
+    {
+        $fields = [
+            'type' => $data->type, 'locale' => $data->locale, 'title' => $data->title, 'slug' => $data->slug,
+            'body' => $data->bodyHtml, 'excerpt' => $data->excerpt, 'seo_description' => $data->seoDescription,
+            'category_id' => $data->categoryUlid, 'parent_id' => $data->parentUlid,
+        ];
+        $errors = [];
+        foreach ($fields as $key => $value) {
+            if ($value !== null && ! mb_check_encoding($value, 'UTF-8')) {
+                $errors[$key] = __('entries.err_not_utf8');
+            }
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     /**
