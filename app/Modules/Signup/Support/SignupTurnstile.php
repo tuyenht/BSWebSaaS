@@ -34,6 +34,6 @@ final readonly class SignupTurnstile
             return app()->environment('local', 'testing');
         }
 
-        return $this->verifier->verify($token, $ip, failOpenOnTransportError: false, hostname: SignupHost::host() ?? '');
+        return $this->verifier->verify($token, $ip, failOpenOnTransportError: false, hostname: SignupHost::host() ?? '', scope: 'signup');
     }
 }

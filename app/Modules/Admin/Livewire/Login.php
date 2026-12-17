@@ -79,7 +79,7 @@ final class Login extends Component
         // can't lock out every admin — password + 2FA + the per-IP throttle still gate.
         $turnstile = app(TurnstileVerifier::class);
         if (LoginTurnstile::active()
-            && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true, hostname: LoginTurnstile::host())) {
+            && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true, hostname: LoginTurnstile::host(), scope: 'login:'.LoginTurnstile::host())) {
             // An empty token means the page sent before the check answered; a refused one, Cloudflare said
             // no. Read it before refreshChallenge() clears it.
             $token = $this->turnstileToken === '' ? 'missing' : 'refused';
