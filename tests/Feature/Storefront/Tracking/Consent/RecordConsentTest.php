@@ -222,7 +222,9 @@ it('limits each address on each website, and another website keeps its own count
     rcPost($this, rcJson(['choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]))->assertStatus(429);
     rcPost($this, rcJson(['version' => 'b1']), host: 'b.test')->assertNoContent();
 
-    expect(rcRows())->toHaveCount(2);
+    // the refused «Từ chối» stored nothing, so the daily tally holds no refusal either
+    expect(rcRows())->toHaveCount(2)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('rejected'))->toBe(0);
 });
 
 it('limits each address across every website, whatever website it names', function (): void {
