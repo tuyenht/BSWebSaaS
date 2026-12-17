@@ -314,11 +314,8 @@
              }"
              x-init="size(true); ro = new ResizeObserver(() => size()); ro.observe($el); $watch('$wire.cols', () => $nextTick(() => size(true))); $wire.$hook('commit', ({ succeed }) => succeed(() => $nextTick(() => { repick(); size(true); })))">
             <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[40rem]/lt:flex-row @min-[40rem]/lt:items-center">
-                {{-- From 900 the search and the tools share a row: the search keeps room for its whole short hint
-                     ("Ví dụ: bảng giá", sized in its own text size, so it grows with the member's text size) and takes
-                     the free space; when the
-                     tools no longer fit beside it they go down together, as one group, and the search takes the whole
-                     line (the tools row marks itself data-below). --}}
+                {{-- The search and the tools share one line as soon as the list is wide enough: the search keeps its set
+                     width and may shrink to fit its short hint; the filters that do not fit go into «Lọc thêm». --}}
                 <div data-guide="search" class="min-w-0 text-body @min-[40rem]/lt:min-w-45 @min-[40rem]/lt:flex-[0_1_16.25rem]">
                     <x-bs-admin::search id="entries-search" :label="__('entries.search_placeholder')" :placeholder="__('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
                 </div>

@@ -190,6 +190,9 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         $seen[$file] = true;
         $source = (string) file_get_contents($views.$file);
         $out = $marks($source);
+        // a filter that is one on/off button: the filter panel marks it with the section's own key
+        preg_match_all("/'key' => '([a-z0-9-]+)'[^\\[\\]]*'toggle' => \\[/", $source, $toggles);
+        array_push($out, ...$toggles[1]);
         preg_match_all('/<x-bs-admin::([a-z0-9.-]+)/', $source, $tags);
         foreach (array_unique($tags[1]) as $tag) {
             $path = 'components/'.str_replace('.', '/', $tag);
