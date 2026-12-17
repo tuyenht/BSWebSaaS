@@ -50,8 +50,8 @@
                 {{-- amber: the account leans on the emailed code or is short of recovery codes; blue: only a passkey is left.
                      x-cloak: nothing shows before Alpine knows whether this browser makes passkeys. --}}
                 <span data-sec-dot="{{ $secTone }}" :data-sec-dot="secTask ? (warn ? 'warn' : 'info') : 'none'" x-show="secTask" x-cloak aria-hidden="true"
-                      :class="{ 'bg-warning-base': warn, 'bg-secondary-base': ! warn }"
-                      @class(['absolute start-6 top-[3px] size-2.5 rounded-full ring-2 ring-topbar-bg', 'bg-warning-base' => $sec['warn'], 'bg-secondary-base' => ! $sec['warn']])></span>
+                      :class="{ 'bg-topbar-warn': warn, 'bg-topbar-note': ! warn }"
+                      @class(['absolute start-6 top-[3px] size-2.5 rounded-full ring-2 ring-topbar-bg', 'bg-topbar-warn' => $sec['warn'], 'bg-topbar-note' => ! $sec['warn']])></span>
             @endif
         </span>
         <span class="hidden text-start leading-tight lg:block">
