@@ -50,6 +50,7 @@ Shared            (interface + tiện ích thuần — không phụ thuộc modu
        ├─ Theme       (trình bày; KHÔNG biết content; dùng Media)
        └─ Cms         (content: entries/taxonomy/routing/menu; dùng Theme, Workflow, Media)
             ├─ Catalog      (sản phẩm; dùng Cms)
+            ├─ Import       (nhập trang, bài, ảnh, 301 từ website cũ: import_runs + import_items)
             ├─ Forms        (biểu mẫu + khách liên hệ; gửi thư qua Shared\Contracts)
             ├─ Storefront   (mặt phẳng public)
             └─ Admin        (mặt phẳng admin — hub: dùng mọi module bên dưới)
