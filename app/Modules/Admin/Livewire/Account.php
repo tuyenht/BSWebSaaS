@@ -601,7 +601,7 @@ final class Account extends Component
             turnedOn: true,
         ))->forCurrentSite());
 
-        $this->recoveryCodes = Cast::strings($user->refresh()->two_factor_recovery_codes);
+        $this->recoveryCodes = $user->refresh()->recoveryCodes();
         $this->tfaStep = 3;
         $this->reset('tfaCode');
         $this->securityChanged($user);
@@ -1469,7 +1469,7 @@ final class Account extends Component
         $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $move['secret'] ?? null : null;
         $platform = AdminPlane::isPlatform();
         $passkeyCard = $this->passkeyCard($user, $twoFactorOn);
-        $codesLeft = count(Cast::strings($user->two_factor_recovery_codes));
+        $codesLeft = count($user->recoveryCodes());
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [

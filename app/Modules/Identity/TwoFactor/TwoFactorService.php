@@ -58,11 +58,11 @@ final readonly class TwoFactorService
     /**
      * The member's app code, accepted once: false for a wrong code and for a code whose step was
      * already taken (the same code again, an older one, or the same code sent twice side by side).
-     * A wrong code is never remembered.
+     * A wrong code is never remembered. A stored secret that can no longer be read refuses every code.
      */
     public function verifyOnce(User $user, string $code): bool
     {
-        $secret = Cast::string($user->two_factor_secret);
+        $secret = $user->authenticatorSecret() ?? '';
 
         return $secret !== '' && $this->take($user, $secret, $code);
     }
@@ -115,7 +115,7 @@ final readonly class TwoFactorService
      */
     public function hasRecoveryCode(User $user, string $code): bool
     {
-        return self::matchRecovery(Cast::strings($user->two_factor_recovery_codes), $code) !== null;
+        return self::matchRecovery($user->recoveryCodes(), $code) !== null;
     }
 
     /**
@@ -207,7 +207,7 @@ final readonly class TwoFactorService
 
             $changes = ['two_factor_secret' => $secret];
             if ($recoveryHash !== null) {
-                $codes = Cast::strings($locked->two_factor_recovery_codes);
+                $codes = $locked->recoveryCodes();
                 $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
@@ -252,7 +252,7 @@ final readonly class TwoFactorService
 
         $stored = $user->getConnection()->transaction(static function () use ($user, $code): ?User {
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            $codes = $locked instanceof User ? Cast::strings($locked->two_factor_recovery_codes) : [];
+            $codes = $locked instanceof User ? $locked->recoveryCodes() : [];
             $match = $locked instanceof User ? self::matchRecovery($codes, $code) : null;
 
             if (! $locked instanceof User || $match === null) {

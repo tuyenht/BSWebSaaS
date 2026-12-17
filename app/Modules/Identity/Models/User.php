@@ -3,10 +3,12 @@
 namespace App\Modules\Identity\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -89,6 +91,51 @@ class User extends Authenticatable implements MustVerifyEmail
     public function passkeys(): HasMany
     {
         return $this->hasMany(Passkey::class);
+    }
+
+    /**
+     * The member's unused recovery codes: the one way to read the column. A stored set that no
+     * longer decrypts (the app key changed without the old one kept) or is not a list reads as
+     * empty: none of its codes can be checked, so none is ever accepted and a new set is due.
+     *
+     * @return list<string>
+     */
+    public function recoveryCodes(): array
+    {
+        try {
+            return Cast::strings($this->two_factor_recovery_codes);
+        } catch (DecryptException) {
+            return [];
+        }
+    }
+
+    /**
+     * The authenticator app's secret to check a code against: '' when the account has none, null
+     * when it has one that no longer decrypts. Either way no code can be right.
+     */
+    public function authenticatorSecret(): ?string
+    {
+        try {
+            return Cast::string($this->two_factor_secret);
+        } catch (DecryptException) {
+            return null;
+        }
+    }
+
+    /**
+     * Saving compares an encrypted column with what was loaded by decrypting both. A loaded value
+     * that no longer decrypts differs from any new one, so writing a new value over it goes through.
+     *
+     * @param  string  $key
+     */
+    #[\Override]
+    public function originalIsEquivalent($key): bool
+    {
+        try {
+            return parent::originalIsEquivalent($key);
+        } catch (DecryptException) {
+            return false;
+        }
     }
 
     /**
