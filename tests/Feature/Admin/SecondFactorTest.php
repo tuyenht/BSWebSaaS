@@ -147,7 +147,7 @@ it('logs the user in with a single-use recovery code', function (): void {
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
-        ->set('useRecovery', true)
+        ->call('useMethod', 'recovery')
         ->set('code', $recovery)
         ->call('verify')
         ->assertHasNoErrors()
@@ -166,7 +166,7 @@ it('logs the user in with a recovery code typed in small letters, as the email c
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
-        ->set('useRecovery', true)
+        ->call('useMethod', 'recovery')
         ->set('code', strtolower($recovery))
         ->call('verify')
         ->assertHasNoErrors()
@@ -185,7 +185,7 @@ it('logs the user in with a recovery code issued earlier as 10 small letters and
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
-        ->set('useRecovery', true)
+        ->call('useMethod', 'recovery')
         ->set('code', 'ABCDE 12345')
         ->call('verify')
         ->assertHasNoErrors()
@@ -220,7 +220,7 @@ it('words a wrong recovery code without the app hint', function (): void {
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
-        ->set('useRecovery', true)
+        ->call('useMethod', 'recovery')
         ->set('code', 'aaaaa-bbbbb')
         ->call('verify')
         ->assertHasErrors('code')
@@ -263,13 +263,13 @@ it('starts an empty code with the cursor in it when switching to or from a recov
         ->set('code', '000000')
         ->call('verify')
         ->assertHasErrors('code')
-        ->call('switchMode')
-        ->assertSet('useRecovery', true)
+        ->call('useMethod', 'recovery')
+        ->assertSet('method', 'recovery')
         ->assertSet('code', '')
         ->assertHasNoErrors()
         ->assertDispatched('auth-focus', field: 'code')
-        ->call('switchMode')
-        ->assertSet('useRecovery', false);
+        ->call('useMethod', 'code')
+        ->assertSet('method', 'code');
 });
 
 it('sends no new code while the code is locked, and keeps saying how long to wait', function (): void {
@@ -324,7 +324,14 @@ it('keeps the wait on screen when switching code kind while locked', function ()
     foreach (range(1, 6) as $ignored) {
         $page->set('code', '000000')->call('verify');
     }
-    $page->call('switchMode')->assertSet('useRecovery', true)->assertSet('code', '')->assertHasErrors('code');
+    // the lock line says the wait once, the recovery field closed under its own hint
+    $page->call('useMethod', 'recovery')->assertSet('method', 'recovery')->assertSet('code', '')
+        ->assertSet('pkMsg', 'locked')
+        ->assertSee(__('auth.step2_pk_locked'))
+        ->assertSee(__('auth.step2_hint_recovery'))
+        ->assertHasNoErrors('code')
+        ->assertDispatched('auth-focus', field: 'step2-msg');
+    expect($page->html())->toMatch('/<input id="code"[^>]*\sdisabled/');
 });
 
 it('says a resent code in a toast, and words a resend too soon in the language just switched to', function (): void {
@@ -477,7 +484,7 @@ it('counts each recovery code at sign-in before checking it, and clears the coun
         }
     });
 
-    $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('useRecovery', true);
+    $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->call('useMethod', 'recovery');
     $page->set('code', 'ZZZZ-ZZZZ')->call('verify')->assertHasErrors('code');
     $page->set('code', $recovery)->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
 
