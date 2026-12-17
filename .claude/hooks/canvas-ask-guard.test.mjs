@@ -12,6 +12,10 @@ const block = [
   'Owner cần vẽ thêm trạng thái lỗi cho bảng 04.',
   'Anh sửa giúp board 21 trên canvas nhé.',
   'Could you design a new screen for Orders?',
+  'Màn Kho chưa có bảng, backend đã xong — anh vẽ giúp em nhé.',
+  'Anh vẽ giúp em màn Kho nhé, em đã làm xong backend.',
+  'Phần review xong rồi; anh vẽ giúp em trạng thái rỗng màn Kho nhé.',
+  'Anh vẽ giúp màn Kho để em merge nốt nhé.',
 ];
 const pass = [
   'Đã mở issue canvas-request #1700, chờ phía Artifact vẽ.',
@@ -33,6 +37,12 @@ const pass = [
   'Anh muốn em sửa lỗi N+1 trên màn Danh sách đơn không?',
   'Màn này port đúng theo thiết kế của anh, anh xem giúp nhé?',
   'Phía Artifact đã vẽ xong bảng 21, anh xem giúp nhé.',
+  'Anh có muốn em thiết kế lại schema bảng orders không?',
+  'Anh có cần em thiết kế thêm index cho bảng entries không?',
+  'Do you want me to design the API for webhooks first?',
+  'Would you like me to draw a sequence diagram of the tenancy flow?',
+  'Should I update the board count in roadmap.md, or do you want to?',
+  'Anh cần em thêm board 07 vào danh sách port trong roadmap không?',
   'UI marked ⏸ awaiting the owner\'s design — can you confirm the screen list?',
 ];
 for (const s of block) test(`block: ${s}`, () => assert.equal(shouldBlock(s), true));
