@@ -522,6 +522,28 @@ it('checks and makes nothing at step 3 for a proof that expired, and starts the 
     Queue::assertNothingPushed();
 });
 
+it('answers a second press of step 3 that read the session before the first one made the account with step 4, not step 1', function (): void {
+    Queue::fake();
+    wpProved();
+    $id = (string) $GLOBALS['wpSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($id);
+
+    wpComplete()->assertStatus(303)->assertRedirect(route('signup.progress'));
+    $customer = wpCustomer();
+
+    // the second press read the session before the first saved it (the proof still in it, no account
+    // yet), and the first one has forgotten the proved sign-up since: the account it made is the answer
+    $handler->write($id, $before);
+    wpComplete()->assertStatus(303)->assertRedirect(route('signup.progress'))->assertSessionHasNoErrors();
+    $session = app('session')->driver();
+    expect($session->get(SignupWebsiteController::MADE)['customer'] ?? null)->toBe($customer)
+        ->and($session->has(SignupController::VERIFIED))->toBeFalse()
+        ->and(User::query()->count())->toBe(1);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+    wpPage();
+});
+
 it('sends a post over the limit to step 1, not step 4, when the session’s account no longer owns its customer', function (): void {
     $customer = wpMade();
     wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => User::factory()->create()->id, 'at' => now()->getTimestamp()]);

@@ -21,9 +21,9 @@ use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Tenancy\Support\EmailAddress;
 use Closure;
 use Illuminate\Contracts\Session\Session;
-use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Validator;
 use Throwable;
 
@@ -77,12 +77,6 @@ final readonly class SignupController
     /** The field on step 2's forms naming the sign-up they were drawn for (formKey()). */
     public const string FORM_KEY = 'pending';
 
-    /**
-     * How long «Xác minh» holds its session's lock at most, and how long a second press of it waits for
-     * the first (the route blocks on the session: routes/web.php, signup.verify).
-     */
-    public const int VERIFY_LOCK_SECONDS = 10;
-
     private const int MAX_NAME = 100;
 
     private const int MIN_PASSWORD = 10;
@@ -97,7 +91,7 @@ final readonly class SignupController
         private SiteWizard $wizard,
     ) {}
 
-    public function show(Request $request): View|RedirectResponse
+    public function show(Request $request): Response|RedirectResponse
     {
         $session = $request->session();
 
@@ -247,9 +241,16 @@ final readonly class SignupController
         }
 
         $result = $this->signups->verify($token, $digits);
-        // a second press of «Xác minh» that raced the first one, which proved the code: same answer
-        if ($result === SignupRefusal::Expired) {
-            $result = $this->signups->proved($token) ?? $result;
+        // The code was proved already. Only the session the proof was handed to goes on from it (pressed
+        // again after a read below failed). Any other session holding this sign-up cannot be told from a
+        // copy someone else holds of the session from before the renewal, so it loses the sign-up and
+        // sets no cookie: a browser that sent two presses at once keeps the first one's session.
+        $proved = $result === SignupRefusal::Expired ? $this->signups->proved($token) : null;
+        if ($proved !== null) {
+            if (! $this->signups->holdsProof($token, $session->getId())) {
+                return $this->gone($session);
+            }
+            $result = $proved;
         }
 
         if ($result instanceof SignupRefusal) {
@@ -263,12 +264,14 @@ final readonly class SignupController
             };
         }
 
-        // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
-        // session that started on this page with someone else's id cannot carry the proved sign-up on,
-        // even while the reads below fail (a proved code is finished by any six digits). The route
-        // holds the session's lock until this answer is saved, so a request sent with the old id at the
-        // same moment reads the destroyed session, never the one holding the sign-up.
+        // The mailbox is proved: a new session id from here on, the old one destroyed, and the proof handed
+        // to the new id alone. A session that started on this page with someone else's id cannot carry
+        // the proved sign-up on, even while the reads below fail (once proved, a code is no longer
+        // checked). A request sent with the old id at the same moment may still save a copy of the old
+        // session, sign-up and all, after this one destroyed it; that copy does not hold the proof, so
+        // it goes on from nothing (above).
         $session->regenerate(true);
+        $this->signups->holdProof($token, $session->getId());
 
         // Where the proved sign-up goes is read next. When a read fails (the database, or the
         // trial-claim key), the session still holds the sign-up and its proof is kept
@@ -448,12 +451,15 @@ final readonly class SignupController
     }
 
     /**
+     * A page of steps 1 to 3. It may show what was typed (the email, after an error) or the email masked,
+     * so no browser or cache keeps it.
+     *
      * @param  'account'|'verify'|'website'  $step
      * @param  array<string, mixed>  $values
      */
-    private function page(string $step, array $values): View
+    private function page(string $step, array $values): Response
     {
-        return view('signup::'.$step, $values + [
+        $page = response()->view('signup::'.$step, $values + [
             'brand' => Cast::string(config('admin.brand.name')),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
@@ -462,6 +468,9 @@ final readonly class SignupController
             'termsUrl' => self::url('oauth.legal.terms_url'),
             'privacyUrl' => self::url('oauth.legal.privacy_url'),
         ]);
+        $page->headers->set('Cache-Control', 'no-store, private');
+
+        return $page;
     }
 
     private function email(): Closure

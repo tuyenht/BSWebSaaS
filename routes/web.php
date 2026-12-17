@@ -284,11 +284,7 @@ if (($signupHost = SignupHost::host()) !== null) {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
             Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
                 Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
-                // one at a time per session (a lock in the cache store, keyed by the session id): two
-                // presses of «Xác minh» sent with one session id never both read the session the code
-                // was proved for; the second waits and reads what the first left (its id renewed)
-                Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify')
-                    ->block(lockSeconds: SignupController::VERIFY_LOCK_SECONDS, waitSeconds: SignupController::VERIFY_LOCK_SECONDS);
+                Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
                 // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
