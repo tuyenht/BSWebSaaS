@@ -6770,7 +6770,7 @@
     "categories.reason_has_items": "Chuyên mục còn bài — chọn chuyển sang chuyên mục khác hoặc bỏ gắn rồi xóa lại.",
     "categories.reason_section_bound": "Đây là chuyên mục gốc của một loại nội dung — nó luôn ở cấp 1, không chuyển, gộp hay xóa được, chỉ đổi tên được.",
     "categories.reason_section_changed": "Thao tác này chuyển bài sang loại nội dung khác — xác nhận để tiếp tục.",
-    "categories.reason_documents_incomplete": "Có bài đã đăng lên website (kể cả bài trong Thùng rác) sẽ thành văn bản thiếu thông tin bắt buộc (loại văn bản, số hiệu, ngày ban hành hoặc cơ quan ban hành), nên chưa làm được. Hãy chọn một loại văn bản khác, hoặc gỡ các bài đó khỏi website trước. Bài trong Thùng rác: khôi phục rồi gỡ, hoặc xóa vĩnh viễn.",
+    "categories.reason_documents_incomplete": "Có :count bài đã đăng lên website (kể cả bài trong Thùng rác) sẽ thành văn bản thiếu thông tin bắt buộc (loại văn bản, số hiệu, ngày ban hành hoặc cơ quan ban hành), nên chưa làm được. Hãy chọn một loại văn bản khác, hoặc gỡ các bài đó khỏi website trước. Bài trong Thùng rác: khôi phục rồi gỡ, hoặc xóa vĩnh viễn.",
     "categories.reason_workflow_governed": "Loại nội dung này đang bật quy trình duyệt nên bài không chuyển sang loại khác được — chọn chuyên mục trong cùng loại.",
     "categories.reason_path_taken": "Ở chỗ mới đã có chuyên mục cùng đường dẫn — đổi đường dẫn rồi chuyển lại.",
     "categories.reason_has_scoped_members": "Có thành viên chỉ được viết bài trong chuyên mục này — chọn chuyên mục để chuyển phạm vi của họ sang rồi mới xóa được.",

@@ -6770,7 +6770,7 @@
     "categories.reason_has_items": "The category still has items — choose to move them to another category or to unlink them, then delete again.",
     "categories.reason_section_bound": "This is the root category of a content type — it always stays at level 1 and cannot be moved, merged or deleted, only renamed.",
     "categories.reason_section_changed": "This moves posts to another content type — confirm to go on.",
-    "categories.reason_documents_incomplete": "Some posts published on the website (including posts in the Trash) would become official documents without facts they need (document type, number, date of issue or issuing body), so this was not done. Choose another document type, or take those posts off the website first. For a post in the Trash: restore it and take it off, or delete it permanently.",
+    "categories.reason_documents_incomplete": "This was not done: posts published on the website (including posts in the Trash) would become official documents without facts they need (document type, number, date of issue or issuing body). Number of posts: :count. Choose another document type, or take those posts off the website first. For a post in the Trash: restore it and take it off, or delete it permanently.",
     "categories.reason_workflow_governed": "This content type has an approval workflow turned on, so its posts cannot move to another type — choose a category of the same type.",
     "categories.reason_path_taken": "A category with the same link already exists in the new place — change the link, then move it again.",
     "categories.reason_has_scoped_members": "Some members may only write in this category — choose a category to move their limits to before deleting.",

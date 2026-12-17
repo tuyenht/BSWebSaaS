@@ -667,6 +667,10 @@ it('lets a post that was already unfinished stand in nobody\'s way, and counts o
     });
 });
 
+it('says how many posts stand in the way, in every language', function (string $locale): void {
+    expect(__('categories.reason_documents_incomplete', ['count' => 37], $locale))->toContain('37')->not->toContain(':count');
+})->with(['en', 'vi', 'ja', 'zh']);
+
 it('answers by the category tree as it is after a refused move', function (): void {
     $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
     app(Tenancy::class)->enter(1, function (): void {

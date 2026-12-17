@@ -6770,7 +6770,7 @@
     "categories.reason_has_items": "此分类还有内容 — 请选择移到其他分类或取消关联后再删除。",
     "categories.reason_section_bound": "这是某一内容类型的根分类 — 它始终位于第 1 级，不能移动、合并或删除，只能改名。",
     "categories.reason_section_changed": "此操作会把文章移到其他内容类型 — 请确认后继续。",
-    "categories.reason_documents_incomplete": "有些已发布到网站的文章（包括回收站中的文章）会变成缺少必填信息（文件类型、文号、发布日期或发布机关）的公文，因此未执行。请选择其他文件类型，或先将这些文章从网站撤下。回收站中的文章：请恢复后再撤下，或永久删除。",
+    "categories.reason_documents_incomplete": "有 :count 篇已发布到网站的文章（包括回收站中的文章）会变成缺少必填信息（文件类型、文号、发布日期或发布机关）的公文，因此未执行。请选择其他文件类型，或先将这些文章从网站撤下。回收站中的文章：请恢复后再撤下，或永久删除。",
     "categories.reason_workflow_governed": "此内容类型已启用审批流程，文章不能移到其他类型 — 请选择同一类型中的分类。",
     "categories.reason_path_taken": "新位置已有相同链接的分类 — 请修改链接后再移动。",
     "categories.reason_has_scoped_members": "有成员只能在此分类中写文章 — 请先选择一个分类来转移他们的范围，然后再删除。",
