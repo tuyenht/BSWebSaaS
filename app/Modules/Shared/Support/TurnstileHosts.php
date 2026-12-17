@@ -23,7 +23,7 @@ final class TurnstileHosts
             return false;
         }
 
-        foreach (self::entries() as $entry) {
+        foreach (self::bases() as $entry) {
             if ($host === $entry || str_ends_with($host, '.'.$entry)) {
                 return true;
             }
@@ -33,12 +33,13 @@ final class TurnstileHosts
     }
 
     /**
-     * The hostnames listed on the widget: the platform base domains (`tenancy.base_domains` and
-     * `tenancy.primary_base`), one entry each. Config only; customer domains are never added.
+     * The platform base domains (`tenancy.base_domains` and `tenancy.primary_base`), one entry each:
+     * the hostnames listed on the widget, and the one list every other "is this the platform's own
+     * zone" check reads (DomainName, the edge cache). Config only; customer domains are never added.
      *
      * @return list<string>
      */
-    private static function entries(): array
+    public static function bases(): array
     {
         $entries = [];
         foreach ([...Cast::strings(config('tenancy.base_domains')), Cast::string(config('tenancy.primary_base'))] as $raw) {
