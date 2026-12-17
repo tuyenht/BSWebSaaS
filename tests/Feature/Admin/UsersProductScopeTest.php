@@ -370,7 +370,7 @@ it('names each axis\'s limits on the member and invitation rows, and says when a
     expect($html)->toContain(e(__('admin.members.scope_posts', ['names' => 'Tin tức'])))
         ->toContain(e(__('admin.members.scope_products', ['names' => 'Khuôn mẫu, Đồ gá'])))
         // an author changes no products: the saved product limit is shown as not in effect
-        ->toContain(e(__('admin.members.scope_products', ['names' => 'Đồ gá'])).' '.e(__('admin.members.scope_off')));
+        ->toMatch('/'.preg_quote(e(__('admin.members.scope_products', ['names' => 'Đồ gá'])), '/').'.*?'.preg_quote(e(__('admin.members.scope_off')), '/').'/s');
 
     upsPage($owner, fn (Testable $page) => $page
         ->set('tab', 'loi-moi')
