@@ -9,8 +9,10 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -152,7 +154,7 @@ it('prints and reads nothing of a member, a role or an invitation, whatever the 
         Livewire::actingAs($actor)->test(Index::class)->assertSeeHtml('data-state="plan"');
     });
     expect($read)->not->toBeEmpty()
-        ->and(array_values(array_filter($read, fn (string $sql): bool => preg_match('/(from|join) "(users|invitations|invitation_roles)"/', $sql) === 1)))->toBe([]);
+        ->and(array_values(array_filter($read, fn (string $sql): bool => preg_match('/(from|join) "(users|invitations|invitation_roles|member_category_scopes)"/', $sql) === 1)))->toBe([]);
 });
 
 it('refuses every public method of the screen, and any value sent to it', function (): void {
@@ -279,6 +281,27 @@ it('tells a member without the permission about the permission first, then the p
     $this->actingAs($viewer)->get('http://a.test/admin/users')->assertOk()
         ->assertSee(__('admin.members.noperm_title'))
         ->assertDontSee('data-state="plan"', false)->assertDontSee(__('admin.members.plan_up_title'));
+});
+
+it('shows platform staff the card too, and refuses their later requests', function (): void {
+    $member = planGateMember('viewer', ['name' => 'Đỗ Thu Hà']);
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    app(Tenancy::class)->enter(1, function () use ($staff, $member): void {
+        Livewire::actingAs($staff->fresh())->test(Index::class)
+            ->assertSeeHtml('data-state="plan"')->assertDontSee($member->name)
+            ->call('openPanel', $member->ulid)->assertForbidden();
+    });
+});
+
+it('names the screen on the refusal page as the menu does', function (): void {
+    $labels = array_column(ModuleCatalog::all(), 'label', 'key')['users'];
+
+    foreach (['vi', 'en', 'ja'] as $locale) {
+        expect($labels[$locale])->toBe(__('admin.members.title', [], $locale));
+    }
 });
 
 it('takes nobody’s place on the website away: members keep working and an invitation sent is still accepted', function (): void {

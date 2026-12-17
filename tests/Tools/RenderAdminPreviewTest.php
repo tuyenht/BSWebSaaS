@@ -1787,6 +1787,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
+    // The same address on a website whose plan has no members: the locked card, then the website's own back.
+    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
+    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
+    $type = (clone $sites)->value('site_type_id');
+    (clone $sites)->update(['site_type_id' => null]);
+    (clone $module)->update(['enabled' => false]);
+    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
+    (clone $sites)->update(['site_type_id' => $type]);
+    (clone $module)->update(['enabled' => true]);
+    app()->forgetInstance(Entitlement::class);
+    expect($html)->toContain('data-state="plan"');
+    file_put_contents($dir.'/members-plan.html', $html);
+
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.
     app(Tenancy::class)->enter(1, function (): void {
@@ -2230,5 +2245,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 217);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 218);
 });

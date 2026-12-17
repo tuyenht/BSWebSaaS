@@ -11,7 +11,8 @@ use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
  * The plan's say over the members screen (the `users` module), before any member, role or invitation
  * is read. Opening the screen on a website without it draws the locked card (render()); every later
  * request of the screen is refused here, in the one hook Livewire runs before it applies a value or
- * calls a method, so no public method, present or future, is reachable without the module.
+ * calls a method, so a public method added later is covered too. (A lazy or deferred component skips
+ * that hook on its first load: if the screen ever becomes one, the methods must ask for themselves.)
  *
  * Only managing members stops. Membership itself does not ask for the module: signing in, working on
  * the website and accepting an invitation already sent go on as before.
