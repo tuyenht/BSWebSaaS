@@ -283,7 +283,10 @@ final class PendingSignups
     {
         $record = $this->record($token);
         // the code is read before the proof: verify() claims the proof before it drops the code, so a
-        // code found gone here means a proof made at the same moment is already seen just below
+        // code a proof dropped is never seen gone while that proof is still unseen. A code that went
+        // another way (expiry, a lock, the last wrong try) between a right check and its claim can
+        // still be seen gone first; the sign-up then only has to start again, and nothing passes to
+        // another session (the one handed over is this session's own)
         if ($record === null || $this->store()->has($this->codeKey($token)) || $this->used($token)) {
             return null;
         }
