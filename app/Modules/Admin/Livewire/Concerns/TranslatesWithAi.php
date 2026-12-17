@@ -315,6 +315,8 @@ trait TranslatesWithAi
                 'text' => Cast::string(__('entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
                 // the line under it (board 09: a product's draft; board 07: a member who may not publish)
                 'note' => $this->aiAgainNote(false),
+                // drawn beside the line when the editor's confirmation carries it on its own line (board 07)
+                'noteIcon' => $this->aiAgainNoteIcon(),
                 // board 09: the shared `.sx-ud` dialog; board 07: the editor's confirmation
                 'panel' => $this->aiLockable(),
                 'ok' => Cast::string(__('entries.ai.again_ok')),
@@ -342,6 +344,9 @@ trait TranslatesWithAi
      * confirmation it stands alone; after the run it follows the done notice (a leading space).
      */
     abstract private function aiAgainNote(bool $done): string;
+
+    /** The icon beside that line in the editor's confirmation; empty where the line is drawn another way. */
+    abstract private function aiAgainNoteIcon(): string;
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;

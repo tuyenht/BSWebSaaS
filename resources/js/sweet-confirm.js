@@ -32,9 +32,13 @@ function adminColor(token, fallback = undefined) {
  *   sign-out arrow in a red circle, or the globe in a green circle (a post goes live on the website).
  * @param {boolean} [opts.focusCancel] open focused on Cancel; by default only a destructive dialog does, so
  *   a question whose second Enter must not make the change (a shortcut opened it) asks for it.
+ * @param {string} [opts.note] a line of its own under the text (with `opts.noteIcon`, trusted icon markup from the
+ *   server, drawn before it): what the answer leads to, e.g. «Bản dịch lại thành thay đổi chờ duyệt».
  * @param {string} [opts.deny] a third button between the two (e.g. «Thoát không lưu»); with it the answer is
  *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 async function bsConfirm(opts = {}) {
     const { default: Swal } = await import('sweetalert2');
     const danger = opts.danger !== false; // default: destructive styling
@@ -42,7 +46,10 @@ async function bsConfirm(opts = {}) {
 
     const result = await Swal.fire({
         title: opts.title ?? '',
-        text: opts.text ?? '',
+        // a note is a second line with its own icon, so the body is built as HTML from escaped text
+        ...(opts.note
+            ? { html: `<p class="bs-swal-text">${escapeHtml(opts.text ?? '')}</p><p class="bs-swal-note">${opts.noteIcon ?? ''}<span>${escapeHtml(opts.note)}</span></p>` }
+            : { text: opts.text ?? '' }),
         // A trash bin instead of "!"; the circle stays amber (reversible) or turns red (permanent).
         icon: opts.icon === 'trash-danger' || opts.icon === 'logout' ? 'error' : (opts.icon === 'publish' ? 'success' : 'warning'),
         iconHtml: isTrash ? BIN_SVG : (opts.icon === 'logout' ? LOGOUT_SVG : (opts.icon === 'publish' ? PUBLISH_SVG : undefined)),

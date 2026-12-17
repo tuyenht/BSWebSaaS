@@ -111,6 +111,7 @@ use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
@@ -5819,14 +5820,29 @@ final class Editor extends Component
         return false;
     }
 
-    /** A member who may not publish sees that a version translated again becomes a change waiting for approval. */
+    /**
+     * What the write does for this member, by the very decision the write makes (SaveEntryDraft::holdsBack):
+     * a version translated again becomes a change waiting for approval on a live post that has a workflow,
+     * an open change, or a member without the publish right; on a post not on the website it is written directly.
+     */
     private function aiAgainNote(bool $done): string
     {
-        if ($this->mayPublish) {
+        $entry = Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
+        if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
             return '';
         }
+        if ($done) {
+            return ' '.Cast::string(__('entries.ai.done_pending'));
+        }
 
-        return $done ? ' '.Cast::string(__('entries.ai.done_pending')) : Cast::string(__('entries.ai.again_pending'));
+        // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
+        return Cast::string(__($this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending'));
+    }
+
+    /** The icon drawn beside the line of a confirmation that says the translation waits for approval (board 07). */
+    private function aiAgainNoteIcon(): string
+    {
+        return Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
     }
 
     private function user(): User

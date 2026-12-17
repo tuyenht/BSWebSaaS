@@ -26,6 +26,7 @@
              });
          },
          aiAskEnd(ok) { this.aiAsking = false; const done = this.aiAskDone; this.aiAskDone = null; if (done) done(ok) },
+         aiBack() { this.$nextTick(() => this.$refs.aiBtn && this.$refs.aiBtn.focus()) },
          aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
          aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
          aiUnit() {
@@ -45,7 +46,8 @@
                  const text = this.aiFill(ask.text, { words: this.aiNum(plan.words) });
                  const ok = ask.panel
                      ? await this.aiAskBox(text)
-                     : await $bsConfirm({ icon: 'warning', title: ask.title, text: ask.note ? text + ' ' + ask.note : text, confirm: ask.ok, cancel: ask.cancel }).catch(() => false);
+                     : await $bsConfirm({ icon: 'warning', title: ask.title, text, note: ask.note, noteIcon: ask.noteIcon, confirm: ask.ok, cancel: ask.cancel }).catch(() => false);
+                 this.aiBack();
                  if (! ok || this.aiBusy) return;
                  this.aiBusy = true;
              }
@@ -104,7 +106,7 @@
     @if ($aiRuns && ($aiBar['ask']['panel'] ?? false))
         {{-- board 09 «Dịch lại bản X?»: the shared `.sx-ud` dialog (admin-unsaved.css), Dịch lại / Hủy; Escape or a click outside says no --}}
         <div x-show="aiAsking" x-cloak class="sx-udw" data-pos="center" x-on:click.self="aiAskEnd(false)" x-on:keydown.escape.window="aiAsking && aiAskEnd(false)">
-            <div class="sx-ud" role="alertdialog" aria-modal="true" aria-labelledby="spe-retr-t" aria-describedby="spe-retr-d" data-ai-ask>
+            <div class="sx-ud" role="alertdialog" aria-modal="true" x-trap="aiAsking" aria-labelledby="spe-retr-t" aria-describedby="spe-retr-d" data-ai-ask>
                 <h2 id="spe-retr-t">{{ $aiBar['ask']['title'] ?? '' }}</h2>
                 <p id="spe-retr-d" x-text="aiAskText"></p>
                 <p>{{ $aiBar['ask']['note'] ?? '' }}</p>
@@ -163,7 +165,7 @@
                 </span>
             @endif
             <div class="inline-flex">
-                <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate
+                <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate x-ref="aiBtn"
                                     aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="lb-ai-why lb-ai-pv"
                                     :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
                                     x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } aiStart()">

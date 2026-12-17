@@ -11283,5 +11283,5 @@
     "entries.ai.again_pending": "Bạn chưa có quyền đăng — bản dịch lại thành thay đổi chờ duyệt.",
     "entries.ai.done_pending": "Bản dịch lại thành thay đổi chờ duyệt.",
     "catalog.ai.again_draft": "Bản dịch lại lưu thành bản nháp — khách vẫn thấy bản cũ cho tới khi bấm «Đăng».",
-    "catalog.ai.done_again": "Đã dịch lại bản :lang — dùng :words từ AI, còn :left từ. Bản dịch lại lưu thành bản nháp; khách vẫn thấy bản cũ cho tới khi bấm «Đăng»."
+    "catalog.ai.done_again": "Đã dịch lại bản :lang — dùng :words từ AI. Bản dịch lại lưu thành bản nháp; khách vẫn thấy bản cũ cho tới khi bấm «Đăng»."
 }

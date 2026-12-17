@@ -366,7 +366,9 @@ it('translates a product\'s language again into its draft, the visible version a
             ->and($c->get('aiBar')['tip'])->toStartWith('Dịch lại từ bản ');
 
         artConfirm($c);
-        expect(artReturned($c)['ok'])->toBeTrue();
+        // board 09's toast names the words used, not the words left
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artReturned($c)['message'])->toStartWith('Đã dịch lại bản Tiếng Anh — dùng ')->not->toContain('còn');
         $draft = ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->sole();
         $visible = ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->sole();
         expect($draft->name)->toBe('EN: Mũi khoan hợp kim')
@@ -732,6 +734,136 @@ it('moves the version on with every replace, even when the AI gives the same tex
         // that confirmation sent again is refused: the version it was read from has moved on
         $c = artOpen($member, $page);
         expect(artReturned($c->call('aiTranslate', 'en', true, $version))['message'])->toBe(__('entries.ai.err_changed'))
+            ->and(artUsed())->toBe($words * 2);
+    });
+});
+
+/** A live post of site 1 under an approval workflow (the content section «tin-tuc»), English version holding text. */
+function artGoverned(User $by): Entry
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+    $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-'.Str::lower(Str::random(6))]);
+    ContentSection::query()->firstOrCreate(['key' => 'tin-tuc'], ['label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id]);
+    $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now(), 'author_id' => $by->id, 'meta' => []]);
+    $post->translations()->create(['locale' => 'vi', 'title' => 'Bản tin', 'slug' => 'ban-tin-'.Str::lower(Str::random(6)), 'status' => 'published',
+        'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Mở đầu']]]]]);
+    $post->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news-'.Str::lower(Str::random(6)), 'status' => 'published',
+        'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Opening']]]]]);
+    $post->assignCategories([$category->id]);
+    $workflow = Workflow::query()->create(['key' => 'admin_approval', 'name' => 'Duyệt bài', 'applies_to_type' => 'tin-tuc', 'template' => 'admin_approval', 'is_active' => true]);
+    foreach ([['key' => 'draft', 'label' => 'Bản nháp', 'is_initial' => true], ['key' => 'pending', 'label' => 'Chờ duyệt'], ['key' => 'published', 'label' => 'Đã đăng', 'is_published' => true]] as $state) {
+        $workflow->states()->create($state);
+    }
+    foreach ([
+        ['key' => 'submit', 'label' => 'Gửi duyệt', 'from_state' => 'draft', 'to_state' => 'pending', 'required_permission' => 'entries.submit'],
+        ['key' => 'approve', 'label' => 'Duyệt đăng', 'from_state' => 'pending', 'to_state' => 'published', 'required_permission' => 'entries.approve'],
+        ['key' => 'reject', 'label' => 'Trả lại', 'from_state' => 'pending', 'to_state' => 'draft', 'required_permission' => 'entries.review', 'requires_note' => true],
+    ] as $transition) {
+        $workflow->transitions()->create($transition);
+    }
+
+    return $post->fresh() ?? $post;
+}
+
+it('tells a writer on a post not on the website nothing about a pending change, and writes the text directly', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.any']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer): void {
+        artEnglish();
+        $post = artPost($writer, false);
+
+        $c = artOpen($writer, $post);
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        artConfirm($c);
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artReturned($c)['message'])->not->toContain(__('entries.ai.done_pending'))
+            ->and(artEn($post)->title)->toBe('EN: Bản tin công ty')
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->exists())->toBeFalse();
+    });
+});
+
+it('tells a publisher on a live post under a workflow that the translation becomes a change waiting for approval', function (): void {
+    $publisher = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        artEnglish();
+        $post = artGoverned($publisher);
+
+        $c = artOpen($publisher, $post);
+        // a publisher is not told «you can't publish»: only what the translation becomes
+        expect($c->get('aiBar')['ask']['note'])->toBe(__('entries.ai.done_pending'))
+            ->and($c->get('aiBar')['ask']['noteIcon'])->toContain('<svg');
+        artConfirm($c);
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artReturned($c)['message'])->toEndWith(' '.__('entries.ai.done_pending'))
+            ->and(artEn($post)->title)->toBe('News')
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->sole()->content['locales']['en']['title'])->toBe('EN: Bản tin');
+    });
+});
+
+it('replaces nothing and charges nothing when the AI leaves a text untranslated and the write would go into a pending change', function (): void {
+    $publisher = artMember();
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.any']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        artEnglish();
+        $page = artPage($publisher, $publisher);
+        artPartial('Mô tả Google');
+
+        $c = artConfirm(artOpen($writer, $page));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_partial'))
+            ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
+            ->and(artEn($page)->title)->toBe('About us');
+    });
+    artNothingCharged();
+});
+
+it('moves a pending change on with every replace, even when the AI gives the same text back within the same second', function (): void {
+    $publisher = artMember();
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.any']);
+    $this->freezeSecond();
+    $words = AiWordQuota::words(artSent());
+
+    $page = app(Tenancy::class)->enter(1, function () use ($publisher, $writer): Entry {
+        artEnglish();
+        $page = artPage($publisher, $publisher);
+        expect(artReturned(artConfirm(artOpen($writer, $page)))['ok'])->toBeTrue();
+
+        return $page;
+    });
+    $version = app(Tenancy::class)->enter(1, function () use ($writer, $page): ?string {
+        $c = artOpen($writer, $page);
+        $version = artVersion($c);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['ok'])->toBeTrue();
+
+        return $version;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $page, $version, $words): void {
+        $c = artOpen($writer, $page);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['message'])->toBe(__('entries.ai.err_changed'))
+            ->and(artUsed())->toBe($words * 2);
+    });
+});
+
+it('moves a product\'s draft on with every replace, even when the AI gives the same text back within the same second', function (): void {
+    [$member, $product] = artProduct();
+    $this->freezeSecond();
+    $words = AiWordQuota::words(['Mũi khoan hợp kim', 'Khoan thép nhanh', '<p>Mũi khoan <strong>bền</strong></p>']);
+    $open = fn (): Testable => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
+
+    app(Tenancy::class)->enter(1, fn () => expect(artReturned(artConfirm($open()))['ok'])->toBeTrue());
+    $version = app(Tenancy::class)->enter(1, function () use ($open): ?string {
+        $c = $open();
+        $version = artVersion($c);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['ok'])->toBeTrue();
+
+        return $version;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($open, $version, $words): void {
+        expect(artReturned($open()->call('aiTranslate', 'en', true, $version))['message'])->toBe(__('entries.ai.err_changed'))
             ->and(artUsed())->toBe($words * 2);
     });
 });

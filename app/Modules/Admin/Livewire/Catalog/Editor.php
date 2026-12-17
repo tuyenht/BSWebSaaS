@@ -2901,6 +2901,12 @@ final class Editor extends Component
         return $done ? '' : Cast::string(__('catalog.ai.again_draft'));
     }
 
+    /** The product's line sits in its own dialog (board 09), which draws no icon. */
+    private function aiAgainNoteIcon(): string
+    {
+        return '';
+    }
+
     private function resolveOrFail(string $ulid): Product
     {
         return Product::query()->where('ulid', $ulid)->firstOrFail();

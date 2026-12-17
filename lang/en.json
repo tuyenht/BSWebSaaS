@@ -11282,6 +11282,6 @@
     "entries.ai.done_again": "Translated the :lang version again — used :words AI words, :left left.",
     "entries.ai.again_pending": "You can't publish — the new translation becomes a change waiting for approval.",
     "entries.ai.done_pending": "The new translation becomes a change waiting for approval.",
-    "catalog.ai.again_draft": "The new translation is saved as a draft — customers keep seeing the old version until you press “Publish”.",
-    "catalog.ai.done_again": "Translated the :lang version again — used :words AI words, :left left. The new translation is saved as a draft; customers keep seeing the old version until you press “Publish”."
+    "catalog.ai.again_draft": "The new translation is saved as a draft — customers keep seeing the old version until you press «Publish».",
+    "catalog.ai.done_again": "Translated the :lang version again — used :words AI words. The new translation is saved as a draft; customers keep seeing the old version until you press «Publish»."
 }
