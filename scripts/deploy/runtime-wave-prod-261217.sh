@@ -308,7 +308,7 @@ tree_clean() {
 added_left() { # files OLD..TARGET adds that sit in the tree while HEAD is OLD: an interrupted merge wrote them, untracked
     local p
     while IFS= read -r -d '' p; do [ ! -e "$PROD/$p" ] && [ ! -L "$PROD/$p" ] || printf '%s\n' "$p"; done \
-        < <(git -C "$PROD" diff -z --no-renames --diff-filter=A --name-only "$OLD" "$TARGET")
+        < <(git -C "$PROD" diff -z --no-renames --diff-filter=A --name-only "$OLD" "$TARGET" || printf '%s\0' '?git-diff-failed')
 }
 GITWHY=
 git_back() { # the prod checkout back to OLD; returns 1 with GITWHY when git cannot (rollback then still puts the app image back)
@@ -547,13 +547,14 @@ s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not tou
     # `up` below is --no-deps on valkey alone)
     [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
     # files left by an interrupted earlier merge would make `merge --ff-only` refuse: stop while nothing has changed
-    [ "$head" = "$TARGET" ] || [ -z "$(added_left)" ] || die "cây prod còn tệp của lần chạy trước bị ngắt: $(added_left | tr '\n' ' '). Chưa đổi gì; nhắn AI"
+    [ "$head" = "$TARGET" ] || [ -z "$(added_left)" ] || die "cây prod còn tệp của lần chạy trước bị ngắt: $(added_left | tr '\n' ' '). Chưa đổi container nào; dọn bằng: bash $SELF rollback ; rồi nhắn AI"
     MIXED=1
-    HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
+    HINT="Mới đổi cây code, container chưa đổi: website vẫn chạy bản cũ. Chạy: bash $SELF rollback ; rồi nhắn AI"
     [ "$head" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
     # the compose file Valkey is about to be recreated from is TARGET's: preview it too (code-only state, nothing restarted)
     [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
+    HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
     if [ "$(ctr_img "$VK")" != "$VK_NEW" ]; then
         [ -s "$STATE/keys" ] || { dbsize > "$STATE/keys"; [ "$(cat "$STATE/keys")" -gt 0 ] || die "không đọc được số khóa của Valkey"; }
         echo "     số khóa ngay trước khi đổi: $(cat "$STATE/keys")"
@@ -681,6 +682,8 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
             git_back || { gitbad=1; echo "LƯU Ý chưa đưa được cây code về ${OLD:0:8}: $GITWHY. Vẫn lùi hộp app"; }
         fi
         if [ "$(tag_id "$IMAGE")" != "$OLD_IMAGE" ] || [ -n "$(on_image "$OLD_IMAGE")" ]; then
+            x=$(tag_id "$IMAGE")
+            [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x (không phải hộp cũ hay hộp của đợt này): không lùi hộp app. Nhắn AI"
             docker tag "$OLD_IMAGE" "$IMAGE"
             expect "tag $IMAGE là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
             x=$(date +%s%N)
