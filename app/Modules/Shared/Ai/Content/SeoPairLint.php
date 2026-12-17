@@ -34,8 +34,9 @@ final class SeoPairLint
      * (TranslationRules::DESCRIPTION_RANGE). Both sit well under what the prompt asks (30 and 110), so a
      * real answer for a page with little text still passes. Japanese, Chinese and Korean say as much in
      * about half the characters: their minimums are halved, as the prompt's ranges are
-     * (TranslationRules::range). Words count only where spaces part them: Japanese, Chinese and Thai write
-     * a sentence without spaces, so their title is held to its characters alone.
+     * (TranslationRules::range). The title's words are counted in Vietnamese and English only, where a
+     * title of fewer than three is a fragment; every other language is held to its characters alone
+     * (German joins words into one, Korean names a service in two, Japanese and Chinese use no spaces).
      */
     public const int TITLE_MIN = 20;
 
@@ -43,8 +44,8 @@ final class SeoPairLint
 
     public const int TITLE_MIN_WORDS = 3;
 
-    /** Languages that put no space between words. */
-    private const array UNSPACED_LANGUAGES = ['ja', 'zh', 'th', 'lo', 'km', 'my'];
+    /** The languages whose title is held to TITLE_MIN_WORDS as well. */
+    private const array WORD_COUNTED_LANGUAGES = ['vi', 'en'];
 
     /**
      * What is wrong with the pair, in English for the repair call; empty: accepted.
@@ -65,8 +66,8 @@ final class SeoPairLint
                 $problems[] = "The {$field} has {$length} characters, counting every letter, space and punctuation mark: write at least {$min}.";
             }
         }
-        $spaced = ! in_array(strtolower(explode('-', str_replace('_', '-', $language))[0]), self::UNSPACED_LANGUAGES, true);
-        if ($spaced && PlainText::hasVisible($pair->title) && ($words = self::words($pair->title)) < self::TITLE_MIN_WORDS) {
+        $counted = in_array(strtolower(explode('-', str_replace('_', '-', $language))[0]), self::WORD_COUNTED_LANGUAGES, true);
+        if ($counted && PlainText::hasVisible($pair->title) && ($words = self::words($pair->title)) < self::TITLE_MIN_WORDS) {
             $problems[] = "The title has {$words} words: write at least ".self::TITLE_MIN_WORDS.'.';
         }
         if ($problems === [] && TranslationLint::wrongLanguage($source->text(), [$pair->title, $pair->description], $language, $source->brand)) {

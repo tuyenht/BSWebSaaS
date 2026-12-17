@@ -4,7 +4,7 @@
     // the pair to preview, with its language's name; null: none
     'proposal' => null,
     'failed' => false,
-    // the form holds no text yet, and both fields hold something, as the server read them
+    // the form holds no text the run would read ($seoAi['blank']), and both fields hold something, as the server read them
     'noBody' => false,
     'filled' => false,
     // «bài» / «trang»
@@ -18,9 +18,9 @@
 
     // «Gợi ý tiêu đề & mô tả» (design 07, the Google card): the AI button with the words left, why it is off,
     // the preview of a suggestion and the box of a call that gave none. What is typed changes the button at
-    // once, with no request ($wire); blocks follow the server's reading of their text ($seoAi['blank']) until a
-    // field of theirs is typed in, which the server reads with the click. The server refuses by itself
-    // whatever the button shows.
+    // once, with no request ($wire). Whether the form holds text the run would read is the server's reading
+    // ($seoAi['blank']); the one thing the browser adds is text typed in a written body since, which lights
+    // the button before the next draw. A click on a lit button always asks the server, which refuses by itself.
     $texts = [
         'noBody' => __('entries.seo_ai.no_body', ['doc' => $doc]),
         'noBodyTip' => __('entries.seo_ai.no_body_tip', ['doc' => $doc]),
@@ -35,15 +35,9 @@
 <div data-seo-suggest class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-muted px-3 py-2.5" x-data="{
          t: {{ Js::from($texts) }},
          busy: false,
-         drawn: '',
-         init() {
-             // the blocks as the server last read them; a field typed since is not sent yet, so the click goes to the server
-             this.drawn = JSON.stringify($wire.blocks ?? {});
-             $wire.$hook('commit', ({ succeed }) => succeed(() => { this.drawn = JSON.stringify($wire.blocks ?? {}) }));
-         },
          get noBody() {
-             if (! $wire.prose) return $wire.seoAi.blank === true && JSON.stringify($wire.blocks ?? {}) === this.drawn;
-             return ! $wire.proseHead && String($wire.bodyHtml ?? '').replace(/<[^>]*>|&amp;nbsp;/g, ' ').trim() === '';
+             if ($wire.prose && String($wire.bodyHtml ?? '').replace(/<[^>]*>|&amp;nbsp;/g, ' ').trim() !== '') return false;
+             return $wire.seoAi.blank === true;
          },
          get filled() { return String($wire.seoTitle ?? '').trim() !== '' && String($wire.seoDescription ?? '').trim() !== '' },
          get why() { const ai = $wire.seoAi; return ai.off ?? (this.noBody ? this.t.noBody : ai.short) ?? '' },

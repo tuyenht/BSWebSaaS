@@ -6003,13 +6003,13 @@ final class Editor extends Component
     }
 
     /**
-     * The written body: what the browser checks as it is typed (the page's band before it counts). Blocks:
-     * the run's own test (SeoSource::hasContent), so blocks that hold no text (pictures only) keep the
-     * button off as the run would refuse them. Reads the form only, no query.
+     * The run's own test (SeoSource::hasContent) on the form as it stands, written body or blocks alike:
+     * a form whose text the run would refuse (a page's band holding only a picture, blocks of pictures
+     * only) keeps the button off. Reads the form only, no query.
      */
     private function seoBlank(): bool
     {
-        return $this->prose ? $this->proseHead === null && ! PlainText::htmlHasVisible($this->bodyHtml) : ! $this->seoSource()->hasContent();
+        return ! $this->seoSource()->hasContent();
     }
 
     /** This entry in this language; one not saved yet has no id: one at a time for its member. */

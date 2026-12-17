@@ -49,7 +49,7 @@ it('accepts up to 60 and 160 characters, counted as characters, and no more', fu
         ->and(sspProblems('<b></b>', '&nbsp;'))->toHaveCount(2);
 });
 
-it('takes no answer too short to say anything, counting characters, and words where spaces part them', function (string $language, string $title, string $description, array $problems): void {
+it('takes no answer too short to say anything, counting characters, and the words of a Vietnamese or English title', function (string $language, string $title, string $description, array $problems): void {
     expect(sspProblems($title, $description, $language))->toBe($problems);
 })->with([
     'Vietnamese, long enough' => ['vi', 'Gia công CNC chính xác', SSP_DESCRIPTION, []],
@@ -62,6 +62,9 @@ it('takes no answer too short to say anything, counting characters, and words wh
     'English, a short description' => ['en', 'Precision CNC machining', 'Parts made to order, quoted the same day.', [
         'The description has 41 characters, counting every letter, space and punctuation mark: write at least 70.',
     ]],
+    'English, a title of two words' => ['en', 'Precision-machined Components', 'Precision parts machined to your drawing, from one sample to a full run.', ['The title has 2 words: write at least 3.']],
+    'German, a title of joined words' => ['de', 'Präzisions-CNC-Fertigung | Weber', 'Präzise Teile nach Ihrer Zeichnung, vom Muster bis zur Serie, mit Angebot am selben Tag.', []],
+    'Korean, a title of two words' => ['ko', '안빈기계 정밀가공서비스', '도면대로 시제품부터 양산까지 정밀 부품을 가공하며 당일 견적을 드립니다.', []],
     'Japanese, half the characters and no words' => ['ja', '精密加工の専門工場です', '試作から量産まで、図面どおりの部品を加工します。見積もりは当日中にお送りします。', []],
     'Japanese, too short' => ['ja', '加工', 'はい。', [
         'The title has 2 characters, counting every letter, space and punctuation mark: write at least 10.',

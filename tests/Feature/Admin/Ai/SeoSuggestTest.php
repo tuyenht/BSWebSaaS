@@ -258,6 +258,29 @@ it('keeps the button off on a page whose blocks hold no text, as the run refuses
     });
 });
 
+it('keeps the button off on a written page whose band holds only a picture and whose body is empty, as the run refuses it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ssgFake();
+        $member = $this->member;
+        $page = ssgPage($member);
+        $band = ['id' => 'blk-band-01', 'type' => 'page_header', 'props' => ['title' => '', 'subtitle' => '', 'image_url' => 'xuong-a1b2c3d4e5f6']];
+        $page->translations()->where('locale', 'vi')->first()?->update(['body' => ['blocks' => [$band,
+            ['id' => 'blk-one-01', 'type' => 'richtext_html', 'props' => ['html' => '<p>Nhận chi tiết mẫu và sản xuất loạt.</p>']]]]]);
+        $c = ssgOpen($member, $page)->assertSet('prose', true)->assertSet('seoAi.blank', false)
+            ->assertDontSeeHtml('aria-describedby="entry-seo-ai-why"');
+        expect($c->get('proseHead'))->not->toBeNull();
+
+        // the body emptied: the band's picture says nothing, so the button is off and a click is refused
+        $c->set('bodyHtml', '<p>&nbsp;</p>')->assertSet('seoAi.blank', true)->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
+            ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+        expect($this->asked)->toBe(0)->and(ssgUsed())->toBe(0)->and(ssgEvents())->toBe([]);
+
+        // text in the body lights it again
+        $c->set('bodyHtml', '<p>Nhận chi tiết mẫu</p>')->assertSet('seoAi.blank', false)->assertDontSeeHtml('aria-describedby="entry-seo-ai-why"');
+    });
+});
+
 it('is off with the reason, and refuses, while the page has no text or no title', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         ssgFake();
@@ -348,7 +371,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
     $c = $site(fn () => ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE));
     $admin = DB::connection('pgsql_admin');
     if ($why === 'held') {
-        // another website of the customer holds 40 of the 81 words left: 22 used + 40 + 45 do not fit in 100
+        // another website of the customer holds 40 of the 78 words left: 22 used + 40 + 45 do not fit in 100
         $admin->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => app(AiQuotaBook::class)->period(),
             'book' => 'words', 'units' => 40, 'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
     } else {
