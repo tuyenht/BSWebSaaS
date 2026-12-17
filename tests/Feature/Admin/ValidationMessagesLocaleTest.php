@@ -113,8 +113,7 @@ it('names the product field by the product label, not the shared person-name lab
 ]);
 
 it('names the reset-password email field by its visible label', function (): void {
-    $message = Livewire::test(ResetPassword::class)
-        ->set('token', 'any')->set('email', 'not-an-email')
+    $message = Livewire::withQueryParams(['token' => 'any', 'email' => 'not-an-email'])->test(ResetPassword::class)
         ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
         ->call('resetPassword')
         ->errors()->first('email');

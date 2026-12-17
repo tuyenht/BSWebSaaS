@@ -227,6 +227,34 @@ final class SectionResolver
     }
 
     /**
+     * Resolve the section of several categories at once (a few queries for the whole set;
+     * forCategory() then answers from the memo). Each must be a stored row with id, parent_id and
+     * path loaded. A no-op outside a site context.
+     *
+     * @param  iterable<Taxonomy>  $categories
+     */
+    public function primeCategories(iterable $categories): void
+    {
+        if (! $this->current->hasId()) {
+            return;
+        }
+
+        $site = $this->current->id();
+        $todo = [];
+        $known = [];
+        foreach ($categories as $category) {
+            if (! array_key_exists($site.':'.$category->id, $this->memo)) {
+                $todo[$category->id] = $category->id;
+                $known += $this->trusted($category);
+            }
+        }
+
+        foreach ($this->resolveMany(array_values($todo), $known) as $id => $section) {
+            $this->memo[$site.':'.$id] = $section;
+        }
+    }
+
+    /**
      * Narrow a query of entries (`entries`) to those sitting on one of the given stages of their own
      * section — the SQL form of "forEntry()['key'] is S and workflow_state is one of S's stages", so
      * a capped list is capped AFTER the filter. A post's section is the one covering the nearest
