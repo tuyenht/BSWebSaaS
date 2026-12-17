@@ -2,6 +2,8 @@
 
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 
 /*
@@ -87,16 +89,45 @@ it('refuses a signed link whose key names no account, without a server error', f
     'not a key' => ['abc'],
     'past bigint' => ['99999999999999999999'],
     'zero' => ['0'],
-    'leading zero' => ['012'],
-    'trailing newline' => ["12\n"],
 ]);
+
+it('refuses a signed link whose numeric key is the account\'s id written another way', function (Closure $key): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor('admin.verification.verify', $key($user->id), $user))->assertForbidden();
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse();
+})->with([
+    'leading zero' => [fn (int $id): string => '0'.$id],
+    'trailing newline' => [fn (int $id): string => $id."\n"],
+]);
+
+it('refuses a signed numeric link that names another account with this one\'s hash', function (): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+    $other = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor('admin.verification.verify', (string) $other->id, $user))->assertForbidden();
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse()
+        ->and($other->fresh()?->hasVerifiedEmail())->toBeFalse();
+});
 
 it('refuses a ulid link whose signature was not made by the platform', function (): void {
     seedTenancy();
     URL::forceRootUrl('http://a.test');
     $user = User::factory()->unverified()->create();
 
+    // an unsigned request is refused before the accounts are read
+    $read = 0;
+    DB::listen(function (QueryExecuted $query) use (&$read): void {
+        $read += preg_match('/\bfrom\s+"?users"?/i', $query->sql);
+    });
     $this->get(route('admin.verification.verify', ['id' => $user->ulid, 'hash' => sha1($user->getEmailForVerification())]))->assertForbidden();
 
-    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse();
+    expect($read)->toBe(0)
+        ->and($user->fresh()?->hasVerifiedEmail())->toBeFalse();
 });
