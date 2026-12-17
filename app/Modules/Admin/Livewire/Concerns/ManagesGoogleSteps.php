@@ -28,12 +28,12 @@ trait ManagesGoogleSteps
     #[Authorize('settings.manage')]
     public function hideGoogleSteps(): void
     {
-        $steps = app(GoogleSteps::class);
-        if (($steps->read()['all'] ?? false) !== true) {
+        if (($this->googleStepsRead()['all'] ?? false) !== true) {
             return;
         }
-        $steps->putAway(true);
+        app(GoogleSteps::class)->putAway(true);
         $this->googleStepsHidden();
+        $this->googleStepsFocus('restore');
     }
 
     /** «Hiện lại “Đưa website lên Google”» (or «Hoàn tác» right after putting it away). */
@@ -42,11 +42,15 @@ trait ManagesGoogleSteps
     {
         app(GoogleSteps::class)->putAway(false);
         $this->googleStepsShown();
+        $this->googleStepsFocus('heading');
     }
 
-    /** «Thử lại» when the list could not be read: the next render reads it again. */
+    /** «Thử lại» when the list could not be read: the next render reads it again (the focus goes to its heading). */
     #[Authorize('settings.manage')]
-    public function retryGoogleSteps(): void {}
+    public function retryGoogleSteps(): void
+    {
+        $this->googleStepsFocus('heading');
+    }
 
     /** «Sao chép» on the sitemap address: the browser copied it ($ok), or the address to copy by hand. */
     #[Authorize('settings.manage')]
@@ -57,7 +61,7 @@ trait ManagesGoogleSteps
 
             return;
         }
-        $domain = app(GoogleSteps::class)->read()['domain'] ?? null;
+        $domain = $this->googleStepsRead()['domain'] ?? null;
         $this->googleStepsSay(Cast::string(__('admin.gsteps.copy_failed', ['url' => $domain !== null ? self::sitemapUrl($domain) : ''])), 'error');
     }
 
@@ -67,8 +71,27 @@ trait ManagesGoogleSteps
         return 'https://'.$domain.'/sitemap.xml';
     }
 
+    /**
+     * The list as this screen shows it (the settings page follows its draft switches), so the
+     * actions check what the member sees.
+     *
+     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null
+     */
+    protected function googleStepsRead(): ?array
+    {
+        return app(GoogleSteps::class)->read();
+    }
+
     /** Say $message in the screen's toast. */
     abstract protected function googleStepsSay(string $message, string $tone): void;
+
+    /**
+     * After an action removed the pressed button: move the focus to the list's heading
+     * ('heading') or to what brings the list back ('restore').
+     *
+     * @param  'heading'|'restore'  $target
+     */
+    abstract protected function googleStepsFocus(string $target): void;
 
     /** The list was put away: what the screen says or does then (nothing by default). */
     protected function googleStepsHidden(): void {}

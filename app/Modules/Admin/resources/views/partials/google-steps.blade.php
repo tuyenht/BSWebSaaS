@@ -21,7 +21,8 @@
     $ggCh = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $ggH2 = 'text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong';
     $ggGhost = 'hit-area inline-flex min-h-control max-w-full shrink-0 items-center justify-center gap-1.5 rounded px-3.5 py-1.5 text-body font-medium leading-tight text-primary-text transition-colors hover:bg-primary/10';
-    $ggChip = 'inline-flex min-h-[1.375rem] items-center gap-1 rounded-full px-2 text-caption font-semibold leading-snug';
+    $ggChip = 'inline-flex min-h-6 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption font-semibold leading-[1.4] [overflow-wrap:anywhere]';
+    $ggDoneTint = 'bg-[color-mix(in_srgb,var(--color-success-base)_12%,var(--color-surface))] text-success-text';
     $ggSub = 'text-small leading-normal text-text-muted [overflow-wrap:anywhere]';
     $ggIc = 'size-[calc(1.125rem+var(--user-text-boost))]';
     $ggSk = 'block animate-pulse rounded bg-surface-hover';
@@ -43,13 +44,14 @@
     $ggRows = [];
     if ($ggList) {
         $integ = route('admin.settings.integrations');
-        $sitemap = ManagesGoogleSteps::sitemapUrl($ggDom);
+        // With «Tạo sitemap.xml tự động» off the address answers nothing: the task keeps its words, no address to copy.
+        $sitemap = $gg['sitemap'] ? ManagesGoogleSteps::sitemapUrl($ggDom) : null;
         $ggRows = [
             ['k' => 'v', 'icon' => 'ri-shield-check', 'title' => __('admin.gsteps.v_title'), 'sub' => __('admin.gsteps.v_text'), 'url' => null,
                 'b1' => ['href' => $integ, 'label' => __($ggDone['v'] ? 'admin.gsteps.view_code' : 'admin.gsteps.v_enter'), 'aria' => __($ggDone['v'] ? 'admin.gsteps.v_view_aria' : 'admin.gsteps.v_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],
             ['k' => 's', 'icon' => 'ri-node-tree', 'title' => __('admin.gsteps.s_title'), 'sub' => __('admin.gsteps.s_text'), 'url' => $sitemap,
-                'b1' => ['copy' => $sitemap, 'label' => __('admin.copy'), 'aria' => __('admin.gsteps.copy_aria'), 'icon' => 'ri-file-copy'],
+                'b1' => $sitemap !== null ? ['copy' => $sitemap, 'label' => __('admin.copy'), 'aria' => __('admin.gsteps.copy_aria'), 'icon' => 'ri-file-copy'] : null,
                 'lk' => ['href' => 'https://search.google.com/search-console/sitemaps', 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true],
             ['k' => 'g', 'icon' => 'ri-search-eye', 'title' => __('admin.gsteps.g_title'), 'sub' => __('admin.gsteps.g_text'), 'url' => null, 'b1' => null,
                 'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => $ggDom])], 'mk' => true],
@@ -61,7 +63,7 @@
 @endphp
 @if ($ggAway)
     @if ($ggRestoreHere)
-        <button type="button" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps" class="{{ $ggGhost }} self-start" data-google-steps-restore>
+        <button type="button" id="{{ $ggId }}-show" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps" class="{{ $ggGhost }} self-start" data-google-steps-restore>
             <x-bs-admin::icon name="ri-eye" class="size-ic" /><span>{{ __('admin.gsteps.show') }}</span>
         </button>
     @endif
@@ -107,15 +109,15 @@
                             <div role="listitem" wire:key="gg-{{ $w['k'] }}" data-google-step="{{ $w['k'] }}" data-done="{{ $d ? 'true' : 'false' }}"
                                  class="relative grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5 overflow-hidden rounded-md border border-border px-3.5 pt-3.5 pb-4 @min-[40.0625rem]:grid-cols-[2.25rem_minmax(0,1fr)_auto] @min-[40.0625rem]:items-center">
                                 <span @class(['flex size-9 items-center justify-center rounded-full',
-                                    'bg-[color-mix(in_srgb,var(--color-success-base)_12%,var(--color-surface))] text-success-text' => $d,
+                                    $ggDoneTint => $d,
                                     'bg-surface-hover text-text' => ! $d])>
                                     <x-bs-admin::icon :name="$d ? 'ri-check' : $w['icon']" :class="$ggIc" />
                                 </span>
                                 <div class="min-w-0">
-                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-body leading-[1.45] font-semibold text-text-strong">
+                                    <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-body leading-[1.45] font-semibold text-text-strong">
                                         <span>{{ $w['title'] }}</span>
-                                        <span @class([$ggChip, 'bg-success-soft text-success-text' => $d, 'bg-primary-soft text-primary-text' => ! $d])>
-                                            <x-bs-admin::icon :name="$d ? 'ri-checkbox-circle' : 'ri-checkbox-blank-circle'" class="size-ic-sm" />{{ $d ? __('admin.gsteps.chip_done') : ($w['k'] === 'b' ? __('admin.gsteps.chip_optional') : __('admin.gsteps.chip_todo')) }}
+                                        <span @class([$ggChip, $ggDoneTint => $d, 'bg-surface-hover text-text' => ! $d])>
+                                            <x-bs-admin::icon :name="$d ? 'ri-checkbox-circle' : 'ri-checkbox-blank-circle'" class="size-[calc(0.8125rem+var(--user-text-boost))] shrink-0" />{{ $d ? __('admin.gsteps.chip_done') : ($w['k'] === 'b' ? __('admin.gsteps.chip_optional') : __('admin.gsteps.chip_todo')) }}
                                         </span>
                                     </div>
                                     <p class="mt-0.5 {{ $ggSub }}">{{ $w['sub'] }}</p>

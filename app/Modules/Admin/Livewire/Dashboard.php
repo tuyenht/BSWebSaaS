@@ -131,8 +131,14 @@ final class Dashboard extends Component
             ? $this->read(fn (): array => $reader->startSteps($user, $canDomains ? ($groups ?? $reader->domainGroups()) : null))
             : null;
 
-        // Đưa website lên Google — for whoever runs the website's settings (two reads).
-        $google = $user->can('settings.manage') ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
+        // «Bắt đầu» shows while it reads wrong or a step is left, unless the member put it away here.
+        $startHidden = $site instanceof Site && $this->startHidden($user, $site->ulid);
+        $startShow = $start !== null && ! $startHidden
+            && (! $start['ok'] || array_filter($start['data'] ?? [], static fn (array $s): bool => ! $s['done']) !== []);
+
+        // Đưa website lên Google — for whoever runs the website's settings, once «Bắt đầu» is not
+        // showing (a brand-new website finds «Gắn tên miền riêng» there first): two reads, none before.
+        $google = $user->can('settings.manage') && ! $startShow ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
 
         // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
@@ -155,7 +161,8 @@ final class Dashboard extends Component
             'todo' => $todo,
             'domains' => $groups !== null ? $reader->domainProblems($groups) : [],
             'start' => $start,
-            'startHidden' => $site instanceof Site && $this->startHidden($user, $site->ulid),
+            'startHidden' => $startHidden,
+            'startShow' => $startShow,
             'storage' => $storage,
             'google' => $google,
             'review' => $review,
@@ -338,6 +345,11 @@ final class Dashboard extends Component
     protected function googleStepsShown(): void
     {
         $this->clearToast();
+    }
+
+    protected function googleStepsFocus(string $target): void
+    {
+        $this->dispatch('dash-focus', id: $target === 'restore' ? 'tq-gg-show' : 'tq-h-gg');
     }
 
     private function actor(): User

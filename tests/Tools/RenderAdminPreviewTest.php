@@ -1185,6 +1185,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['og_image' => $share->storage_key]));
     $aiShot('seo-image', 'aria-label="Gỡ ảnh"');
 
+    // «Đưa website lên Google» with its four tasks: for these two shots the website has its own
+    // primary domain (the platform address is never on Google) and a Google code; first one main task
+    // done, then all three (with «Ẩn danh sách này»). Everything is put back afterwards.
+    $ggDb = DB::connection('pgsql_admin');
+    $ggPrimary = $ggDb->table('domains')->where('site_id', 1)->where('is_primary', true)->pluck('id')->all();
+    $ggDb->table('domains')->where('site_id', 1)->update(['is_primary' => false]);
+    $ggDomain = $ggDb->table('domains')->insertGetId(['site_id' => 1, 'hostname' => 'congtydemo-google.vn', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    $ggCodes = app(Tenancy::class)->enter(1, fn (): mixed => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first()?->value);
+    $ggSet = fn (string $group, string $key, array $value) => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $key], ['value' => $value]));
+    $ggSet('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    $aiShot('seo-gg', 'data-google-step="s" data-done="false"');
+    $ggSet('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true], 'hidden' => false]);
+    $aiShot('seo-gg-done', 'Ẩn danh sách này');
+    app(Tenancy::class)->enter(1, function () use ($ggCodes): void {
+        SiteSetting::query()->where('group_name', 'seo')->where('key', 'google_steps')->delete();
+        $codes = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first();
+        if (is_array($ggCodes)) {
+            $codes?->update(['value' => $ggCodes]);
+        } else {
+            $codes?->delete();
+        }
+    });
+    $ggDb->table('domains')->where('id', $ggDomain)->delete();
+    $ggDb->table('domains')->whereIn('id', $ggPrimary)->update(['is_primary' => true]);
+
     // "Giao diện website": a logo from the library with a long file name (wrapped, never clipped),
     // the dark logo and the favicon still empty, and the row saying who saved last.
     $logoHash = hash('sha256', random_bytes(16));
@@ -2230,5 +2255,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 217);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 219);
 });

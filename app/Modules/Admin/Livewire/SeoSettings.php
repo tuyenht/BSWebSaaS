@@ -394,11 +394,8 @@ final class SeoSettings extends Component
 
         $aiCheck = $this->aiCheck();
         $blocking = $this->robotsBlocking($this->sharedDraft()['robots']);
-        // «Đưa website lên Google» follows the Google switch as it stands in the draft.
-        $google = app(GoogleSteps::class)->read();
-        if ($google !== null) {
-            $google = GoogleSteps::withIndexable($google, $this->sharedDraft()['indexable']);
-        }
+        // «Đưa website lên Google» follows the Google and sitemap switches as they stand in the draft.
+        $google = $this->googleStepsRead();
 
         $view = view('admin::livewire.seo-settings', [
             'groupErrors' => $groupErrors,
@@ -872,6 +869,20 @@ final class SeoSettings extends Component
     protected function googleStepsSay(string $message, string $tone): void
     {
         $this->notify($message, $tone);
+    }
+
+    /** @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null */
+    protected function googleStepsRead(): ?array
+    {
+        $google = app(GoogleSteps::class)->read();
+        $draft = $this->sharedDraft();
+
+        return $google !== null ? GoogleSteps::withIndexable($google, $draft['indexable'], $draft['sitemap']) : null;
+    }
+
+    protected function googleStepsFocus(string $target): void
+    {
+        $this->dispatch('seo-gg-focus', id: $target === 'restore' ? 'asf-h-gg-show' : 'asf-h-gg');
     }
 
     protected function settingsSection(): string

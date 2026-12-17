@@ -235,9 +235,14 @@ it('waits while the «Bắt đầu» list shows, then reads in two statements', 
     app(Tenancy::class)->enter(1, fn () => grantRole($fresh, 'role-fresh', ['settings.manage', 'entries.view']));
     ggOwnDomain();
 
+    $read = 0;
+    DB::listen(function ($query) use (&$read): void {
+        $read += in_array('google_steps', $query->bindings, true) || str_contains($query->sql, 'select "hostname", "kind" from "domains"') ? 1 : 0;
+    });
     $this->actingAs($fresh)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.start_title'))
         ->assertDontSee('Đưa website lên Google');
+    expect($read)->toBe(0); // nothing is read for a card that does not show
 
     $admin = ggMember();
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk(); // the permission and settings caches fill
@@ -263,5 +268,87 @@ it('tells the member when the sitemap address is copied, and gives it to copy by
             ->call('sitemapCopied', false)
             ->assertSee('Chưa sao chép được — bôi đen rồi chép tay: https://anvinh.test/sitemap.xml')
             ->assertSet('toastTone', 'error');
+    });
+});
+
+it('keeps the sitemap task without an address to copy while «Tạo sitemap.xml tự động» is off, the settings page following its switch', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('seo', 'config', ['sitemap' => false]);
+
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
+        ->assertSee('Gửi sitemap cho Google')
+        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps"')
+        ->assertSee('Đánh dấu đã xong: Gửi sitemap cho Google')
+        ->assertDontSee('https://anvinh.test/sitemap.xml')
+        ->assertDontSee('Sao chép địa chỉ sitemap')
+        ->getContent();
+    expect($html)->not->toContain('sitemapCopied');
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(SeoSettings::class)
+            ->assertDontSee('https://anvinh.test/sitemap.xml')
+            ->call('toggleSitemap')
+            ->assertSee('https://anvinh.test/sitemap.xml')
+            ->assertSee('Sao chép địa chỉ sitemap');
+    });
+});
+
+it('purges nothing at the edge when the list is marked, put away or brought back', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    $edge = edgeCacheRecorder();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(Dashboard::class)
+            ->call('markGoogleStep', 's', true)
+            ->call('markGoogleStep', 'g', true)
+            ->call('hideGoogleSteps')
+            ->call('showGoogleSteps')
+            ->call('markGoogleStep', 'g', false);
+    });
+
+    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => false], 'hidden' => false])
+        ->and($edge->calls)->toBe([]);
+
+    // the recorder does see a write a visitor's page reads
+    ggSetting('seo', 'config', ['template' => '%tieu-de%']);
+    expect($edge->calls)->toHaveCount(1)->and($edge->calls[0][0])->toBe('hosts');
+});
+
+it('puts the list away from the settings page as its draft shows it, and moves the focus after each action', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('seo', 'config', ['indexable' => false]);
+    ggSetting('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true]]);
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        // stored: hidden from Google; the draft turns it back on, so the list is done and «Ẩn danh sách này» acts
+        Livewire::actingAs($admin)->test(SeoSettings::class)
+            ->assertDontSee('Ẩn danh sách này')
+            ->call('toggleIndexable')
+            ->assertSee('Ẩn danh sách này')
+            ->call('hideGoogleSteps')
+            ->assertDispatched('seo-gg-focus', id: 'asf-h-gg-show')
+            ->assertSeeHtml('id="asf-h-gg-show"')
+            ->call('showGoogleSteps')
+            ->assertDispatched('seo-gg-focus', id: 'asf-h-gg')
+            ->call('retryGoogleSteps')
+            ->assertDispatched('seo-gg-focus', id: 'asf-h-gg');
+    });
+    expect(ggStored()['hidden'])->toBeFalse();
+
+    ggSetting('seo', 'config', ['indexable' => true]);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(Dashboard::class)
+            ->call('hideGoogleSteps')
+            ->assertDispatched('dash-focus', id: 'tq-gg-show')
+            ->assertSeeHtml('id="tq-gg-show"')
+            ->call('showGoogleSteps')
+            ->assertDispatched('dash-focus', id: 'tq-h-gg')
+            ->call('retryGoogleSteps')
+            ->assertDispatched('dash-focus', id: 'tq-h-gg');
     });
 });

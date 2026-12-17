@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Domain;
@@ -28,7 +29,8 @@ use Illuminate\Support\Facades\Gate;
  *
  * What the list says, in order: the website runs only on the platform's address (no own domain
  * is its primary one) → «Cần tên miền riêng trước»; «Cho Google tìm thấy website» is off →
- * «Website đang ẩn với Google»; else the list. Two reads: the three settings rows in one query
+ * «Website đang ẩn với Google»; else the list. With «Tạo sitemap.xml tự động» off there is no
+ * sitemap address to give, so the sitemap task keeps its words but shows no address to copy. Two reads: the three settings rows in one query
  * and the primary domain in another.
  */
 final class GoogleSteps
@@ -47,7 +49,7 @@ final class GoogleSteps
      * The list for the current website, read in a savepoint of the request's transaction: null when
      * it cannot be read (the screen says so and offers «Thử lại»).
      *
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null
+     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null
      */
     public function read(): ?array
     {
@@ -82,8 +84,7 @@ final class GoogleSteps
     /** Mark task $step (s or g) done or not done. */
     public function mark(string $step, bool $done): void
     {
-        app(SettingsRepository::class)->change(self::GROUP, self::KEY, static function (?array $value) use ($step, $done): array {
-            $kept = self::stored($value);
+        $this->write(static function (array $kept) use ($step, $done): array {
             $kept['marks'][$step] = $done;
 
             return $kept;
@@ -93,8 +94,7 @@ final class GoogleSteps
     /** Put the list away («Ẩn danh sách này») or bring it back. */
     public function putAway(bool $away): void
     {
-        app(SettingsRepository::class)->change(self::GROUP, self::KEY, static function (?array $value) use ($away): array {
-            $kept = self::stored($value);
+        $this->write(static function (array $kept) use ($away): array {
             $kept['hidden'] = $away;
 
             return $kept;
@@ -102,7 +102,19 @@ final class GoogleSteps
     }
 
     /**
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}
+     * Rewrite the kept marks under the row's lock. Only the admin reads them: no page a visitor sees
+     * changes, so nothing is purged at the edge (site_settings is a public table to the purge hook).
+     *
+     * @param  callable(array{marks: array{s: bool, g: bool}, hidden: bool}): array<string, mixed>  $change
+     */
+    private function write(callable $change): void
+    {
+        app(EdgeCachePause::class)->during(static fn (): ?array => app(SettingsRepository::class)
+            ->change(self::GROUP, self::KEY, static fn (?array $value): array => $change(self::stored($value))));
+    }
+
+    /**
+     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}
      */
     private function load(): array
     {
@@ -136,18 +148,20 @@ final class GoogleSteps
         ];
         $n = count(array_filter(self::MAIN, static fn (string $k): bool => $done[$k]));
 
-        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'done' => $done, 'all' => false, 'n' => $n, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
+        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'sitemap' => $seo['sitemap'], 'done' => $done, 'all' => false, 'n' => $n, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
     }
 
     /**
-     * The list as it reads with «Cho Google tìm thấy website» on or off: the settings page follows
-     * its switch as it stands in the draft, before it is saved.
+     * The list as it reads with «Cho Google tìm thấy website» on or off (and, when given,
+     * «Tạo sitemap.xml tự động»): the settings page follows its switches as they stand in the draft,
+     * before they are saved.
      *
-     * @param  array{state: 'nodom'|'hidden'|'list', domain: string|null, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}  $read
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}
+     * @param  array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}  $read
+     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}
      */
-    public static function withIndexable(array $read, bool $indexable): array
+    public static function withIndexable(array $read, bool $indexable, ?bool $sitemap = null): array
     {
+        $read['sitemap'] = $sitemap ?? $read['sitemap'];
         $state = match (true) {
             $read['domain'] === null => 'nodom',
             ! $indexable => 'hidden',

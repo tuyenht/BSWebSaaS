@@ -66,6 +66,7 @@
     <div class="@container/seo flex flex-col gap-4" data-set-form
          x-data="{ open: {{ Js::from($groupKeys[0]) }}, info: null }"
          x-on:seo-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled]), [data-ferr-focus]')?.focus())"
+         x-on:seo-gg-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
@@ -79,13 +80,15 @@
             <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ __('admin.gs.banner', ['count' => $errorCount]) }}</x-bs-admin::alert>
         @endif
 
-        {{-- Đưa website lên Google (board 01, the shared ggView): first in the section --}}
-        @include('admin::partials.google-steps', [
-            'gg' => $google, 'ggId' => 'asf-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_settings'),
-            'ggSeoUrl' => null, 'ggDomainUrl' => $googleDomains, 'ggRestoreHere' => true,
-        ])
-
         <div class="flex flex-col gap-3">
+            {{-- Đưa website lên Google (board 01, the shared ggView): first in the section, in a
+                 group panel of its own with no heading (16px around the card) --}}
+            <div class="overflow-hidden rounded-[9px] border border-border bg-surface p-4" data-google-steps-panel>
+                @include('admin::partials.google-steps', [
+                    'gg' => $google, 'ggId' => 'asf-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_settings'),
+                    'ggSeoUrl' => null, 'ggDomainUrl' => $googleDomains, 'ggRestoreHere' => true,
+                ])
+            </div>
             @foreach (SeoSettings::GROUPS as $group => $fields)
                 @php
                     $visible = array_values(array_filter($fields, fn (array $f): bool => ! in_array($f[1], ['note', 'preview', 'aibot'], true) && $shown($f[0])));

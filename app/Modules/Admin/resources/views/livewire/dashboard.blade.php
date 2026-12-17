@@ -100,7 +100,7 @@
     $steps = $start !== null && $start['ok'] ? $start['data'] : [];
     $stepsLeft = array_values(array_filter($steps, fn (array $s): bool => ! $s['done']));
     $stepsDone = count($steps) - count($stepsLeft);
-    $startShow = $start !== null && ! $startHidden && (! $start['ok'] || $stepsLeft !== []);
+    // $startShow: decided in the component, which reads «Đưa website lên Google» only when it is off.
 
     // Đưa website lên Google: for whoever runs the settings, once the «Bắt đầu» list is not showing
     // (a brand-new website finds «Gắn tên miền riêng» there first); put away, «Cần giúp?» brings it back.
@@ -318,7 +318,7 @@
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>
                 @endif
                 @if ($ggAway)
-                    <button type="button" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps"
+                    <button type="button" id="tq-gg-show" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('admin.gsteps.show') }}</button>
                 @endif
             </div>
