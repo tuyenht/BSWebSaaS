@@ -61,7 +61,7 @@ it('ends every title with the brand and keeps the rest of the head without the s
     $home = $this->get('http://a.test/')->assertOk()->getContent();
     $page = $this->get('http://a.test/gioi-thieu')->assertOk()->getContent();
 
-    expect($home)->toContain('<title>Trang chủ A | Cơ Khí A</title>')->not->toContain('name="robots"')
+    expect($home)->toContain('<title>Trang chủ A | Cơ Khí A</title>')->toContain('<meta name="robots" content="max-image-preview:large">')
         ->and($page)->toContain('<title>Giới thiệu | Cơ Khí A</title>')
         ->and(ssDescription($page))->toBe('Mô tả thương hiệu');
 });
@@ -144,7 +144,7 @@ it('hides the whole site from Google and brings it back', function (): void {
     $this->get('http://a.test/sitemap-1.xml')->assertNotFound();
 
     ssSet(['indexable' => true]);
-    expect($this->get('http://a.test/')->getContent())->not->toContain('name="robots"');
+    expect($this->get('http://a.test/')->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
     $this->get('http://a.test/robots.txt')->assertContent("User-agent: *\nDisallow:\nSitemap: http://a.test/sitemap.xml");
     $this->get('http://a.test/sitemap.xml')->assertOk();
 });
@@ -154,7 +154,7 @@ it('turns the sitemap off: a 404 and no Sitemap line', function (): void {
 
     $this->get('http://a.test/sitemap.xml')->assertNotFound();
     $this->get('http://a.test/robots.txt')->assertOk()->assertContent("User-agent: *\nDisallow:");
-    expect($this->get('http://a.test/')->getContent())->not->toContain('name="robots"');
+    expect($this->get('http://a.test/')->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
 });
 
 it('drops the custom Sitemap line while the sitemap is off, so robots.txt never points at a 404', function (): void {
@@ -168,7 +168,7 @@ it('renders a page from its own settings read, not the shared copy robots.txt us
     // A stale shared copy (a reader that raced a write) must not reach the page's head.
     Cache::put('site-seo:v2:1', ['indexable' => false], 300);
 
-    expect($this->get('http://a.test/')->getContent())->not->toContain('name="robots"');
+    expect($this->get('http://a.test/')->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
     $this->get('http://a.test/robots.txt')->assertContent("User-agent: *\nDisallow: /");
 });
 
@@ -197,7 +197,7 @@ it('keeps each site’s settings to itself', function (): void {
     ssSet(['indexable' => false, 'titles' => ['vi' => 'Chỉ của A']], 1);
 
     expect($this->get('http://a.test/')->getContent())->toContain('<title>Chỉ của A</title>')->toContain('noindex, nofollow');
-    expect($this->get('http://b.test/')->getContent())->toContain('<title>Trang chủ B</title>')->not->toContain('name="robots"');
+    expect($this->get('http://b.test/')->getContent())->toContain('<title>Trang chủ B</title>')->toContain('<meta name="robots" content="max-image-preview:large">');
     $this->get('http://b.test/robots.txt')->assertContent("User-agent: *\nDisallow:\nSitemap: http://b.test/sitemap.xml");
     $this->get('http://b.test/sitemap.xml')->assertOk();
 });
@@ -206,7 +206,7 @@ it('leaves the platform-subdomain header alone', function (): void {
     config(['tenancy.noindex_platform_subdomains' => true]);
 
     $on = $this->get('http://a.test/')->assertOk();
-    expect($on->headers->get('X-Robots-Tag'))->toBe('noindex')->and($on->getContent())->not->toContain('name="robots"');
+    expect($on->headers->get('X-Robots-Tag'))->toBe('noindex')->and($on->getContent())->toContain('<meta name="robots" content="max-image-preview:large">');
 
     ssSet(['indexable' => false]);
     $off = $this->get('http://a.test/')->assertOk();
@@ -243,4 +243,16 @@ it('reads the settings without a new query on pages, robots.txt and the sitemap'
     // A page reads the site's settings in the one query it already made; robots.txt and the
     // sitemap read the shared copy.
     expect($settingsReads)->toBe(['/' => 1, '/gioi-thieu' => 1, '/robots.txt' => 0, '/sitemap.xml' => 0]);
+});
+
+it('allows large image previews on an indexable page, and a page kept out of search prints its own line only', function (): void {
+    $open = $this->get('http://a.test/')->assertOk()->getContent();
+    expect(substr_count($open, 'name="robots"'))->toBe(1)
+        ->and($open)->toContain('<meta name="robots" content="max-image-preview:large">');
+
+    ssSet(['indexable' => false]);
+    $hidden = $this->get('http://a.test/')->assertOk()->getContent();
+    expect(substr_count($hidden, 'name="robots"'))->toBe(1)
+        ->and($hidden)->toContain('<meta name="robots" content="noindex, nofollow">')
+        ->not->toContain('max-image-preview');
 });
