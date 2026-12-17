@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\MailBrand;
+use App\Modules\Admin\Support\MailButton;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
@@ -171,4 +172,34 @@ it('names the website in a website\'s mail title, not the app', function (): voi
     mfrBrand('#9d174d');
 
     expect(mfrBrandedMail())->toContain('<title>Cơ khí An Vinh</title>')->not->toContain('TenNoiBo');
+});
+
+it('paints a «Mẫu thư» button with the darkened fill, never the raw pale brand', function (): void {
+    $raw = '#facc15';
+    $html = app(Tenancy::class)->enter(1, fn (): string => (string) app(MailTemplateRenderer::class)
+        ->html('<p>Chào bạn</p><p><a href="https://anvinh.test/xac-minh">Xác minh email</a></p>', [], $raw));
+    $fill = MailBrand::buttonFill($raw);
+
+    expect($fill)->not->toBe($raw)
+        ->and($html)->toContain('bgcolor="'.$fill.'"')->toContain('background-color:'.$fill)
+        ->not->toContain($raw);
+});
+
+it('escapes the link and the words of the Outlook button so neither breaks its attribute or the comment', function (): void {
+    $vml = MailButton::vml('https://x.test/a"b&c--d', 'Mở "ngay" & --đi', '#18181b');
+
+    expect($vml)->toContain('href="https://x.test/a&quot;b&amp;c-&#45;d"')
+        ->toContain('&quot;ngay&quot; &amp; -&#45;đi')
+        ->not->toContain('-->');
+    preg_match('/href="([^"]*)"/', $vml, $href);
+    expect($href[1])->not->toContain('"');
+});
+
+it('gives Outlook on Windows a 570px ghost table around the card and the footer', function (): void {
+    $html = (string) (new MailMessage)->greeting('Xin chào')->line('Nội dung')->render();
+    $ghost = '<!--[if mso]><table role="presentation" width="570" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->';
+
+    expect(substr_count($html, $ghost))->toBe(2)
+        ->and(substr_count($html, '<!--[if mso]></td></tr></table><![endif]-->'))->toBe(2)
+        ->and(strpos($html, $ghost))->toBeLessThan((int) strpos($html, 'class="inner-body"'));
 });

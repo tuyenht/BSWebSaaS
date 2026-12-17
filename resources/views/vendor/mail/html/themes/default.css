@@ -1,9 +1,9 @@
 /* The framework's mail theme (laravel/framework, Mail/resources/views/html/themes/default.css), kept here
-   with four changes for readers on phones and with weaker eyes:
+   with three changes for readers on phones and with weaker eyes:
    - .inner-body and .footer: width 100% up to 570px, so a mail fits a phone even where the program drops the
      <style> block (Gmail apps on non-Google accounts read only inline styles);
    - .content-cell: 16px, so text with no size of its own (list items) does not take Gmail web's 13px;
-   - .footer p: #71717a instead of #a1a1aa, 4.6:1 on the page grey (was 2.5:1, under WCAG AA). */
+   - .footer p and .footer a: #71717a instead of #a1a1aa, 4.6:1 on the page grey (was 2.5:1, under WCAG AA). */
 
 /* Base */
 
@@ -191,7 +191,7 @@ img {
 }
 
 .footer a {
-    color: #a1a1aa;
+    color: #71717a;
     text-decoration: underline;
 }
 

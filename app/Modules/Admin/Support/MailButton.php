@@ -36,7 +36,7 @@ final class MailButton
      */
     public static function vml(string $url, string $label, string $fill): string
     {
-        $width = max(120, min(520, (int) ceil(mb_strlen($label) * 9.5) + 48));
+        $width = max(120, min(506, (int) ceil(mb_strlen($label) * 9.5) + 48));
         // a "--" inside a comment can end it early in some programs: write the second dash as a character reference
         $safe = static fn (string $value): string => str_replace('--', '-&#45;', e($value));
 
