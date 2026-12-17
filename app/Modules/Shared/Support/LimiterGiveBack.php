@@ -13,8 +13,12 @@ use Illuminate\Support\Facades\RateLimiter;
  * Takes counts back off a RateLimiter counter (one counted for something that then did not happen) in
  * one step: never below zero, and never creating a counter that has already expired. On the Redis
  * (Valkey) store, which every server process shares, the read and the write run as one Lua script, so a
- * count another request adds at the same moment is never lost or wiped. Any other store holds one
- * process's counters only (the array store of the tests), where nothing can come in between.
+ * count another request adds at the same moment is never lost or wiped. Every other store reads, then
+ * lowers, in two steps. In one process's store (the array store of the tests) nothing comes in between;
+ * in a store the processes share (the `database` default) two give-backs at the same moment can both
+ * read the last count, and the counter is left at -1 with a 60-second window instead of its own (how
+ * RateLimiter::increment rewrites a value equal to its amount), so one ask more than the limit may get
+ * through. Production runs on Valkey.
  */
 final class LimiterGiveBack
 {
@@ -57,7 +61,7 @@ final class LimiterGiveBack
             return 0;
         }
 
-        // The counter exists, so this only lowers it (its expiry is not used).
+        // The counter exists, so this only lowers it (its expiry is not used). Not atomic: see above.
         return RateLimiter::decrement($key, 60, min($amount, $current));
     }
 }

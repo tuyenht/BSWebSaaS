@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\ForgotPassword;
+use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Identity\Models\User;
@@ -8,6 +9,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
@@ -144,4 +146,34 @@ it('uses none of the six for an ask the broker holds back inside its minute', fu
         rmcAsk($user->email, '203.0.113.'.$i);
     }
     Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 6);
+});
+
+it('keeps the sixth mail\'s link working after the seventh ask of the hour', function (): void {
+    fakePwnedVerifier(); // breach check: treat the new password as not compromised
+    $user = User::factory()->create();
+
+    foreach (range(1, 6) as $i) {
+        rmcAsk($user->email, '203.0.113.'.$i);
+    }
+    $sixth = Notification::sent($user, ResetPasswordLinkNotification::class)->last();
+    assert($sixth instanceof ResetPasswordLinkNotification);
+    $link = (new ReflectionProperty($sixth, 'resetUrl'))->getValue($sixth);
+    parse_str((string) parse_url(is_string($link) ? $link : '', PHP_URL_QUERY), $query);
+    $token = $query['token'] ?? null;
+    expect($token)->toBeString()->not->toBe('');
+    $row = fn (): array => (array) DB::table('password_reset_tokens')->where('email', $user->email)->first();
+    $before = $row();
+
+    rmcReply(rmcAsk($user->email)); // the seventh: capped, no mail
+
+    Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 6);
+    expect($before)->not->toBe([])
+        ->and($row())->toBe($before);
+
+    Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
+        ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
+        ->call('resetPassword')
+        ->assertHasNoErrors()
+        ->assertRedirect();
+    expect(Hash::check('a-fresh-secure-pass', (string) $user->fresh()?->password))->toBeTrue();
 });

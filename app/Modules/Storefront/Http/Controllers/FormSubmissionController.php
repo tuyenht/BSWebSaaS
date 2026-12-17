@@ -151,11 +151,6 @@ final readonly class FormSubmissionController
         return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
     }
 
-    /**
-     * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
-     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
-     * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
-     */
     /** Back to the form, keeping what was typed, with the wait the bound $throttle has left. */
     private function rateLimited(string $throttle): RedirectResponse
     {
@@ -164,6 +159,11 @@ final readonly class FormSubmissionController
         ]);
     }
 
+    /**
+     * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
+     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
+     * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
+     */
     private function fromAnotherSite(StoreLeadRequest $request, int $siteId): bool
     {
         $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site'));
