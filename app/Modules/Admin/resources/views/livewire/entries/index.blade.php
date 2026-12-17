@@ -94,22 +94,22 @@
     ];
     // a post list's categories lead its filters, as in the design (offered while the section has any)
     if ($isPost && ($catOptions !== [] || $catF !== [])) {
-        $sections[] = ['key' => 'cat', 'label' => __('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
+        $sections[] = ['key' => 'cat', 'rank' => 1, 'label' => __('entries.col_category'), 'icon' => 'ri-price-tag-3', 'model' => 'catF', 'multiple' => true, 'value' => $catF, 'options' => $catOptions];
     }
     if (! $isPost) {
-        $sections[] = ['key' => 'template', 'label' => __('entries.filter_template'), 'icon' => 'ri-layout-2', 'model' => 'templateF', 'multiple' => true, 'value' => $templateF, 'options' => $facets['template']];
+        $sections[] = ['key' => 'template', 'rank' => 1, 'label' => __('entries.filter_template'), 'icon' => 'ri-layout-2', 'model' => 'templateF', 'multiple' => true, 'value' => $templateF, 'options' => $facets['template']];
     }
     if ($multilingual) {
-        $sections[] = ['key' => 'trans', 'label' => __('entries.f_trans'), 'icon' => 'ri-translate-2', 'model' => 'transF', 'multiple' => true, 'value' => $transF, 'options' => $facets['trans']];
+        $sections[] = ['key' => 'trans', 'rank' => 4, 'label' => __('entries.f_trans'), 'icon' => 'ri-translate-2', 'model' => 'transF', 'multiple' => true, 'value' => $transF, 'options' => $facets['trans']];
     }
     if ($multilingual || $langF !== []) {
-        $sections[] = ['key' => 'lang', 'label' => __('entries.col_language'), 'icon' => 'ri-global', 'model' => 'langF', 'multiple' => true, 'value' => $langF, 'options' => $facets['lang']];
+        $sections[] = ['key' => 'lang', 'rank' => 5, 'label' => __('entries.col_language'), 'icon' => 'ri-global', 'model' => 'langF', 'multiple' => true, 'value' => $langF, 'options' => $facets['lang']];
     }
     if (EntriesIndex::creatorShown($facets['creator']) || $creatorF !== []) {
-        $sections[] = ['key' => 'creator', 'label' => __('entries.col_creator'), 'icon' => 'ri-user-3', 'model' => 'creatorF', 'multiple' => true, 'value' => $creatorF, 'options' => $facets['creator']];
+        $sections[] = ['key' => 'creator', 'rank' => 2, 'label' => __('entries.col_creator'), 'icon' => 'ri-user-3', 'model' => 'creatorF', 'multiple' => true, 'value' => $creatorF, 'options' => $facets['creator']];
     }
     if ($isPost) {
-        $sections[] = ['key' => 'when', 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => __('entries.when_note'),
+        $sections[] = ['key' => 'when', 'rank' => 3, 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => __('entries.when_note'),
             'options' => array_map(fn (string $v): array => ['value' => $v, 'label' => $whenLabels[$v]], EntriesIndex::WHEN),
             'range' => ['from' => 'from', 'to' => 'to', 'from_label' => __('entries.when_from'), 'to_label' => __('entries.when_to')]]
             + ($when === EntriesIndex::RANGE ? ['on' => true, 'summary' => $whenText, 'suffix' => ': '.$whenText] : []);
@@ -313,24 +313,24 @@
                  get vViews() { return this.$wire.cols.includes('views'); },
              }"
              x-init="size(true); ro = new ResizeObserver(() => size()); ro.observe($el); $watch('$wire.cols', () => $nextTick(() => size(true))); $wire.$hook('commit', ({ succeed }) => succeed(() => $nextTick(() => { repick(); size(true); })))">
-            <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[56.25rem]/lt:flex-row @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:items-center">
+            <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[40rem]/lt:flex-row @min-[40rem]/lt:items-center">
                 {{-- From 900 the search and the tools share a row: the search keeps room for its whole short hint
                      ("Ví dụ: bảng giá", sized in its own text size, so it grows with the member's text size) and takes
                      the free space; when the
                      tools no longer fit beside it they go down together, as one group, and the search takes the whole
                      line (the tools row marks itself data-below). --}}
-                <div data-guide="search" class="min-w-0 text-body @min-[56.25rem]/lt:min-w-[11em] @min-[56.25rem]/lt:max-w-[30em] @min-[56.25rem]/lt:flex-[999_1_11em] @min-[56.25rem]/lt:[&:has(+[data-below='1'])]:max-w-none">
+                <div data-guide="search" class="min-w-0 text-body @min-[40rem]/lt:min-w-45 @min-[40rem]/lt:flex-[0_1_16.25rem]">
                     <x-bs-admin::search id="entries-search" :label="__('entries.search_placeholder')" :placeholder="__('entries.search_hint_'.$type)" wire:model.live.debounce.300ms="search" />
                 </div>
-                <x-bs-admin::tool-row class="@min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:flex-[1_1_auto] @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:gap-2">
+                <x-bs-admin::tool-row class="@min-[40rem]/lt:min-w-min @min-[40rem]/lt:flex-1">
                     @if ($pageUlids !== [])
                         <div class="min-w-0 @min-[56.25rem]/lt:hidden" data-guide="select-tool">
                             <x-bs-admin::list.check :checked="$allState" :label="$selectAllLabel" visible :wire:click="$selectAllCall" />
                         </div>
                     @endif
-                    <x-bs-admin::filter-panel opens="sheet" data-guide="filters" class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
+                    <x-bs-admin::filter-panel opens="sheet" data-guide="filters" row-from="list" class="ms-auto flex-nowrap @min-[40rem]/lt:ms-0 @min-[40rem]/lt:flex-[1_1_0]" :sections="$sections"
                         :active="$filterCount" :active-narrow="$filterCountNarrow" :results="__('entries.show_n', ['n' => $fmt($matchCount), 'unit' => $noun])" clear="clearAllFilters" />
-                    <x-bs-admin::sort-menu data-guide="sort" class="@min-[56.25rem]/lt:ms-auto @min-[56.25rem]/lt:in-data-[below=1]:ms-0" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
+                    <x-bs-admin::sort-menu data-guide="sort" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
                     <x-bs-admin::cols-menu data-guide="cols" class="hidden @min-[56.25rem]/lt:block" id="entries-cols" :options="$colOptions" :selected="$cols"
                         :locked="[__('entries.title_label'), __('entries.col_status'), __('admin.actions')]">
                         @if ($xLabels !== [])

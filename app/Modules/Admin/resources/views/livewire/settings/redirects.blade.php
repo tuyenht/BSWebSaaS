@@ -122,8 +122,8 @@
         <section aria-label="{{ __('admin.rd.list_label') }}" class="min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
           <div class="@container/lt flex min-w-0 flex-col">
             <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" :trash-end="false" data-guide="tabs" />
-            <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4">
-                <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
+            <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:flex-nowrap">
+                <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:min-w-45 min-[900px]:flex-[0_1_16.25rem]">
                     <x-bs-admin::search id="rd-search" data-guide="search" :label="__('admin.rd.search_label')" placeholder="/gioi-thieu"
                         :clear-label="__('admin.rd.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
                         maxlength="{{ RedirectDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" />
@@ -133,7 +133,7 @@
                         <x-bs-admin::list.check :checked="$allState" :label="__('admin.rd.sel_all', ['n' => $num(count($pageUlids))])" :aria-label="__('admin.rd.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
-                <div class="flex min-w-0 flex-wrap items-center gap-2 min-[900px]:ms-auto">
+                <div class="flex min-w-0 flex-wrap items-center gap-2 min-[900px]:flex-1">
                     <x-bs-admin::filter-panel opens="dropdown" class="flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                         :active="$active" :active-narrow="$active + ($tab !== RedirectDirectory::TAB_LIVE ? 1 : 0)"
                         :results="__('admin.rd.f_see', ['n' => $num($matched)])" clear="clearFilters" />
