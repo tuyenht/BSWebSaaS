@@ -97,6 +97,9 @@ final readonly class PublishEntry
             throw new AuthorizationException(__('entries.err_publish_forbidden'));
         }
 
+        // read once for the workflow, the document's check and the address (the row is locked)
+        $entry->loadMissing('taxonomies');
+
         // Tier-2 wins where it is active: publishing must not skip the stages a site configured.
         if ($this->workflows->forEntry($entry) !== null) {
             throw new WorkflowGovernedException;

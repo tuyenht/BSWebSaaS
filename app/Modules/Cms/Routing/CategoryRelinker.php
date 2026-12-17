@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -36,6 +37,12 @@ use Illuminate\Support\Facades\DB;
 final readonly class CategoryRelinker
 {
     private const int CHUNK = 500;
+
+    /**
+     * How an item's categories rank; the first one left is its primary. One text for the statement that
+     * closes the gaps (rewrite()) and the one that tells its outcome beforehand (primariesOnceDetached()).
+     */
+    private const string RANKING = 'position, id';
 
     /** Presets whose path carries the primary category's slug. */
     private const array CATEGORY_PRESETS = ['category', 'category_path'];
@@ -166,6 +173,39 @@ final readonly class CategoryRelinker
         });
 
         return ['items' => $items, 'routes' => $routes];
+    }
+
+    /**
+     * What refile() with no target will do to the entries' primary categories: each entry whose primary
+     * one changes, with the one that takes its place (null: none is left). A query to compose, read by
+     * nothing here: rows (entry_id, taxonomy_id).
+     *
+     * @param  list<int>  $deleted
+     */
+    public function primariesOnceDetached(array $deleted): Builder
+    {
+        $site = $this->site->id();
+        $touched = DB::table('entry_taxonomies')
+            ->where('site_id', $site)
+            ->whereIn('taxonomy_id', $deleted)
+            ->where('position', '<', Entry::FACET_POSITION_BASE)
+            ->distinct()
+            ->select('entry_id');
+        $next = DB::table('entry_taxonomies as et')
+            ->where('et.site_id', $site)
+            ->whereColumn('et.entry_id', 'touched.entry_id')
+            ->whereNotIn('et.taxonomy_id', $deleted)
+            ->where('et.position', '<', Entry::FACET_POSITION_BASE)
+            ->orderByRaw(self::RANKING)
+            ->limit(1)
+            ->select(['et.taxonomy_id', 'et.position']);
+
+        // one still at position 0 is the primary already: nothing changes for that entry
+        return DB::query()
+            ->fromSub($touched, 'touched')
+            ->leftJoinLateral($next, 'next')
+            ->where(static fn (Builder $rows) => $rows->whereNull('next.position')->orWhere('next.position', '<>', 0))
+            ->select(['touched.entry_id', 'next.taxonomy_id']);
     }
 
     /**
@@ -343,6 +383,7 @@ final readonly class CategoryRelinker
         $site = $this->site->id();
         $deletedIds = self::pgArray($deleted);
         $itemIds = self::pgArray($items);
+        $ranking = self::RANKING;
 
         if ($targetId === null) {
             DB::table($pivot)->where('site_id', $site)->whereIn('taxonomy_id', $deleted)->whereIn($column, $items)->delete();
@@ -383,7 +424,7 @@ final readonly class CategoryRelinker
         DB::update(<<<SQL
             UPDATE {$pivot} AS p SET position = r.new_position
             FROM (
-                SELECT id, row_number() OVER (PARTITION BY {$column} ORDER BY position, id) - 1 AS new_position
+                SELECT id, row_number() OVER (PARTITION BY {$column} ORDER BY {$ranking}) - 1 AS new_position
                 FROM {$pivot}
                 WHERE site_id = ? AND {$column} = ANY(CAST(? AS bigint[])) AND position < ?
             ) AS r

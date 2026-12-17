@@ -404,19 +404,19 @@ final readonly class DeleteTaxonomy
     }
 
     /**
-     * Whether the delete would leave a live post in the «Văn bản» section without what a document there
-     * must have (LegalDocumentPublication): brought in without complete facts, or without a type, when
-     * the posts go to the section's own category or the type is deleted with no other category chosen.
+     * Whether the delete would leave a published post (in the Trash too) as a document without what it
+     * must have (LegalDocumentPublication): brought into the «Văn bản» section without complete facts, or
+     * left there without a type. With no target, each post is judged by the category that becomes its main
+     * one once the deleted ones are gone, whichever section that is in.
      *
      * @param  list<int>  $deleted
      */
     private function leavesUnfinishedDocuments(array $deleted, ?int $targetId): bool
     {
-        $there = fn (Taxonomy $category): bool => ($this->sections->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY;
-        $categories = Taxonomy::query()->whereKey($deleted)->get();
         if ($targetId === null) {
-            return $this->documents->strandsPublicPosts($this->ids(array_values($categories->filter($there)->all())), losesType: true);
+            return $this->documents->leavesUnfinished($this->relinker->primariesOnceDetached($deleted));
         }
+        $there = fn (Taxonomy $category): bool => ($this->sections->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY;
         $target = Taxonomy::query()->whereKey($targetId)->first();
         if (! $target instanceof Taxonomy || ! $there($target)) {
             return false;
@@ -424,7 +424,7 @@ final readonly class DeleteTaxonomy
 
         return $this->documents->isSectionItself($targetId)
             ? $this->documents->strandsPublicPosts($deleted, losesType: true)
-            : $this->documents->strandsPublicPosts($this->ids(array_values($categories->reject($there)->all())));
+            : $this->documents->strandsPublicPosts($this->ids(array_values(Taxonomy::query()->whereKey($deleted)->get()->reject($there)->all())));
     }
 
     /**

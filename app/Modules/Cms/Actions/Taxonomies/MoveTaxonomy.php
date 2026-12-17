@@ -184,8 +184,8 @@ final readonly class MoveTaxonomy
     }
 
     /**
-     * Whether the move brings a live post with no complete document's facts into the «Văn bản» section:
-     * a post is there only with them (LegalDocumentPublication).
+     * Whether the move brings a published post (in the Trash too) with no complete document's facts into
+     * the «Văn bản» section: a post is there only with them (LegalDocumentPublication).
      *
      * @param  list<int>  $branch
      */

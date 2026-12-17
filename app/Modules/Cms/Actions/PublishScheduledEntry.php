@@ -87,6 +87,8 @@ final readonly class PublishScheduledEntry
             return false;
         }
 
+        $entry->loadMissing('taxonomies');   // read once for the checks and addresses below
+
         // Asked of the locked row: the post may have been re-filed into a governed section since.
         if ($this->workflows->forEntry($entry) !== null) {
             throw new WorkflowGovernedException;

@@ -94,6 +94,7 @@ final readonly class ApplyEntryWorkflowTransition
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            $entry->loadMissing('taxonomies');   // read once for the checks and the address below
 
             // An entry created before the workflow was switched on carries no state yet: live
             // content stands at the published stage, anything else at the initial one — never

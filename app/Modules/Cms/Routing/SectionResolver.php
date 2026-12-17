@@ -181,18 +181,42 @@ final class SectionResolver
             return;
         }
 
-        $site = $this->current->id();
-        $todo = [];
+        $ids = [];
         foreach ($entries as $entry) {
             $primary = $entry->primaryCategory();
-            if ($primary instanceof Taxonomy && ! array_key_exists($site.':'.$primary->id, $this->memo)) {
-                $todo[$primary->id] = $primary->id;
+            if ($primary instanceof Taxonomy) {
+                $ids[] = $primary->id;
             }
         }
+        $this->forCategories($ids);
+    }
 
-        foreach ($this->resolveMany(array_values($todo)) as $id => $section) {
+    /**
+     * forCategory() for many categories by id, in a few queries for the whole set: category id => its
+     * section, or null when none covers it.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array{key: string, type: string}|null>
+     */
+    public function forCategories(array $ids): array
+    {
+        $ids = array_values(array_unique($ids));
+        if (! $this->current->hasId()) {
+            return $this->resolveMany($ids);
+        }
+
+        $site = $this->current->id();
+        $todo = array_values(array_filter($ids, fn (int $id): bool => ! array_key_exists($site.':'.$id, $this->memo)));
+        foreach ($this->resolveMany($todo) as $id => $section) {
             $this->memo[$site.':'.$id] = $section;
         }
+
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = $this->memo[$site.':'.$id] ?? null;
+        }
+
+        return $out;
     }
 
     /**

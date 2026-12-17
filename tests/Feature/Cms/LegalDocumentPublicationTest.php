@@ -18,10 +18,13 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\CategoryRelinker;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
@@ -112,6 +115,46 @@ function ldpMissing(Closure $change): ?array
     return null;
 }
 
+/** A loose category of the current website, in no section unless $parent is in one. */
+function ldpCategory(?Taxonomy $parent = null): Taxonomy
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 5, 'parent_id' => $parent?->id]);
+    $category->translations()->create(['locale' => 'vi', 'name' => 'Loại '.$category->id, 'slug' => 'loai-'.$category->id]);
+    app(TaxonomyPaths::class)->refreshBranch($category->id);
+
+    return $category->fresh();
+}
+
+/** A post on the website now, filed under $categories in order (the first is its main one), with or without facts. */
+function ldpLive(array $categories, ?string $number = null): Entry
+{
+    $post = ldpPost(null, ['status' => 'published', 'published_at' => now()->subDay()]);
+    $post->assignCategories(array_map(static fn (Taxonomy $category): int => $category->id, $categories));
+    if ($number !== null) {
+        ldpFacts($post, ['doc_number' => $number]);
+    }
+
+    return $post->fresh();
+}
+
+/** @return string|null why a category change was refused; null when it went through */
+function ldpRefusal(Closure $change): ?string
+{
+    try {
+        DB::transaction($change);
+    } catch (TaxonomyChangeRejectedException $refused) {
+        return $refused->reason;
+    }
+
+    return null;
+}
+
+/** Delete $category, taking it off its posts (no other category chosen), the change of section confirmed. */
+function ldpDetach(Taxonomy $category): Closure
+{
+    return fn () => app(DeleteTaxonomy::class)->handle($category->fresh(), CategoryItemsOnDelete::Detach, evenIfSectionChanges: true);
+}
+
 /** @return list<string> the sentences of the schedule notices $user got on site 1 */
 function ldpNotices(User $user): array
 {
@@ -162,10 +205,19 @@ it('leaves the posts of other sections, and posts with no category, as they were
     app(Tenancy::class)->enter(1, function (): void {
         $publisher = ldpPublisher();
         ldpSection();
-        foreach ([ldpSection('tin_tuc'), null] as $category) {
+        // the rule's cost on publish: nothing for a post of another section (its categories are read once,
+        // for the workflow, the address and the rule together), the one read of the facts for a post with none
+        foreach ([[ldpSection('tin_tuc'), 0], [null, 1]] as [$category, $factReads]) {
             $post = ldpPost($category);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
             app(PublishEntry::class)->handle($post, 'vi', $publisher);
-            expect($post->fresh()->status)->toBe('published');
+            $sql = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+            $reads = static fn (string $of): int => count(array_filter($sql, static fn (string $query): bool => str_contains($query, $of)));
+            expect($post->fresh()->status)->toBe('published')
+                ->and($reads('from "legal_document_details"'))->toBe($factReads)
+                ->and($reads('from "taxonomies" inner join "entry_taxonomies"'))->toBe(1);
         }
 
         // a listed post of another section never has its facts read
@@ -332,6 +384,146 @@ it('refuses a category change that would bring live posts without facts under th
         $second = $loose();
         ldpPost($second);
         expect($reason(fn () => app(DeleteTaxonomy::class)->handle($second, CategoryItemsOnDelete::Reassign, $documents, evenIfSectionChanges: true)))->toBeNull();
+    });
+});
+
+it('never lets a restore put a post without facts on the website after its category moved under the section', function (): void {
+    $publisher = app(Tenancy::class)->enter(1, fn (): User => ldpMember('entries.view', 'entries.delete.any', 'entries.publish', 'taxonomies.manage'));
+    $this->actingAs($publisher);
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $documents = ldpSection();
+        $category = ldpCategory();
+        $post = ldpLive([$category]);
+        $post->delete();
+        $move = fn () => app(MoveTaxonomy::class)->handle($category->fresh(), $documents, 0, true);
+        $merge = fn () => app(DeleteTaxonomy::class)->handle($category->fresh(), CategoryItemsOnDelete::Reassign, $documents, evenIfSectionChanges: true);
+
+        expect(ldpRefusal($move))->toBe('documents_incomplete')
+            ->and(ldpRefusal($merge))->toBe('documents_incomplete')
+            ->and(__('categories.reason_documents_incomplete', [], 'vi'))->toContain('Thùng rác');
+        // a re-filing of the post itself is held the same way there
+        expect(ldpMissing(fn () => app(EntryCategoryWriter::class)->assign(Entry::onlyTrashed()->findOrFail($post->id), [$documents->id], null)))->toBe(['number', 'issued_on', 'issuer']);
+
+        // restored, it is back as the ordinary post it was
+        Livewire::actingAs($publisher)->test(Index::class, ['type' => 'post'])->call('restore', $post->ulid);
+        $back = Entry::query()->findOrFail($post->id);
+        expect($back->status)->toBe('published')
+            ->and(app(LegalDocumentPublication::class)->missing($back))->toBe([]);
+
+        // one with its facts, or a draft, does not stand in the way from the Trash
+        ldpFacts($back);
+        $back->delete();
+        ldpPost($category)->delete();
+        expect(ldpRefusal($move))->toBeNull();
+        Entry::onlyTrashed()->findOrFail($post->id)->restore();
+        expect(app(LegalDocumentPublication::class)->missing(Entry::query()->findOrFail($post->id)))->toBe([]);
+    });
+});
+
+it('never lets a restore put a document without a type on the website after its type was deleted', function (): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function (): void {
+        $type = ldpCategory(ldpSection());
+        $post = ldpLive([$type], '21/2026');
+        $post->delete();
+
+        expect(ldpRefusal(ldpDetach($type)))->toBe('documents_incomplete');
+        Entry::onlyTrashed()->findOrFail($post->id)->restore();
+        $back = Entry::query()->findOrFail($post->id);
+        expect($back->status)->toBe('published')
+            ->and($back->primaryCategory()?->id)->toBe($type->id)
+            ->and(app(LegalDocumentPublication::class)->missing($back))->toBe([]);
+    });
+});
+
+it('refuses to delete a category when the next one would make a live post a document without facts', function (): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function (): void {
+        $type = ldpSection();
+        $first = ldpCategory(ldpSection('tin_tuc'));
+        $second = ldpCategory();
+        $unready = ldpLive([$first, $second, $type]);
+        expect(ldpRefusal(ldpDetach($second)))->toBeNull()   // its main category stays
+            ->and(ldpRefusal(ldpDetach($first)))->toBe('documents_incomplete')
+            ->and($unready->fresh()->primaryCategory()?->id)->toBe($first->id);
+        ldpFacts($unready, ['doc_number' => '30/2026']);
+        expect(ldpRefusal(ldpDetach($first)))->toBeNull()
+            ->and($unready->fresh()->primaryCategory()?->id)->toBe($type->id)
+            ->and(app(LegalDocumentPublication::class)->missing($unready->fresh()))->toBe([]);
+
+        // posts that were never documents lose their only category as before
+        $plain = ldpCategory();
+        ldpLive([$plain]);
+        expect(ldpRefusal(ldpDetach($plain)))->toBeNull();
+    });
+});
+
+it('lets a type be deleted when the document still has another one, and not when it has none', function (): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function (): void {
+        $typeB = ldpSection();
+        $root = Taxonomy::query()->findOrFail($typeB->parent_id);
+        $news = ldpSection('tin_tuc');
+        $missing = static fn (Entry $post): array => app(LegalDocumentPublication::class)->missing($post->fresh());
+
+        // with another type left, a type may go; with the section's own category left, or none, it may not
+        $typeA = ldpCategory($root);
+        $two = ldpLive([$typeA, $typeB], '31/2026');
+        expect(ldpRefusal(ldpDetach($typeA)))->toBeNull()
+            ->and($two->fresh()->primaryCategory()?->id)->toBe($typeB->id)
+            ->and($missing($two))->toBe([]);
+        foreach ([[$root], []] as $i => $left) {
+            $type = ldpCategory($root);
+            ldpLive([$type, ...$left], '4'.$i.'/2026');
+            expect(ldpRefusal(ldpDetach($type)))->toBe('documents_incomplete');
+        }
+
+        // a category of another section left: an ordinary post again
+        $gone = ldpCategory($root);
+        $moved = ldpLive([$gone, $news], '50/2026');
+        expect(ldpRefusal(ldpDetach($gone)))->toBeNull()
+            ->and($missing($moved))->toBe([]);
+    });
+});
+
+it('checks a delete in the same number of queries however many posts it touches', function (): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function (): void {
+        $type = ldpSection();
+        $root = Taxonomy::query()->findOrFail($type->parent_id);
+        $news = ldpSection('tin_tuc');
+        foreach ([$root->id, (int) $news->parent_id] as $top) {
+            app(TaxonomyPaths::class)->refreshBranch($top);   // stored paths, as every writer leaves them
+        }
+        $number = 100;
+        // the check alone, each post with a next main category of its own
+        $check = [];
+        foreach ([1, 6] as $posts) {
+            $deleted = ldpCategory($root);
+            for ($i = 0; $i < $posts; $i++) {
+                ldpLive([$deleted, ldpCategory($root)], $number++.'/2026');
+                ldpLive([$deleted, ldpCategory($news)]);
+            }
+            app(SectionResolver::class)->flush();
+            $check[] = countQueries(function () use ($deleted): void {
+                expect(app(LegalDocumentPublication::class)->leavesUnfinished(app(CategoryRelinker::class)->primariesOnceDetached([$deleted->id])))->toBeFalse();
+            });
+        }
+        // the whole delete (the first round fills what a request remembers: rights, settings)
+        $delete = [];
+        foreach ([1, 1, 6] as $posts) {
+            $deleted = ldpCategory($root);
+            for ($i = 0; $i < $posts; $i++) {
+                ldpLive([$deleted, $type], $number++.'/2026');
+                ldpLive([$deleted, $news]);
+            }
+            $delete[] = countQueries(function () use ($deleted): void {
+                expect(ldpRefusal(ldpDetach($deleted)))->toBeNull();
+            });
+        }
+        expect($check[1])->toBe($check[0])
+            ->and($check[0])->toBeLessThanOrEqual(5)
+            ->and($delete[2])->toBe($delete[1]);
     });
 });
 
