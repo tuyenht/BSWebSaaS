@@ -244,7 +244,9 @@ final readonly class SignupController
         // The code was proved already. Only the session the proof was handed to goes on from it (pressed
         // again after a read below failed). Any other session holding this sign-up cannot be told from a
         // copy someone else holds of the session from before the renewal, so it loses the sign-up and
-        // sets no cookie: a browser that sent two presses at once keeps the first one's session.
+        // sets no cookie. Two real presses at once usually leave the browser on the second one's answer,
+        // sent with the old id, so it starts again at step 1; the once-guard on the form
+        // (resources/js/signup.js) keeps a second press from being sent.
         $proved = $result === SignupRefusal::Expired ? $this->signups->proved($token) : null;
         if ($proved !== null) {
             if (! $this->signups->holdsProof($token, $session->getId())) {
@@ -340,6 +342,12 @@ final readonly class SignupController
         $token = $session->get(self::TOKEN);
         if (is_string($token) && ! self::drawnFor($request, $token)) {
             return $this->stale();
+        }
+        // A proved sign-up is dropped only by the session its proof was handed to. A copy of the session
+        // from before the renewal still names it, but must neither drop it (the renewed session would
+        // lose step 3) nor read its details back.
+        if (is_string($token) && $this->signups->proved($token) !== null && ! $this->signups->holdsProof($token, $session->getId())) {
+            return $this->gone($session);
         }
         $pending = is_string($token) ? $this->signups->find($token) : null;
         if (is_string($token)) {
