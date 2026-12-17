@@ -60,8 +60,9 @@ return [
         // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
         // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
         // words, nothing charged. A running part holds its words in the database ledger
-        // (ai_usage_holds) for `budget` + 135 seconds at most (Shared\Ai\AiGateway::holdSeconds):
-        // a worker that dies mid-call never keeps them longer.
+        // (ai_usage_holds) for `budget` + `timeout` + 145 seconds at most (Shared\Ai\AiGateway::holdSeconds;
+        // its slot's locks last `budget` + `timeout` + 25 s, AiGateway::lockSeconds): a worker that dies
+        // mid-call never keeps them longer.
         'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 2),
         'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
     ],
@@ -82,7 +83,9 @@ return [
 
         // How many may run at once for one website and across the platform. Each holds an Octane worker
         // (prod runs 4) and translations already take up to 2, so one for the whole platform leaves a
-        // worker for visitors; a busy moment is refused in plain words, nothing charged.
+        // worker for visitors; a busy moment is refused in plain words, nothing charged. A running one
+        // holds its slot for `budget` + `timeout` + 25 s at most and its words for `budget` + `timeout`
+        // + 145 s at most (Shared\Ai\AiGateway::lockSeconds, ::holdSeconds).
         'concurrent' => (int) env('AI_SEO_CONCURRENT', 1),
         'platform' => (int) env('AI_SEO_PLATFORM', 1),
 

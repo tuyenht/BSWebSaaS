@@ -1676,7 +1676,7 @@ final class Editor extends Component
             $this->langBar = [];
             $this->aiBar = [];
             $this->aiMarks = [];
-            $this->seoAiLeft = null;
+            // no bar reads the month's words here: the Google card keeps what it knows (readSeoAi)
 
             return;
         }
@@ -1695,8 +1695,8 @@ final class Editor extends Component
             array_keys($this->aiMarks),
         );
         $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
-        // the month's words read for the bar serve the Google card too (readSeoAi)
-        $this->seoAiLeft = $this->aiBar['left'] ?? null;
+        // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
+        $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
     }
 
     /**

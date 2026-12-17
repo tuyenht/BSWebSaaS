@@ -25,12 +25,16 @@ use Throwable;
  *    pair that came back are charged, never more than were held, whatever the number of calls it took.
  *    No accepted pair charges nothing; its calls are recorded with their cost and count toward the pause.
  *  - The charge is settled in a savepoint of the REQUEST's transaction, as a translation's is
- *    (AiTranslationRun), and the pair travels in that same request's answer. They stand or fall together:
- *    a request that fails before its commit takes the charge back and answers with an error, never with
- *    the pair, so no pair is shown that was not paid for; a committed charge is final. The hold is one row
- *    settled once, and the slot (with the $job lock) goes only after the commit, so a second request for the
- *    same item cannot charge beside one still open. The one case left: the answer lost on its way to the
- *    browser after the commit is charged, as with any call that costs money.
+ *    (AiTranslationRun), and the pair travels in that same request's answer, so no pair is shown that was
+ *    not paid for. A real rollback of that transaction (a database error that aborts it, or a caller that
+ *    rolls it back) takes the charge back (DB::afterRollBack): the hold row is back and goes at once, and
+ *    the paid call counts toward the pause. A PHP error after the charge does not: the request answers
+ *    with an error page, yet its transaction commits (Tenancy::enter rolls back only a transaction whose
+ *    SQL was aborted), so the charge stands with no pair shown. That is the same case as an answer lost on
+ *    its way to the browser after the commit: at most `units` words, as with any call that costs money. A
+ *    committed charge is final. The hold is one row settled once, and the slot (with the $job lock) goes
+ *    only after the commit or the rollback, so a second request for the same item cannot charge beside
+ *    one still open.
  *  - A pair whose charge was refused (its hold ran out while the AI worked) is not shown.
  *
  * The caller authorizes first. Runs in the current site's tenant context. Holds no state.
@@ -128,8 +132,8 @@ final readonly class AiSeoRun
                 $slot->release();
             }
         }
-        // the charge commits with the request; should it roll back, the hold row is back and goes at once,
-        // and the paid call counts toward the pause
+        // the charge commits with the request; should its transaction really roll back, the hold row is back
+        // and goes at once, and the paid call counts toward the pause (a PHP error alone commits: see above)
         $ai = $this->ai;
         DB::afterCommit(static fn () => $slot->release());
         DB::afterRollBack(static function () use ($ai, $slot): void {

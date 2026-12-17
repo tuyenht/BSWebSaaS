@@ -1,12 +1,19 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiHold;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AiUsageMeter;
+use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoPairAgent;
+use App\Modules\Shared\Ai\SeoSource;
+use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\Connection;
@@ -278,15 +285,127 @@ it('refuses while another suggestion runs, the same page is being read, or the w
     });
 });
 
-it('takes the charge back with a request that fails after it', function (): void {
+it('charges nothing and lets the slot go when the words cannot be held, keeping a preview already paid for', function (string $why): void {
+    aiWordsPlan(100);
+    ssgFake();
+    $site = fn (Closure $do): mixed => app(Tenancy::class)->enter(1, $do);
+    $c = $site(fn () => ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE));
+    $admin = DB::connection('pgsql_admin');
+    if ($why === 'held') {
+        // another website of the customer holds 40 of the 81 words left: 19 used + 40 + 45 do not fit in 100
+        $admin->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => app(AiQuotaBook::class)->period(),
+            'book' => 'words', 'units' => 40, 'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
+    } else {
+        // the book cannot answer
+        app()->bind(AiUsageBook::class, fn (): AiUsageBook => new class(app(AiQuotaBook::class)) implements AiUsageBook
+        {
+            public function __construct(private AiQuotaBook $book) {}
+
+            public function period(): string
+            {
+                return $this->book->period();
+            }
+
+            public function pool(string $book, string $period): array
+            {
+                return $this->book->pool($book, $period);
+            }
+
+            public function hold(AiHold $hold): ?int
+            {
+                throw new RuntimeException('the book is out of reach');
+            }
+
+            public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null, int $inputTokens = 0, int $outputTokens = 0, int $costMicroUsd = 0, int $cacheReadTokens = 0, int $cacheWriteTokens = 0): ?int
+            {
+                return $this->book->settle($hold, $attemptUlid, $status, $units, $errorCode, $latencyMs, $inputTokens, $outputTokens, $costMicroUsd, $cacheReadTokens, $cacheWriteTokens);
+            }
+
+            public function release(AiHold $hold): void
+            {
+                $this->book->release($hold);
+            }
+        });
+    }
+    $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->assertSet('seoAiFailed', false)
+        ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true));
+
+    // nothing sent, charged or recorded, no hold of this website left, and no pause counted
+    expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(19)->and(count(ssgEvents()))->toBe(1)
+        ->and($admin->table('ai_usage_holds')->where('site_id', 1)->count())->toBe(0);
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $i) {
+        $ai->failed(AiTask::SeoPair, 1);
+    }
+    expect($ai->pausedFor(AiTask::SeoPair, 1))->toBe(0);
+    $ai->clearPause(AiTask::SeoPair, 1);
+
+    // the slot and its page's lock went with the refusal: once the cause is gone the next one runs
+    $admin->table('ai_usage_holds')->delete();
+    app()->bind(AiUsageBook::class, AiQuotaBook::class);
+    $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE));
+    expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(38);
+})->with(['held', 'busy']);
+
+it('runs one suggestion at a time for a page not saved yet by one member, never blocking another member\'s', function (): void {
+    $other = ssgMember();
+    app(Tenancy::class)->enter(1, function () use ($other): void {
+        ssgFake();
+        config(['bs-ai.seo_pair.platform' => 3, 'bs-ai.seo_pair.concurrent' => 2]);
+        $member = $this->member;
+        $draft = fn (User $by): Testable => Livewire::actingAs($by)->test(Editor::class)->set('title', 'Trang mới')->set('bodyHtml', '<p>Nhận gia công chi tiết</p>');
+        $mine = $draft($member);
+        // the member's first suggestion for this unsaved page still runs (another tab)
+        $running = app(AiGateway::class)->acquire(AiTask::SeoPair, 1, 'new-'.$member->id.':vi');
+        expect($running)->not->toBeNull();
+        $mine->call('suggestSeo')->assertSet('seoProposal', null)
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.err_busy'), icon: 'error', stay: true);
+        expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
+
+        $draft($other)->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE);
+        expect($this->asked)->toBe(1);
+
+        $running?->release();
+        Livewire::actingAs($member);
+        $mine->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE);
+        expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(38);
+    });
+});
+
+it('shows no pair and charges nothing when the suggester throws, the call counting toward the pause', function (): void {
+    app()->bind(SeoSuggester::class, fn (): SeoSuggester => new class implements SeoSuggester
+    {
+        public function suggest(SeoSource $source, string $language, ?AiUsageMeter $meter = null): ?SeoPair
+        {
+            throw new RuntimeException('the suggester breaks');
+        }
+    });
+    app(Tenancy::class)->enter(1, function (): void {
+        ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo')
+            ->assertSet('seoProposal', null)->assertSet('seoAiFailed', true)->assertSee('AI chưa trả lời được. Không trừ từ AI nào');
+    });
+    expect(ssgUsed())->toBe(0)->and(ssgHolds())->toBe(0)
+        ->and(ssgEvents())->toHaveCount(1)
+        ->and(ssgEvents()[0])->toMatchArray(['status' => 'failed', 'error_code' => 'no_answer', 'units_charged' => 0]);
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $i) {
+        expect($ai->pausedFor(AiTask::SeoPair, 1))->toBe(0);
+        $ai->failed(AiTask::SeoPair, 1);
+    }
+    expect($ai->pausedFor(AiTask::SeoPair, 1))->toBeGreaterThan(0);
+});
+
+it('takes the charge back when the transaction that holds it is rolled back', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         ssgFake();
         $member = $this->member;
         $c = ssgOpen($member, ssgPage($member));
         try {
+            // a real rollback of the transaction the charge was settled in (not a PHP error answered as a 500,
+            // whose transaction still commits)
             DB::transaction(function () use ($c): void {
                 $c->call('suggestSeo');
-                throw new RuntimeException('the request fails');
+                throw new RuntimeException('roll the transaction back');
             });
         } catch (RuntimeException) {
         }
@@ -337,22 +456,39 @@ it('shows the button off, reads no words and refuses while AI is off', function 
     });
 });
 
-it('reads the month of words once as the editor opens', function (): void {
+/** How many times $do reads the month's words (as countQueries counts every query). */
+function ssgWordReads(Closure $do): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $do();
+
+        return collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'ai_usage_pool'))->count();
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+}
+
+it('reads the month of words once as the editor opens, and a save reads them again only for the language bar', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = $this->member;
         $page = ssgPage($member);
-        $count = function () use ($member, $page): int {
-            DB::flushQueryLog();
-            DB::enableQueryLog();
-            ssgOpen($member, $page)->assertSee('Còn 20.000 từ AI');
-            DB::disableQueryLog();
+        $c = null;
+        // one language: no bar, the Google card reads them once and keeps them through a save
+        expect(ssgWordReads(function () use ($member, $page, &$c): void {
+            $c = ssgOpen($member, $page)->assertSee('Còn 20.000 từ AI');
+        }))->toBe(1)
+            ->and(ssgWordReads(fn () => $c?->set('excerpt', 'Đổi một chữ')->call('save')->assertHasNoErrors()->assertSee('Còn 20.000 từ AI')))->toBe(0);
 
-            return collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'ai_usage_pool'))->count();
-        };
-        expect($count())->toBe(1);
+        // two languages: the bar reads them (once per draw) and the card takes them from it
         SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
         app(App\Modules\Tenancy\Context\SiteLocale::class)->forget();
-        expect($count())->toBe(1);
+        expect(ssgWordReads(function () use ($member, $page, &$c): void {
+            $c = ssgOpen($member, $page)->assertSee('Còn 20.000 từ AI');
+        }))->toBe(1)
+            ->and(ssgWordReads(fn () => $c?->set('excerpt', 'Đổi chữ nữa')->call('save')->assertHasNoErrors()->assertSee('Còn 20.000 từ AI')))->toBe(1);
     });
 });
 

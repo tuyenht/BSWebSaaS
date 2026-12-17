@@ -301,7 +301,8 @@ trait TranslatesWithAi
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
-            'left' => $locked ? null : ($state['left'] ?? null),
+            // the month's words whenever they were read (locked too), so the editor never reads them twice
+            'left' => $state['left'] ?? null,
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
