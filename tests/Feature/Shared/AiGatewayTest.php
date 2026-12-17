@@ -36,13 +36,15 @@ it('names every job with the capability its model needs and the book it is count
         ->each->toBe('words');
 });
 
-it('turns on only translation, and only while its provider has a key', function (): void {
+it('turns on only translation and the search title suggestion, and only while their provider has a key', function (): void {
     config(['ai.providers.anthropic.key' => '']);
-    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse();
 
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
     expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()
-        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeTrue()
+        ->and(AiGateway::enabled(AiTask::WritePost))->toBeFalse()
         ->and(AiGateway::enabled(AiTask::ImageGenerate))->toBeFalse();
 });
 

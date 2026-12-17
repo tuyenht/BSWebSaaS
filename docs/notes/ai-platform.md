@@ -21,6 +21,7 @@
 | Tính năng (canvas) | Backend |
 |---|---|
 | Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; khoá và model đọc từ `.env` |
+| «Gợi ý tiêu đề & mô tả» (thẻ Google của màn soạn) | ✅ `AiSeoRun` + `AiGateway::suggestSeo()`, Anthropic haiku qua `Shared\Contracts\SeoSuggester`; xem trước, bấm «Dùng gợi ý này» mới điền; giữ 45 từ, trừ đúng số từ của cặp nhận được |
 | Gợi ý tiêu đề & mô tả Google · Tạo ảnh AI · Trợ lý viết v2 · Gói & mức dùng (2 sổ, mua thêm) | ❌ |
 | Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn (board `c-dieu-phoi-ai`) | ❌ |
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Cache\Lock;
@@ -20,8 +21,9 @@ use Throwable;
  * The one road every AI call of a website takes (docs/notes/ai-platform.md §2.3, phase P0): which jobs
  * are on, how many parts of one website and of the whole platform may call at once, the units a
  * running part holds against the website's book, the pause after repeated failures, and the call
- * itself. P0 wraps the translation path that already exists: the provider and model still come from
- * `.env` (config/bs-ai.php, `Shared\Contracts\TextTranslator`); P1 moves them to the console's tables
+ * itself. P0 wraps the translation path that already exists and the suggestion of a Google title and
+ * description: the provider and model still come from `.env` (config/bs-ai.php,
+ * `Shared\Contracts\TextTranslator`, `Shared\Contracts\SeoSuggester`); P1 moves them to the console's tables
  * behind this same class.
  *
  * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
@@ -79,12 +81,16 @@ final readonly class AiGateway
     /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
     private const array BUSY_STATES = ['55P03', '57014'];
 
-    public function __construct(private TextTranslator $translator, private AiUsageBook $book) {}
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester) {}
 
-    /** Whether the job can run on this system (P0: translation, while its provider has a key). */
+    /** Whether the job can run on this system (P0: translation and the Google title and description, while their provider has a key). */
     public static function enabled(AiTask $task): bool
     {
-        return $task === AiTask::Translate && AnthropicTextTranslator::configured();
+        return match ($task) {
+            AiTask::Translate => AnthropicTextTranslator::configured(),
+            AiTask::SeoPair => AnthropicSeoSuggester::configured(),
+            default => false,
+        };
     }
 
     /**
@@ -263,6 +269,16 @@ final readonly class AiGateway
     public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiSlot $slot = null): array
     {
         return $this->translator->translate($texts, $from, $to, $context, $slot?->usage);
+    }
+
+    /**
+     * A Google title and description for $source in $language (AiTask::SeoPair) with the configured
+     * provider and model; null when no accepted pair came back (Shared\Contracts\SeoSuggester). Every
+     * provider call is added to the running part's usage.
+     */
+    public function suggestSeo(SeoSource $source, string $language, AiSlot $slot): ?SeoPair
+    {
+        return $this->suggester->suggest($source, $language, $slot->usage);
     }
 
     /**

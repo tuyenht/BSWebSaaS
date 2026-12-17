@@ -1,0 +1,191 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Concerns;
+
+use App\Modules\Admin\Support\Ai\AiSeoRun;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Locales;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\SeoSource;
+use App\Modules\Shared\Support\Cast;
+use Livewire\Attributes\Locked;
+
+/**
+ * «Gợi ý tiêu đề & mô tả» on the editor's Google card (board 07): the AI reads what the form holds now,
+ * saved or not, and gives one title and description for the language open, shown as a preview
+ * ($seoProposal). Only «Dùng gợi ý này» puts them in the form's two fields (not saved), with «Hoàn tác»
+ * when that replaced something; «Gợi ý khác» asks again (a new charge), «Bỏ qua» drops the preview. The
+ * preview belongs to one language: another one is another page load, which starts without it.
+ *
+ * Every endpoint asks seoAuthorize() first (the save path's gate: `update` of the stored entry, `create`
+ * for one not saved yet) and takes no argument: the pair accepted is always the one the server kept, never
+ * one the browser sends. Asking and accepting are refused while the entry takes no edit (seoLocked()).
+ * Used beside TranslatesWithAi, whose reading of the month's words it shares.
+ */
+trait SuggestsSeoPair
+{
+    /**
+     * The pair the AI suggested, not in the form yet.
+     *
+     * @var array{locale: string, title: string, description: string}|null
+     */
+    #[Locked]
+    public ?array $seoProposal = null;
+
+    /**
+     * What the two fields held before «Dùng gợi ý này».
+     *
+     * @var array{locale: string, title: string, description: string}|null
+     */
+    #[Locked]
+    public ?array $seoUndo = null;
+
+    /** The AI was asked and gave no usable pair (the red box with «Thử lại»). */
+    #[Locked]
+    public bool $seoAiFailed = false;
+
+    /** The AI words left this month, as last read; null: not read (AI off, or before the first draw). */
+    #[Locked]
+    public ?int $seoAiLeft = null;
+
+    /**
+     * What the button says of the month's words, read by the browser beside what is typed.
+     *
+     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null}
+     */
+    #[Locked]
+    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null];
+
+    /** «Gợi ý tiêu đề & mô tả», «Gợi ý khác», «Thử lại». */
+    public function suggestSeo(): void
+    {
+        $this->seoAuthorize();
+        $locked = $this->seoLocked();
+        if ($locked !== null) {
+            $this->seoSay($locked, error: true);
+
+            return;
+        }
+        $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent());
+        if ($result['state'] !== null) {
+            $this->seoAiLeft = $result['state']['left'];
+            $this->aiQuotaShown($result['state']);
+        }
+        if ($result['pair'] === null && ! $result['failed']) {
+            // refused before the call: a preview already paid for stays
+            $this->seoAiFailed = false;
+            $this->seoSay($result['message'], error: true);
+
+            return;
+        }
+        $this->seoAiFailed = $result['failed'];
+        $this->seoProposal = $result['pair'] === null ? null
+            : ['locale' => $this->locale, 'title' => $result['pair']->title, 'description' => $result['pair']->description];
+        if ($result['pair'] !== null) {
+            $this->seoSay($result['message']);
+        }
+    }
+
+    /** «Dùng gợi ý này»: the preview into the two fields, not saved. Nothing without a preview. */
+    public function acceptSeo(): void
+    {
+        $this->seoAuthorize();
+        $proposal = $this->seoProposal;
+        if ($proposal === null || $proposal['locale'] !== $this->locale) {
+            $this->seoProposal = null;
+
+            return;
+        }
+        $locked = $this->seoLocked();
+        if ($locked !== null) {
+            $this->seoSay($locked, error: true);
+
+            return;
+        }
+        $this->seoUndo = trim($this->seoTitle.$this->seoDescription) === '' ? null
+            : ['locale' => $this->locale, 'title' => $this->seoTitle, 'description' => $this->seoDescription];
+        $this->seoPut($proposal);
+        $this->seoProposal = null;
+        $this->seoSay(Cast::string(__('entries.seo_ai.filled', ['lang' => Locales::label($this->locale)])));
+    }
+
+    /** «Hoàn tác bản AI»: what the two fields held before. */
+    public function undoSeo(): void
+    {
+        $this->seoAuthorize();
+        $undo = $this->seoUndo;
+        $this->seoUndo = null;
+        if ($undo === null || $undo['locale'] !== $this->locale) {
+            return;
+        }
+        $this->seoPut($undo);
+        $this->seoSay(Cast::string(__('entries.seo_ai.undone')));
+    }
+
+    /** «Bỏ qua». */
+    public function dropSeo(): void
+    {
+        $this->seoAuthorize();
+        $this->seoProposal = null;
+    }
+
+    /** @param  array{locale: string, title: string, description: string}  $pair */
+    private function seoPut(array $pair): void
+    {
+        $this->seoTitle = $pair['title'];
+        $this->seoDescription = $pair['description'];
+        $this->resetErrorBag(['seoTitle', 'seoDescription']);
+    }
+
+    private function seoSay(string $text, bool $error = false): void
+    {
+        $error ? $this->dispatch('bs-toast', text: $text, icon: 'error', stay: true) : $this->dispatch('bs-toast', text: $text);
+    }
+
+    /**
+     * Before each draw: the month's words for the button, as the language bar read them, else (one
+     * language, an entry not saved yet) read here once and kept. AI off: no query.
+     */
+    private function readSeoAi(): void
+    {
+        $words = ['doc' => $this->docNoun()];
+        $on = AiGateway::enabled(AiTask::SeoPair);
+        if (! $on) {
+            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null];
+
+            return;
+        }
+        $left = $this->seoAiLeft ??= app(AiWordQuota::class)->state()['left'];
+        $units = AiSeoRun::units();
+        $short = $left < $units ? AiSeoRun::short($left) : null;
+        $tip = Cast::string(__('entries.seo_ai.tip', ['need' => AiSeoRun::number($units), 'left' => AiSeoRun::number(max(0, $left - $units))]));
+        $this->seoAi = [
+            'off' => null,
+            'short' => $short,
+            'shortTip' => $short === null ? '' : $short.' '.Cast::string(__('entries.seo_ai.buy')),
+            'fill' => $tip.' '.Cast::string(__('entries.seo_ai.tip_fill', $words)),
+            'again' => $tip.' '.Cast::string(__('entries.seo_ai.tip_again')),
+            'quota' => Cast::string(__('entries.ai.quota', ['left' => AiSeoRun::number($left)])),
+        ];
+    }
+
+    private function seoNoContent(): string
+    {
+        return Cast::string(__('entries.seo_ai.no_body', ['doc' => $this->docNoun()]));
+    }
+
+    /** The editor's gate of a change to the item (403 / 404 otherwise). */
+    abstract private function seoAuthorize(): void;
+
+    /** Why the stored item takes no edit now, in plain words, or null. */
+    abstract private function seoLocked(): ?string;
+
+    /** The form's text now. */
+    abstract private function seoSource(): SeoSource;
+
+    /** One piece of work: this item in this language (AiGateway::acquire). */
+    abstract private function seoJob(): string;
+}

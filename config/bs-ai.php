@@ -66,6 +66,35 @@ return [
         'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
     ],
 
+    // «Gợi ý tiêu đề & mô tả» (Shared\Ai\AnthropicSeoSuggester): a Google title and description for the
+    // post or page open in the editor, previewed before they go into the form. Optional environment names,
+    // each with the default below: AI_SEO_PROVIDER, AI_SEO_MODEL, AI_SEO_TIMEOUT, AI_SEO_BUDGET,
+    // AI_SEO_REPAIR, AI_SEO_CONCURRENT, AI_SEO_PLATFORM, AI_SEO_SOURCE_WORDS, AI_SEO_UNITS.
+    'seo_pair' => [
+        'provider' => env('AI_SEO_PROVIDER', 'anthropic'),
+        'model' => env('AI_SEO_MODEL', 'claude-haiku-4-5'),
+
+        // Seconds one call may take, and the first call with its one repair call together (a repair needs
+        // at least 3 s left): the request waits for them.
+        'timeout' => (int) env('AI_SEO_TIMEOUT', 10),
+        'budget' => (int) env('AI_SEO_BUDGET', 12),
+        'repair' => (bool) env('AI_SEO_REPAIR', true),
+
+        // How many may run at once for one website and across the platform. Each holds an Octane worker
+        // (prod runs 4) and translations already take up to 2, so one for the whole platform leaves a
+        // worker for visitors; a busy moment is refused in plain words, nothing charged.
+        'concurrent' => (int) env('AI_SEO_CONCURRENT', 1),
+        'platform' => (int) env('AI_SEO_PLATFORM', 1),
+
+        // The most words of the body sent (its beginning): the charge does not grow with the page, so
+        // neither may the cost.
+        'source_words' => (int) env('AI_SEO_SOURCE_WORDS', 400),
+
+        // AI words held before the call, and the most one suggestion is charged: the words of the pair
+        // that comes back, never more than this.
+        'units' => (int) env('AI_SEO_UNITS', 45),
+    ],
+
     // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with
     // no plan has (FeatureRegistry `ai.words_monthly`, pooled over the customer's websites: no website
     // override).

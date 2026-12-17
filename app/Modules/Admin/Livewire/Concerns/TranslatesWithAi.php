@@ -64,7 +64,7 @@ trait TranslatesWithAi
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
      */
     #[Locked]
     public array $aiBar = [];
@@ -223,7 +223,7 @@ trait TranslatesWithAi
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
     private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null): array
     {
@@ -279,13 +279,7 @@ trait TranslatesWithAi
         if ($locked) {
             $why = Cast::string(__('catalog.ai.lock_tip'));
         } elseif ($state !== null) {
-            $quota = Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($state['left'], 0, ',', '.')]));
-            $quotaTip = Cast::string(__('entries.ai.quota_tip', [
-                'limit' => number_format($state['limit'], 0, ',', '.'),
-                'used' => number_format($state['used'], 0, ',', '.'),
-                'left' => number_format($state['left'], 0, ',', '.'),
-            ]));
-            $low = $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5;
+            ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
                 $why = Cast::string(__('entries.ai.err_out'));
             }
@@ -307,6 +301,7 @@ trait TranslatesWithAi
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
+            'left' => $locked ? null : ($state['left'] ?? null),
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
@@ -340,6 +335,43 @@ trait TranslatesWithAi
             ]),
             'locked' => $locked,
         ];
+    }
+
+    /**
+     * The month's words as the bar says them: the chip, its tooltip, and whether few are left.
+     *
+     * @param  array{used: int, limit: int, left: int}  $state
+     * @return array{quota: string, quotaTip: string, low: bool}
+     */
+    private static function aiQuotaWords(array $state): array
+    {
+        $left = number_format($state['left'], 0, ',', '.');
+
+        return [
+            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
+            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+                'limit' => number_format($state['limit'], 0, ',', '.'),
+                'used' => number_format($state['used'], 0, ',', '.'),
+                'left' => $left,
+            ])),
+            'low' => $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5,
+        ];
+    }
+
+    /**
+     * Another AI job of this editor just read the month's words: a bar that shows them says the same.
+     *
+     * @param  array{used: int, limit: int, left: int}  $state
+     */
+    private function aiQuotaShown(array $state): void
+    {
+        if (($this->aiBar['quota'] ?? null) === null) {
+            return;
+        }
+        $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
+        if ($state['left'] <= 0) {
+            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+        }
     }
 
     /**
