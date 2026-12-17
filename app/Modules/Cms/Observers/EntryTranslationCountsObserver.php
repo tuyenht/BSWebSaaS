@@ -8,6 +8,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryCounts;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Container\Container;
 
 /**
  * The other half of the website's public page and post totals (EntryCounts): an entry is on the
@@ -19,11 +20,14 @@ use App\Modules\Shared\Support\Cast;
  * - updated: its status went to or from `published`;
  * - deleted: a published language removed (a delete of the entry for good removes its languages in
  *   the database, without events: EntryCountsObserver counts that one).
+ *
+ * Keeps nothing of its own: the event dispatcher builds it from the application it was booted with,
+ * which under Octane is not the request's (the request runs in a clone made current), so the
+ * EntryCounts of the request, its website and its SiteCounterBatch, is taken from the current
+ * container when the event fires, the same batch the commit writes.
  */
 final class EntryTranslationCountsObserver
 {
-    public function __construct(private readonly EntryCounts $counts) {}
-
     public function created(EntryTranslation $translation): void
     {
         if (self::live($translation->status)) {
@@ -49,7 +53,7 @@ final class EntryTranslationCountsObserver
 
     private function changed(EntryTranslation $translation, bool $live): void
     {
-        $this->counts->languageChanged(
+        self::counts()->languageChanged(
             Cast::int($translation->getAttribute('site_id')),
             Cast::int($translation->getAttribute('entry_id')),
             Cast::int($translation->getKey()),
@@ -60,5 +64,11 @@ final class EntryTranslationCountsObserver
     private static function live(mixed $status): bool
     {
         return $status === EntryStatus::Published->value;
+    }
+
+    /** The current request's or job's EntryCounts (never one built with the observer). */
+    private static function counts(): EntryCounts
+    {
+        return Container::getInstance()->make(EntryCounts::class);
     }
 }

@@ -30,6 +30,10 @@ use Illuminate\Database\Eloquent\Builder;
  * recorded in SiteCounterBatch and written when the outermost transaction commits, as its last write:
  * a lead's day row is taken only for the commit, never while the request uploads its files or sends
  * its notices. With no website entered nothing is written (the reconcile corrects it).
+ *
+ * It holds the request's website and SiteCounterBatch (both scoped): take it from the current
+ * container where it is used (`app(...)`), never keep one in an object that outlives the request
+ * or that Laravel builds from the booted application (an observer or listener under Octane).
  */
 final readonly class LeadCounts
 {

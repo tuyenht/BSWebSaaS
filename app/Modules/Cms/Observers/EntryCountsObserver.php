@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryCounts;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Container\Container;
 
 /**
  * Keeps the website's page and post totals (EntryCounts) in step with every Eloquent write of an
@@ -24,28 +25,31 @@ use App\Modules\Shared\Support\Cast;
  * - deleting: what the entry added before it goes to the Trash or is deleted for good (a purge of an
  *   entry already in the Trash adds nothing). Registered after EntryObserver, whose guard of the Home
  *   page refuses its move to the Trash first; no listener after this one can stop the delete.
+ *
+ * Keeps nothing of its own: the event dispatcher builds it from the application it was booted with,
+ * which under Octane is not the request's (the request runs in a clone made current), so the
+ * EntryCounts of the request, its website and its SiteCounterBatch, is taken from the current
+ * container when the event fires, the same batch the commit writes.
  */
 final class EntryCountsObserver
 {
-    public function __construct(private readonly EntryCounts $counts) {}
-
     public function created(Entry $entry): void
     {
         $after = EntryCounts::after($entry);
-        $this->counts->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, ['type' => $after['type'], ...EntryCounts::none()], [...$after, 'public' => false]);
+        self::counts()->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, ['type' => $after['type'], ...EntryCounts::none()], [...$after, 'public' => false]);
     }
 
     public function updated(Entry $entry): void
     {
         if ($entry->wasChanged(['status', 'type', 'deleted_at'])) {
-            $this->counts->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, EntryCounts::before($entry), EntryCounts::after($entry), self::loadedLiveLanguage($entry));
+            self::counts()->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, EntryCounts::before($entry), EntryCounts::after($entry), self::loadedLiveLanguage($entry));
         }
     }
 
     public function deleting(Entry $entry): void
     {
         $before = EntryCounts::before($entry);
-        $this->counts->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, $before, ['type' => $before['type'], ...EntryCounts::none()], self::loadedLiveLanguage($entry));
+        self::counts()->change(Cast::int($entry->getAttribute('site_id')), (int) $entry->id, $before, ['type' => $before['type'], ...EntryCounts::none()], self::loadedLiveLanguage($entry));
     }
 
     /**
@@ -58,5 +62,11 @@ final class EntryCountsObserver
         return $entry->relationLoaded('translations') && $entry->translations->contains(
             static fn (EntryTranslation $translation): bool => $translation->getAttribute('status') === EntryStatus::Published->value,
         );
+    }
+
+    /** The current request's or job's EntryCounts (never one built with the observer). */
+    private static function counts(): EntryCounts
+    {
+        return Container::getInstance()->make(EntryCounts::class);
     }
 }

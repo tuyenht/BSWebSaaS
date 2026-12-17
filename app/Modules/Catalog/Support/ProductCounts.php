@@ -29,6 +29,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Only the current website's own products are counted: a product of another website, or a write
  * with no website entered, is left to the reconcile.
+ *
+ * It holds the request's website and SiteCounterBatch (both scoped): take it from the current
+ * container where it is used (`app(...)`), never keep one in an object that outlives the request
+ * or that Laravel builds from the booted application (an observer or listener under Octane).
  */
 final readonly class ProductCounts
 {
