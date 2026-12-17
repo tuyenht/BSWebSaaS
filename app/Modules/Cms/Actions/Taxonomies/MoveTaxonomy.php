@@ -142,6 +142,7 @@ final readonly class MoveTaxonomy
                 try {
                     $routesMoved = $this->relinker->relink(array_keys($branch), CategoryChange::Moved);
                 } catch (RouteConflictException) {
+                    $this->sections->flush();   // what it remembers now is the tree that rolls back
                     throw new TaxonomyChangeRejectedException('path_taken');
                 }
                 $left = $this->documents->newlyUnfinished($unfinished);

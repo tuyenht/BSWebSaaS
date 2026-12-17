@@ -158,15 +158,9 @@ final readonly class DeleteTaxonomy
                 $liftedBranches = array_merge([], ...array_map(static fn (int $child): array => array_keys(TaxonomyTree::branchOf($child)), $lifted));
                 $routesMoved = $refiled['routes'] + $this->relinker->relink($liftedBranches, CategoryChange::Moved);
             } catch (RouteConflictException) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
                 throw new TaxonomyChangeRejectedException('path_taken');
             }
-            // Asked of the result, with every re-filed post locked: one published since this began counts too.
-            $left = $this->documents->newlyUnfinished($unfinished);
-            if ($left > 0) {
-                $this->sections->flush();   // what it remembers now is the tree that rolls back
-                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
-            }
-
             $landingPaths = [];
             foreach ($retired as $route) {
                 $landingPaths[$route->locale] ??= $this->landingPath($landings, $route->locale);
@@ -202,6 +196,13 @@ final readonly class DeleteTaxonomy
 
             // The category rows go last; their translations, routes and (now empty) pivot rows cascade.
             $count = Cast::int(Taxonomy::query()->whereKey($deleted)->delete());
+            // Asked of the result, once the rows are gone: the delete waited for a save that was filing a post there
+            // (its pivot row holds the category), and no later one can. What was published since this began counts too.
+            $left = $this->documents->newlyUnfinished($unfinished);
+            if ($left > 0) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
+                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+            }
             // Their block slots' "in use" rows in the library are polymorphic (no foreign key): dropped
             // here, after the rows, so a slot save that held a category row has committed and is seen.
             $this->usage->forget('taxonomy', $deleted);

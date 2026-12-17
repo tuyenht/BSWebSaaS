@@ -134,10 +134,11 @@ final class Applier
         $this->flushSettings();
 
         // Every post of the website, not only the pack's: a section made, removed or given a category, or a
-        // category moved, can turn posts staff published into official documents.
+        // category moved, can turn posts staff published into official documents. A publish that has not
+        // committed by now is not seen.
         $left = $this->documents->newlyUnfinished($unfinished);
         if ($left > 0) {
-            throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (fill them in or take the posts off the website in the admin, then run the dry run again; nothing was changed).");
+            throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (take the posts off the website in the admin, load the pack, then fill them in and publish again; nothing was changed).");
         }
 
         return $written;
