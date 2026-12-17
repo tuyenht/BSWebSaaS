@@ -628,12 +628,23 @@ jobs:
           MEDIA_CF_BASE: https://${{ env.CWV_HOST }}/cwv-media
         run: |
           php -S "127.0.0.1:${CWV_PORT}" -t public scripts/cwv-serve.php > storage/logs/cwv-serve.log 2>&1 &
-          docker run -d --name cwv-caddy --network host -e CWV_HOST -e CWV_CONSENT_HOST -e CWV_PORT \
-            -v "${PWD}/scripts/cwv-Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2.11.9@sha256:e40b94d0a43b5ff69cb20568d73f10c70703df7b0ffc2298eb3d723cdc9d0bd1
-          for _ in $(seq 1 30); do
-            curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" && break
-            sleep 1
+          # Now and then something on the runner already listens on 443 and Caddy exits at once. Say
+          # what it is, free the port (the machine is thrown away after the job) and start again.
+          for attempt in 1 2 3; do
+            docker rm -f cwv-caddy > /dev/null 2>&1 || true
+            docker run -d --name cwv-caddy --network host -e CWV_HOST -e CWV_CONSENT_HOST -e CWV_PORT \
+              -v "${PWD}/scripts/cwv-Caddyfile:/etc/caddy/Caddyfile:ro" \
+              caddy:2.11.9@sha256:e40b94d0a43b5ff69cb20568d73f10c70703df7b0ffc2298eb3d723cdc9d0bd1
+            for _ in $(seq 1 30); do
+              curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" && break 2
+              [ "$(docker inspect -f '{{.State.Running}}' cwv-caddy)" = "true" ] || break
+              sleep 1
+            done
+            echo "::warning::Caddy did not answer on 443 (attempt ${attempt})"
+            docker logs cwv-caddy 2>&1 | tail -n 3
+            sudo ss -ltnp 'sport = :443' || true
+            [ "$(docker inspect -f '{{.State.Running}}' cwv-caddy)" = "true" ] || sudo fuser -k -v 443/tcp || true
+            sleep 2
           done
           curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
           curl -skf --max-time 5 -o /dev/null "https://${CWV_CONSENT_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
