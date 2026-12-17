@@ -455,6 +455,21 @@ it('sends every page of a website that was hidden from search engines and opens'
     expect(inUrls())->toBe(['https://congty-an.vn/nam-ngoai']);
 })->with(['hidden as its domain came on' => false, 'announced, then hidden' => true]);
 
+it('sends every page again once a website that was out of service runs again', function (): void {
+    inPage(1, 'cu', 300 * 24 * 60);
+    inAnnounced(1, 'congty-an.vn');
+    $site = static fn (string $status) => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+
+    $site('suspended');
+    inRun(new AnnounceSitePages(1));
+    Http::assertNothingSent();
+    expect(inCovered(1))->toBeNull();
+
+    $site('active');
+    inRun(new AnnounceSitePages(1));
+    expect(inUrls())->toBe(['https://congty-an.vn/cu']);
+});
+
 it('sends every page again once its languages change', function (Closure $change, array $urls): void {
     $admin = DB::connection('pgsql_admin');
     $admin->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => false, 'created_at' => now(), 'updated_at' => now()]);
@@ -720,11 +735,11 @@ it('works on the queue kept apart for slow receivers, within its supervisor\'s t
         ->and($job->timeout)->toBeLessThan(config('horizon.defaults.supervisor-tracking.timeout'));
 });
 
-it('holds every website back while the service asks for quiet, without using up their tries', function (?string $asked, int $seconds): void {
+it('holds every website back while the service is busy or down, without using up their tries', function (int $status, ?string $asked, int $seconds): void {
     inPage(1, 'mot');
     inPage(2, 'hai');
     inEmptyQueue();
-    inAnswers(429, $asked === null ? [] : ['Retry-After' => $asked]);
+    inAnswers($status, $asked === null ? [] : ['Retry-After' => $asked]);
     inRun(new AnnounceSitePages(1));
 
     inAnswers(200);
@@ -732,16 +747,18 @@ it('holds every website back while the service asks for quiet, without using up 
 
     Http::assertNothingSent();
     $held = Bus::dispatched(AnnounceSitePages::class)->sole();
-    expect([$held->siteId, $held->delay, $held->tried])->toBe([2, $seconds, 3]);
+    // each website at its own second, so they do not all start at once
+    expect([$held->siteId, $held->delay, $held->tried])->toBe([2, $seconds + 2, 3]);
 
     $this->travel($seconds)->seconds();
     inRun($held);
     expect(inUrls())->toBe(['https://congty-binh.vn/hai']);
 })->with([
-    'no time given' => [null, 300],
-    'a shorter time' => ['45', 45],
-    'a longer time' => ['900', 900],
-    'a time beyond reason' => ['999999', 1800],
+    'no time given' => [429, null, 300],
+    'a shorter time' => [429, '45', 45],
+    'a longer time' => [429, '900', 900],
+    'a time beyond reason' => [429, '999999', 1800],
+    'a fault of theirs' => [503, null, 300],
 ]);
 
 it('counts the tries made before it was held back', function (): void {
@@ -750,6 +767,7 @@ it('counts the tries made before it was held back', function (): void {
     inAnswers(503);
 
     inRun(new AnnounceSitePages(1, tried: 3), attempt: 1)->assertReleased(10800);
+    $this->travel(10800)->seconds();
     inRun(new AnnounceSitePages(1, tried: 3), attempt: 2)->assertNotReleased();
 
     Log::shouldHaveReceived('warning')->once();

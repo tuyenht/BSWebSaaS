@@ -39,7 +39,7 @@ use Illuminate\Support\Facades\Log;
  * now — its domain, its default language, its public languages. That is remembered with the website
  * (site_settings, RememberModuleState), so whatever kept an earlier run from happening or from being
  * taken, the next one still sends everything; it is forgotten while the website is closed to search
- * engines or goes by a platform address, where its pages leave the results. After that only the pages
+ * engines, is out of service or goes by a platform address, where its pages leave the results. After that only the pages
  * changed since the last run, with the addresses pages left meanwhile (SitemapRoutes::gone). That
  * moment lives in the cache; without one the last day is sent.
  *
@@ -50,9 +50,10 @@ use Illuminate\Support\Facades\Log;
  *
  * One waiting job per website: changes made while it waits go with it, one made while it runs queues
  * the next. What the service answers:
- *  - "later" (429, 5xx, no connection): tried again with growing pauses. A 429 also holds back every
- *    other website's job for a while (PAUSE_KEY): the limit is the platform's, not one website's. A job
- *    held back goes back on the queue as it is, with the tries it has left.
+ *  - "later" (429, 5xx, no connection): tried again with growing pauses. It also holds back every other
+ *    website's job for a while (PAUSE_KEY): the limit, or the outage, is the same for all of them, and
+ *    the workers are shared with what must reach other receivers. A job held back goes back on the queue
+ *    as it is, with the tries it has left, a few seconds apart from the others.
  *  - the addresses refused (422): logged once and counted as sent, since the same addresses would be
  *    refused again and keep everything after them from being announced.
  *  - any other refusal (403, the key): logged once. Nothing is recorded, so the next change of the
@@ -69,7 +70,7 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
     /** The setting that holds what the last complete run covered (group SiteSettings::INDEXNOW). */
     private const string COVERED_KEY = 'announced';
 
-    /** The cache key of the moment (Unix time) until which the service asked the platform for quiet. */
+    /** The cache key of the moment (Unix time) until which the platform leaves the service alone. */
     private const string PAUSE_KEY = 'indexnow:pause:v1';
 
     /** The most addresses the protocol takes in one call. */
@@ -93,10 +94,13 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
     /** The longest wait of one website's job the service may ask for (Retry-After). */
     private const int LONGEST_WAIT = 21600;
 
-    /** Seconds every website waits after a 429 that names no time, and the most it waits for one that does. */
+    /** Seconds every website waits after a "later" that names no time, and the most it waits for one that does. */
     private const int PAUSE = 300;
 
     private const int LONGEST_PAUSE = 1800;
+
+    /** Seconds over which the jobs held back start again, each website at its own second. */
+    private const int SPREAD = 60;
 
     public int $tries = 5;
 
@@ -166,8 +170,13 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         RememberModuleState $state,
         EdgeCachePause $edge,
     ): void {
-        $address = IndexNowNotices::on() ? $sites->addressInService($this->siteId) : null;
+        if (! IndexNowNotices::on()) {
+            return;
+        }
+        $address = $sites->addressInService($this->siteId);
         if ($address === null) {
+            $tenancy->enter($this->siteId, static fn () => self::remember($state, $edge, null));
+
             return;
         }
         $host = $address['host'];
@@ -219,7 +228,7 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
             return;
         }
         if (! isset($run['urls'])) {
-            self::dispatch($this->siteId, $this->after, $this->since, $this->startedAt, $this->covers, $this->tried + $this->attempts() - 1)->delay($run['wait']);
+            self::dispatch($this->siteId, $this->after, $this->since, $this->startedAt, $this->covers, $this->tried + $this->attempts() - 1)->delay($run['wait'] + $this->siteId % self::SPREAD);
 
             return;
         }
@@ -271,16 +280,16 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         $edge->during(static fn () => $state->handle(SiteSettings::INDEXNOW, self::COVERED_KEY, $covered));
     }
 
-    /** Seconds left of the quiet the service asked the platform for, 0 when there is none. */
+    /** Seconds left of the platform's quiet, 0 when there is none. */
     private static function pausedFor(): int
     {
         return max(0, Cast::int(Cache::get(self::PAUSE_KEY)) - now()->getTimestamp());
     }
 
     /** Holds every website's announcements back: as long as the service asks for, within LONGEST_PAUSE. */
-    private static function pause(Response $response): void
+    private static function pause(?Response $response): void
     {
-        $asked = Cast::int($response->header('Retry-After'));
+        $asked = Cast::int($response?->header('Retry-After'));
         $seconds = $asked > 0 ? min(self::LONGEST_PAUSE, $asked) : self::PAUSE;
         if ($seconds > self::pausedFor()) {
             Cache::put(self::PAUSE_KEY, now()->getTimestamp() + $seconds, $seconds);
@@ -311,10 +320,6 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         if ($response?->successful() === true) {
             return true;
         }
-        if ($response?->status() === 429) {
-            self::pause($response);
-        }
-
         $context = ['site_id' => $this->siteId, 'host' => $host, 'status' => $response?->status(), 'urls' => count($urls)];
         if ($response !== null && $response->status() !== 429 && ! $response->serverError()) {
             Log::warning('IndexNow refused a website\'s pages.', $context);
@@ -322,6 +327,7 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
             return $response->status() === 422;
         }
 
+        self::pause($response);
         $attempt = $this->tried + $this->attempts();
         if ($attempt < $this->tries) {
             $this->release($this->wait($attempt, $response));

@@ -169,9 +169,10 @@ final readonly class SitemapRoutes
      *
      * Only addresses the sitemap could have listed: no thank-you page, no product without a text in the
      * route's language, no page taken back to a draft (not told apart from one never shown), and no
-     * address left before its page was first published. Two cases no column tells: an address held only by
-     * one language's draft while the page was live in another, and one held only by the draft of a page a
-     * content pack then published under an older date.
+     * address left before its page was first published. Some cases no column tells, each the address of a
+     * public redirect to the live page: one held only by one language's draft while the page was live in
+     * another, one held only while a page published before was off the website, the draft address of a
+     * scheduled page, and that of a page a content pack then published under an older date.
      *
      * @return list<array{path: string, locale: string}>
      */
