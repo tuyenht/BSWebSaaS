@@ -117,8 +117,9 @@ it('loosens only scripts, pixels, connections, frames, styles and fonts to https
         ->toContain("form-action 'self'")
         ->not->toContain('unsafe-eval')
         ->not->toMatch('#(?:\s)http:#')
-        // a hash would make the browser ignore 'unsafe-inline', so the boot script's hash is left out
-        ->not->toContain(StorefrontChrome::textSizeBootHash());
+        // a hash would make the browser ignore 'unsafe-inline', so the boot scripts' hashes are left out
+        ->not->toContain(StorefrontChrome::textSizeBootHash())
+        ->not->toContain(StorefrontChrome::consentBarBootHash());
 });
 
 it('gives a request carrying a session none of the code and the strict policy', function (?string $role): void {
@@ -159,7 +160,7 @@ it('touches no other website: its pages keep no code and the strict policy, byte
     // today's policy, written out: a site without the code must never get a different one
     expect(ecCsp($response))->toBe(
         "default-src 'self'; img-src 'self' https://files.baoson.net data:; media-src 'self' https://files.baoson.net; style-src 'self' 'unsafe-inline'; "
-        ."script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com; '
+        ."script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.StorefrontChrome::consentBarBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com; '
         ."connect-src 'self' https://cloudflareinsights.com; frame-src https://www.google.com https://challenges.cloudflare.com https://www.youtube-nocookie.com https://player.vimeo.com; "
         ."font-src 'self'; base-uri 'self'; form-action 'self'"
     )->and(ecCsp($response))->toBe(StorefrontCsp::header());

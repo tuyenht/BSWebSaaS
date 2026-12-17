@@ -784,6 +784,8 @@
     "auth.send_reset_link": "发送重置链接",
     "auth.back_to_login": "返回登录",
     "auth.rights": "版权所有。",
+    "auth.text_size": "字号",
+    "auth.text_size_hint": "保存在此浏览器中",
     "auth.mail_hello": "您好，",
     "auth.mail_whoops": "出错了。",
     "auth.mail_regards": "此致，",

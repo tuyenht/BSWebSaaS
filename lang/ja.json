@@ -784,6 +784,8 @@
     "auth.send_reset_link": "リセットリンクを送信",
     "auth.back_to_login": "ログインに戻る",
     "auth.rights": "全著作権所有。",
+    "auth.text_size": "文字サイズ",
+    "auth.text_size_hint": "このブラウザに保存されます",
     "auth.mail_hello": "こんにちは。",
     "auth.mail_whoops": "問題が発生しました。",
     "auth.mail_regards": "よろしくお願いいたします。",

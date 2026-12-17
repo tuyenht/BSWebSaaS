@@ -784,6 +784,8 @@
     "auth.send_reset_link": "Gửi liên kết đặt lại",
     "auth.back_to_login": "Quay lại Đăng nhập",
     "auth.rights": "Bảo lưu mọi quyền.",
+    "auth.text_size": "Cỡ chữ",
+    "auth.text_size_hint": "Nhớ trên trình duyệt này",
     "auth.mail_hello": "Xin chào,",
     "auth.mail_whoops": "Có lỗi xảy ra.",
     "auth.mail_regards": "Trân trọng,",

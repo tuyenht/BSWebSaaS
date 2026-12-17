@@ -784,6 +784,8 @@
     "auth.send_reset_link": "Send Reset Link",
     "auth.back_to_login": "Back to Login",
     "auth.rights": "All rights reserved.",
+    "auth.text_size": "Text size",
+    "auth.text_size_hint": "Remembered on this browser",
     "auth.mail_hello": "Hello!",
     "auth.mail_whoops": "Whoops!",
     "auth.mail_regards": "Regards,",
