@@ -26,6 +26,11 @@ use Throwable;
  *
  *  - Fill only: the target must have no version, or one with none of its fields filled
  *    (AiTranslatable::filled, checked again under the item's row lock before anything is written).
+ *    «Dịch lại bản X» (owner's decision of 07/12) is the one exception: a run of ONE language asked
+ *    with $replace, once the member confirmed it in the editor, translates the saved source again over
+ *    a version that holds text; the item writes it as the member's own save would
+ *    (AiTranslatable::write, its refusals in AiTranslatable::replaceRefusal, read before the call and
+ *    again under the row lock). Its words are held and charged exactly as a fill's.
  *  - What is sent, in ONE call per part: the item's short fields, then its body's texts, each
  *    distinct text once.
  *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
@@ -108,17 +113,25 @@ final readonly class AiTranslationRun
      * sent, nothing charged) when the source cannot be sent, no language is empty, or the parts together
      * need more words than the month has left. Charges nothing: each part holds and pays its own words.
      *
+     * With $replace (one language: «Dịch lại bản X»), the version may hold text: it is counted as is.
+     *
      * @param  list<string>  $codes
      * @return Plan
      */
-    public function plan(AiTranslatable $item, string $from, array $codes): array
+    public function plan(AiTranslatable $item, string $from, array $codes, bool $replace = false): array
     {
         $source = $this->source($item, $from);
         if ($source['refused'] !== null) {
             return self::refusePlan($source['refused']['message']);
         }
+        if ($replace) {
+            $why = count($codes) === 1 ? $item->replaceRefusal($codes[0]) : 'entries.ai.err_language';
+            if ($why !== null) {
+                return self::refusePlan(__($why));
+            }
+        }
         $states = $item->filled();
-        $empty = array_values(array_filter($codes, static fn (string $code): bool => ($states[$code] ?? 0) === 0));
+        $empty = $replace ? $codes : array_values(array_filter($codes, static fn (string $code): bool => ($states[$code] ?? 0) === 0));
         if ($empty === []) {
             return self::refusePlan(count($codes) === 1
                 ? __('entries.ai.err_filled', ['lang' => LangBar::name($codes[0])])
@@ -161,18 +174,23 @@ final readonly class AiTranslationRun
     }
 
     /**
-     * One part: translate $item's saved $from version into its empty $to version.
+     * One part: translate $item's saved $from version into its empty $to version; with $replace (the
+     * member confirmed «Dịch lại bản X»), also over the text $to holds.
      *
      * @return Result
      */
-    public function run(AiTranslatable $item, string $from, string $to): array
+    public function run(AiTranslatable $item, string $from, string $to, bool $replace = false): array
     {
         $source = $this->source($item, $from);
         if ($source['refused'] !== null) {
             return $source['refused'];
         }
-        if ($this->filled($item, $to)) {
+        if (! $replace && $this->filled($item, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+        }
+        $why = $replace ? $item->replaceRefusal($to) : null;
+        if ($why !== null) {
+            return self::refuse(__($why));
         }
         $siteId = app(CurrentSite::class)->id();
         $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
@@ -195,11 +213,11 @@ final readonly class AiTranslationRun
             // read again under the job's lock: a part that wrote this language lets the lock go only after
             // its commit, so one that finished since the check above is seen here, before anything is paid
             // (inside the try: the slot goes in the finally, even when the read fails)
-            if ($this->filled($item, $to)) {
+            if (! $replace && $this->filled($item, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, &$reached, &$partial): array {
-                return $this->translate($item, $from, $to, $source, $slot, $reached, $partial);
+            $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, $replace, &$reached, &$partial): array {
+                return $this->translate($item, $from, $to, $source, $slot, $replace, $reached, $partial);
             });
             $written = $result['ok'];
         } catch (Throwable $e) {
@@ -241,11 +259,12 @@ final readonly class AiTranslationRun
      * Hold the words, call the AI, and write the version with the words of what came back translated.
      *
      * @param  Source  $source
+     * @param  bool  $replace  the member confirmed that the text $to holds is replaced
      * @param  bool  $reached  set once the AI is called
      * @param  bool  $partial  set when the version is written from fewer than PARTIAL_MIN_PERCENT of the words held
      * @return Result
      */
-    private function translate(AiTranslatable $item, string $from, string $to, array $source, AiSlot $slot, bool &$reached, bool &$partial): array
+    private function translate(AiTranslatable $item, string $from, string $to, array $source, AiSlot $slot, bool $replace, bool &$reached, bool &$partial): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
@@ -301,14 +320,17 @@ final readonly class AiTranslationRun
             return self::refuse(__('entries.ai.err_failed'));
         }
 
-        // the item's row first, as every writer of it takes it; then the target must still be empty
+        // the item's row first, as every writer of it takes it; then the target must still be empty, or
+        // (a confirmed «Dịch lại») still be one the member may write over now
         $item->lock();
-        if ($this->filled($item, $to)) {
+        $filled = $this->filled($item, $to);
+        $why = $replace ? $item->replaceRefusal($to) : ($filled ? 'entries.ai.err_filled' : null);
+        if ($why !== null) {
             // the AI was paid for and nothing is written: counted toward the pause, and recorded
             $this->ai->failed(AiTask::Translate, $slot->siteId);
-            $this->record($slot, 'skipped', 'filled');
+            $this->record($slot, 'skipped', $replace ? 'refused' : 'filled');
 
-            return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
+            return self::refuse(__($why, ['lang' => $toName]));
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
@@ -363,7 +385,7 @@ final readonly class AiTranslationRun
             }
         }
 
-        $written = $item->write($from, $to, $saved, $values, $byId, $fieldsDone);
+        $written = $item->write($from, $to, $saved, $values, $byId, $fieldsDone, $filled);
 
         $lines = [$written['head']];
         $left = $written['left'] + (count($fields) - $fieldsDone);

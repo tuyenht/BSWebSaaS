@@ -80,17 +80,24 @@ interface AiTranslatable
     public function lock(): void;
 
     /**
-     * Write the version in $to (it holds nothing yet) from the answers: $values are the short fields to
-     * store (null: nothing in the source), $byId the body's translated texts by segment id. Returns the
-     * report's first line, how many body texts stayed in the source language, and the lines that close
-     * the report.
+     * Why the version in $to, which holds text, cannot be translated again now (a lang key), or null.
+     * Read before the AI is called and again under the item's lock (lock()) before it is written.
+     */
+    public function replaceRefusal(string $to): ?string;
+
+    /**
+     * Write the version in $to from the answers: $values are the short fields to store (null: nothing
+     * in the source), $byId the body's translated texts by segment id. $replace: the version holds
+     * text, and the member confirmed it is replaced (it is then written as their own save of it would
+     * be, its link kept); else it holds nothing yet. Returns the report's first line, how many body
+     * texts stayed in the source language, and the lines that close the report.
      *
      * @param  Saved  $saved
      * @param  array<string, string|null>  $values
      * @param  array<string, string>  $byId
      * @return Written
      */
-    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone): array;
+    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array;
 
     /**
      * The words of what differs by kind, as a lang key: `source` (nothing to send, :lang), `long` (too

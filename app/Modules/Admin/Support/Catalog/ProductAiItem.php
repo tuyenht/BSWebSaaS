@@ -34,6 +34,10 @@ use App\Modules\Shared\Support\RichTextSanitizer;
  * (ProductLangStates::filled), so a member's own version is never written over. The link proposed is
  * made from the translated name (ChangeProductSlug::fromName); it is checked again on publishing.
  *
+ * «Dịch lại bản X» (a language that holds text, the member having confirmed it is replaced) writes the
+ * same DRAFT over the language's draft, keeping its link (the draft's, else the visible version's): the
+ * version visitors see stays as it is until «Đăng», as a member's «Lưu nháp» there would keep it.
+ *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Written from AiTranslatable
  */
@@ -129,7 +133,13 @@ final readonly class ProductAiItem implements AiTranslatable
         ProductSearchWords::lock($this->product->site_id, $this->product->id);
     }
 
-    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone): array
+    public function replaceRefusal(string $to): ?string
+    {
+        // the version visitors see is never written: the draft is, until «Đăng»
+        return null;
+    }
+
+    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array
     {
         $source = $saved['segments'] === [] ? null : $saved['segments'][0]['text'];
         $answer = $byId[self::DESCRIPTION] ?? null;
@@ -143,10 +153,14 @@ final readonly class ProductAiItem implements AiTranslatable
         }
         $name = RenameProduct::tidy(Cast::string($values['name'] ?? null));
 
-        // the language holds nothing (checked under the product row lock just before): the link is made
+        // a language translated again keeps its link (its draft's, else the version visitors see);
+        // otherwise it holds nothing (checked under the product row lock just before): the link is made
         // from the translated name, else from the source's, and checked again when the draft is published
+        $slug = $replace ? $this->keptSlug($to) : '';
         $category = $this->product->primaryCategory();
-        $slug = app(ChangeProductSlug::class)->fromName($name, $to, $this->product->id, $category);
+        if ($slug === '') {
+            $slug = app(ChangeProductSlug::class)->fromName($name, $to, $this->product->id, $category);
+        }
         if ($slug === '') {
             $slug = app(ChangeProductSlug::class)->fromName(Cast::string($saved['fields']['name'] ?? null), $to, $this->product->id, $category);
         }
@@ -196,6 +210,19 @@ final readonly class ProductAiItem implements AiTranslatable
     private static function markKeyOf(int $siteId, string $ulid, string $locale): string
     {
         return "product-ai-translated:v1:{$siteId}:{$ulid}:{$locale}";
+    }
+
+    /** The link the language holds now: its draft's, else its visible version's; '' when it has none. */
+    private function keptSlug(string $to): string
+    {
+        foreach ([ProductTranslationDraft::query(), ProductTranslation::query()] as $query) {
+            $slug = trim(Cast::string($query->where('product_id', $this->product->id)->where('locale', $to)->value('slug')));
+            if ($slug !== '') {
+                return $slug;
+            }
+        }
+
+        return '';
     }
 
     /** The description as the editor's own save keeps it; null when nothing is left of it. */

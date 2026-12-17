@@ -22,7 +22,11 @@ use Throwable;
  * board 09 for products), with the month's AI words beside them («Còn N từ AI»).
  *
  * On the source version (the site's default language) the button names every EMPTY version; on an
- * empty version it names that one. The browser first asks aiTranslatePlan() for the whole run (the
+ * empty version it names that one. On a version that holds text it is «Dịch lại bản X» (owner's decision
+ * of 07/12): the browser asks the plan, then the editor's usual confirmation ($bsConfirm) saying that the
+ * version's text is replaced and how many AI words it uses, and only once confirmed sends aiTranslate()
+ * with `replace` (refused without it); the item writes it as this member's own save would
+ * (AiTranslatable::write). The browser first asks aiTranslatePlan() for the whole run (the
  * languages still empty, the words one language sends, how many to send at once; refused in plain
  * words when the month's words cannot cover them all), then shows the job card of board 07 («Dịch sang
  * N ngôn ngữ · Xong X/Y ngôn ngữ · ~N từ AI», with «Hủy») and sends one PART per language:
@@ -58,7 +62,7 @@ trait TranslatesWithAi
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, string>, job?: array<string, string>}
      */
     #[Locked]
     public array $aiBar = [];
@@ -73,16 +77,18 @@ trait TranslatesWithAi
 
     /**
      * The run before any part is sent: the languages still empty among $codes, the words one sends, and
-     * how many to send at once (AiTranslationRun::plan). Charges nothing.
+     * how many to send at once (AiTranslationRun::plan); with $replace («Dịch lại bản X», one language),
+     * the words of translating that version again. Charges nothing.
      *
      * @return Plan
      */
     #[Json]
-    public function aiTranslatePlan(mixed $codes): array
+    public function aiTranslatePlan(mixed $codes, mixed $replace = false): array
     {
         $this->aiAuthorize();
         $codes = is_array($codes) ? array_values(array_unique(array_filter($codes, is_string(...)))) : [];
-        $why = $codes === [] ? 'entries.ai.err_language' : null;
+        $replace = $replace === true;
+        $why = $codes === [] || ($replace && count($codes) !== 1) ? 'entries.ai.err_language' : null;
         foreach ($codes as $code) {
             $why ??= $this->aiRefusal($code);
         }
@@ -90,7 +96,7 @@ trait TranslatesWithAi
             return ['ok' => false, 'tone' => 'error', 'message' => Cast::string(__($why)), 'codes' => [], 'words' => 0, 'parts' => 0];
         }
 
-        return app(AiTranslationRun::class)->plan($this->aiItem(), app(SiteLocale::class)->default(), $codes);
+        return app(AiTranslationRun::class)->plan($this->aiItem(), app(SiteLocale::class)->default(), $codes, $replace);
     }
 
     /**
@@ -133,11 +139,12 @@ trait TranslatesWithAi
     }
 
     /**
-     * Translate the saved source version into the empty version in $code (a run of one language).
+     * Translate the saved source version into the empty version in $code (a run of one language); with
+     * $replace true (the member confirmed «Dịch lại bản X»), also over the text that version holds.
      *
      * @return Result
      */
-    public function aiTranslate(mixed $code): array
+    public function aiTranslate(mixed $code, mixed $replace = false): array
     {
         $this->aiAuthorize();
         $why = $this->aiRefusal($code);
@@ -148,7 +155,7 @@ trait TranslatesWithAi
             return self::aiRefused($message);
         }
 
-        $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code);
+        $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $replace === true);
         if (! $result['ok']) {
             $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
 
@@ -202,7 +209,7 @@ trait TranslatesWithAi
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, string>, job?: array<string, string>, locked?: bool}
      */
     private function readAiBar(Closure $mayEdit, array $items): array
     {
@@ -235,9 +242,11 @@ trait TranslatesWithAi
                 $label = Cast::string(__('entries.ai.to_many', ['count' => count($targets)]));
             }
         } else {
-            $targets = $current['kind'] === 'empty' ? [$current['code']] : [];
-            $label = Cast::string(__('entries.ai.to_one', ['lang' => $current['label']]));
+            // an empty version is filled; one that holds text is translated again once confirmed
+            $targets = [$current['code']];
+            $label = Cast::string(__($current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
         }
+        $replace = ! $current['source'] && $current['kind'] !== 'empty';
 
         $why = null;
         $quota = null;
@@ -266,15 +275,19 @@ trait TranslatesWithAi
             }
         }
         if ($why === null && $targets === []) {
-            $why = Cast::string(__($current['source'] ? 'entries.ai.none_empty' : 'entries.ai.filled_here', ['lang' => $current['label']]));
+            $why = Cast::string(__('entries.ai.none_empty'));
         }
+        $source = LangBar::name(app(SiteLocale::class)->default());
+        $tip = $replace
+            ? ($this->aiLockable() ? 'catalog.ai.tip_again' : 'entries.ai.tip_again')
+            : ($this->aiLockable() ? 'catalog.ai.tip' : 'entries.ai.tip');
 
         return [
             'label' => $label,
             'targets' => $targets,
             'names' => $names,
             'why' => $why,
-            'tip' => Cast::string(__($this->aiLockable() ? 'catalog.ai.tip' : 'entries.ai.tip', ['source' => LangBar::name(app(SiteLocale::class)->default())])),
+            'tip' => Cast::string(__($tip, ['source' => $source, 'lang' => $current['label']])),
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
@@ -282,11 +295,19 @@ trait TranslatesWithAi
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
             'many' => $current['source'],
+            // «Dịch lại bản X»: asked first (the editor's confirmation), `:words` filled in from the plan
+            'replace' => $replace,
+            'ask' => $replace ? [
+                'title' => Cast::string(__('entries.ai.again_title', ['lang' => $current['label']])),
+                'text' => Cast::string(__($this->aiLockable() ? 'catalog.ai.again_text' : 'entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
+                'ok' => Cast::string(__('entries.ai.again_ok')),
+                'cancel' => Cast::string(__('admin.cancel')),
+            ] : [],
             // the words of the run's job card and toasts (board 07), filled in by the browser
             'job' => array_map(static fn (string $key): string => Cast::string(__($key)), [
                 'unitMany' => 'entries.ai.job_unit_many',
                 'unitOne' => 'entries.ai.job_unit_one',
-                'note' => 'entries.ai.job_note',
+                'note' => $replace ? 'entries.ai.job_note_again' : 'entries.ai.job_note',
                 'cancel' => 'admin.cancel',
                 'startMany' => 'entries.ai.start_many',
                 'startOne' => 'entries.ai.start_one',

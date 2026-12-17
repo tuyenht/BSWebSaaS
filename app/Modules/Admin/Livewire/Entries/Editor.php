@@ -5786,12 +5786,12 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** «Dịch bằng AI»: the stored entry, read once per request. */
+    /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
     private function aiItem(): AiTranslatable
     {
         $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
 
-        return app(EntryAiTranslation::class)->item($this->aiEntry);
+        return app(EntryAiTranslation::class)->item($this->aiEntry, $this->user());
     }
 
     /** «Dịch bằng AI»: the blocks are counted apart from the fields the browser tracks. */

@@ -11,10 +11,12 @@
 {{-- A run of «Dịch sang N ngôn ngữ» / «Dịch bản X» (boards 07 and 09, Concerns\TranslatesWithAi): the plan of the whole
      run first, then one part per language, `parts` at once, each version filled in as soon as it is written;
      the job card above the bar says how far it is, and «Hủy» sends no further part (what finished stays and
-     is the only thing charged). The wrapper only shares the run's state between the card and the button. --}}
+     is the only thing charged). «Dịch lại bản X» (a version that holds text) asks first with the editor's
+     confirmation ($bsConfirm): the version's text is replaced, using the plan's words; only a confirmed
+     run is sent, with `replace`. The wrapper only shares the run's state between the card and the button. --}}
 <div class="contents" @if ($aiRuns) x-data="{
          aiBusy: false, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
-         aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'job' => $aiBar['job'] ?? []]) }},
+         aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
          aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
          aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
          aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
@@ -28,13 +30,20 @@
              if (this.aiBusy) return;
              Object.assign(this, { aiBusy: true, aiStop: false, aiMany: this.aiBar.many, aiTitle: this.aiBar.label, aiDone: 0, aiCharged: 0, aiLeft: null });
              let plan = null;
-             try { plan = await $wire.aiTranslatePlan(this.aiBar.targets) } catch (e) {}
+             try { plan = await $wire.aiTranslatePlan(this.aiBar.targets, this.aiBar.replace) } catch (e) {}
              if (! plan || ! plan.ok) { this.aiToast(plan ? plan.message : this.aiBar.job.failed, true); this.aiBusy = false; return }
+             if (this.aiBar.replace) {
+                 const ask = this.aiBar.ask;
+                 this.aiBusy = false;
+                 const ok = await $bsConfirm({ icon: 'warning', title: ask.title, text: this.aiFill(ask.text, { words: this.aiNum(plan.words) }), confirm: ask.ok, cancel: ask.cancel }).catch(() => false);
+                 if (! ok || this.aiBusy) return;
+                 this.aiBusy = true;
+             }
              this.aiWords = plan.words; this.aiTotal = plan.codes.length; this.aiPending = [...plan.codes];
              if (! this.aiMany) {
                  const code = plan.codes[0];
                  this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
-                 try { await $wire.aiTranslate(code) } catch (e) {}
+                 try { await $wire.aiTranslate(code, this.aiBar.replace) } catch (e) {}
                  this.aiBusy = false; this.aiPending = [];
                  return;
              }

@@ -7,18 +7,34 @@ namespace App\Modules\Admin\Support\Entries;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Cms\Actions\RecordEntryRevision;
+use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Support\Cast;
+use LogicException;
 
 /**
  * One post or page as «Dịch bằng AI» fills its versions (EntryAiTranslation, Ai\AiTranslationRun): the
  * title, the short description, the Google title and description (varchar(255) each) and the body's
  * texts (BlockLayoutTranslation), written back as a version not yet published.
+ *
+ * «Dịch lại bản X» (a version that holds text, the member having confirmed it is replaced) writes as
+ * the member's own save from the editor would ($actor): a live post or page whose edits this member
+ * makes into its pending change (SaveEntryDraft::holdsBack: an approval workflow, a change already
+ * open, or no right to publish) gets the translation in that change, visitors keeping the live
+ * version; otherwise the version is written in place, its link and status kept, and on live content
+ * the text it held and the new one are both kept in the history (RecordEntryRevision). Refused while
+ * the post is approved for later (nothing is written to it until «Hủy hẹn giờ») or its change was sent
+ * for review.
  *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Written from AiTranslatable
@@ -41,6 +57,7 @@ final readonly class EntryAiItem implements AiTranslatable
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
         private EntryTranslationContext $context,
+        private ?User $actor = null,
     ) {}
 
     public function fields(): array
@@ -97,7 +114,27 @@ final readonly class EntryAiItem implements AiTranslatable
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');
     }
 
-    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone): array
+    public function replaceRefusal(string $to): ?string
+    {
+        $entry = Entry::withTrashed()->find($this->entry->id);
+        if ($this->actor === null || ! $entry instanceof Entry || $entry->trashed()) {
+            return 'entries.ai.err_language';
+        }
+        if ($entry->approvedForLater()) {
+            return 'entries.err_approved_later';
+        }
+        if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actor)) {
+            $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+            $workflows = app(EntryWorkflowResolver::class);
+            if ($change !== null && ! $workflows->changeIsOpen($workflows->forEntry($entry), $change)) {
+                return 'entries.change_err_change_locked';
+            }
+        }
+
+        return null;
+    }
+
+    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array
     {
         $built = $this->layout->applyTranslations($saved['body'], $byId, $from, $to);
         $blocks = $built['body']['blocks'];
@@ -108,18 +145,24 @@ final readonly class EntryAiItem implements AiTranslatable
             unset($blocks[0]['src']);
         }
         $title = Cast::string($values['title'] ?? null);
-
-        $target = EntryTranslation::query()->where('entry_id', $this->entry->id)->where('locale', $to)->first()
-            ?? new EntryTranslation(['entry_id' => $this->entry->id, 'locale' => $to, 'status' => 'draft']);
-        $target->fill([
+        $text = [
             'title' => $title,
-            'slug' => trim(Cast::string($target->getAttribute('slug'))) !== '' ? Cast::string($target->getAttribute('slug')) : $this->slugs->make($this->entry, $to, $title),
             'body' => ['blocks' => $blocks],
             'excerpt' => $values['excerpt'] ?? null,
             'seo_title' => $values['seo_title'] ?? null,
             'seo_description' => $values['seo_description'] ?? null,
-        ])->save();
-        $this->media->reconcile($this->entry);
+        ];
+
+        if ($replace) {
+            $this->replace($to, $text);
+        } else {
+            $target = EntryTranslation::query()->where('entry_id', $this->entry->id)->where('locale', $to)->first()
+                ?? new EntryTranslation(['entry_id' => $this->entry->id, 'locale' => $to, 'status' => 'draft']);
+            $target->fill([
+                'slug' => trim(Cast::string($target->getAttribute('slug'))) !== '' ? Cast::string($target->getAttribute('slug')) : $this->slugs->make($this->entry, $to, $title),
+            ] + $text)->save();
+            $this->media->reconcile($this->entry);
+        }
 
         $toName = LangBar::name($to);
         $tail = [];
@@ -132,6 +175,40 @@ final readonly class EntryAiItem implements AiTranslatable
             'left' => $report['left'],
             'tail' => $tail,
         ];
+    }
+
+    /**
+     * «Dịch lại bản X», under the entry's row lock (lock()), its refusals read again just before
+     * (replaceRefusal): into the pending change when this member's save would go there, else onto the
+     * version, its link and status kept, with the text it held and the new one in the history of live
+     * content.
+     *
+     * @param  array{title: string, body: array{blocks: list<array<string, mixed>>}, excerpt: string|null, seo_title: string|null, seo_description: string|null}  $text
+     */
+    private function replace(string $to, array $text): void
+    {
+        $actor = $this->actor ?? throw new LogicException('A version is replaced for a member only.');
+        $entry = Entry::withTrashed()->findOrFail($this->entry->id);
+        $drafts = app(SaveEntryDraft::class);
+        if ($drafts->holdsBack($entry, $actor)) {
+            // the link is the change's, else the live one: left out, it is kept
+            $drafts->handle($entry, $actor, $to, $text);
+
+            return;
+        }
+
+        $target = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $to)->firstOrFail();
+        $live = $entry->status === 'published';
+        $revisions = app(RecordEntryRevision::class);
+        if ($live) {
+            // the text it held stays in the history (written only when it is not the newest one there already)
+            $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);
+        }
+        $target->fill($text)->save();
+        $this->media->reconcile($entry);
+        if ($live) {
+            $revisions->forLocale($entry, $target, RevisionKind::Edit, $actor);
+        }
     }
 
     public function words(string $what): string
