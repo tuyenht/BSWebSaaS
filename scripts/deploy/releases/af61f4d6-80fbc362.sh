@@ -56,7 +56,10 @@
 #   snapshot holds no function): reason in SCHEMA_REMOVED_NONE.
 # Old code on the new functions (steps 4–7 and a rollback): it reads `used, held` and `outcome, used, held` by name
 #   (AiUsageLedger.php:63, :71 and AiWordQuota.php:60 at af61f4d6), passes the same arguments, and handles a
-#   `clamped` answer (AiSettlement.php:28); with no lot the functions count as before (2137_000100:10-11).
+#   `clamped` answer (AiSettlement.php:28); with no lot the hold counts as before (2137_000100:10-11). The settle
+#   does not quite: it caps the charge at the limit it is given (2137_000100:319), and old code passes the hold's own
+#   limit (the larger of hold and now only at TARGET, AiQuotaBook.php:93). So if the allowance is raised while a hold
+#   is open in steps 4–7 or after a rollback, that settle answers `clamped` and charges less than in full; never more.
 # Schedule: unchanged. Env: no new key in config/ or bootstrap/. Config, bootstrap, docker: unchanged.
 #   Routes: admin.speculation-rules and the middleware above.
 # Composer: composer.lock changes webauthn-lib (production) and three dev packages; declared: composer-lock.
@@ -178,7 +181,7 @@ KIND_COL_SQL="select coalesce((select format_type(a.atttypid, a.atttypmod) || '|
 KIND_CHECK_SQL="select coalesce((select case when k.convalidated then 'validated' else 'NOT-VALID' end from pg_constraint k where k.conname = 'entries_page_kind_check' and k.conrelid = 'public.entries'::regclass), 'none')"
 TOC_UNKINDED_SQL="select count(*) from entries where type = 'page' and template_override = 'page-toc' and page_kind is null"
 LEGAL_SQL="select count(*) from entries where type = 'page' and page_kind = 'legal'"
-# av1's privacy page and one link of its contents list (themes/default/layouts/page-toc.blade.php:41)
+# av1's privacy page and one link of its contents list (themes/default/layouts/page-toc.blade.php:42)
 REL_TOC_PATH=/chinh-sach-bao-mat
 REL_TOC_LINK='<a class="sf-doc__toc-link" href="#'
 
@@ -238,7 +241,7 @@ REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' els
 REL_OLD_HOST=av1.baoson.net
 # a request through the app (no edge) for any host: the headers only
 rel_head() { docker exec "${PREFIX}app" curl -s -m 10 -o /dev/null -D - -H "Host: $1" "http://localhost:80$2"; }
-# #1566 (since release 62): how many times the cookie dialog's «Đang dùng» lines (themes/default/partials/consent.blade.php:54) name
+# #1566 (since release 62): how many times the cookie dialog's «Đang dùng» lines (themes/default/partials/consent.blade.php:44) name
 # the Messenger tool; 0 when av1 prints no banner
 rel_dialog_messenger() {
     { grep -oE 'class="sf-cookie-dlg__use">[^<]*' <<< "$1" || true; } | grep -cF 'Facebook Messenger Chat' || true
@@ -468,9 +471,10 @@ release_smoke() {
     note "${REL_SPEC_PATH} qua app: $(rel_head "$HOST" "$REL_SPEC_PATH" | grep -ciE '^set-cookie:' || true) dòng Set-Cookie"
     # printed only: the edge may still hold an earlier answer for this address, or answer it its own way
     note "qua địa chỉ công khai: /admin/login: $(curl -s -m 15 -o /dev/null -D - "https://${HOST}/admin/login" | grep -iE '^speculation-rules:' | tr -d '\r' || true); ${REL_SPEC_PATH}: $(curl -s -m 15 -o /dev/null -w '%{http_code} %{content_type}' "https://${HOST}${REL_SPEC_PATH}" || true)"
-    # #1693: an unsigned verify link stops at the signature (routes/web.php:359 the admin, :146 the console)
-    expect "khách mở /admin/email/verify/1/x (không chữ ký) trên ${HOST} nhận 403" "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${HOST}/admin/email/verify/1/x" || true)" "403"
-    expect "khách mở /email/verify/1/x (không chữ ký) trên ${REL_CONSOLE} nhận 403" "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${REL_CONSOLE}/email/verify/1/x" || true)" "403"
+    # #1693: an unsigned verify link stops at the signature (routes/web.php:359 the admin, :146 the console). A ulid-shaped
+    # key tells the code apart: TARGET answers 403 before any lookup; old code looked the key up as a bigint id first
+    expect "khách mở /admin/email/verify/01ARZ3NDEKTSV4RRFFQ69G5FAV/x (không chữ ký) trên ${HOST} nhận 403" "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${HOST}/admin/email/verify/01ARZ3NDEKTSV4RRFFQ69G5FAV/x" || true)" "403"
+    expect "khách mở /email/verify/01ARZ3NDEKTSV4RRFFQ69G5FAV/x (không chữ ký) trên ${REL_CONSOLE} nhận 403" "$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${REL_CONSOLE}/email/verify/01ARZ3NDEKTSV4RRFFQ69G5FAV/x" || true)" "403"
     note "chưa kiểm (cần một thư xác minh thật): liên kết mới mang ulid mở được tài khoản"
     # composer-lock: the production package this range moves
     expect "container app nạp web-auth/webauthn-lib 5.3.19" "$(docker exec "${PREFIX}app" php -r 'require "/app/vendor/autoload.php"; echo Composer\InstalledVersions::getPrettyVersion("web-auth/webauthn-lib");' 2>&1 || true)" "5.3.19"
