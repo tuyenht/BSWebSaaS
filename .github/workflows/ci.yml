@@ -294,12 +294,14 @@ jobs:
           cp .env.example .env
           php artisan key:generate
 
+      # The Arch job uses the job's own servers; each lane starts and migrates its own.
       - name: Migrate (PostgreSQL + extensions + restricted app role)
+        if: matrix.shard == 'arch'
         run: php artisan migrate --database=pgsql_admin --force
 
       # The suite is split into twenty-four shards, run by six jobs of four lanes each, and the Arch suite
       # runs as a job of its own. A lane is an ordinary `pest --shard=K/24` process; the four lanes of a
-      # job use the runner's four CPUs side by side, each on its own database, Valkey and copy of the
+      # job use the runner's four CPUs side by side, each on its own PostgreSQL, Valkey and copy of the
       # working tree (scripts/ci-pest-lanes.sh). That keeps a run at seven Pest jobs where eleven
       # one-process jobs plus Arch took twelve of the account's twenty concurrent slots, and the merge
       # line runs one run at a time, so six jobs rather than three keep the slowest job near the
@@ -341,17 +343,6 @@ jobs:
             sleep 10
           done
           echo "qpdf could not be installed after 3 tries"; exit 1
-
-      # The lanes clone the migrated database with `psql`: the runner image carries a client, and the
-      # install is only the fallback.
-      - name: PostgreSQL client (database clones for the lanes)
-        if: matrix.shard != 'arch'
-        run: |
-          if ! command -v psql; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends postgresql-client
-          fi
-          psql --version
 
       - name: Pest arch suite
         if: matrix.shard == 'arch'

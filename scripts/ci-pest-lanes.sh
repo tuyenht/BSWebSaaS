@@ -6,18 +6,19 @@
 #
 # Every lane is an ordinary `vendor/bin/pest --exclude-testsuite=Arch --shard=K/N` process. What keeps
 # the lanes apart (the suite truncates tables, flushes caches and writes under storage/):
-#   - its own PostgreSQL database on the job's one server, cloned from the migrated template database
-#     (scripts/ci-lane-databases.sh). Advisory locks are per database, so each lane holds its own suite lock;
-#   - its own Valkey: the job's service for the first lane, a container on the next port for each other lane
-#     (tests flush it and write fixed keys, so a key prefix would not be enough);
+#   - its own PostgreSQL server, migrated by the lane itself. Separate databases on one server are not
+#     enough: roles belong to the whole server, and a test drops and recreates one (audit_owner) that the
+#     other databases' objects would still depend on;
+#   - its own Valkey (tests flush it and write fixed keys, so a key prefix would not be enough);
 #   - its own copy of the working tree (Storage::fake, compiled views and the bootstrap cache write under
 #     storage/ and bootstrap/), and its own TMPDIR (tests count files in the system temp directory).
 # Each lane writes one log, $LANES_ROOT/lane-K.log, and its exit code, $LANES_ROOT/lane-K.exit. The script
 # waits for every lane (a red lane never stops the others) and exits non-zero when any lane failed.
 # scripts/ci-print-lane-logs.sh prints the logs.
 #
-# Needs, from the job's env: DB_DATABASE (the migrated template), DB_ADMIN_* (see ci-lane-databases.sh),
-# REDIS_PORT (the service's port). Optional: LANES_ROOT, VALKEY_IMAGE, PEST_MEMORY_LIMIT.
+# Needs, from the job's env: DB_DATABASE, DB_ADMIN_USERNAME, DB_ADMIN_PASSWORD, and DB_PORT and REDIS_PORT
+# (the job's own services; the lanes take the ports after them).
+# Optional: LANES_ROOT, POSTGRES_IMAGE, VALKEY_IMAGE, PEST_MEMORY_LIMIT.
 set -uo pipefail
 
 if [[ $# -ne 3 || ! "$1" =~ ^[0-9]+$ || ! "$2" =~ ^[0-9]+$ || ! "$3" =~ ^[0-9]+$ ]] || (($1 < 1 || $1 > $2 || $2 > $3)); then
@@ -31,9 +32,11 @@ total=$3
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 src=${GITHUB_WORKSPACE:-$(cd "$here/.." && pwd)}
 root=${LANES_ROOT:-${RUNNER_TEMP:?RUNNER_TEMP or LANES_ROOT must be set}/lanes}
-template=${DB_DATABASE:?}
-service_port=${REDIS_PORT:?}
-image=${VALKEY_IMAGE:-valkey/valkey:8.1-alpine}
+db_base=${DB_PORT:?}
+kv_base=${REDIS_PORT:?}
+: "${DB_DATABASE:?}" "${DB_ADMIN_USERNAME:?}" "${DB_ADMIN_PASSWORD:?}"
+pg_image=${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+kv_image=${VALKEY_IMAGE:-valkey/valkey:8.1-alpine}
 memory=${PEST_MEMORY_LIMIT:-1G}
 
 rm -rf "$root"
@@ -48,40 +51,37 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# ---- databases -------------------------------------------------------------------------------------
-dbs=()
-for k in "${lanes[@]}"; do dbs+=("${template}_lane_${k}"); done
-if ! "$here/ci-lane-databases.sh" "$template" "${dbs[@]}"; then
-    echo "::error::could not clone the lane databases"
-    exit 1
-fi
+# ---- one PostgreSQL and one Valkey per lane ----------------------------------------------------------
+# The data is thrown away with the job, so the server does not wait for the disk (fsync and the like off).
+declare -A db_port kv_port
+for idx in "${!lanes[@]}"; do
+    k=${lanes[$idx]}
+    db_port[$k]=$((db_base + idx + 1))
+    kv_port[$k]=$((kv_base + idx + 1))
+    started+=("postgres-lane-$k" "valkey-lane-$k")
+    if ! docker run -d --name "postgres-lane-$k" -p "127.0.0.1:${db_port[$k]}:5432" \
+        -e POSTGRES_DB="$DB_DATABASE" -e POSTGRES_USER="$DB_ADMIN_USERNAME" -e POSTGRES_PASSWORD="$DB_ADMIN_PASSWORD" \
+        "$pg_image" -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null ||
+        ! docker run -d --name "valkey-lane-$k" --memory 512m -p "127.0.0.1:${kv_port[$k]}:6379" "$kv_image" > /dev/null; then
+        echo "::error::could not start the servers of lane $k"
+        exit 1
+    fi
+done
 
-# ---- Valkey: one per lane ---------------------------------------------------------------------------
-wait_for_valkey() {
-    local name=$1
-    for _ in $(seq 1 30); do
-        if docker exec "$name" valkey-cli ping 2> /dev/null | grep -q PONG; then return 0; fi
+# Ready = answers over TCP: while the image initialises its data folder it runs a temporary server that
+# listens on the socket only.
+wait_until() {
+    for _ in $(seq 1 60); do
+        if "$@" > /dev/null 2>&1; then return 0; fi
         sleep 1
     done
     return 1
 }
-
-declare -A port
-for idx in "${!lanes[@]}"; do
-    k=${lanes[$idx]}
-    if ((idx == 0)); then
-        port[$k]=$service_port
-        continue
-    fi
-    port[$k]=$((service_port + idx))
-    name="valkey-lane-$k"
-    started+=("$name")
-    if ! docker run -d --name "$name" --memory 512m -p "127.0.0.1:${port[$k]}:6379" "$image" > /dev/null; then
-        echo "::error::could not start Valkey for lane $k"
-        exit 1
-    fi
-    if ! wait_for_valkey "$name"; then
-        echo "::error::Valkey for lane $k did not answer"
+for k in "${lanes[@]}"; do
+    if ! wait_until docker exec "postgres-lane-$k" pg_isready -h 127.0.0.1 -U "$DB_ADMIN_USERNAME" -d "$DB_DATABASE" ||
+        ! wait_until docker exec "valkey-lane-$k" valkey-cli ping; then
+        echo "::error::the servers of lane $k did not answer"
+        docker logs --tail 20 "postgres-lane-$k"
         exit 1
     fi
 done
@@ -107,8 +107,9 @@ pids=()
 for k in "${lanes[@]}"; do
     (
         cd "$root/tree-$k" || exit 99
-        export DB_DATABASE="${template}_lane_${k}" REDIS_PORT="${port[$k]}" TMPDIR="$root/tree-$k/tmp"
-        echo "lane for shard $k/$total: database $DB_DATABASE, Valkey port $REDIS_PORT, tree $PWD"
+        export DB_PORT="${db_port[$k]}" DB_ADMIN_PORT="${db_port[$k]}" REDIS_PORT="${kv_port[$k]}" TMPDIR="$root/tree-$k/tmp"
+        echo "lane for shard $k/$total: PostgreSQL port $DB_PORT, Valkey port $REDIS_PORT, tree $PWD"
+        php artisan migrate --database=pgsql_admin --force > "$root/migrate-$k.log" 2>&1 || { cat "$root/migrate-$k.log"; exit 98; }
         php -d "memory_limit=$memory" vendor/bin/pest --exclude-testsuite=Arch --shard="$k/$total"
         code=$?
         echo "$code" > "$root/lane-$k.exit"
