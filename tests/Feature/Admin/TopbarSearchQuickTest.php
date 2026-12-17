@@ -102,7 +102,8 @@ it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» 
     $retry = $error?->querySelector('button');
     // the error line is still read out through the shared live region
     expect($html)->toContain("(status === 'error' ? ")->toContain('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.');
-    expect($error?->getAttribute('role'))->toBe('alert')
+    // announced once: the visible line is not a second alert
+    expect($error?->hasAttribute('role'))->toBeFalse()
         ->and($error?->getAttribute('class'))->toContain('text-danger-text')
         ->and($error?->querySelector('svg'))->not->toBeNull()
         ->and(trim((string) $error?->querySelector('span')?->textContent))->toBe('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.')

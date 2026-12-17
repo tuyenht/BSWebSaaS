@@ -446,7 +446,9 @@ it('drops the rows and cursors when a later search is refused, runs nothing, and
     RateLimiter::clear($key);
     $page = ksPageTest($admin, ['q' => 'khuon mau']);
     expect(ksPageShown($page))->toHaveKey('type:pages');
-    for ($i = RateLimiter::attempts($key); $i < QuickSearchController::PER_MINUTE; $i++) {
+    RateLimiter::clear($key);
+    $baseline = countQueries(fn () => ksPageTest($admin, ['q' => 'khuon']));
+    for ($i = 0; $i < QuickSearchController::PER_MINUTE; $i++) {
         RateLimiter::hit($key, 60);
     }
     $before = RateLimiter::attempts($key);
@@ -454,7 +456,7 @@ it('drops the rows and cursors when a later search is refused, runs nothing, and
     // the refusal read no entry (only the limiter's hit), and nothing of the old words is left to «Xem thêm» from
     expect($page->get('groups'))->toBe([])
         ->and(RateLimiter::attempts($key))->toBe($before + 1)
-        ->and($queries)->toBeLessThan(countQueries(fn () => ksPageTest($admin, ['q' => 'khuon'])));
+        ->and($queries)->toBeLessThan($baseline);
     ksPageOn(fn () => $page->call('showMore', 'type:pages'))->assertSet('limited', true);
     expect($page->get('groups'))->toBe([]);
     RateLimiter::clear($key);
@@ -474,17 +476,20 @@ it('charges one hit for every search a request runs, and refuses the one past th
     RateLimiter::clear($key);
     // the words and a group chosen: one overview and one «more» in the same request
     $page = ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:pages']);
-    expect(RateLimiter::attempts($key))->toBe(2)->and($page->get('limited'))->toBeFalse();
+    expect(RateLimiter::attempts($key))->toBe(1)->and($page->get('limited'))->toBeFalse();
 
-    // one hit left for the overview: the group's next rows are refused, nothing of either is kept
+    // one hit left: the search and its group's next rows fit in it
     RateLimiter::clear($key);
     for ($i = 0; $i < QuickSearchController::PER_MINUTE - 1; $i++) {
         RateLimiter::hit($key, 60);
     }
     $page = ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:pages']);
-    expect(RateLimiter::attempts($key))->toBe(QuickSearchController::PER_MINUTE + 1)
-        ->and($page->get('limited'))->toBeTrue()
-        ->and($page->get('groups'))->toBe([]);
+    expect(RateLimiter::attempts($key))->toBe(QuickSearchController::PER_MINUTE)
+        ->and($page->get('limited'))->toBeFalse()
+        ->and($page->get('groups'))->not->toBe([]);
+    // the next one is past the limit: nothing is kept
+    $page = ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:pages']);
+    expect($page->get('limited'))->toBeTrue()->and($page->get('groups'))->toBe([]);
 });
 
 it('counts every call of one request: searchAgain is not free', function (): void {
@@ -492,7 +497,8 @@ it('counts every call of one request: searchAgain is not free', function (): voi
     $key = QuickSearchController::limiterKey($admin->id);
     RateLimiter::clear($key);
     $page = ksPageTest($admin, ['q' => 'khuon']);
-    $page->call('searchAgain')->call('searchAgain');
+    $calls = [['method' => 'searchAgain', 'params' => [], 'path' => ''], ['method' => 'searchAgain', 'params' => [], 'path' => '']];
+    ksPageOn(fn () => $page->update(calls: $calls));
     expect(RateLimiter::attempts($key))->toBe(3);
 });
 
@@ -590,17 +596,17 @@ it('spends one hit of the allowance for each search that runs, a chosen group in
     $key = QuickSearchController::limiterKey($admin->id);
     RateLimiter::clear($key);
 
-    // searching the words and opening the group's next rows (?type=) is two searches (the overview and the group's next rows)
+    // searching the words with a group chosen (?type=) is one call: one hit for the overview and the group's next rows
     $page = ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:pages']);
     expect(ksPageShown($page)['type:pages'])->toHaveCount(25)
-        ->and(RateLimiter::attempts($key))->toBe(2);
-    // typing with a group chosen: the same two; «Xem thêm» (or a group chip): one each; filtering what is held reads nothing
+        ->and(RateLimiter::attempts($key))->toBe(1);
+    // typing with a group chosen: one; «Xem thêm» (or a group chip): one each; filtering what is held reads nothing
     ksPageOn(fn () => $page->set('q', 'khuon'));
-    expect(RateLimiter::attempts($key))->toBe(4);
+    expect(RateLimiter::attempts($key))->toBe(2);
     ksPageOn(fn () => $page->call('clearFilters'));
-    expect(RateLimiter::attempts($key))->toBe(4);
+    expect(RateLimiter::attempts($key))->toBe(2);
     ksPageOn(fn () => $page->call('showMore', 'type:pages'));
-    expect(RateLimiter::attempts($key))->toBe(5);
+    expect(RateLimiter::attempts($key))->toBe(3);
 });
 
 it('shares one limit between the page and the top bar drop-down', function (): void {

@@ -8,7 +8,7 @@
     tile glyphs are the layout's <symbol>s, drawn once for both lists.
     The board's other states, in place of the rows: the hints with nothing typed (the drop-down's only),
     «Đang tìm…» while the answer is awaited (role=status), and «Chưa tìm được — …» in the danger ink with
-    its icon and «Thử lại» when the answer is lost (role=alert; the cursor goes back to the field).
+    its icon and «Thử lại» when the answer is lost (read out once, by the shared live region below, not by a second alert; the cursor goes back to the field).
 --}}
 @php
     $id = $full ? 'admin-search-full' : 'admin-search-list';
@@ -28,7 +28,7 @@
 <div x-show="status === 'loading'" role="status" aria-live="polite" @class([$pad, 'flex items-center gap-2.5 pt-2.5 pb-3.5 text-small text-text-muted'])>
     <x-bs-admin::icon name="ri-loader-4" class="size-[1.25em] shrink-0 animate-spin motion-reduce:animate-none" />{{ __('admin.search_page.searching') }}
 </div>
-<div x-show="status === 'error'" role="alert" @class([$pad, 'flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 pb-3 text-small text-danger-text'])>
+<div x-show="status === 'error'" @class([$pad, 'flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 pb-3 text-small text-danger-text'])>
     <x-bs-admin::icon name="ri-wifi-off" class="size-[1.25em] shrink-0" />
     <span class="min-w-0 flex-[1_1_11.25rem]">{{ __('admin.search_quick_error') }}</span>
     <x-bs-admin::button variant="outline" color="secondary" x-on:mousedown.prevent x-on:click="retry()" x-on:keydown.tab="retryTab($event)">

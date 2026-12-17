@@ -273,21 +273,21 @@ final class SearchResults extends Component
         if ($this->type !== '' && $this->find($this->type) === null) {
             $this->type = '';   // the group chosen has nothing for these words: every group again
         }
-        $this->unfold($user);
+        $this->unfold($user, true);
     }
 
-    /** The group chosen alone shows more than its first rows: its next rows, once. */
-    private function unfold(User $user): void
+    /** The group chosen alone shows more than its first rows: its next rows, once ($paid: the call's hit is already spent). */
+    private function unfold(User $user, bool $paid = false): void
     {
         $at = $this->type === '' ? null : $this->find($this->type);
         if ($at !== null && $this->groups[$at]['next'] !== null && count($this->groups[$at]['hits']) <= AdminSearch::PAGE_ROWS) {
-            $this->more($user, $at);
+            $this->more($user, $at, $paid);
         }
     }
 
-    private function more(User $user, int $at): void
+    private function more(User $user, int $at, bool $paid = false): void
     {
-        if (! $this->spend($user)) {
+        if (! $paid && ! $this->spend($user)) {
             return;   // spend() dropped the rows: no cursor outlives the allowance
         }
         $group = app(AdminSearch::class)->more($this->query(), $user, $this->groups[$at]['key'], $this->groups[$at]['next']);
@@ -400,7 +400,7 @@ final class SearchResults extends Component
     }
 
     /**
-     * One hit of the member's allowance for each search that is about to run (the overview, or a group's next
+     * One hit of the member's allowance for each search that is about to run (a call's overview with its group's next rows, or «Xem thêm»'s next
      * rows): the drop-down's own counter (QuickSearchController::limiterKey), so both share PER_MINUTE a minute,
      * and a request that carries several calls pays for each. The hit is atomic (it returns the count); past the
      * limit it is refused, the page shows «Tìm hơi nhanh» ($limited), and the rows and cursors found before are
