@@ -30,7 +30,7 @@
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
-PR=__PR__   # the wave PR number, written in after the PR is opened
+PR=1632   # this wave PR
 CF=docker-compose.prod.yml
 DF=docker/frankenphp/Dockerfile
 CTX=docker/frankenphp
