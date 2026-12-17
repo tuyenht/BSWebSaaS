@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Components;
 
+use App\Modules\Shared\Support\Cast;
+
 /**
  * The «Open in Google Maps» address beside an embedded map (partials.sf-map-load). It searches the
  * place the map shows: the embed's own `q` text when it has one (a `maps?q=…&output=embed` link), else
@@ -29,5 +31,17 @@ final class MapLink
         }
 
         return $text === '' ? null : self::SEARCH.rawurlencode($text);
+    }
+
+    /**
+     * A suffix that keeps a map block's heading id unique when one page holds the same block twice:
+     * '' for the first, '-2', '-3'… after it. Counted on the request, so nothing outlives it.
+     */
+    public static function seq(): string
+    {
+        $taken = Cast::int(request()->attributes->get('sf_map_headings', 0)) + 1;
+        request()->attributes->set('sf_map_headings', $taken);
+
+        return $taken === 1 ? '' : '-'.$taken;
     }
 }

@@ -4,7 +4,7 @@
      a small line of working hours under the address. --}}
 @php($sfMap = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts')))
 @php($sfZalo = is_string($props['zalo'] ?? null) ? \App\Modules\Theme\Components\ButtonLink::zalo($props['zalo']) : null)
-@php($sfHid = $sfMap === null ? null : 'sf-map-h-'.substr(md5((string) $sfMap.($props['heading'] ?? '')), 0, 8))
+@php($sfHid = $sfMap === null ? null : 'sf-map-h-'.substr(md5((string) $sfMap.($props['heading'] ?? '')), 0, 8).\App\Modules\Theme\Components\MapLink::seq())
 <section class="contact contact--cards">
 @if (! empty($props['heading']))
     <h2 class="contact__heading"@if ($sfHid !== null) id="{{ $sfHid }}"@endif>{{ $props['heading'] }}</h2>
@@ -58,7 +58,7 @@
 </section>
 @else
 @php($sfMapPlain = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts')))
-@php($sfHidPlain = $sfMapPlain === null || empty($props['heading']) ? null : 'sf-map-h-'.substr(md5($sfMapPlain.$props['heading']), 0, 8))
+@php($sfHidPlain = $sfMapPlain === null || empty($props['heading']) ? null : 'sf-map-h-'.substr(md5($sfMapPlain.$props['heading']), 0, 8).\App\Modules\Theme\Components\MapLink::seq())
 <section class="contact">
     @if (! empty($props['heading']))
         <h2 class="contact__heading"@if ($sfHidPlain !== null) id="{{ $sfHidPlain }}"@endif>{{ $props['heading'] }}</h2>

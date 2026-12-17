@@ -61,7 +61,7 @@ it('draws the contact cards map as a placeholder, with the open link under the i
     preg_match('/<h2 class="contact__heading" id="([^"]+)">Liên hệ xưởng/', $html, $heading);
 
     expect($html)->not->toContain('<iframe')
-        ->and(substr_count($html, 'https://www.google.com/maps/embed'))->toBe(1)                  // only in data-src
+        ->and(substr_count($html, 'https://www.google.com/maps/embed'))->toBe(2)                  // data-src + the <noscript> link, no frame
         ->and($heading)->toHaveCount(2)
         ->and($column)->toContain('<div class="sf-map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Liên hệ xưởng" data-focus="'.$heading[1].'">')
         ->and($column)->toContain('<button type="button" class="sf-map__btn">')
@@ -127,4 +127,23 @@ it('builds the open-in-Google-Maps address from the embed text, else the address
         ->and(MapLink::open(MAP_PB))->toBe($search.'21.29902948043917%2C105.85833024594946')
         ->and(MapLink::open('https://www.google.com/maps/embed?pb=1', '  '))->toBeNull()
         ->and(MapLink::open('https://maps.example/e'))->toBeNull();
+});
+
+it('keeps each map heading id unique when one page holds the same contact block twice', function (): void {
+    $block = ['type' => 'contact', 'props' => [
+        'variant' => 'cards', 'heading' => 'Liên hệ xưởng', 'address' => 'KCN Thăng Long, Hà Nội', 'map_embed' => MAP_PB,
+    ]];
+    $html = mapClickPage([$block, $block]);
+    preg_match_all('/data-focus="([^"]+)"/', $html, $focus);
+
+    expect($focus[1])->toHaveCount(2)
+        ->and(array_unique($focus[1]))->toHaveCount(2)
+        ->and(substr_count($html, 'id="'.$focus[1][0].'"'))->toBe(1)
+        ->and(substr_count($html, 'id="'.$focus[1][1].'"'))->toBe(1);
+});
+
+it('gives a visitor without scripts a plain link to the map', function (): void {
+    $html = mapClickPage([['type' => 'contact', 'props' => ['heading' => 'Liên hệ', 'map_embed' => MAP_PB]]]);
+
+    expect($html)->toContain('<noscript><a class="sf-map__nojs" href="'.e(MAP_PB).'" target="_blank" rel="noopener">Xem bản đồ</a></noscript>');
 });

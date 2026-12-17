@@ -12,6 +12,7 @@
     <div class="{{ $box }} sf-map__box" data-sf-map data-src="{{ $src }}" data-title="{{ $title }}"@if (! empty($focus)) data-focus="{{ $focus }}"@endif>
         <button type="button" class="sf-map__btn">@include('theme::partials.sf-icon', ['name' => 'map', 'size' => 20]){{ __('storefront.map_show') }}</button>
         <p class="sf-map__note">{{ __('storefront.map_loads_on_click') }}</p>
+        <noscript><a class="sf-map__nojs" href="{{ $src }}" target="_blank" rel="noopener">{{ __('storefront.map_show') }}</a></noscript>
     </div>
 </div>
 @vite(['resources/js/sf-map.js'])
