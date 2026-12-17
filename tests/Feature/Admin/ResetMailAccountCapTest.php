@@ -7,11 +7,15 @@ use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Auth\Passwords\PasswordBrokerManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 use Illuminate\Support\Timebox;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -74,6 +78,12 @@ function rmcAsk(string $email, ?string $ip = null, ?int $site = null, bool $next
         };
 
     return $site === null ? $ask() : app(Tenancy::class)->enter($site, $ask);
+}
+
+/** The account's own hourly count of reset mails. */
+function rmcCount(User $user): int
+{
+    return (int) RateLimiter::attempts('admin-forgot-account:'.sha1('user|'.$user->id));
 }
 
 /** What the visitor sees and the state they are left in, without Livewire's per-render ids. */
@@ -176,4 +186,97 @@ it('keeps the sixth mail\'s link working after the seventh ask of the hour', fun
         ->assertHasNoErrors()
         ->assertRedirect();
     expect(Hash::check('a-fresh-secure-pass', (string) $user->fresh()?->password))->toBeTrue();
+});
+
+it('counts no ask past the sixth mail, so the hour still holds exactly six', function (): void {
+    $user = User::factory()->create();
+
+    foreach (range(1, 6) as $i) {
+        rmcAsk($user->email, '203.0.113.'.$i);
+    }
+    expect(rmcCount($user))->toBe(6);
+    $row = fn (): array => (array) DB::table('password_reset_tokens')->where('email', $user->email)->first();
+    $before = $row();
+
+    foreach (range(7, 9) as $i) {
+        rmcAsk($user->email, '203.0.113.'.$i);
+    }
+
+    expect(rmcCount($user))->toBe(6)
+        ->and($row())->toBe($before);
+    Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 6);
+});
+
+it('gives the count back when sending the mail fails, and lets the failure through', function (): void {
+    $user = User::factory()->create();
+
+    rmcAsk($user->email, '203.0.113.1');
+    rmcAsk($user->email, '203.0.113.2');
+    expect(rmcCount($user))->toBe(2);
+
+    $working = Notification::getFacadeRoot();
+    Notification::swap(new class extends NotificationFake
+    {
+        public function send($notifiables, $notification): void
+        {
+            throw new RuntimeException('mail transport down');
+        }
+    });
+    expect(fn () => rmcAsk($user->email, '203.0.113.3'))->toThrow(RuntimeException::class, 'mail transport down')
+        ->and(rmcCount($user))->toBe(2);
+
+    Notification::swap($working);
+    rmcAsk($user->email, '203.0.113.4');
+    expect(rmcCount($user))->toBe(3);
+    Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 3);
+});
+
+it('counts only mails sent when asks held back by the broker overlap asks past the cap', function (): void {
+    $user = User::factory()->create();
+
+    rmcAsk($user->email, '203.0.113.1'); // the one mail of the hour
+    expect(rmcCount($user))->toBe(1);
+
+    // Five asks inside the broker's minute arrive together: each is counted, then waits on the broker
+    // while the next comes in. With all five in flight, five more asks arrive past the cap; then the
+    // broker holds back each of the five and they give their counts back, innermost first.
+    $ip = 10;
+    $inFlight = [];
+    foreach (range(1, 4) as $_) {
+        $inFlight[] = function () use ($user, &$ip): void {
+            rmcAsk($user->email, '203.0.113.'.$ip++, nextMinute: false);
+        };
+    }
+    $inFlight[] = function () use ($user, &$ip): void {
+        foreach (range(1, 5) as $_) {
+            rmcAsk($user->email, '203.0.113.'.$ip++, nextMinute: false);
+        }
+    };
+    $manager = Password::getFacadeRoot();
+    assert($manager instanceof PasswordBrokerManager);
+    Password::swap(new class($manager, $inFlight)
+    {
+        /** @param  list<Closure(): void>  $during */
+        public function __construct(private PasswordBrokerManager $manager, private array $during) {}
+
+        public function sendResetLink(array $credentials, ?Closure $callback = null): string
+        {
+            $next = array_shift($this->during);
+            if ($next !== null) {
+                $next();
+            }
+
+            return $this->manager->broker()->sendResetLink($credentials, $callback);
+        }
+
+        public function __call(string $method, array $parameters): mixed
+        {
+            return $this->manager->{$method}(...$parameters);
+        }
+    });
+
+    rmcAsk($user->email, '203.0.113.9', nextMinute: false);
+
+    Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 1);
+    expect(rmcCount($user))->toBe(1);
 });

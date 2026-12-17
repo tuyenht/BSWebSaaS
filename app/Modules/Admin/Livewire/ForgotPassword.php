@@ -22,6 +22,7 @@ use Illuminate\Support\Timebox;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Throwable;
 
 /**
  * Tenant admin "forgot password" request. Validates the email and always replies with
@@ -157,26 +158,33 @@ final class ForgotPassword extends Component
         }
 
         // The account's own hour, shared by every address and host: counted before the broker is asked
-        // (one atomic increment, so two asks at once cannot both take the last mail) and given back when
-        // the broker sends nothing (an ask inside its minute), so only mails sent count. Keyed on the
-        // account, however its address was typed; past it, the same reply and no new token (the last
-        // link stays valid).
+        // (one atomic increment, so two asks at once cannot both take the last mail) and given back on
+        // every way out that sends nothing (past the cap, an ask the broker holds back inside its minute,
+        // a send that throws), so only mails sent count. Keyed on the account, however its address was
+        // typed; past it, the same reply and no new token (the last link stays valid).
         $accountKey = 'admin-forgot-account:'.sha1('user|'.Cast::int($user->getKey()));
         if (RateLimiter::hit($accountKey, 3600) > self::MAX_PER_ACCOUNT) {
+            LimiterGiveBack::apply($accountKey, 1);
             Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
             return;
         }
 
-        $status = Password::sendResetLink(['email' => $email], function (User $user, string $token): void {
-            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
-                'token' => $token,
-                'email' => $user->getEmailForPasswordReset(),
-            ])))->forCurrentSite();
-            $notification->actorId = $user->id;
+        try {
+            $status = Password::sendResetLink(['email' => $email], function (User $user, string $token): void {
+                $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
+                    'token' => $token,
+                    'email' => $user->getEmailForPasswordReset(),
+                ])))->forCurrentSite();
+                $notification->actorId = $user->id;
 
-            $user->notify($notification);
-        });
+                $user->notify($notification);
+            });
+        } catch (Throwable $e) {
+            LimiterGiveBack::apply($accountKey, 1);
+
+            throw $e;
+        }
         if ($status !== PasswordBroker::RESET_LINK_SENT) {
             LimiterGiveBack::apply($accountKey, 1);
         }
