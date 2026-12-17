@@ -495,7 +495,7 @@ describe('the storefront', function (): void {
         Cache::flush();
 
         $trial = trlQueries(fn () => $this->get('http://a.test/')->assertOk()->assertSee('noindex', false));
-        $paid = trlQueries(fn () => $this->get('http://b.test/')->assertOk()->assertDontSee('name="robots"', false));
+        $paid = trlQueries(fn () => $this->get('http://b.test/')->assertOk()->assertDontSee('noindex', false));
         expect($trial)->toBe($paid);
 
         Cache::flush();

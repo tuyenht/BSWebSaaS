@@ -37,6 +37,20 @@ final class PlainText
     }
 
     /**
+     * A Google title or description as one line: invisible format characters (zero-width spaces,
+     * right-to-left overrides) are removed, every run of line breaks, tabs, other control characters
+     * and spaces becomes one space, and the ends are trimmed. Google shows these fields on one line,
+     * and a stray control or direction character would land in the page's <head>.
+     */
+    public static function singleLine(string $value): string
+    {
+        // The joiners (U+200C, U+200D) stay: they hold emoji sequences and some scripts together.
+        $value = preg_replace('/(?![\x{200C}\x{200D}])\p{Cf}/u', '', $value) ?? $value;
+
+        return trim(preg_replace('/[\p{Cc}\p{Zl}\p{Zp}\s]+/u', ' ', $value) ?? $value);
+    }
+
+    /**
      * Whether the text shows anything: a letter, digit, mark or symbol. Spaces of every kind (a
      * no-break space included), line breaks and invisible format characters (a zero-width space) do
      * not count. trim() sees only ASCII spaces, so it would let a no-break space pass as text.

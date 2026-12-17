@@ -1525,14 +1525,13 @@ final class EmailSettings extends Component
         foreach ($this->swatchColors() as $hex) {
             $key = MailBrand::SWATCHES[$hex] ?? null;
             $name = $key !== null ? __('admin.em_sw_'.$key) : __('admin.em_sw_site');
-            $ok = MailBrand::contrast($hex) >= MailBrand::AA;
+            $ok = strcasecmp(MailBrand::buttonFill($hex), $hex) === 0;
             $swatches[] = [
                 'hex' => $hex,
                 'on' => $hex === $color,
                 'ink' => MailBrand::textOn($hex),
                 'label' => __($ok ? 'admin.em_sw_note_ok' : 'admin.em_sw_note_low', [
                     'name' => $name,
-                    'ink' => __(MailBrand::textOn($hex) === '#ffffff' ? 'admin.em_ink_white' : 'admin.em_ink_black'),
                 ]),
             ];
         }
@@ -1553,7 +1552,7 @@ final class EmailSettings extends Component
 
         return [
             'color' => $color,
-            'lowContrast' => MailBrand::contrast($color) < MailBrand::AA,
+            'lowContrast' => strcasecmp(MailBrand::buttonFill($color), $color) !== 0,
             'swatches' => $swatches,
             'logo' => $logo,
             'defaults' => $defaults,
