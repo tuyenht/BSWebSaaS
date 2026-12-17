@@ -60,11 +60,13 @@ website.baoson.net {
 	import static_cache
 	# Tên miền con của nền tảng đi qua Cloudflare của ta (đám mây cam): {client_ip} lấy khách thật
 	# từ CF-Connecting-IP (chỉ khi peer thuộc dải Cloudflare, xem trusted_proxies ở trên).
-	# Xét cả Host lẫn SNI: một peer thuộc dải Cloudflare mở TLS với SNI tên miền khách rồi gửi
-	# Host tên miền con nền tảng thì không lọt vào nhánh tin CF-Connecting-IP.
+	# Host phải là tên miền con nền tảng VÀ trùng SNI: một peer thuộc dải Cloudflare mở TLS với SNI
+	# của host khác (tên miền khách, hay website.baoson.net vốn trỏ thẳng) rồi gửi Host tên miền
+	# con thì không lọt vào nhánh tin CF-Connecting-IP. Cloudflare gửi SNI = Host khi nối về đây
+	# (log on-demand của Caddy prod ghi server_name av1.baoson.net, 17/12).
 	@platform_zone {
 		host *.baoson.net
-		expression `{http.request.tls.server_name}.endsWith('.baoson.net')`
+		expression `{http.request.tls.server_name} == {http.request.host}`
 	}
 	handle @platform_zone {
 		reverse_proxy app:80 {
