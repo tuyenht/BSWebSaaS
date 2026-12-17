@@ -20,8 +20,9 @@ namespace App\Modules\Theme\Chrome;
  *                                    no external stylesheet dependencies
  *   script-src   'self' + CF       – /build/* Vite assets + the Cloudflare Turnstile
  *                                    api.js (lead-form anti-spam, §23/R20)
- *                sha256 hash       – the one inline script: the text-size boot
- *                                    (StorefrontChrome::TEXT_SIZE_BOOT), no 'unsafe-inline'
+ *                sha256 hashes     – the two inline scripts: the text-size boot
+ *                                    (StorefrontChrome::TEXT_SIZE_BOOT) and the consent bar's
+ *                                    (StorefrontChrome::CONSENT_BAR_BOOT), no 'unsafe-inline'
  *                CF insights       – static.cloudflareinsights.com/beacon.min.js, the
  *                                    load-speed beacon the edge adds (cookieless)
  *   connect-src  'self' + CF       – where that beacon reports (cloudflareinsights.com)
@@ -43,7 +44,7 @@ namespace App\Modules\Theme\Chrome;
  * (Storefront\Support\SiteEmbedCode: its owner switched it on, the visitor has no session). Pasted
  * snippets are inline scripts that load scripts, pixels, beacons, sockets and frames from their
  * provider's https host, so those directives open to any https source (wss: for a chat widget's
- * socket) and scripts gain 'unsafe-inline' — in place of the boot script's hash, since a browser
+ * socket) and scripts gain 'unsafe-inline' — in place of the boot scripts' hashes, since a browser
  * ignores 'unsafe-inline' wherever a hash is listed. Styles, fonts and media (a chat widget's sound)
  * open to https too: a widget brings its own, and once any https script may run, a narrower list
  * protects nothing. Still closed: 'unsafe-eval' (so a Tag Manager "Custom JavaScript" variable
@@ -67,7 +68,7 @@ final class StorefrontCsp
             'img-src' => ["'self'", ...$media, 'data:'],
             'media-src' => ["'self'", ...$media],
             'style-src' => ["'self'", "'unsafe-inline'"],
-            'script-src' => ["'self'", StorefrontChrome::textSizeBootHash(), 'https://challenges.cloudflare.com', 'https://static.cloudflareinsights.com'],
+            'script-src' => ["'self'", StorefrontChrome::textSizeBootHash(), StorefrontChrome::consentBarBootHash(), 'https://challenges.cloudflare.com', 'https://static.cloudflareinsights.com'],
             'connect-src' => ["'self'", 'https://cloudflareinsights.com'],
             'frame-src' => ['https://www.google.com', 'https://challenges.cloudflare.com', 'https://www.youtube-nocookie.com', 'https://player.vimeo.com'],
             'font-src' => ["'self'"],
