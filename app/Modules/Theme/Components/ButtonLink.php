@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Theme\Components;
 
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Theme\Chrome\FloatingContact;
 use Closure;
 
@@ -147,7 +148,7 @@ final class ButtonLink
         $href = match ($kind) {
             'page' => is_string($resolved) && SafeLink::isSitePath($resolved) ? $resolved : null,
             'file' => is_string($resolved) ? SafeLink::href($resolved) : null,
-            'url' => self::external($text('url')),
+            'url' => self::own(self::external($text('url'))),
             'anchor' => self::anchor($text('anchor')),
             'tel' => self::tel($text('phone')),
             'zalo' => self::zalo($text('phone')),
@@ -188,7 +189,7 @@ final class ButtonLink
             return self::mail(rawurldecode($address), is_string($fields['subject'] ?? null) ? $fields['subject'] : null);
         }
 
-        return SafeLink::plain($value);
+        return self::own(SafeLink::plain($value));
     }
 
     /**
@@ -325,6 +326,12 @@ final class ButtonLink
         $url = trim($url);
 
         return str_starts_with($url, '/') ? null : SafeLink::href($url);
+    }
+
+    /** An address on one of the site's own hostnames as a path on the site (OwnHosts); anything else as it is. */
+    private static function own(?string $href): ?string
+    {
+        return $href === null ? null : app(OwnHosts::class)->relative($href);
     }
 
     /** `#anchor` for a valid block anchor. */

@@ -24,6 +24,7 @@ use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
 use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
@@ -102,6 +103,7 @@ use App\Modules\Shared\Contracts\SignedInSession;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
@@ -203,7 +205,8 @@ final class AdminServiceProvider extends ServiceProvider
                 ->by(Cast::int($request->user()?->getAuthIdentifier()).':'.($site->hasId() ? $site->id() : 0));
         });
 
-        // The top-bar search's quick results: per member and website.
+        // The top-bar search's quick results (and the results page): per member, over every website. The throttle
+        // runs before the website is resolved, so the key's site part is always 0.
         RateLimiter::for(QuickSearchController::LIMITER, static function (Request $request): Limit {
             $site = app(CurrentSite::class);
 
@@ -270,8 +273,11 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);
         Livewire::component('admin.entries.index', EntriesIndex::class);
-        // the posts and pages list is sent again on every click: the same page in fewer bytes
+        // the long lists and the two heaviest editors (pages and posts, menus) are sent again on every
+        // click (and whole on every page opened): the same page in fewer bytes, each repeated icon drawn once
         on('render', static fn (object $component): ?\Closure => $component instanceof EntriesIndex
+            || $component instanceof CatalogIndex || $component instanceof UsersIndex
+            || $component instanceof Editor || $component instanceof MenusIndex
             ? static fn (string $html): string => CompactListHtml::apply($html)
             : null);
         Livewire::component('admin.entries.editor', Editor::class);
@@ -355,6 +361,8 @@ final class AdminServiceProvider extends ServiceProvider
 
         // A website's own domain needs its managers (design.md §28): bell + mail.
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
+        // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
+        Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
 

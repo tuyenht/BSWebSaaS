@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\PageStartTemplates;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Livewire\Attributes\Locked;
@@ -15,7 +16,8 @@ use Livewire\Attributes\Locked;
  * its body is written text and still empty, in the website's default language, a card offers the starts
  * of PageStartTemplates. A template writes its headings and suggested text into the body (and its name
  * as the title of a page that has none, the link following it); «Trang trống» writes nothing. Either way
- * the card goes. Nothing is saved: the page is saved as any other edit.
+ * the card goes. A start also sets «Loại trang» (its kind; «Trang trống» a plain page). Nothing is saved:
+ * the page is saved as any other edit.
  */
 trait StartsPageFromTemplate
 {
@@ -36,6 +38,8 @@ trait StartsPageFromTemplate
             return;
         }
         $this->startDone = true;
+        // the start sets the page's kind too (board 07): Giới thiệu, Dịch vụ, Liên hệ; «Trang trống» a plain page
+        $this->pageKind = (PageKind::tryFrom($key) ?? PageKind::Standard)->value;
         if ($start['html'] === '') {
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.start_blank_done')));
 

@@ -5,15 +5,22 @@ use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\RemoveDomain;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\AuthoritativeDnsLookup;
+use App\Modules\Tenancy\Domains\DnsDeadline;
+use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Models\SiteFeature;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\FakeDns;
+use Tests\Fixtures\FakeDnsServers;
 
 /*
  * A customer's own domain on a site (design.md §28): attaching only makes it WAIT; pointing it at
@@ -26,6 +33,8 @@ beforeEach(function (): void {
     Cache::flush();
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
     $this->dns = FakeDns::install();
+    // A name that goes live has its certificate requested: never from the test run itself.
+    Queue::fake([IssueDomainCertificate::class]);
 });
 
 function cdOnSite(int $siteId, Closure $run): mixed
@@ -285,6 +294,98 @@ it('marks a live domain as failing when it stops pointing here, without unverify
     cdCheck(1, 'shop.example');
 
     expect(cdRow(1, 'shop.example')->failing_since)->toBeNull();
+});
+
+// ── DNS that gives no answer ────────────────────────────────────────────────────────────────
+
+it('never verifies a waiting domain whose DNS gives no answer, and records no failure for it', function (string $silent): void {
+    cdAttach(1, 'shop.example');
+    $this->dns->pointHere('shop.example');
+    $this->dns->unknown = [$silent];
+
+    $check = cdCheck(1, 'shop.example');
+    $row = cdRow(1, 'shop.example');
+
+    expect($check->status)->toBe('dns_unknown')
+        ->and($check->verified())->toBeFalse()
+        ->and($check->httpsRequested)->toBe([])
+        ->and($row->verified_at)->toBeNull()
+        ->and($row->failure_reason)->toBeNull()
+        ->and($row->checked_at)->not->toBeNull()
+        ->and(app(SiteResolver::class)->resolve('shop.example'))->toBeNull();
+    Queue::assertNothingPushed();
+})->with([
+    'the domain' => 'shop.example',
+    'the host customers point at' => 'target.platform.test',
+]);
+
+it('neither starts nor ends the failing streak of a live domain while its DNS gives no answer', function (): void {
+    cdAttach(1, 'shop.example');
+    $this->dns->pointHere('shop.example');
+    cdCheck(1, 'shop.example');
+    $this->dns->unknown = ['shop.example'];
+
+    expect(cdCheck(1, 'shop.example')->status)->toBe('dns_unknown')
+        ->and(cdRow(1, 'shop.example')->failing_since)->toBeNull()
+        ->and(cdRow(1, 'shop.example')->verified_at)->not->toBeNull();
+
+    // Already failing: an unknown answer does not count as back either.
+    $since = now()->subDays(3)->startOfSecond();
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')
+        ->update(['failing_since' => $since, 'failure_reason' => 'points_elsewhere']);
+
+    expect(cdCheck(1, 'shop.example')->status)->toBe('dns_unknown')
+        ->and(cdRow(1, 'shop.example')->failure_reason)->toBe('points_elsewhere')
+        ->and(CarbonImmutable::parse(cdRow(1, 'shop.example')->failing_since)->equalTo($since))->toBeTrue();
+});
+
+it('never takes a TXT lookup that gives no answer as proof', function (): void {
+    cdAttach(1, 'shop.example');
+    cdAttach(2, 'shop.example');
+    $this->dns->pointHere('shop.example');
+    $this->dns->txt['_site-verification.shop.example'] = [app(OwnershipProof::class)->recordValue(2, 'shop.example')];
+    $this->dns->unknown = ['_site-verification.shop.example'];
+
+    $check = cdCheck(2, 'shop.example');
+
+    expect($check->verified())->toBeFalse()
+        ->and($check->evictedSiteIds)->toBe([])
+        ->and(cdRow(2, 'shop.example')->verified_at)->toBeNull()
+        ->and(cdRow(1, 'shop.example'))->not->toBeNull();
+});
+
+it('gives a whole check one time limit, and leaves what it did not hear in time unknown', function (): void {
+    // shop.example points here at once; the host customers point at answers after 5 s; the TXT
+    // proof name and the www spelling sit on dead servers, so each of those lookups spends its
+    // whole CALL_BUDGET. Without the shared limit the check would take 5 + 8 + 8 seconds.
+    $dead = ['45.2.0.1', '45.2.0.2', '45.2.0.3', '45.2.0.4'];
+    $deadServers = array_combine(array_map(fn (int $i): string => "ns{$i}.shop.example", range(1, 4)), array_map(fn (string $ip): array => [$ip], $dead));
+    $servers = (new FakeDnsServers)
+        ->zone('test', '45.1.0.9')
+        ->delegate('45.1.0.9', 'platform.test', ['ns1.platform.test' => ['45.3.0.1']])
+        ->answer('45.3.0.1', 'target.platform.test', 'A', FakeDnsServers::aa([['target.platform.test', 'A', FakeDns::PLATFORM_IP]]))
+        ->answer('45.3.0.1', 'target.platform.test', 'AAAA', FakeDnsServers::aa([]))
+        ->zone('example', '45.1.0.1')
+        ->delegate('45.1.0.1', 'shop.example', ['ns.shop.example' => ['45.2.0.9']])
+        ->answer('45.2.0.9', 'shop.example', 'A', FakeDnsServers::aa([['shop.example', 'A', FakeDns::PLATFORM_IP]]))
+        ->answer('45.2.0.9', 'shop.example', 'AAAA', FakeDnsServers::aa([]))
+        ->delegate('45.2.0.9', 'www.shop.example', $deadServers)
+        ->delegate('45.2.0.9', '_site-verification.shop.example', $deadServers);
+    $servers->dead = $dead;
+    $servers->zoneDelays = ['test' => 5.0];
+    app()->scoped(DnsDeadline::class, fn (): DnsDeadline => new DnsDeadline($servers->clock(...)));
+    app()->bind(DnsLookup::class, fn (): DnsLookup => new AuthoritativeDnsLookup($servers, $servers->clock(...), app(DnsDeadline::class)));
+    cdAttach(1, 'shop.example');
+    $start = $servers->now;
+
+    $check = cdCheck(1, 'shop.example');
+    $www = cdRow(1, 'www.shop.example');
+
+    expect($check->verified())->toBeTrue()   // pointed, and no other site waits for it: no proof needed
+        ->and($www->verified_at)->toBeNull()
+        ->and($www->failure_reason)->toBeNull()   // not heard in time: nothing recorded against it
+        ->and($servers->now - $start)->toBeLessThanOrEqual(CheckDomain::DNS_BUDGET_SECONDS + 0.001)
+        ->and($servers->now - $start)->toBeGreaterThan(CheckDomain::DNS_BUDGET_SECONDS - AuthoritativeDnsLookup::QUERY_TIMEOUT);
 });
 
 // ── Removing ────────────────────────────────────────────────────────────────────────────────

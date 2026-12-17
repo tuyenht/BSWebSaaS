@@ -16,7 +16,7 @@
 <div class="list-acts">
     {{ $slot }}
     @if ($hasMenu)
-        <div class="list-more" data-has="{{ $holds }}" x-data="bsListMore" x-on:click.outside="close(false)" x-on:keydown.escape.prevent.stop="close(true)" x-on:resize.window="resized()">
+        <div class="list-more" data-has="{{ $holds }}" x-data="bsListMore" x-on:click.outside="close(false)" x-on:keydown.escape.prevent.stop="close(true)" x-on:resize.window="resized()" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))">
             <x-bs-admin::button size="sm" variant="ghost" color="primary" icon x-ref="more" data-guide="row-more"
                 aria-label="{{ __('admin.list.more_for', ['name' => $name]) }}" title="{{ __('admin.list.more') }}"
                 {{ $attributes->only([])->merge($boundLabel ? ['x-bind:aria-label' => $boundLabel] : []) }}

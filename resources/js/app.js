@@ -43,6 +43,10 @@ import './admin-list-menu.js';
 // and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
 import './admin-click-guard.js';
 
+// «Đang mở trang…» while a wire:navigate page is on its way: the bar at once, the layer after 0.4 s, the
+// slow-connection line after 8 s (<x-bs-admin::nav-loading>).
+import './admin-nav-loading.js';
+
 // The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
 import './admin-picker-wait.js';
 

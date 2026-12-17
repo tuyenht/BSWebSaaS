@@ -175,6 +175,7 @@ trait EditsPendingChange
                 $this->loadJobCard($shared['meta']);
             }
         }
+        // a page's kind is read by Editor::mount from the change (loadPageKind)
         if ($this->type === 'post' && array_key_exists('template_override', $shared)) {
             $this->templateKey = TemplateCatalog::variant(is_string($shared['template_override']) ? $shared['template_override'] : null) ?? '';
         }
@@ -264,6 +265,11 @@ trait EditsPendingChange
             $shared['meta'] = $meta;
             $shared['template_override'] = $this->formTemplate(is_string($before) ? $before : null);
         }
+        // «Loại trang» goes into the change too when picked anew, from the website's default language (every
+        // language's); the change's layout follows it (EntryContentWriter::read)
+        if ($this->type === 'page' && ! $this->sharedLocked() && $this->kindChanged()) {
+            $shared['page_kind'] = $this->kindPicked()?->value;
+        }
         // «Thông tin tuyển dụng» goes into the change too (this language's words, every language's boxes),
         // judged as written onto the card the change holds now (a refusal takes the transaction back)
         /** @var array<string, mixed> $meta */
@@ -315,6 +321,7 @@ trait EditsPendingChange
         // block ids an older body gains on opening (BlockIds) are not what visitors see
         return self::keysSorted(BlockIds::strip($before)) === self::keysSorted(BlockIds::strip($text['body']))
             && EntryCover::same($entry->cover_media_id, $entry->meta, $coverId, $meta)
+            && ! ($this->type === 'page' && ! $this->sharedLocked() && $this->kindChanged())
             && ($this->type !== 'post' || ! $this->postPropsRead || (DisplayDate::of($entry->meta) === DisplayDate::of($meta) && $entry->template_override === $this->formTemplate($entry->template_override)))
             && ($this->type !== 'post' || $primary === ($this->storedCategories($entry)[0] ?? null))
             && ($this->type !== 'post' || [$entry->meta['facts'] ?? null, $entry->meta['badge'] ?? null] === [$meta['facts'] ?? null, $meta['badge'] ?? null]);
@@ -337,8 +344,13 @@ trait EditsPendingChange
         $prose = app(EntryProseBody::class);
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
         $shown = $prose->read($blocks);
+        if ($shown === null) {
+            return $blocks;
+        }
+        $written = $prose->write(PlainText::lines($shown['html'], trim: false), $shown['look'])['blocks'];
 
-        return $shown === null ? $blocks : $prose->write(PlainText::lines($shown['html'], trim: false), $shown['look'])['blocks'];
+        // a text-only page's band stays in front, as it is
+        return $shown['head'] !== null ? [$shown['head'], ...$written] : $written;
     }
 
     /**

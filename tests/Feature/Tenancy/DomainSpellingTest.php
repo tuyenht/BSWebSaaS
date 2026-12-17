@@ -9,6 +9,8 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -64,6 +66,20 @@ function spLivePair(FakeDns $dns, bool $useWww = false): void
         app(AttachDomain::class)->handle('shop.example', null, $useWww);
         app(CheckDomain::class)->handle('shop.example');
     });
+}
+
+/**
+ * The pair live with its HTTPS off again: the request the check made on its own is undone, as after
+ * a failed certificate, so the HTTPS step by hand (the retry) has something to do.
+ */
+function spHttpsOff(): void
+{
+    DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->update(['ssl_status' => null]);
+    foreach (['shop.example', 'www.shop.example'] as $host) {
+        RateLimiter::clear('domain-https:'.$host);
+        // The certificate jobs the check queued have ended: they no longer hold the name.
+        Cache::lock(UniqueLock::getKey(new IssueDomainCertificate(1, $host)))->forceRelease();
+    }
 }
 
 /** HTTPS on for both spellings, and the running one made the site's primary domain. */
@@ -125,6 +141,7 @@ it('still drops a pair nobody pointed here within 7 days', function (): void {
 
 it('turns HTTPS on for both spellings at once, skipping a twin that is not verified', function (): void {
     spLivePair($this->dns);
+    spHttpsOff();
 
     expect(spOnSite(fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['shop.example', 'www.shop.example'])
         ->and(spRow('www.shop.example')->ssl_status)->toBe('pending');
@@ -132,6 +149,7 @@ it('turns HTTPS on for both spellings at once, skipping a twin that is not verif
 
 it('finishes HTTPS for a twin whose name already had it', function (): void {
     spLivePair($this->dns);
+    spHttpsOff();
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active']);
 
     expect(spOnSite(fn () => app(EnableHttps::class)->handle('shop.example')))->toBe(['www.shop.example']);

@@ -578,8 +578,9 @@
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
                                         :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)])" />
-                                    @if (! $isPost && $entry->template_override !== null)
-                                        <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => $entry->template_override]) }}</span>
+                                    {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
+                                    @if (! $isPost)
+                                        <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
                                     @endif
                                     {{-- as in the design, views are named only once there are some --}}
                                     @if ($isLive && $entry->view_count > 0)
@@ -621,7 +622,7 @@
                                     {{-- a section with an approval workflow: the engine's moves this member may make from the row's stage
                                          (a move that asks for a reason opens the reason dialog; the first approval asks first, and so does a move that takes a live post off the website) --}}
                                     @if ($rowMoves[$entry->ulid] !== [])
-                                        <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" class="relative inline-block">
+                                        <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" x-on:bs-nav-start.window="if (open) { $el.contains(document.activeElement) && $refs.pill.focus(); open = false }" class="relative inline-block">
                                             <x-bs-admin::status-pill button x-ref="pill" :status="$status" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ __('entries.status_menu_label') }}">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
                                             <div x-show="open" x-cloak x-transition
                                                 class="absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg">
@@ -658,7 +659,7 @@
                                     @endif
                                 @elseif ($may['send'] && ! $trashed)
                                     {{-- a sender's one move here: «Gửi duyệt» on their draft --}}
-                                    <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" class="relative inline-block">
+                                    <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" x-on:bs-nav-start.window="if (open) { $el.contains(document.activeElement) && $refs.pill.focus(); open = false }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ __('entries.status_menu_label') }}">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
                                         <div x-show="open" x-cloak x-transition
                                             class="absolute left-0 z-30 mt-1 w-56 rounded-lg border border-border bg-surface p-1 shadow-lg">
@@ -693,7 +694,7 @@
                                             default => ($homeLive ? 'optHome:' : 'opt:').$opt,
                                         }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp
-                                    <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" class="relative inline-block">
+                                    <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ __('entries.status_menu_label') }}"
                                             x-on:click="toggle($el)">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
                                         {{-- «Đổi trạng thái» over the row's moves (partials/row-menu-part): «Hủy hẹn giờ» asked first, «Hẹn giờ đăng»

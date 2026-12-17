@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Shared\Support\MenuPath;
+use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Theme\Rendering\BlockRenderer;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\MenuAreas;
@@ -498,7 +499,9 @@ final readonly class MenuResolver
 
     private function sanitizeUrl(?string $url): ?string
     {
-        return MenuRules::safeUrl($url);
+        $safe = MenuRules::safeUrl($url);
+
+        return $safe === null ? null : app(OwnHosts::class)->relative($safe);
     }
 
     /**

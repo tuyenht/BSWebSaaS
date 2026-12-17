@@ -153,7 +153,7 @@ final readonly class RestoreEntryRevision
 
     /**
      * The version, as read, saved into the entry's pending change: this language's text and the
-     * shared fields the version carries (template, cover, picture); the main category stays as the
+     * shared fields the version carries (template, cover, picture, a page's kind); the main category stays as the
      * change or the website has it.
      *
      * @param  array<string, mixed>  $content  EntryContentWriter::read(), media already checked
@@ -169,7 +169,7 @@ final readonly class RestoreEntryRevision
         $content['meta'] = JobFacts::restored($current, is_array($content['meta'] ?? null) ? $content['meta'] : [], $locale, $this->locales->default());
         $text = ['body' => ['blocks' => $content['blocks'] ?? []]]
             + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword']));
-        $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta']));
+        $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta', 'page_kind']));
 
         try {
             $this->changes->handle($entry, $actor, $locale, $text, $shared);

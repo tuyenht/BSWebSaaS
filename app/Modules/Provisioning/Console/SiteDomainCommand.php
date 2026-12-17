@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Console;
 
+use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\AttachDomain;
@@ -16,6 +17,7 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\DomainProbe;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Models\Domain;
@@ -29,8 +31,8 @@ use Illuminate\Console\Command;
  *   site:domain av1.baoson.net attach example.vn --www         …the www. spelling runs instead
  *   site:domain av1.baoson.net attach example.vn --a-record   …the customer copied the server IP
  *   site:domain av1.baoson.net run www.example.vn      switch which spelling runs; the other redirects
- *   site:domain av1.baoson.net check example.vn        does it point here? verify it (and its other spelling) if so
- *   site:domain av1.baoson.net https example.vn        turn HTTPS on (the certificate is requested in the background)
+ *   site:domain av1.baoson.net check example.vn        does it point here? verify it (and its other spelling) if so; HTTPS follows on its own
+ *   site:domain av1.baoson.net https example.vn        request HTTPS again, e.g. after a failed certificate (issued in the background)
  *   site:domain av1.baoson.net primary example.vn      make it the site's primary domain
  *   site:domain av1.baoson.net remove example.vn       remove it (and its www)
  *
@@ -75,14 +77,28 @@ final class SiteDomainCommand extends Command
             return self::FAILURE;
         }
 
-        return $tenancy->enter($resolved->siteId, function () use ($resolved, $action, $domain): int {
+        // A check asks DNS first, before the site's transaction opens: nothing stays open while a
+        // name server answers.
+        $probe = null;
+
+        if ($action === 'check') {
+            try {
+                $probe = app(CheckDomain::class)->probe(DomainName::parse((string) $domain), $resolved->siteId);
+            } catch (DomainChangeRejectedException $e) {
+                $this->error(self::rejection($e));
+
+                return self::FAILURE;
+            }
+        }
+
+        return $tenancy->enter($resolved->siteId, function () use ($resolved, $action, $domain, $probe): int {
             try {
                 // The stored form of what was typed, so the audit trail and the actions agree.
                 $name = $action === null ? '' : DomainName::parse((string) $domain);
 
                 match ($action) {
                     'attach' => $this->attach($resolved->siteId, $name),
-                    'check' => $this->check($resolved->siteId, $name),
+                    'check' => $this->check($resolved->siteId, $name, $probe),
                     'https' => $this->https($resolved->siteId, $name),
                     'primary' => $this->primary($resolved->siteId, $name),
                     'run' => $this->runSpelling($resolved->siteId, $name),
@@ -90,18 +106,7 @@ final class SiteDomainCommand extends Command
                     default => null,
                 };
             } catch (DomainChangeRejectedException $e) {
-                $this->error(match ($e->reason) {
-                    'invalid' => 'invalid — that is not a domain name.',
-                    'reserved' => 'reserved — that name belongs to the platform.',
-                    'already_attached' => 'already_attached — the site already has that domain.',
-                    'limit_reached' => 'limit_reached — the site already uses every domain it was granted.',
-                    'platform_subdomain' => 'platform_subdomain — the platform subdomain cannot be removed.',
-                    'not_verified' => 'not_verified — the domain does not point here yet; run check first.',
-                    'redirect_only' => 'redirect_only — this spelling only redirects; run it first (action run), or promote the spelling that runs.',
-                    'https_not_on' => 'https_not_on — turn HTTPS on for the domain first, and wait until it is active.',
-                    'too_many_attempts' => 'too_many_attempts — HTTPS was requested moments ago; try again in 5 minutes.',
-                    default => "{$e->reason} — the site has no such domain.",
-                });
+                $this->error(self::rejection($e, $domain));
 
                 return self::FAILURE;
             }
@@ -110,6 +115,36 @@ final class SiteDomainCommand extends Command
 
             return self::SUCCESS;
         });
+    }
+
+    /** @param  string|null  $domain  the name the action was for, as typed */
+    private static function rejection(DomainChangeRejectedException $e, ?string $domain = null): string
+    {
+        return match ($e->reason) {
+            'invalid' => 'invalid — that is not a domain name.',
+            'reserved' => 'reserved — that name belongs to the platform.',
+            'already_attached' => 'already_attached — the site already has that domain.',
+            'limit_reached' => 'limit_reached — the site already uses every domain it was granted.',
+            'platform_subdomain' => 'platform_subdomain — the platform subdomain cannot be removed.',
+            'not_verified' => 'not_verified — the domain does not point here yet; run check first.',
+            'redirect_only' => 'redirect_only — this spelling only redirects; run it first (action run), or promote the spelling that runs.',
+            'https_not_on' => 'https_not_on — turn HTTPS on for the domain first, and wait until it is active.',
+            // The real wait, as the screen states it: the spacing or a failed request's hold on the name.
+            'too_many_attempts' => 'too_many_attempts — HTTPS was requested moments ago, or failed within the last hour; try again in '
+                .self::waitMinutes($domain).' minutes.',
+            'in_progress' => 'in_progress — the certificate is still being requested; list the domains again in a few minutes.',
+            default => "{$e->reason} — the site has no such domain.",
+        };
+    }
+
+    /** Minutes before HTTPS on $domain may be asked for again, never 0 (the screen's own count). */
+    private static function waitMinutes(?string $domain): int
+    {
+        try {
+            return max(1, $domain !== null ? SiteDomains::httpsWaitMinutes(DomainName::parse($domain)) : 0);
+        } catch (DomainChangeRejectedException) {
+            return 1;
+        }
     }
 
     private function attach(int $siteId, string $domain): void
@@ -127,14 +162,25 @@ final class SiteDomainCommand extends Command
         $this->info('Attached, waiting to be pointed at '.Cast::string(config('tenancy.custom_domains.target')).': '.implode(', ', $names).' — '.$names[0].' runs.');
     }
 
-    private function check(int $siteId, string $domain): void
+    private function check(int $siteId, string $domain, DomainProbe $probe): void
     {
-        $check = app(CheckDomain::class)->handle($domain);
+        $check = app(CheckDomain::class)->apply($probe);
 
         $this->outcome($siteId, $domain, $check);
 
         if ($check->twin !== null) {
             $this->outcome($siteId, DomainName::sibling($domain), $check->twin);
+        }
+
+        // A name that went live gets HTTPS with it; `https` stays as the retry after a failure.
+        if ($check->httpsRequested !== []) {
+            Audit::record('tenancy.domain.https_requested', [
+                'site_id' => $siteId,
+                'actor_label' => 'console',
+                'meta' => ['hostnames' => $check->httpsRequested],
+            ]);
+
+            $this->info('HTTPS requested for '.implode(', ', $check->httpsRequested).'. The certificate is being issued in the background; list the domains again in a minute.');
         }
     }
 
@@ -144,6 +190,8 @@ final class SiteDomainCommand extends Command
             $this->warn($domain.': '.match ($check->status) {
                 'not_pointing' => 'not_pointing — the domain does not resolve to anything yet.',
                 'points_elsewhere' => 'points_elsewhere — the domain resolves, but not to this platform.',
+                'dns_lame' => 'dns_lame — its name servers answer, but none of them serves this domain: check its DNS service.',
+                'dns_unknown' => 'dns_unknown — its name servers gave no answer in time; nothing changed, check again later.',
                 default => "needs_proof — another site also claims this domain. Publish a TXT record: {$check->txtName} = {$check->txtValue}",
             });
 

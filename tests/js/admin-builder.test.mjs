@@ -1103,6 +1103,13 @@ test('a layout loaded whole starts the history again; written text goes back as 
     b.$wire.bodyHtml = '';
     b.$wire.proseLook = [];
     assert.equal(b.snapNow(), '[]');
+
+    // a text-only page's band stays in front of its text, and alone when the text is blank
+    const band = { id: 'b1', type: 'page_header', props: { title: 'Chính sách' } };
+    b.$wire.proseHead = band;
+    assert.deepEqual(JSON.parse(b.snapNow()), [band]);
+    b.$wire.bodyHtml = '<p>Chữ</p>';
+    assert.deepEqual(JSON.parse(b.snapNow()), [band, { type: 'richtext_html', props: { html: '<p>Chữ</p>' } }]);
 });
 
 test('the keys: Ctrl/⌘ + Z back, + Shift + Z or + Y forward, + D a copy; never in a field or a dialog; Delete only at a block', (t) => {

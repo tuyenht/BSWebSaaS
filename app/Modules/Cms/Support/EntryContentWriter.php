@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Actions\RecordEntryRevision;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -35,7 +36,7 @@ use Illuminate\Support\Facades\Validator;
  * decision, made from what write() returns. write() runs in the caller's transaction and takes no
  * lock of its own.
  *
- * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>}
+ * @phpstan-type EntryContent array{title: string, slug: string, blocks: list<array{type: string, props: array<array-key, mixed>}>, excerpt: string|null, seo_title: string|null, seo_description: string|null, og_image_id: int|null, author_name?: string|null, cover_alt?: string|null, focus_keyword?: string|null, template_override: string|null, cover_media_id: int|null, meta: array<array-key, mixed>, page_kind?: string|null}
  */
 final readonly class EntryContentWriter
 {
@@ -59,6 +60,9 @@ final readonly class EntryContentWriter
      * an editor save passes (title/slug ≤ 200). A layout the entry already stores is accepted as it is
      * ($keptTemplate): the editor offers only the post variants, so refusing an older stored layout
      * would block every save.
+     * A page's kind (page_kind) is read when the snapshot has the key: one of the kinds or null, a plain
+     * page as null; the page's template_override then follows it (PageKind::templateOf). A kind on a post
+     * is refused, or with $dropMisfit read as none.
      * With $dropMisfit a layout that does not fit is read as null (a restore of an old snapshot). A
      * shared block the entry stores now ($keptRefs, EntryContentRules::storedRefs) is accepted once it
      * is gone, as the editor accepts it.
@@ -102,6 +106,28 @@ final readonly class EntryContentWriter
                 return null;
             }
             $ids[$key] = $value;
+        }
+
+        // A page's kind, the same way as the words above: a snapshot written before pages had a kind
+        // leaves the page's kind as it is. A page's own layout follows its kind.
+        $kind = [];
+        if (array_key_exists('page_kind', $snapshot)) {
+            $value = $snapshot['page_kind'];
+            $picked = is_string($value) ? PageKind::tryFrom($value) : null;
+            if ($value !== null && $picked === null) {
+                return null;
+            }
+            if ($picked !== null && $entryType !== 'page') {
+                if (! $dropMisfit) {
+                    return null;
+                }
+                $picked = null;
+            }
+            if ($entryType === 'page') {
+                $picked = PageKind::stored($picked);
+                $kind['page_kind'] = $picked?->value;
+                $strings['template_override'] = PageKind::templateOf($picked);
+            }
         }
 
         // The byline is carried only when the snapshot has the key: one written before it existed
@@ -170,7 +196,7 @@ final readonly class EntryContentWriter
             'template_override' => $strings['template_override'],
             'cover_media_id' => $ids['cover_media_id'],
             'meta' => $meta,
-        ] + $author + $alt + $keyword;
+        ] + $author + $alt + $keyword + $kind;
     }
 
     /**
@@ -288,7 +314,7 @@ final readonly class EntryContentWriter
     }
 
     /**
-     * Whether writing this content would change the shared fields (template, cover, meta), which
+     * Whether writing this content would change the shared fields (template, cover, meta, a page's kind), which
      * belong to every language's page — the same test write() makes, on a copy of the entry, so a
      * question asked before a restore says what the restore will do.
      *
@@ -297,17 +323,41 @@ final readonly class EntryContentWriter
     public function changesShared(Entry $entry, array $content): bool
     {
         $probe = clone $entry;
-        $probe->fill([
-            'template_override' => $content['template_override'],
-            'cover_media_id' => $content['cover_media_id'],
-            'meta' => $content['meta'],
-        ]);
+        $probe->fill(self::sharedOf($entry, $content));
 
-        return $probe->isDirty(['template_override', 'cover_media_id', 'meta']);
+        return $probe->isDirty(['template_override', 'cover_media_id', 'meta', 'page_kind']);
     }
 
     /**
-     * Store the content: the shared fields (template, cover, meta) on the entry, the rest on the
+     * The entry's fields the content writes. A page's layout always follows the kind it ends up with
+     * (the content's, else the one it has): a version saved before pages had a kind cannot put back a
+     * layout its kind does not give.
+     *
+     * @param  EntryContent  $content
+     * @return array<string, mixed>
+     */
+    private static function sharedOf(Entry $entry, array $content): array
+    {
+        $fields = [
+            'template_override' => $content['template_override'],
+            'cover_media_id' => $content['cover_media_id'],
+            'meta' => $content['meta'],
+        ];
+        if ($entry->type === 'page') {
+            $kind = array_key_exists('page_kind', $content)
+                ? (is_string($content['page_kind']) ? PageKind::tryFrom($content['page_kind']) : null)
+                : $entry->page_kind;
+            if (array_key_exists('page_kind', $content)) {
+                $fields['page_kind'] = $kind;
+            }
+            $fields['template_override'] = PageKind::templateOf(PageKind::stored($kind));
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Store the content: the shared fields (template, cover, meta, a page's kind) on the entry, the rest on the
      * locale's translation — created when the entry has lost that language since. Other languages'
      * text is never touched, except their words for the picture, emptied when the picture changes.
      * Returns the saved translation and whether the shared fields changed (they belong to every
@@ -321,11 +371,7 @@ final readonly class EntryContentWriter
     public function write(Entry $entry, string $locale, array $content): array
     {
         $coverBefore = [$entry->getAttribute('cover_media_id'), $entry->getAttribute('meta')];
-        $entry->fill([
-            'template_override' => $content['template_override'],
-            'cover_media_id' => $content['cover_media_id'],
-            'meta' => $content['meta'],
-        ]);
+        $entry->fill(self::sharedOf($entry, $content));
         $sharedChanged = $entry->isDirty();
         // the same picture keeps its words
         $coverChanged = ! EntryCover::same($coverBefore[0], $coverBefore[1], $entry->getAttribute('cover_media_id'), $entry->getAttribute('meta'));

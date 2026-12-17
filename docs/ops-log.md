@@ -7,6 +7,18 @@
 
 ## 2026
 
+### 2026-12-16 — Máy chủ ì 3 giờ vì trần `MemoryHigh`; bỏ trần mềm, giữ trần cứng (anh Tuyền chạy)
+
+- **Sự cố:** 20:15–23:13 các phòng Claude báo offline, SSH vào rất lâu; anh khởi động lại máy lúc 23:15. Số liệu (sar `sa16`, journal lần khởi động trước): CPU nhân hệ thống ~70% suốt 3 giờ, đĩa `vda` bị đọc 1,27 GB/s, tải 80–110 trên 6 lõi, swap gần như không dùng thêm, toàn máy vẫn còn ~3 GB RAM. Không có dòng OOM, lỗi đĩa hay tác vụ kẹt; journal vẫn ghi từng phút.
+- **Nguyên nhân:** các phòng đã chạy 13 ngày và phình tới ~3 GB, đúng trần `MemoryHigh=3G` của mỗi phòng; swap của `claude-rooms.slice` đầy đúng trần 512M. Quá `memory.high`, kernel không OOM-kill mà hãm mọi tiến trình trong nhóm và đọc lại trang tệp liên tục, nên cả máy (kể cả prod) chậm theo.
+- **Đã làm** (`plans/tools/host-memory-guard.sh --apply`, anh chạy 16/12 ~23:5x; sao lưu ở `/root/backup-memguard-261216`):
+  - `claude-rooms.slice`: bỏ `MemoryHigh`, swap 512M → 2G, giữ `MemoryMax` 6G.
+  - `bsweb-test.slice` và `user.slice`: bỏ `MemoryHigh`, giữ trần cứng và swap như cũ.
+  - Mỗi phòng đang chạy và launcher `~/.local/bin/claude-room`: bỏ `MemoryHigh=3G`, swap 256M → 1G, giữ `MemoryMax=3500M`.
+  - Lưu bằng `systemctl set-property` (`/etc/systemd/system.control/<slice>.d/50-Memory*.conf`). Đã kiểm: `memory.high` của cả ba nhóm và bốn phòng đều là `max`.
+- **Hệ quả:** khi một phòng đầy bộ nhớ, kernel tắt riêng phòng đó trong vài giây thay vì làm cả máy ì; hội thoại vẫn còn, mở lại bằng `cc TÊN`. Không đặt lại `MemoryHigh` khi chưa có bộ giết theo áp lực bộ nhớ (systemd-oomd chưa cài).
+- **Gỡ:** `bash plans/tools/host-memory-guard.sh --rollback`.
+
 ### 2026-12-01 — Đổi hộp prod sang PHP 8.5.13, FrankenPHP 1.13.6 (PR #1146)
 
 - **Việc:** `23:02–23:03 (+07)` — chủ dự án chạy `plans/tools/runtime-php8513-prod-261130.sh` (có ghim commit). Prod `c67bdc3a` → `1aba67b7`; app, horizon, scheduler chạy hộp `bsweb/app:prod` = `5f291d7e7708`.
@@ -283,3 +295,26 @@
 - **Gỡ:**
   - Phần máy chủ: chạy lại script trên, thêm `undo`.
   - Phần dev: xoá `docker-compose.override.yml` rồi chạy `docker compose up -d`. Bỏ các dòng `--memory`, `mem_limit`, `cgroup` trong `pest-scratch.sh`.
+
+## 2026-12-16 17:xx–18:4x (+07): An Vinh switches to its own domain ckanvinh.vn
+
+- **Done:** in An Vinh's admin, `ckanvinh.vn` and `www.ckanvinh.vn` were added, verified (DNS-only A record to 103.82.27.129), given a Let's Encrypt certificate through Caddy on-demand, and set as the primary.
+  - `av1.baoson.net` and `www.ckanvinh.vn` now 301 to `https://ckanvinh.vn/…`, keeping the path; `http://` gives 308.
+  - The admin still runs at `av1.baoson.net/admin`.
+- **Checked 18:4x:**
+  - 59/59 sitemap pages return 200.
+  - 0 occurrences of `av1.baoson.net` in page HTML.
+  - canonical, og, hreflang, sitemap and robots all use `ckanvinh.vn`.
+  - Images come from `files.baoson.net`, which does not depend on the site domain.
+  - Microsoft 365 DNS records (DKIM, autodiscover) are DNS-only.
+- **Temporary host change (owner ran it with `!` 16/12):** `resolvectl dns ens3 203.119.73.106 8.8.8.8 && resolvectl flush-caches`.
+  - The ISP resolver (117.122.125.106) kept the old Vinahost NS delegation in its cache, so the domain check kept saying "not pointed".
+  - The change is not persistent: it reverts on reboot.
+  - The permanent fix is in the app: PR #1605 reads DNS from the authoritative servers. Once it is deployed, the check no longer depends on the host resolver.
+  - Undo by hand: `resolvectl revert ens3`.
+  - Gone since the host reboot of 16/12 23:15. Checked 17/12: `resolvectl dns ens3` lists 203.119.73.106, 117.122.125.106 and 8.8.8.8, the host's own list, and the current server is the ISP's 117.122.125.106. Release 67 (#1605, live 17/12) still reads ckanvinh.vn as pointed through the authoritative servers, so nothing depends on the temporary change and no revert is needed.
+- **Left for the owner** (row 203 in `plans/viec-cua-anh.md`):
+  - submit `ckanvinh.vn` to Search Console and Bing;
+  - check Cloudflare Web Analytics;
+  - send one test form;
+  - delete the old Vinahost DNS zone.

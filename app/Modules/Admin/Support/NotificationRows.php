@@ -101,7 +101,7 @@ final class NotificationRows
             'security.support_sign_in' => ['ri-user-shared', 'danger'],
             'security.domain_taken_over' => ['ri-error-warning', 'danger'],
             'system.storage_near_limit' => ['ri-hard-drive-3', 'warn'],
-            'system.domain_problem' => ['ri-global', $sentence === 'recovered' ? 'ok' : 'danger'],
+            'system.domain_problem' => ['ri-global', in_array($sentence, ['recovered', 'secured', 'secured_primary'], true) ? 'ok' : 'danger'],
             'member.access_requested' => ['ri-user-add', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
             default => ['ri-information', 'info'],

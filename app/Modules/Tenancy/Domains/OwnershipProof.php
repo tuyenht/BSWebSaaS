@@ -28,11 +28,12 @@ final readonly class OwnershipProof
         return substr(hash_hmac('sha256', 'domain-ownership|'.$ulid.'|'.$host, Cast::string(config('app.key'))), 0, 40);
     }
 
+    /** The site's record is there. A TXT lookup with no answer (unknown) proves nothing. */
     public function published(int $siteId, string $host): bool
     {
         $expected = $this->recordValue($siteId, $host);
 
-        foreach ($this->dns->txt($this->recordName($host)) as $value) {
+        foreach ($this->dns->txt($this->recordName($host)) ?? [] as $value) {
             if (hash_equals($expected, $value)) {
                 return true;
             }

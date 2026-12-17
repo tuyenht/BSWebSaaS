@@ -42,7 +42,8 @@
      scroll. The page stays readable to screen readers (as in the design), so the menu button can
      still close it. Below 1024px the closed drawer is hidden by CSS (so it takes no focus before
      Alpine starts) and inert. Esc or the backdrop closes it and focus goes back to the menu
-     button, as it does whenever the menu closes; opening the theme panel closes it. --}}
+     button, as it does whenever the menu closes; opening the theme panel closes it, and so does a link
+     that starts opening another page (bs-nav-start, admin-nav-loading.js). --}}
 <div class="{{ $hasNav ? 'platform-shell ' : '' }}min-h-screen"
      x-data="{
         open: false,
@@ -96,7 +97,7 @@
         },
      }"
      :data-nav-open="open ? '' : null"
-     @keydown.escape.window="close()">
+     @keydown.escape.window="close()" @bs-nav-start.window="close()">
 
     @if ($hasNav)
         {{-- Backdrop under the open drawer / the menu laid over the rail. --}}
@@ -113,7 +114,7 @@
                x-effect="$el.inert = mobile && ! open">
             {{-- Brand (from config — white-label safe) --}}
             <div class="flex h-(--topbar-height) shrink-0 items-center px-4">
-                <a href="{{ route('platform.tenants.index') }}" wire:navigate class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
+                <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
                     <x-bs-admin::brand-logo />
                 </a>
             </div>
@@ -129,7 +130,7 @@
                     <ul @if ($section->label !== null) aria-labelledby="platform-nav-{{ $section->key }}" @endif>
                         @foreach ($section->items as $item)
                             <li>
-                                <a href="{{ $item->url }}" wire:navigate @if ($item->active) aria-current="page" @endif
+                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="page" @endif
                                    @class([
                                        'sidebar-link flex min-h-control w-full items-center gap-3 px-5 py-2 text-body font-medium transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                        $currentRow => $item->active,
@@ -173,7 +174,7 @@
                 </button>
             @endif
             {{-- The 28px mark gets a 44px hit area through a transparent extension; the bar keeps its layout. --}}
-            <a href="{{ route('platform.tenants.index') }}" wire:navigate @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
+            <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
                 {{-- Brand mark stays literal brand: an identity mark, fixed across every scheme. --}}
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
@@ -185,7 +186,10 @@
             </div>
         </header>
 
-        <main @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
+        {{-- «Đang mở trang…» while a wire:navigate page is on its way: the bar here, the layer over <main> (admin-nav-loading.js). --}}
+        <x-bs-admin::nav-loading />
+        <main data-nav-area @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
+            <x-bs-admin::nav-loading part="veil" />
             @include('admin::partials.session-guard')
             {{-- One trail per page: none where the screen draws its own header or trail. --}}
             @if ($trail !== [])

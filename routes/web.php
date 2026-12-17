@@ -15,6 +15,7 @@ use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
@@ -65,6 +66,7 @@ use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
+use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
@@ -84,6 +86,8 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
 use App\Modules\Signup\Http\Controllers\SignupController;
+use App\Modules\Signup\Http\Controllers\SignupHandoffController;
+use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
@@ -194,7 +198,7 @@ Route::domain((string) config('tenancy.platform_host'))
 // turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
 // what it uses (RequireConsoleAuthenticator, also on /livewire/update).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->middleware([AddServerTiming::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -283,7 +287,15 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
+                Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
+                Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
+                Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
+            Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
+            // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)
+            Route::get('/dang-ky/kiem-dia-chi', [SignupWebsiteController::class, 'address'])->name('signup.address');
         });
 }
 
@@ -329,6 +341,14 @@ Route::prefix(config('admin.prefix', 'admin'))
             ->middleware(['site.active', 'throttle:30,1'])
             ->name('admin.support.enter');
 
+        // Sign-up hand-off: the sign-up host's one-time link lands here (a GET, like support sign-in)
+        // and signs the new owner in once. Not behind the address limit: a website made a minute ago
+        // has none its owner could have set.
+        Route::get('/signup/enter', [SignupHandoffController::class, 'enter'])
+            ->withoutMiddleware([RestrictAdminAddress::class])
+            ->middleware(['site.active', 'throttle:30,1'])
+            ->name('admin.signup.enter');
+
         // Email verification link target (signed, no auth — verification happens BEFORE the
         // email+password login is allowed to complete).
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
@@ -362,7 +382,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
 //    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").
@@ -419,6 +439,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('admin.session.ping');
         // The top-bar search's quick results (JSON): any member; each group asks its own right and module.
         Route::get('/search/quick', [QuickSearchController::class, 'quick'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('admin.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any member; each group asks its own right and module.
+        Route::get('/search', SearchResults::class)->name('admin.search');
         // "Nhờ cấp quyền" on the no-permission page: any member, for a screen their roles cannot open
         // (AccessRequests reads the permission again from that screen's own route, and limits how often).
         Route::post('/access-requests', [AccessRequestController::class, 'store'])->middleware('throttle:20,1')->name('admin.access.request');

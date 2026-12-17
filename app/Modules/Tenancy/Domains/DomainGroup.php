@@ -17,7 +17,9 @@ use Carbon\CarbonImmutable;
  *   issuing    the certificate is on its way;
  *   https_err  the certificate could not be issued (`httpsError` says why);
  *   active     live, with HTTPS;
- *   failing    live, but no longer pointed here (`until` is when it stops being served);
+ *   failing    live, but no longer pointed here (`until` is when it stops being served;
+ *              `failingWhy` is `unknown` when its name servers stopped answering, `lame` when
+ *              they answer without serving the name, null for the records themselves);
  *   expiring   failing, with a week or less left (`daysLeft`);
  *   lost       stopped being served after a month of failing; checking it again brings it back.
  *
@@ -46,6 +48,7 @@ final readonly class DomainGroup
         public bool $altVerified = false,
         public bool $altHttps = false,
         public bool $altClaim = false,
+        public ?string $failingWhy = null,
     ) {}
 
     /** The `www.` spelling runs. */

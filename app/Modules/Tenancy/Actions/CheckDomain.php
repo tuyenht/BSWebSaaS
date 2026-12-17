@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Domains\DnsDeadline;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -38,21 +39,40 @@ use RuntimeException;
  * the one that only redirects to it. The twin's outcome rides along; it may lag behind (the owner
  * has not created its record yet) without holding the name back.
  *
+ * A name that goes live in a check gets HTTPS at once, for both spellings, with no step of the
+ * owner's (EnableHttps::automatically, the same request as the HTTPS step by hand); the result lists
+ * the names requested, for the caller's trail. A name that is not verified never gets one.
+ *
  * A site that loses the name is announced (DomainNeedsAttention 'taken_over') once the change
- * commits; so is a check that starts or ends a live domain's failing streak ('failing' /
- * 'recovered'), since the daily sweep will then see nothing new.
+ * commits; so is a check that starts or ends a live domain's failing streak ('failing' or its
+ * variant for the reason / 'recovered'), since the daily sweep will then see nothing new.
+ *
+ * When DNS gives no answer (`dns_unknown`: a server silent, or the check's time spent) nothing is
+ * concluded: the name is not verified and its row keeps its state — no streak starts or ends. A
+ * waiting name records the time of the look; a live name's `checked_at` stays the time of its last
+ * definite answer (DomainHealth counts the looks without an answer since it). The caller says DNS
+ * could not be asked.
  *
  * Returns the outcome instead of throwing for DNS states — those are ordinary, the caller shows
  * them. Who may manage a site's domains is the caller's check. The DNS lookups (probe) come first,
- * outside any lock; the writes (apply) run inside the tenant context.
+ * outside any lock and within DNS_BUDGET_SECONDS for all of them; the writes (apply) run inside
+ * the tenant context.
  */
 final readonly class CheckDomain
 {
+    /**
+     * Seconds every DNS lookup of one check shares (both spellings: addresses, the target's, the
+     * TXT proof), so a check by hand ends well inside a web request's 30-second limit.
+     */
+    public const float DNS_BUDGET_SECONDS = 20.0;
+
     public function __construct(
         private CurrentSite $current,
         private Pointing $pointing,
         private OwnershipProof $proof,
         private SiteResolver $sites,
+        private EnableHttps $https,
+        private DnsDeadline $deadline,
     ) {}
 
     /**
@@ -87,18 +107,24 @@ final readonly class CheckDomain
             throw new DomainChangeRejectedException('not_found');
         }
 
-        $probe = $this->ask($mine, $siteId);
-        $other = $rows->firstWhere('hostname', $twin);
+        // One time limit for every lookup below: what is not answered within it is unknown.
+        return $this->deadline->within(self::DNS_BUDGET_SECONDS, function () use ($mine, $rows, $twin, $siteId): DomainProbe {
+            $probe = $this->ask($mine, $siteId);
+            $other = $rows->firstWhere('hostname', $twin);
 
-        // apply() checks the other spelling while it waits, and when this check starts or ends the
-        // name's failing streak — look it up in those cases (a lost name may look it up for nothing).
-        $streakMayChange = $probe->pointing !== null
-            ? $mine->verified_at !== null && $mine->failing_since === null
-            : $mine->failing_since !== null;
+            // apply() checks the other spelling while it waits, and when this check starts or ends
+            // the name's failing streak — look it up in those cases (a lost name may look it up for
+            // nothing). An unknown answer moves no streak.
+            $streakMayChange = match ($probe->pointing) {
+                'dns_unknown' => false,
+                null => $mine->failing_since !== null,
+                default => $mine->verified_at !== null && $mine->failing_since === null,
+            };
 
-        return $other !== null && ($other->verified_at === null || $streakMayChange)
-            ? $probe->withTwin($this->ask($other, $siteId))
-            : $probe;
+            return $other !== null && ($other->verified_at === null || $streakMayChange)
+                ? $probe->withTwin($this->ask($other, $siteId))
+                : $probe;
+        });
     }
 
     /**
@@ -133,6 +159,12 @@ final readonly class CheckDomain
             $check = $check->withTwin($twinCheck);
         }
 
+        // Pointed and verified is enough: the certificate is asked for in this same transaction, and
+        // the job that gets it is queued once it commits.
+        if ($check->wentLive()) {
+            $check = $check->withHttpsRequested($this->https->automatically($host));
+        }
+
         $this->announceTakeovers($check, $host, $twin);
         $this->announceStreaks($siteId, $check, $host, $twin);
 
@@ -142,22 +174,21 @@ final readonly class CheckDomain
     /** The news the daily sweep would have given, had nobody checked first: one notice per change. */
     private function announceStreaks(int $siteId, DomainCheck $check, string $host, string $twin): void
     {
-        /** @var array<'started'|'ended', list<string>> $changed */
+        // A streak that starts is told with what to fix for its reason (DomainHealth::failingNotice).
+        /** @var array<'failing'|'failing_lame'|'failing_unknown'|'recovered', list<string>> $changed */
         $changed = [];
-        if ($check->streak !== null) {
-            $changed[$check->streak][] = $host;
-        }
-        $twinStreak = $check->twin !== null ? $check->twin->streak : null;
-        if ($twinStreak !== null) {
-            $changed[$twinStreak][] = $twin;
+        foreach ([[$check, $host], [$check->twin, $twin]] as [$result, $hostname]) {
+            if ($result !== null && $result->streak !== null) {
+                $changed[$result->streak === 'started' ? DomainHealth::failingNotice($result->status) : 'recovered'][] = $hostname;
+            }
         }
 
-        foreach ($changed as $streak => $hostnames) {
+        foreach ($changed as $variant => $hostnames) {
             event(new DomainNeedsAttention(
                 $siteId,
-                $streak === 'started' ? 'failing' : 'recovered',
+                $variant,
                 $hostnames,
-                $streak === 'started' ? CarbonImmutable::now()->addDays(DomainHealth::LOST_AFTER_DAYS) : null,
+                $variant !== 'recovered' ? CarbonImmutable::now()->addDays(DomainHealth::LOST_AFTER_DAYS) : null,
             ));
         }
     }
@@ -241,6 +272,17 @@ final readonly class CheckDomain
             // Checked by someone else since the probe read it: their answer stands over a negative one.
             $changed = self::stateOf($mine) !== $seen;
 
+            // DNS gave no answer: never verified on it, and the row's state stays as it was (no
+            // streak starts or ends). A waiting name records the look; a live one keeps the time of
+            // its last definite answer, since which the daily sweep counts its looks without an answer.
+            if ($pointing === 'dns_unknown') {
+                if (! $changed && $mine->verified_at === null) {
+                    $mine->forceFill(['checked_at' => now()])->save();
+                }
+
+                return new DomainCheck('dns_unknown', $txtName, $txtValue);
+            }
+
             if ($pointing !== null) {
                 if ($changed) {
                     return new DomainCheck($pointing, $txtName, $txtValue);
@@ -270,6 +312,7 @@ final readonly class CheckDomain
 
             $evicted = [];
             $ends = $mine->failing_since !== null;
+            $newly = $mine->verified_at === null;
 
             if ($mine->verified_at === null) {
                 foreach ($others as $other) {
@@ -286,7 +329,7 @@ final readonly class CheckDomain
                 'failing_since' => null,
             ])->save();
 
-            return new DomainCheck('verified', $txtName, $txtValue, array_values(array_unique($evicted)), streak: $ends ? 'ended' : null);
+            return new DomainCheck('verified', $txtName, $txtValue, array_values(array_unique($evicted)), streak: $ends ? 'ended' : null, newlyVerified: $newly);
         });
 
         if ($check === null) {

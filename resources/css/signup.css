@@ -1,5 +1,5 @@
 /*
- * signup.css — the customer sign-up pages (steps 1–2 of the owner's board «Đăng ký và tạo website
+ * signup.css — the customer sign-up pages (steps 1–4 of the owner's board «Đăng ký và tạo website
  * đầu tiên», canvas c-dang-ky-tao-website). Ported 1:1 from the board's own rules (.pg, .card,
  * .in, .otp …), under an su- prefix; the board's phone frames (.ph, 390 px) are the narrow rules at
  * the end. Loaded by these pages only. Self-hosted Inter (fonts.css): the host's content policy
@@ -257,6 +257,52 @@
     margin-top: 1px;
 }
 
+/* the platform's base after the address name (board .in .sx) */
+.su-sfx {
+    flex: none;
+    margin-left: auto;
+    padding: 0 14px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.su-okm--f {
+    margin: 6px 0 0;
+}
+
+/* a list to pick from (board .sel) */
+.su-sel {
+    position: relative;
+}
+
+.su-sel select {
+    display: block;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 40px 0 14px;
+    border: 1.5px solid var(--bi);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--strong);
+    font: inherit;
+    appearance: none;
+    cursor: pointer;
+}
+
+.su-sel::after {
+    content: "▾";
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+}
+
+.su-sel.bad select {
+    border-color: var(--bad);
+}
+
 /* ticks */
 .su-ck {
     display: flex;
@@ -298,6 +344,10 @@
 /* buttons */
 .su-go {
     margin-top: 16px;
+}
+
+a.su-btn {
+    text-decoration: none;
 }
 
 .su-btn {
@@ -431,6 +481,38 @@ button.su-lk {
 
 .su-ts {
     margin-top: 14px;
+}
+
+/* step 4a: the website being made (board .prog). The run reports no share done, so the bar moves
+   without a value; with reduced motion it stands still, part filled. */
+.su-prog {
+    position: relative;
+    height: 8px;
+    margin: 14px 0 8px;
+    border-radius: 4px;
+    background: #e3e8f1;
+    overflow: hidden;
+}
+
+.su-prog i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    border-radius: 4px;
+    background: var(--pf);
+    animation: su-prog 1.6s ease-in-out infinite;
+}
+
+@keyframes su-prog {
+    from {
+        transform: translateX(-100%);
+    }
+
+    to {
+        transform: translateX(250%);
+    }
 }
 
 /* the board's phone frames (390 px) */
