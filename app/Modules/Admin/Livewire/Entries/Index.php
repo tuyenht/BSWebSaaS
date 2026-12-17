@@ -3099,7 +3099,7 @@ final class Index extends Component
                 'send' => $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
                 'duplicate' => $canCreate && $covered,
-                'out' => ! $covered && $scopeRefusal !== null && ($editAny || ($editOwn && $own))
+                'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it
                 'deleteRole' => $deleteAny || ($deleteOwn && $own),
@@ -3476,7 +3476,7 @@ final class Index extends Component
                 // a button with nothing to do says why instead of running
                 'none' => $ok === 0 ? Cast::string(__('entries.bulk_none', ['noun' => $noun, 'label' => $name, 'why' => $reasons])) : null,
                 'confirm' => $key === 'destroy' ? [
-                    'title' => Cast::string($ok === 1 && $first !== null
+                    'title' => Cast::string($ok === 1
                         ? __('entries.destroy_ask_title_one', ['name' => Cast::string($first->translations->first()?->title, Cast::string(__('entries.untitled')))])
                         : __('entries.destroy_ask_title', ['count' => $ok, 'noun' => $noun])),
                     'text' => Cast::string(__($ok === 1 ? 'entries.destroy_ask_text_one' : 'entries.destroy_ask_text', ['count' => $ok, 'noun' => $noun])),
