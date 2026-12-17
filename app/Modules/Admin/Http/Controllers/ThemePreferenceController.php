@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\JsonResponse;
@@ -26,7 +27,7 @@ use Illuminate\Validation\ValidationException;
  */
 final class ThemePreferenceController
 {
-    public function store(Request $request, AdminChromeResolver $resolver): JsonResponse
+    public function store(Request $request, AdminChromeResolver $resolver, SupportSession $support): JsonResponse
     {
         $user = $this->user();
 
@@ -40,6 +41,13 @@ final class ThemePreferenceController
             UserPreferences::set($user, ['theme', (string) $field], $value);
         }
         UserPreferences::reload($user);
+
+        // A support session saves nothing (UserPreferences), so the stored look would undo the click:
+        // answer with the look that was asked for, on this copy of the member only.
+        if ($support->active()) {
+            $preferences = Cast::arr($user->preferences);
+            $user->preferences = [...$preferences, 'theme' => [...Cast::arr($preferences['theme'] ?? null), ...Cast::arr($validated)]];
+        }
 
         return response()->json(['attributes' => $resolver->attributes($user)]);
     }
