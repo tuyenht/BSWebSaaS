@@ -110,7 +110,7 @@ public/assets/css/auth.css `.auth-footer { color: rgba(255,255,255,.4) }` trên 
 
 ```
 Owner: «ưu tiên những phương án đã có, tốt nhất, bảo mật nhất trước rồi mới đến các phương án kém hơn».
-Bảng: canvas bản 1797472565-f0f3 trở lên, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
+Bảng: canvas bản 1797473356-5cbb trở lên, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
 Quy tắc:
  - Mỗi lúc chỉ hiện MỘT cách. Mặc định là cách an toàn nhất tài khoản đang có: khóa truy cập (có khóa cho đúng địa chỉ + trình duyệt hỗ trợ) › mã trên ứng dụng xác thực hoặc mã qua email › mã khôi phục. Không nhớ cách yếu hơn đã dùng lần trước, không thêm cookie.
  - «Dùng cách khác» mở danh sách các cách còn lại, xếp từ an toàn nhất xuống; khóa truy cập có nhãn «An toàn nhất»; mã khôi phục luôn cuối; «Quay lại <cách đang dùng>» đóng danh sách. Danh sách là các nút thật (≥ 44px), đọc được bằng bàn phím.
@@ -118,6 +118,8 @@ Quy tắc:
  - Tài khoản mã qua email: có khóa truy cập thì thư chỉ gửi khi bấm «Gửi mã 6 số tới …» (như cũ); không có khóa thì thư gửi ngay khi vào bước 2 (như cũ).
  - Câu chữ theo bảng: dòng đầu thẻ = tên nơi đăng nhập, tên miền dòng riêng (chữ mono nhỏ); câu phụ khóa truy cập «Dùng vân tay, khuôn mặt, mã PIN của máy hoặc điện thoại.» (bỏ «trên máy này»); gợi ý dưới nút «Cách nhanh và an toàn nhất».
  - Không đổi: bộ đếm 5 lần sai dùng chung mọi cách, lời mời tạo khóa sau khi qua bằng mã, route, schema.
+ - Owner 17/12 09:06 «khi load các form này, tự động auto focus vào ô nhập luôn»: vào màn (và sau mỗi lần đổi cách, hủy khóa truy cập) con trỏ ở sẵn ô nhập mã; màn không có ô nhập thì ở nút chính («Dùng khóa truy cập» / «Gửi mã…»). Không dùng autofocus khi đang tạm khóa. Áp dụng cho cả email-otp-challenge và two-factor-challenge (cùng partial step-two) và trang đặt lại mật khẩu (reset-password: ô đầu tiên; hiện chưa có autofocus).
+ - Owner 17/12 09:06 «tài khoản chưa bật dịch vụ nào thì không đưa ra khuyến nghị đăng nhập bằng dịch vụ đó»: chỉ liệt kê cách tài khoản ĐÃ có — khóa truy cập chỉ khi có khóa cho đúng địa chỉ; mã khôi phục chỉ khi two_factor_recovery_codes còn mã chưa dùng; chỉ còn một cách thì ẩn «Dùng cách khác». Thông báo «trình duyệt chưa dùng được khóa truy cập» chỉ hiện khi tài khoản có khóa.
  - Mở/đóng danh sách «Dùng cách khác» làm ở trình duyệt (Alpine, không gọi máy chủ); chọn một cách mới gọi Livewire (switchMode / sendCode như hiện có).
  - Focus: mở danh sách → tiêu đề «Chọn cách xác minh» (tabindex=-1); đóng → nút «Dùng cách khác»; chọn cách → nút chính hoặc ô nhập của cách đó. Không dùng aria-expanded (danh sách thay chỗ phần thân).
  - Trình duyệt không hỗ trợ khóa truy cập chỉ biết được ở trình duyệt (admin-passkey.js): trang vẫn vẽ cách khóa truy cập trước, rồi đổi ngay sang cách mã kèm thông báo khi bsPasskeyStep báo không hỗ trợ; không để người dùng bấm vào nút khóa vô dụng.
