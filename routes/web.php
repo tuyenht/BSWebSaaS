@@ -16,6 +16,7 @@ use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
+use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
 use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
@@ -128,7 +129,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 // ── Platform plane (Bảo Sơn operator) — dedicated host (PLATFORM_HOST), NO tenant context ──
 // Guest: login + 2-step challenges (reused tenant components, plane-aware via AdminPlane).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware(['web', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', SetLocale::class])
     ->group(function (): void {
         Route::get('/login', Login::class)->name('platform.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('platform.password.request');
@@ -187,7 +188,7 @@ Route::domain((string) config('tenancy.platform_host'))
 // fallback below: back to the console with a notice for a signed-in member who opened it, "not
 // found" otherwise). Registered here, ahead of the tenant admin routes, which would otherwise take it.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware(['web', 'auth.session', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', 'auth.session', SetLocale::class])
     ->group(function (): void {
         Route::get('/'.config('admin.prefix', 'admin').'/{any}', [SessionController::class, 'unknownOnPlatform'])
             ->where('any', '.*')->name('platform.admin-unknown');
@@ -198,7 +199,7 @@ Route::domain((string) config('tenancy.platform_host'))
 // turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
 // what it uses (RequireConsoleAuthenticator, also on /livewire/update).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -303,7 +304,7 @@ if (($signupHost = SignupHost::host()) !== null) {
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
 //    The invitation and support links stay closed on it (their own site.active). ──────────────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
@@ -382,7 +383,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    idle is let through site.active:paused to ResumePausedSite, which opens it for its owner or an admin
 //    and refuses everyone else; RecordAdminVisit notes a member's visit (at most once a day). ─────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware([AddServerTiming::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', 'auth', 'auth.session', 'tenant.member', ResumePausedSite::class, RecordAdminVisit::class, SetLocale::class, TrackSignedInDevice::class])
     ->group(function (): void {
         Route::get('/', Dashboard::class)->name('admin.dashboard');
         // "Thông báo": the reader's own notifications on this site (the bell's "Xem tất cả thông báo").
@@ -589,6 +590,16 @@ Route::get('/two-factor/setup', fn () => response()->json(['message' => 'Two-fac
 //    domains table. Để trong nhóm web mặc định — các middleware web (ShareErrors…)
 //    phụ thuộc session nên không strip; tần suất gọi cực thấp (chỉ lúc cấp cert). ─
 Route::get('/caddy/ask', CaddyAskController::class)->name('caddy.ask');
+
+// ── The admin's empty speculation rules (OwnSpeculationRules): admin and console pages name this
+//    address so Cloudflare Speed Brain stops prefetching their links. Same answer on every host; no
+//    session, no cookie, no tenant; the browser requires this exact content type. ──
+Route::get(OwnSpeculationRules::PATH, fn () => response('{}', 200, [
+    'Content-Type' => 'application/speculationrules+json',
+    'Cache-Control' => 'public, max-age=86400',
+]))
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->name('admin.speculation-rules');
 
 // ── Storefront lead capture (public) — POST /forms/{key}. Registered BEFORE the fallback;
 //    CSRF-exempt (bootstrap/app.php): a session-less public endpoint guarded by Turnstile +
