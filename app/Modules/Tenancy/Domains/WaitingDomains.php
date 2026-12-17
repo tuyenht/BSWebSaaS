@@ -94,6 +94,7 @@ final readonly class WaitingDomains
         $deadline = CarbonImmutable::now()->addSeconds(max(0, $budget));
         $resumeKey = $recent ? self::RECENT_RESUME_KEY : self::RESUME_KEY;
         $after = $this->resumeAfter($resumeKey);
+        /** @var array{verified: list<array{site_id: int, hostname: string, evicted: list<int>, https: list<string>}>, seen: array<string, true>, last: int, stopped: bool} $state */
         $state = ['verified' => [], 'seen' => [], 'last' => $after, 'stopped' => false];
 
         $visit = function (Collection $chunk) use (&$state, $deadline): bool {

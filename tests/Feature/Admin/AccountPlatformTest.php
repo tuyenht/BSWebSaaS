@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -197,6 +199,26 @@ it('puts «Tài khoản của tôi» in the console\'s user menu and «Tùy ch�
         ->assertSee('href="'.e(route('platform.account', ['tab' => 'prefs']).'#ac-h-ntf').'"', false);
 });
 
+it('reminds an operator in the console\'s user menu, with a passkey on the console\'s own address only', function (): void {
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    $operator = consoleOperator();
+    // a passkey made on a website does not work on the console's address
+    Passkey::query()->create(['user_id' => $operator->id, 'rp_id' => 'a.test', 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Máy']);
+
+    $html = (string) $this->actingAs($operator)->get(consoleUrl('/tenants'))->assertOk()->getContent();
+    expect($html)->toContain('data-sec-dot="info"')
+        ->toContain('data-sec-row')
+        ->toContain('href="'.e(route('platform.account', ['tab' => 'security']).'#ac-h-pk').'"')
+        ->toContain('@account-security-changed.window')
+        ->not->toContain(route('admin.account', absolute: false).'?tab=security');
+
+    Passkey::query()->create(['user_id' => $operator->id, 'rp_id' => config('tenancy.platform_host'), 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Máy']);
+
+    expect((string) $this->actingAs($operator)->get(consoleUrl('/tenants'))->assertOk()->getContent())
+        ->toContain('data-sec-dot="none"')
+        ->not->toContain('data-sec-dot="info"');
+});
+
 it('opens within a fixed query budget on the console and reads no website table', function (): void {
     $operator = consoleOperator();
     $read = function (string $tab) use ($operator): array {
@@ -213,7 +235,7 @@ it('opens within a fixed query budget on the console and reads no website table'
     // Every request reads the operator's linked accounts and the sign-in apps of the platform tier;
     // the first also asks the operator's platform roles and the host's domain row, which the test's
     // later requests find memoized.
-    foreach (['profile' => 9, 'sessions' => 5, 'linked' => 5, 'prefs' => 5] as $tab => $budget) {
+    foreach (['profile' => 10, 'sessions' => 6, 'linked' => 6, 'prefs' => 6] as $tab => $budget) { // +1: the account menu's security reminder (one passkey lookup on this address)
         [$count, $sql] = $read($tab);
         expect($count)->toBeLessThanOrEqual($budget, $tab);
         foreach ($sql as $statement) {

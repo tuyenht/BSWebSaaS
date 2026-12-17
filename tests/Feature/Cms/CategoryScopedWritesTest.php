@@ -549,7 +549,7 @@ it('lists posts for a limited member on a flat query budget', function (): void 
     // +1: the «Hướng dẫn» guide, on the first draw only, names the roles that publish and those that
     // send for review — one query for both, at most 20 roles, whatever the number of rows (the
     // workflow it words is the one the role card already read).
-    expect($unlimited)->toBeLessThanOrEqual(21)
+    expect($unlimited)->toBeLessThanOrEqual(22) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($limited)->toBeLessThanOrEqual($unlimited + 4);
 });
 

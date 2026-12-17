@@ -406,7 +406,7 @@ it('opens a plan in the editor on a fixed query budget, whatever the number of p
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => $plan->id]);
 
     expect($count())->toBe($few)
-        ->and($few)->toBeLessThanOrEqual(7); // measured at 7 when the budget was set
+        ->and($few)->toBeLessThanOrEqual(8); // measured at 7 when the budget was set; +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('says in plain words why its sales catalog refuses a plan going on sale or a table edited by hand', function (): void {
