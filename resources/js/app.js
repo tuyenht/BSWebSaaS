@@ -169,7 +169,9 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             window.bsStagePickerFiles(files);
-            this.$wire.openPickerSource('device');
+            this.$wire.openPickerSource('device')?.catch?.(() => {
+                window.__pendingPickerFiles = null; // a failed open must not leave files for the next shot
+            });
         },
     }));
 });
@@ -218,7 +220,9 @@ document.addEventListener('alpine:init', () => {
                 this._camera = createPickerCamera(this.$el, (files) => {
                     // added to shots staged earlier but not yet collected by the uploader
                     window.bsStagePickerFiles(files, 'image/', true);
-                    this.$wire.openPickerSource('device');
+                    this.$wire.openPickerSource('device')?.catch?.(() => {
+                        window.__pendingPickerFiles = null;
+                    });
                 });
             }
         },
