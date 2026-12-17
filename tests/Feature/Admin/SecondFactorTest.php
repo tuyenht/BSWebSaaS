@@ -324,7 +324,14 @@ it('keeps the wait on screen when switching code kind while locked', function ()
     foreach (range(1, 6) as $ignored) {
         $page->set('code', '000000')->call('verify');
     }
-    $page->call('useMethod', 'recovery')->assertSet('method', 'recovery')->assertSet('code', '')->assertHasErrors('code');
+    // the lock line says the wait once, the recovery field closed under its own hint
+    $page->call('useMethod', 'recovery')->assertSet('method', 'recovery')->assertSet('code', '')
+        ->assertSet('pkMsg', 'locked')
+        ->assertSee(__('auth.step2_pk_locked'))
+        ->assertSee(__('auth.step2_hint_recovery'))
+        ->assertHasNoErrors('code')
+        ->assertDispatched('auth-focus', field: 'step2-msg');
+    expect($page->html())->toMatch('/<input id="code"[^>]*\sdisabled/');
 });
 
 it('says a resent code in a toast, and words a resend too soon in the language just switched to', function (): void {

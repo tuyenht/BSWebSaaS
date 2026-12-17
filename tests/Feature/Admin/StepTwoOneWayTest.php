@@ -232,16 +232,44 @@ it('keeps one budget of wrong tries across the ways', function (): void {
     $this->assertGuest();
 });
 
+it('says the lock on the passkey way when the app codes spent the budget', function (): void {
+    $this->freezeSecond();
+    [$user] = oneWayMember(true, true);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->call('useMethod', 'code');
+    foreach (range(1, SecondFactorGuesses::ATTEMPTS) as $ignored) {
+        $page->set('code', '000000')->call('verify')->assertHasErrors('code');
+    }
+    expect(RateLimiter::tooManyAttempts(SecondFactorGuesses::key($user), SecondFactorGuesses::ATTEMPTS))->toBeTrue();
+
+    // the passkey way drawn as the board's locked state: the line once, the button closed
+    $page->call('openMethods')->call('useMethod', 'pk')
+        ->assertSet('pkMsg', 'locked')
+        ->assertSee(__('auth.step2_pk_locked'))
+        ->assertDispatched('step2-passkey-locked')
+        ->assertDispatched('auth-focus', field: 'step2-pk');
+    expect($page->html())->toMatch('/<button type="button" id="step2-pk"[^>]*aria-disabled="true"/')
+        ->and(substr_count($page->html(), e(__('auth.step2_pk_locked'))))->toBe(1);
+
+    // and its click opens no prompt
+    $page->call('passkeyBegin')->assertSet('pkState', '')->assertDispatched('step2-passkey-abort');
+    $this->assertGuest();
+});
+
 it('remembers no way: a new visit opens on the safest again, and no cookie is set', function (): void {
     oneWayMember(true, true);
 
-    Livewire::test(TwoFactorChallenge::class)->call('useMethod', 'recovery')->assertSet('method', 'recovery');
+    $page = Livewire::test(TwoFactorChallenge::class);
+    // what the screen itself keeps (the waiting member, the passkey challenge): picking adds nothing
+    $keys = collect(session()->all())->keys()->sort()->values()->all();
+    $page->call('useMethod', 'recovery')->assertSet('method', 'recovery');
     expect(Cookie::getQueuedCookies())->toBe([]);
 
     Livewire::test(TwoFactorChallenge::class)
         ->assertSet('method', '')
         ->assertSee(__('auth.step2_pk_use'))
         ->assertDontSee(__('auth.step2_hint_recovery'));
+    expect(collect(session()->all())->keys()->sort()->values()->all())->toBe($keys);
 });
 
 it('makes every row a real button', function (): void {

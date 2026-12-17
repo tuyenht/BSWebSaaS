@@ -1310,6 +1310,9 @@ label.text-base {
 
 .auth-submit--secondary.auth-step-send {
   font-weight: 500;
+  /* the board's edge (3.62:1 on white) and text, here only: the shared secondary keeps its own */
+  border-color: #80869a;
+  color: #3c4765;
 }
 
 .auth-submit svg.auth-spinner {

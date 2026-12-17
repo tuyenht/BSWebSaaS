@@ -152,8 +152,8 @@ trait PasskeySecondStep
 
     /**
      * A way picked from the list: it shows on its own, empty, with the cursor on its button or field.
-     * A lock covers every way, so its line stays, and the cursor goes to that line when the way's
-     * field is closed by it.
+     * A spent budget covers every way (also when the app's codes spent it), so the lock line shows
+     * with the way's button or field closed, and the cursor goes to that line when the way has a field.
      */
     public function useMethod(string $method): void
     {
@@ -169,19 +169,16 @@ trait PasskeySecondStep
         $this->method = $method;
         $this->methodsOpen = false;
         $this->pkFallback = false;
-        $this->pkMsg = $this->lockedNow() ? 'locked' : '';
+        $this->pkMsg = '';
         $this->reset('code');
         $this->resetErrorBag();
-        $this->methodChosen();
+        $this->passkeyLocked();
         $this->focusField(match (true) {
             $method === 'pk' => 'step2-pk',
             $this->lockedNow() => 'step2-msg',
             default => $this->codeFocusId(),
         });
     }
-
-    /** What else a screen does when a way is picked (the app's screen keeps saying a spent budget). */
-    protected function methodChosen(): void {}
 
     /** Where the cursor goes for the code way: its field (the emailed step may first ask to send). */
     protected function codeFocusId(): string
