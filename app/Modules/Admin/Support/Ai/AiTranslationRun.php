@@ -27,10 +27,15 @@ use Throwable;
  *  - Fill only: the target must have no version, or one with none of its fields filled
  *    (AiTranslatable::filled, checked again under the item's row lock before anything is written).
  *    «Dịch lại bản X» (owner's decision of 07/12) is the one exception: a run of ONE language asked
- *    with $replace, once the member confirmed it in the editor, translates the saved source again over
- *    a version that holds text; the item writes it as the member's own save would
- *    (AiTranslatable::write, its refusals in AiTranslatable::replaceRefusal, read before the call and
- *    again under the row lock). Its words are held and charged exactly as a fill's.
+ *    with the fingerprint of the version the member confirmed (plan() with $replace returns it,
+ *    AiTranslatable::version), translates the saved source again over a version that holds text; the
+ *    item writes it as the member's own save would (AiTranslatable::write, its refusals in
+ *    AiTranslatable::replaceRefusal). Both are read before the AI is called (a confirmation sent
+ *    twice, or from a dialog read before another tab translated or saved that version, is refused
+ *    there: nothing called, nothing charged) and again under the row lock before anything is charged
+ *    (a save landing while the AI works). A write the member's own save would see refused
+ *    (AiWriteRefused) is answered in plain words, its charge going back with the savepoint. Its
+ *    words are held and charged exactly as a fill's.
  *  - What is sent, in ONE call per part: the item's short fields, then its body's texts, each
  *    distinct text once.
  *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
@@ -76,7 +81,7 @@ use Throwable;
  * Every read and write runs in the current site's tenant context. Holds no state.
  *
  * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null}
- * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int}
+ * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int, version: string}
  * @phpstan-type Source array{refused: Result|null, texts: list<string>, words: int, saved: array{fields: array<string, string>, body: array<array-key, mixed>, segments: list<array{id: string, type: string, text: string}>}}
  *
  * @phpstan-import-type Saved from AiTranslatable
@@ -113,7 +118,8 @@ final readonly class AiTranslationRun
      * sent, nothing charged) when the source cannot be sent, no language is empty, or the parts together
      * need more words than the month has left. Charges nothing: each part holds and pays its own words.
      *
-     * With $replace (one language: «Dịch lại bản X»), the version may hold text: it is counted as is.
+     * With $replace (one language: «Dịch lại bản X»), the version may hold text: it is counted as is,
+     * and `version` is its fingerprint (AiTranslatable::version), which the run is sent back with.
      *
      * @param  list<string>  $codes
      * @return Plan
@@ -143,7 +149,8 @@ final readonly class AiTranslationRun
             return self::refusePlan(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
         }
 
-        return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate)];
+        return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate),
+            'version' => $replace ? $item->version($empty[0]) : ''];
     }
 
     /**
@@ -174,21 +181,22 @@ final readonly class AiTranslationRun
     }
 
     /**
-     * One part: translate $item's saved $from version into its empty $to version; with $replace (the
-     * member confirmed «Dịch lại bản X»), also over the text $to holds.
+     * One part: translate $item's saved $from version into its empty $to version; with $version (the
+     * member confirmed «Dịch lại bản X» of the version with that fingerprint), also over the text $to
+     * holds, as long as it is still that version.
      *
      * @return Result
      */
-    public function run(AiTranslatable $item, string $from, string $to, bool $replace = false): array
+    public function run(AiTranslatable $item, string $from, string $to, ?string $version = null): array
     {
         $source = $this->source($item, $from);
         if ($source['refused'] !== null) {
             return $source['refused'];
         }
-        if (! $replace && $this->filled($item, $to)) {
+        if ($version === null && $this->filled($item, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
         }
-        $why = $replace ? $item->replaceRefusal($to) : null;
+        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
         if ($why !== null) {
             return self::refuse(__($why));
         }
@@ -212,14 +220,28 @@ final readonly class AiTranslationRun
         try {
             // read again under the job's lock: a part that wrote this language lets the lock go only after
             // its commit, so one that finished since the check above is seen here, before anything is paid
-            // (inside the try: the slot goes in the finally, even when the read fails)
-            if (! $replace && $this->filled($item, $to)) {
+            // (inside the try: the slot goes in the finally, even when the read fails); for «Dịch lại» the
+            // version must still be the one confirmed, so a confirmation sent again is refused here
+            if ($version === null && $this->filled($item, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, $replace, &$reached, &$partial): array {
-                return $this->translate($item, $from, $to, $source, $slot, $replace, $reached, $partial);
+            $why = $version !== null ? self::replaceRefusal($item, $to, $version) : null;
+            if ($why !== null) {
+                return self::refuse(__($why));
+            }
+            $result = DB::transaction(function () use ($item, $from, $to, $source, $slot, $version, &$reached, &$partial): array {
+                return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
             });
             $written = $result['ok'];
+        } catch (AiWriteRefused $e) {
+            // the version could not take the answer, as the member's own save would be refused: the
+            // savepoint that settled the hold was rolled back (nothing written, nothing charged); the paid
+            // call counts toward the pause and is recorded with nothing charged
+            $slot->unsettled();
+            $this->ai->failed(AiTask::Translate, $siteId);
+            DB::transaction(fn () => $this->record($slot, 'skipped', 'refused'));
+
+            return self::refuse($e->getMessage());
         } catch (Throwable $e) {
             // the savepoint that settled the hold was rolled back: the hold is back, and is let go
             $slot->unsettled();
@@ -259,12 +281,12 @@ final readonly class AiTranslationRun
      * Hold the words, call the AI, and write the version with the words of what came back translated.
      *
      * @param  Source  $source
-     * @param  bool  $replace  the member confirmed that the text $to holds is replaced
+     * @param  string|null  $version  the fingerprint of the version in $to the member confirmed to replace
      * @param  bool  $reached  set once the AI is called
      * @param  bool  $partial  set when the version is written from fewer than PARTIAL_MIN_PERCENT of the words held
      * @return Result
      */
-    private function translate(AiTranslatable $item, string $from, string $to, array $source, AiSlot $slot, bool $replace, bool &$reached, bool &$partial): array
+    private function translate(AiTranslatable $item, string $from, string $to, array $source, AiSlot $slot, ?string $version, bool &$reached, bool &$partial): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
@@ -321,14 +343,14 @@ final readonly class AiTranslationRun
         }
 
         // the item's row first, as every writer of it takes it; then the target must still be empty, or
-        // (a confirmed «Dịch lại») still be one the member may write over now
+        // (a confirmed «Dịch lại») still be the version confirmed, one the member may write over now
         $item->lock();
         $filled = $this->filled($item, $to);
-        $why = $replace ? $item->replaceRefusal($to) : ($filled ? 'entries.ai.err_filled' : null);
+        $why = $version !== null ? self::replaceRefusal($item, $to, $version) : ($filled ? 'entries.ai.err_filled' : null);
         if ($why !== null) {
             // the AI was paid for and nothing is written: counted toward the pause, and recorded
             $this->ai->failed(AiTask::Translate, $slot->siteId);
-            $this->record($slot, 'skipped', $replace ? 'refused' : 'filled');
+            $this->record($slot, 'skipped', $version !== null ? 'refused' : 'filled');
 
             return self::refuse(__($why, ['lang' => $toName]));
         }
@@ -512,7 +534,27 @@ final readonly class AiTranslationRun
     /** @return Plan */
     private static function refusePlan(mixed $message): array
     {
-        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'codes' => [], 'words' => 0, 'parts' => 0];
+        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'codes' => [], 'words' => 0, 'parts' => 0, 'version' => ''];
+    }
+
+    /**
+     * Why «Dịch lại bản X» of the version in $to cannot run now (a lang key), or null: the item's own
+     * refusals (AiTranslatable::replaceRefusal), then a version no longer the one confirmed ($version).
+     */
+    private static function replaceRefusal(AiTranslatable $item, string $to, string $version): ?string
+    {
+        return $item->replaceRefusal($to) ?? (hash_equals($item->version($to), $version) ? null : 'entries.ai.err_changed');
+    }
+
+    /**
+     * The fingerprint of a version (AiTranslatable::version) from what is stored of it, as read from the
+     * database (raw values: the same rows give the same fingerprint, any saved change another).
+     *
+     * @param  list<array<string, mixed>|null>  $rows
+     */
+    public static function fingerprint(array $rows): string
+    {
+        return hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /**

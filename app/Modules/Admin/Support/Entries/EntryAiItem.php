@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Ai\AiTranslationRun;
+use App\Modules\Admin\Support\Ai\AiWriteRefused;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -17,15 +20,18 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Auth\Access\AuthorizationException;
 use LogicException;
 
 /**
  * One post or page as «Dịch bằng AI» fills its versions (EntryAiTranslation, Ai\AiTranslationRun): the
- * title, the short description, the Google title and description (varchar(255) each) and the body's
- * texts (BlockLayoutTranslation), written back as a version not yet published.
+ * title, the short description, the Google title and description (each kept to what the editor saves,
+ * EntryContentRules) and the body's texts (BlockLayoutTranslation), written back as a version not yet
+ * published.
  *
  * «Dịch lại bản X» (a version that holds text, the member having confirmed it is replaced) writes as
  * the member's own save from the editor would ($actor): a live post or page whose edits this member
@@ -34,15 +40,17 @@ use LogicException;
  * version; otherwise the version is written in place, its link and status kept, and on live content
  * the text it held and the new one are both kept in the history (RecordEntryRevision). Refused while
  * the post is approved for later (nothing is written to it until «Hủy hẹn giờ») or its change was sent
- * for review.
+ * for review; a change the member's own save would see refused (its checks, the category limits) is
+ * answered with that save's words (Ai\AiWriteRefused). The version's fingerprint (version()) is its
+ * stored row and the post's pending change, as read.
  *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Written from AiTranslatable
  */
 final readonly class EntryAiItem implements AiTranslatable
 {
-    /** The translatable text fields beside the body, as stored, with the size of each (varchar(255)). */
-    private const array FIELDS = ['title' => 255, 'excerpt' => 255, 'seo_title' => 255, 'seo_description' => 255];
+    /** The translatable text fields beside the body, as stored, each with the most the editor saves (EntryContentRules::rules). */
+    private const array FIELDS = ['title' => EntryContentRules::TITLE_MAX, 'excerpt' => 255, 'seo_title' => 255, 'seo_description' => 255];
 
     private const array WORDS = [
         'source' => 'entries.ai.err_source',
@@ -134,6 +142,15 @@ final readonly class EntryAiItem implements AiTranslatable
         return null;
     }
 
+    public function version(string $to): string
+    {
+        $row = EntryTranslation::query()->where('entry_id', $this->entry->id)->where('locale', $to)
+            ->first(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'body', 'status', 'updated_at']);
+        $change = EntryDraft::query()->where('entry_id', $this->entry->id)->first(['content', 'workflow_state', 'updated_at']);
+
+        return AiTranslationRun::fingerprint([$row?->getAttributes(), $change?->getAttributes()]);
+    }
+
     public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array
     {
         $built = $this->layout->applyTranslations($saved['body'], $byId, $from, $to);
@@ -192,7 +209,17 @@ final readonly class EntryAiItem implements AiTranslatable
         $drafts = app(SaveEntryDraft::class);
         if ($drafts->holdsBack($entry, $actor)) {
             // the link is the change's, else the live one: left out, it is kept
-            $drafts->handle($entry, $actor, $to, $text);
+            try {
+                $change = $drafts->handle($entry, $actor, $to, $text);
+            } catch (EntryDraftRejectedException $e) {
+                throw new AiWriteRefused($e->userMessage(), previous: $e);
+            } catch (AuthorizationException $e) {
+                throw new AiWriteRefused($e->getMessage() !== '' ? $e->getMessage() : Cast::string(__('entries.err_update_forbidden')), previous: $e);
+            }
+            if (! $change->wasRecentlyCreated && ! $change->wasChanged()) {
+                // the same text again: the change is still saved, so its fingerprint moves on
+                $change->touch();
+            }
 
             return;
         }
@@ -205,6 +232,10 @@ final readonly class EntryAiItem implements AiTranslatable
             $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);
         }
         $target->fill($text)->save();
+        if (! $target->wasChanged()) {
+            // the same text again: the version is still saved, so its fingerprint moves on
+            $target->touch();
+        }
         $this->media->reconcile($entry);
         if ($live) {
             $revisions->forLocale($entry, $target, RevisionKind::Edit, $actor);

@@ -6,7 +6,9 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
+use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
@@ -17,7 +19,9 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Workflow\Models\Workflow;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -27,7 +31,8 @@ use Livewire\Livewire;
 /*
  * «Dịch lại bản X» (owner's decision of 07/12): on a language version that already holds text, the
  * editor's AI button translates the SAVED source again over it, once the member confirmed it (the
- * endpoint refuses without `replace`). The words are held and charged as a fill's; the version is
+ * endpoint refuses without `replace` and the fingerprint of the version the confirmation was read
+ * from; a version changed since is refused before anything is charged). The words are held and charged as a fill's; the version is
  * written as the member's own save would be: on live content the old and the new text go into the
  * history, a member without the publish right gets a pending change (visitors keep the live version),
  * and a product gets a draft until «Đăng». The AI is faked (laravel/ai), never a real call.
@@ -98,6 +103,49 @@ function artReturned(Testable $c): mixed
     return $c->effects['returns'][0] ?? null;
 }
 
+/**
+ * The browser's «Dịch lại bản X»: the plan (the words the confirmation shows and the fingerprint of the
+ * version it was read from), then, once confirmed, the run sent with both.
+ */
+function artConfirm(Testable $c, string $code = 'en'): Testable
+{
+    $plan = artReturned($c->call('aiTranslatePlan', [$code], true));
+    expect($plan['ok'])->toBeTrue();
+
+    return $c->call('aiTranslate', $code, true, $plan['version'] ?? null);
+}
+
+/** The fingerprint a plan of «Dịch lại bản X» returns, read now (an open confirmation dialog holds it). */
+function artVersion(Testable $c, string $code = 'en'): ?string
+{
+    $plan = artReturned($c->call('aiTranslatePlan', [$code], true));
+    expect($plan['ok'])->toBeTrue();
+
+    return $plan['version'] ?? null;
+}
+
+/**
+ * The AI faked as in beforeEach, counting its calls; $during runs inside the call (another tab saving
+ * while the AI works).
+ */
+function artCounted(?Closure $during = null): stdClass
+{
+    $calls = new stdClass;
+    $calls->n = 0;
+    TextTranslationAgent::fake(function (string $prompt) use ($calls, $during): array {
+        $calls->n++;
+        if ($during !== null) {
+            $during();
+        }
+
+        return ['translations' => array_map(fn (string $text): string => preg_match('/^\s*</', $text) === 1
+            ? (string) preg_replace('/>([^<>]+)</u', '>EN: $1<', $text)
+            : 'EN: '.$text, json_decode($prompt, true))];
+    });
+
+    return $calls;
+}
+
 function artEn(Entry $entry): EntryTranslation
 {
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', 'en')->firstOrFail();
@@ -135,7 +183,7 @@ it('offers «Dịch lại bản X» on a version that holds text and, once confi
             ->and(artUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
 
-        $result = artReturned($c->call('aiTranslate', 'en', true));
+        $result = artReturned($c->call('aiTranslate', 'en', true, $plan['version'] ?? null));
         $en = artEn($page);
         expect($result['ok'])->toBeTrue()
             ->and($en->title)->toBe('EN: Giới thiệu công ty')
@@ -159,11 +207,16 @@ it('never writes over a version without the confirmation, calling nothing and ch
         artEnglish();
         $page = artPage($member);
 
-        foreach ([[], [false], ['yes'], [1]] as $flag) {
+        // without `replace`, or with it but without the fingerprint of a confirmed plan
+        foreach ([[], [false], ['yes'], [1], [true], [true, null], [true, ''], [true, 7]] as $flag) {
             $c = artOpen($member, $page)->call('aiTranslate', 'en', ...$flag);
             expect(artReturned($c)['ok'])->toBeFalse()
                 ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']));
         }
+        // a fingerprint no plan gave
+        $c = artOpen($member, $page)->call('aiTranslate', 'en', true, str_repeat('0', 64));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_changed'));
         // the plan without it counts no version that holds text
         expect(artReturned(artOpen($member, $page)->call('aiTranslatePlan', ['en']))['ok'])->toBeFalse()
             ->and(artEn($page)->title)->toBe('About us')
@@ -194,14 +247,16 @@ it('refuses past the month\'s AI words in plain words, keeping the version and c
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         artEnglish();
-        aiWordsPlan(5);
         $page = artPage($member);
 
+        // the dialog was opened while the month still had the words
         $c = artOpen($member, $page);
+        $version = artVersion($c);
+        aiWordsPlan(5);
         $plan = artReturned($c->call('aiTranslatePlan', ['en'], true));
         expect($plan['ok'])->toBeFalse()->and($plan['message'])->toContain('chỉ còn 5 từ');
 
-        $c->call('aiTranslate', 'en', true);
+        $c->call('aiTranslate', 'en', true, $version);
         expect(artReturned($c)['ok'])->toBeFalse()
             ->and(artReturned($c)['message'])->toStartWith('Cần ')->toContain('chỉ còn 5 từ')
             ->and(artEn($page)->title)->toBe('About us')
@@ -232,7 +287,7 @@ it('keeps the text it replaced and the new one in the history of a live page, as
         $page = artPage($member, $member);
         expect($page->status)->toBe('published');
 
-        $c = artOpen($member, $page)->call('aiTranslate', 'en', true);
+        $c = artConfirm(artOpen($member, $page));
         expect(artReturned($c)['ok'])->toBeTrue()
             ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
             ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
@@ -258,7 +313,7 @@ it('puts the translation into a pending change for a member without the publish 
 
         $c = artOpen($writer, $page);
         expect($c->get('aiBar')['replace'])->toBeTrue();
-        $c->call('aiTranslate', 'en', true);
+        artConfirm($c);
         expect(artReturned($c)['ok'])->toBeTrue();
 
         $change = EntryDraft::query()->where('entry_id', $page->id)->sole();
@@ -273,12 +328,13 @@ it('puts the translation into a pending change for a member without the publish 
     });
 });
 
-it('translates a product\'s language again into its draft, the visible version and its link kept', function (): void {
+/** A product of site 1 in Vietnamese whose English version holds a name, and a member who manages products. @return array{0: User, 1: Product} */
+function artProduct(): array
+{
     $member = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'art-catalog', ['catalog.view', 'catalog.manage']));
     $member = $member->fresh() ?? $member;
-
-    app(Tenancy::class)->enter(1, function () use ($member): void {
+    $product = app(Tenancy::class)->enter(1, function (): Product {
         artEnglish();
         $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
         $category->translations()->create(['locale' => 'vi', 'name' => 'Dụng cụ', 'slug' => 'dung-cu-'.Str::lower(Str::random(6))]);
@@ -288,11 +344,21 @@ it('translates a product\'s language again into its draft, the visible version a
         $product->translations()->create(['locale' => 'en', 'name' => 'Old drill bit', 'slug' => 'old-drill-bit']);
         $product->assignCategories([$category->id]);
 
+        return $product;
+    });
+
+    return [$member, $product];
+}
+
+it('translates a product\'s language again into its draft, the visible version and its link kept', function (): void {
+    [$member, $product] = artProduct();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
         $c = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
         expect($c->get('aiBar')['label'])->toBe('Dịch lại bản Tiếng Anh')
             ->and($c->get('aiBar')['ask']['text'])->toContain('lưu thành bản nháp');
 
-        $c->call('aiTranslate', 'en', true);
+        artConfirm($c);
         expect(artReturned($c)['ok'])->toBeTrue();
         $draft = ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->sole();
         $visible = ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->sole();
@@ -300,5 +366,238 @@ it('translates a product\'s language again into its draft, the visible version a
             ->and($draft->slug)->toBe('old-drill-bit')
             ->and($visible->name)->toBe('Old drill bit')
             ->and(artUsed())->toBe(AiWordQuota::words(['Mũi khoan hợp kim', 'Khoan thép nhanh', '<p>Mũi khoan <strong>bền</strong></p>']));
+    });
+});
+
+it('refuses a product\'s confirmation once its draft was saved elsewhere, calling nothing and charging nothing', function (): void {
+    [$member, $product] = artProduct();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
+        $calls = artCounted();
+        $c = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
+        $version = artVersion($c);
+
+        // another tab saves a draft of the English version while the dialog is open
+        ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Hand-written drill', 'slug' => 'old-drill-bit']);
+
+        $c->call('aiTranslate', 'en', true, $version);
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_changed'))
+            ->and($calls->n)->toBe(0)
+            ->and(ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->value('name'))->toBe('Hand-written drill')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('refuses a confirmation from a dialog read before the version was translated again, so a second tab neither calls nor charges', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $calls = artCounted();
+
+        // two tabs open the same confirmation
+        $first = artOpen($member, $page);
+        $second = artOpen($member, $page);
+        $firstVersion = artVersion($first);
+        $secondVersion = artVersion($second);
+        expect($secondVersion)->toBe($firstVersion);
+
+        $first->call('aiTranslate', 'en', true, $firstVersion);
+        expect(artReturned($first)['ok'])->toBeTrue();
+        $charged = artUsed();
+        expect($charged)->toBe(AiWordQuota::words(artSent()));
+
+        $second->call('aiTranslate', 'en', true, $secondVersion);
+        expect(artReturned($second)['ok'])->toBeFalse()
+            ->and(artReturned($second)['message'])->toBe(__('entries.ai.err_changed'))
+            ->and($calls->n)->toBe(1)
+            ->and(artUsed())->toBe($charged);
+    });
+});
+
+it('refuses a confirmation once the version was saved by hand elsewhere, keeping that text', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $calls = artCounted();
+        $c = artOpen($member, $page);
+        $version = artVersion($c);
+
+        artEn($page)->update(['title' => 'Written by hand']);
+
+        $c->call('aiTranslate', 'en', true, $version);
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_changed'))
+            ->and($calls->n)->toBe(0)
+            ->and(artEn($page)->title)->toBe('Written by hand')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('refuses, charging nothing, when the version is saved by hand while the AI works', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $calls = artCounted(function () use ($page): void {
+            // another tab's save lands during the call
+            EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'en')->update(['title' => 'Saved meanwhile', 'updated_at' => now()->addSecond()]);
+        });
+
+        $c = artConfirm(artOpen($member, $page));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.ai.err_changed'))
+            ->and($calls->n)->toBe(1)
+            ->and(artEn($page)->title)->toBe('Saved meanwhile')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('runs again only from a new confirmation: the same one sent twice is refused the second time', function (): void {
+    $member = artMember();
+
+    $calls = artCounted();
+    $words = AiWordQuota::words(artSent());
+    // each request commits on its own, as in the browser (a written part keeps its slot until then)
+    [$page, $version] = app(Tenancy::class)->enter(1, function () use ($member, $words): array {
+        artEnglish();
+        $page = artPage($member);
+        $c = artOpen($member, $page);
+        $version = artVersion($c);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['ok'])->toBeTrue()
+            ->and(artUsed())->toBe($words);
+
+        return [$page, $version];
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $page, $version, $calls, $words): void {
+        // the same confirmation sent again (a double click, a retried request)
+        $c = artOpen($member, $page);
+        expect(artReturned($c->call('aiTranslate', 'en', true, $version))['message'])->toBe(__('entries.ai.err_changed'))
+            ->and($calls->n)->toBe(1)
+            ->and(artUsed())->toBe($words);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $page, $calls, $words): void {
+        // a new confirmation runs, and is charged again
+        $c = artConfirm(artOpen($member, $page));
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and($calls->n)->toBe(2)
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
+            ->and(artUsed())->toBe($words * 2);
+    });
+});
+
+it('refuses a post approved for later, calling nothing and charging nothing', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $calls = artCounted();
+        $c = artOpen($member, $page);
+        $version = artVersion($c);
+
+        Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay(), 'scheduled_by' => $member->id]);
+
+        $plan = artReturned($c->call('aiTranslatePlan', ['en'], true));
+        expect($plan['ok'])->toBeFalse()->and($plan['message'])->toBe(__('entries.err_approved_later'));
+        $c->call('aiTranslate', 'en', true, $version);
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_approved_later'))
+            ->and($calls->n)->toBe(0)
+            ->and(artEn($page)->title)->toBe('About us')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('refuses a post whose change was sent for review, calling nothing and charging nothing', function (): void {
+    $author = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($author, 'art-author', ['entries.view', 'entries.edit.own', 'entries.submit']));
+    $author = $author->fresh() ?? $author;
+
+    app(Tenancy::class)->enter(1, function () use ($author): void {
+        artEnglish();
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-'.Str::lower(Str::random(6))]);
+        ContentSection::query()->firstOrCreate(['key' => 'tin-tuc'], ['label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id]);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now(), 'author_id' => $author->id, 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Bản tin', 'slug' => 'ban-tin-'.Str::lower(Str::random(6)), 'status' => 'published',
+            'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Mở đầu']]]]]);
+        $post->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news-'.Str::lower(Str::random(6)), 'status' => 'published',
+            'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Opening']]]]]);
+        $post->assignCategories([$category->id]);
+        $workflow = Workflow::query()->create(['key' => 'admin_approval', 'name' => 'Duyệt bài', 'applies_to_type' => 'tin-tuc', 'template' => 'admin_approval', 'is_active' => true]);
+        foreach ([['key' => 'draft', 'label' => 'Bản nháp', 'is_initial' => true], ['key' => 'pending', 'label' => 'Chờ duyệt'], ['key' => 'published', 'label' => 'Đã đăng', 'is_published' => true]] as $state) {
+            $workflow->states()->create($state);
+        }
+        foreach ([
+            ['key' => 'submit', 'label' => 'Gửi duyệt', 'from_state' => 'draft', 'to_state' => 'pending', 'required_permission' => 'entries.submit'],
+            ['key' => 'approve', 'label' => 'Duyệt đăng', 'from_state' => 'pending', 'to_state' => 'published', 'required_permission' => 'entries.approve'],
+            ['key' => 'reject', 'label' => 'Trả lại', 'from_state' => 'pending', 'to_state' => 'draft', 'required_permission' => 'entries.review', 'requires_note' => true],
+        ] as $transition) {
+            $workflow->transitions()->create($transition);
+        }
+        $post = $post->fresh() ?? $post;
+
+        // the author's English change, sent for review
+        $change = app(SaveEntryDraft::class)->handle($post, $author, 'en', ['title' => 'News, edited']);
+        app(ApplyEntryDraftTransition::class)->handle($post, 'en', $author, 'submit', $change->version());
+        $calls = artCounted();
+
+        $c = artOpen($author, $post);
+        $plan = artReturned($c->call('aiTranslatePlan', ['en'], true));
+        expect($plan['ok'])->toBeFalse()->and($plan['message'])->toBe(__('entries.change_err_change_locked'));
+        $c->call('aiTranslate', 'en', true, str_repeat('0', 64));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.change_err_change_locked'))
+            ->and($calls->n)->toBe(0)
+            ->and(EntryDraft::query()->where('entry_id', $post->id)->sole()->content['locales']['en']['title'])->toBe('News, edited')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('says in plain words why a pending change cannot take the translation, charging nothing', function (): void {
+    $publisher = artMember();
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.any']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        artEnglish();
+        $page = artPage($publisher, $publisher);
+        // the writer's English change holds a link the editor's checks no longer pass (the translation keeps it)
+        $change = app(SaveEntryDraft::class)->handle($page, $writer, 'en', ['title' => 'Hand title']);
+        $content = $change->content;
+        $content['locales']['en']['slug'] = 'Không Hợp Lệ';
+        $change->update(['content' => $content]);
+        $calls = artCounted();
+
+        $c = artConfirm(artOpen($writer, $page));
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.change_err_content_invalid'))
+            ->and($calls->n)->toBe(1)
+            ->and(EntryDraft::query()->where('entry_id', $page->id)->sole()->content['locales']['en']['title'])->toBe('Hand title')
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('keeps a translated title to what the editor saves (200 characters)', function (): void {
+    $member = artMember();
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => $text === 'Giới thiệu công ty' ? str_repeat('word ', 60) : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+
+        $c = artConfirm(artOpen($member, $page));
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe(trim(str_repeat('word ', 40)))
+            ->and(mb_strlen(artEn($page)->title))->toBeLessThanOrEqual(200);
     });
 });

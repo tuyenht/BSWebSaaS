@@ -13,7 +13,7 @@
      the job card above the bar says how far it is, and «Hủy» sends no further part (what finished stays and
      is the only thing charged). «Dịch lại bản X» (a version that holds text) asks first with the editor's
      confirmation ($bsConfirm): the version's text is replaced, using the plan's words; only a confirmed
-     run is sent, with `replace`. The wrapper only shares the run's state between the card and the button. --}}
+     run is sent, with `replace` and the plan's fingerprint of the version (refused once it changed). The wrapper only shares the run's state between the card and the button. --}}
 <div class="contents" @if ($aiRuns) x-data="{
          aiBusy: false, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
          aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'replace' => $aiBar['replace'] ?? false, 'ask' => $aiBar['ask'] ?? [], 'job' => $aiBar['job'] ?? []]) }},
@@ -43,7 +43,7 @@
              if (! this.aiMany) {
                  const code = plan.codes[0];
                  this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
-                 try { await $wire.aiTranslate(code, this.aiBar.replace) } catch (e) {}
+                 try { await $wire.aiTranslate(code, this.aiBar.replace, plan.version) } catch (e) {}
                  this.aiBusy = false; this.aiPending = [];
                  return;
              }

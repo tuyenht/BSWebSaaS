@@ -27,6 +27,9 @@ final readonly class EntryContentRules
 {
     public const string SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
 
+    /** The most characters a title is saved with (one an AI translation writes is kept to it too). */
+    public const int TITLE_MAX = 200;
+
     /**
      * Who a post is by, as readers see it (entry_translations.author_name, varchar(80)): one line of
      * plain text naming a team or department, never a staff account.
@@ -123,7 +126,7 @@ final readonly class EntryContentRules
     public function rules(array|Closure $keptRefs = []): array
     {
         return [
-            'title' => ['required', 'string', 'max:200'],
+            'title' => ['required', 'string', 'max:'.self::TITLE_MAX],
             'slug' => ['required', 'string', 'max:200', 'regex:'.self::SLUG_PATTERN],
             'blocks' => [$this->blocks->keeping($keptRefs)],
             'excerpt' => ['nullable', 'string', 'max:255'],

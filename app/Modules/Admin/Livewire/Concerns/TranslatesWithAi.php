@@ -25,8 +25,9 @@ use Throwable;
  * empty version it names that one. On a version that holds text it is «Dịch lại bản X» (owner's decision
  * of 07/12): the browser asks the plan, then the editor's usual confirmation ($bsConfirm) saying that the
  * version's text is replaced and how many AI words it uses, and only once confirmed sends aiTranslate()
- * with `replace` (refused without it); the item writes it as this member's own save would
- * (AiTranslatable::write). The browser first asks aiTranslatePlan() for the whole run (the
+ * with `replace` and the plan's fingerprint of that version (refused without them, and when the version
+ * changed since: another tab translated or saved it, or the same confirmation was sent twice); the item
+ * writes it as this member's own save would (AiTranslatable::write). The browser first asks aiTranslatePlan() for the whole run (the
  * languages still empty, the words one language sends, how many to send at once; refused in plain
  * words when the month's words cannot cover them all), then shows the job card of board 07 («Dịch sang
  * N ngôn ngữ · Xong X/Y ngôn ngữ · ~N từ AI», with «Hủy») and sends one PART per language:
@@ -78,7 +79,8 @@ trait TranslatesWithAi
     /**
      * The run before any part is sent: the languages still empty among $codes, the words one sends, and
      * how many to send at once (AiTranslationRun::plan); with $replace («Dịch lại bản X», one language),
-     * the words of translating that version again. Charges nothing.
+     * the words of translating that version again and its fingerprint (`version`), which the confirmed
+     * run sends back. Charges nothing.
      *
      * @return Plan
      */
@@ -93,7 +95,7 @@ trait TranslatesWithAi
             $why ??= $this->aiRefusal($code);
         }
         if ($why !== null) {
-            return ['ok' => false, 'tone' => 'error', 'message' => Cast::string(__($why)), 'codes' => [], 'words' => 0, 'parts' => 0];
+            return ['ok' => false, 'tone' => 'error', 'message' => Cast::string(__($why)), 'codes' => [], 'words' => 0, 'parts' => 0, 'version' => ''];
         }
 
         return app(AiTranslationRun::class)->plan($this->aiItem(), app(SiteLocale::class)->default(), $codes, $replace);
@@ -140,11 +142,13 @@ trait TranslatesWithAi
 
     /**
      * Translate the saved source version into the empty version in $code (a run of one language); with
-     * $replace true (the member confirmed «Dịch lại bản X»), also over the text that version holds.
+     * $replace true and the fingerprint of the version the member confirmed «Dịch lại bản X» of
+     * ($version, from the plan), also over the text that version holds, while it is still that one.
+     * Without both a version that holds text is refused as for a fill.
      *
      * @return Result
      */
-    public function aiTranslate(mixed $code, mixed $replace = false): array
+    public function aiTranslate(mixed $code, mixed $replace = false, mixed $version = null): array
     {
         $this->aiAuthorize();
         $why = $this->aiRefusal($code);
@@ -155,7 +159,8 @@ trait TranslatesWithAi
             return self::aiRefused($message);
         }
 
-        $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $replace === true);
+        $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
+        $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
             $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
 
