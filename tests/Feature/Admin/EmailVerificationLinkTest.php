@@ -1,0 +1,83 @@
+<?php
+
+use App\Modules\Identity\Models\User;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\URL;
+
+/*
+ * An email-verification link names the account by its ulid, never by the raw bigint id (a mail
+ * that carries the id lets anyone who gets one guess how many accounts exist). A link signed
+ * before the change still opens until it expires; a key that names no account is refused.
+ */
+
+function verifyLinkFor(string $route, string $key, User $user): string
+{
+    return URL::temporarySignedRoute($route, now()->addMinutes(30), [
+        'id' => $key,
+        'hash' => sha1($user->getEmailForVerification()),
+    ]);
+}
+
+it('mails a link that names the account by its ulid, not its id', function (): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+
+    $callback = VerifyEmail::$createUrlCallback;
+    expect($callback)->toBeCallable();
+    $url = $callback($user);
+
+    expect($url)->toContain('/email/verify/'.$user->ulid.'/')
+        ->and($url)->not->toContain('/email/verify/'.$user->id.'/');
+
+    $this->get($url)->assertRedirect();
+    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
+
+it('verifies through a ulid link on a website and on the platform console', function (string $route, string $root, string $login): void {
+    seedTenancy();
+    URL::forceRootUrl($root);
+    $user = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor($route, $user->ulid, $user))->assertRedirect(route($login));
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+})->with([
+    'website' => ['admin.verification.verify', 'http://a.test', 'admin.login'],
+    'platform' => ['platform.verification.verify', 'http://platform.bswebsaas.test', 'platform.login'],
+]);
+
+it('still opens a link signed with the numeric id before the change', function (): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor('admin.verification.verify', (string) $user->id, $user))->assertRedirect(route('admin.login'));
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
+
+it('refuses a signed link whose key names no account, without a server error', function (string $key): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor('admin.verification.verify', $key, $user))->assertForbidden();
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse();
+})->with([
+    'unknown ulid' => ['01JZZZZZZZZZZZZZZZZZZZZZZZ'],
+    'not a key' => ['abc'],
+    'past bigint' => ['99999999999999999999'],
+    'leading zero' => ['0'],
+]);
+
+it('refuses a ulid link whose signature was not made by the platform', function (): void {
+    seedTenancy();
+    URL::forceRootUrl('http://a.test');
+    $user = User::factory()->unverified()->create();
+
+    $this->get(route('admin.verification.verify', ['id' => $user->ulid, 'hash' => sha1($user->getEmailForVerification())]))->assertForbidden();
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse();
+});
