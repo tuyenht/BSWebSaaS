@@ -2,6 +2,7 @@
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Cache\ArrayStore;
@@ -161,22 +162,33 @@ it('counts tries per /64, so one line cannot dodge the limit by changing its add
     expect(botLeads())->toHaveCount(6);
 });
 
-it('stops taking leads past the website\'s hourly ceiling, with the input kept, and only for that website', function (): void {
+it('keeps every lead past the website\'s hourly ceiling, flagged for review and mailed to nobody, with one digest for the hour', function (): void {
     $this->freezeSecond();
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 2]);
 
-    botSend(ip: '203.0.113.1')->assertSessionHasNoErrors();
-    botSend(ip: '203.0.113.2')->assertSessionHasNoErrors();
-    botSend(ip: '203.0.113.3')->assertSessionHasErrors('form')->assertSessionHasInput('name', 'Khách thật');
-    expect(botLeads())->toHaveCount(2);
+    foreach (range(1, 4) as $i) {
+        botSend(ip: '203.0.113.'.$i)->assertSessionHasNoErrors()->assertSessionHas('form_success'); // a person is never refused
+    }
+
+    // stored, listed among the new leads, carrying the review flag
+    expect(botLeads()->all())->toBe([
+        ['status' => 'new', 'is_spam' => false],
+        ['status' => 'new', 'is_spam' => false],
+        ['status' => 'new', 'is_spam' => true],
+        ['status' => 'new', 'is_spam' => true],
+    ]);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 2);
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
 
     // the other website is not touched by this one's ceiling
-    botSend('b.test', ip: '203.0.113.4')->assertSessionHasNoErrors();
-    expect(botLeads(2))->toHaveCount(1);
+    botSend('b.test', ip: '203.0.113.9')->assertSessionHasNoErrors();
+    expect(botLeads(2)->all())->toBe([['status' => 'new', 'is_spam' => false]]);
 
     $this->travel(3601)->seconds();
     botSend(ip: '203.0.113.5')->assertSessionHasNoErrors();
-    expect(botLeads())->toHaveCount(3);
+    expect(botLeads()->last())->toBe(['status' => 'new', 'is_spam' => false]);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 4);
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
 });
 
 it('holds back the owner\'s email past the website\'s hourly mail ceiling, keeping every lead', function (): void {
@@ -185,9 +197,11 @@ it('holds back the owner\'s email past the website\'s hourly mail ceiling, keepi
 
     botSend(ip: '203.0.113.1')->assertSessionHas('form_success');
     botSend(ip: '203.0.113.2')->assertSessionHas('form_success');
+    botSend(ip: '203.0.113.5')->assertSessionHas('form_success');
 
-    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false], ['status' => 'new', 'is_spam' => false]]);
+    expect(botLeads()->all())->toBe(array_fill(0, 3, ['status' => 'new', 'is_spam' => false]));
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 1);
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1); // one digest, not one per held mail
 
     // the other website still mails its owner
     botSend('b.test', ip: '203.0.113.3');
@@ -285,9 +299,10 @@ it('keeps no per-address bucket when a customer domain is reached through Cloudf
     foreach (range(1, 7) as $i) {
         botSend(ip: '104.16.0.10')->assertSessionHasNoErrors(); // a Cloudflare edge: every visitor looks alike
     }
-    botSend(ip: '2606:4700::1')->assertSessionHasErrors('form'); // the website's ceiling still holds
+    botSend(ip: '2606:4700::1')->assertSessionHasNoErrors(); // the website's ceiling still holds: kept, flagged
 
-    expect(botLeads())->toHaveCount(7)
+    expect(botLeads())->toHaveCount(8)
+        ->and(botLeads()->where('is_spam', true)->count())->toBe(1)
         ->and(RateLimiter::attempts('lead-address-unknown:1:'.now()->format('Ymd')))->toBe(8);
 });
 

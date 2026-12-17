@@ -32,8 +32,11 @@ use Throwable;
  * as far as the visitor's consent allows (Tracking\Leads\LeadConversions). Too many attempts from one IP
  * (an IPv6 line counted by its /64) are throttled with a plain-language message (no 429 dead end) and
  * never leave the page (on a customer domain behind the customer's own Cloudflare the address is
- * unknown: no per-address bucket, only counted); so are tries past the website's hourly ceiling
- * (`forms.lead_ceilings.submissions_per_site_per_hour`, counted per site_id).
+ * unknown: no per-address bucket, only counted). The per-address limit counts every post that passed
+ * validation, spam or not. Past the website's hourly ceiling
+ * (`forms.lead_ceilings.submissions_per_site_per_hour`, counted per site_id, each file sent counting
+ * one more) a person is never refused: the lead is saved, flagged for review and mailed to nobody
+ * (SubmitForm), and the owner gets one digest mail for the hour.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
@@ -79,14 +82,13 @@ final readonly class FormSubmissionController
             RateLimiter::hit($throttle, self::DECAY_SECONDS);
         }
 
-        $siteCeiling = 'lead-site:'.Cast::int($form->site_id);
-        if (RateLimiter::hit($siteCeiling, self::SITE_DECAY_SECONDS) > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'))) {
-            return back()->withInput()->withErrors([
-                'form' => __('forms.site_busy', ['minutes' => max(1, (int) ceil(RateLimiter::availableIn($siteCeiling) / 60))]),
-            ]);
-        }
-
         [$data, $files] = $request->answersAndFiles();
+
+        // The lead and each file it carries count toward the website's hour. A counter store that
+        // fails throws here: no lead is taken unchecked.
+        $sent = array_sum(array_map(count(...), $files));
+        $overCeiling = RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::SITE_DECAY_SECONDS, 1 + $sent)
+            > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
 
         $lead = $this->submit->handle(
             $form,
@@ -100,6 +102,7 @@ final readonly class FormSubmissionController
             ],
             files: $files,
             host: $request->getHost(),
+            overCeiling: $overCeiling,
         );
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
@@ -119,10 +122,9 @@ final readonly class FormSubmissionController
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
         $back = back()->with('form_success', $confirmation)->with('form_success_key', $form->key);
 
-        // The files that did not come through (refused, over the count, or not written): the
-        // thank-you card says how many. A spam lead keeps none and is told nothing more.
-        $sent = array_sum(array_map(count(...), $files));
-        $missed = $lead->is_spam ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
+        // The files that did not come through (refused, over the count, not written, or past the
+        // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
+        $missed = $lead->status === 'spam' ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
         return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
     }

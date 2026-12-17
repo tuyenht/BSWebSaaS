@@ -13,6 +13,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 
@@ -254,4 +255,20 @@ it('tells the visitor on the thank-you card how many files did not come through'
         ->get('http://a.test/bao-gia')->getContent();
 
     expect($html)->toContain('2 tệp chưa nhận được');
+});
+
+it('counts each file toward the website\'s hourly ceiling; a lead past it keeps no file and says how many did not come', function (): void {
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 3]);
+    lfsForm(max: 2);
+
+    lfsSend([lfsStep('a.step'), lfsStep('b.step')])->assertSessionHas('form_success'); // the lead and its two files: 3
+    expect(RateLimiter::attempts('lead-site:1'))->toBe(3)
+        ->and(lfsRows())->toHaveCount(2);
+
+    lfsSend([lfsStep('c.step')])->assertSessionHas('form_success')->assertSessionHas('form_files_missed', 1);
+
+    $held = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderByDesc('id')->first());
+    expect($held->status)->toBe('new')
+        ->and($held->is_spam)->toBeTrue()
+        ->and(lfsRows())->toHaveCount(2);
 });

@@ -30,7 +30,11 @@ use Throwable;
  * for none. A clean lead is stored 'new', its typed columns (name/email/phone) are graduated for
  * the inbox, and recipients are notified best-effort (a mail failure must never lose the captured
  * lead), up to the website's hourly mail ceiling (LeadMailCeiling: past it the lead is kept and
- * listed, only the email is held back). site_id is stamped by BelongsToSite from the current
+ * listed, only the email is held back). A lead past the website's hourly submission ceiling
+ * ($overCeiling) is never refused: it is stored 'new' with the review flag (is_spam) the inbox shows
+ * on a listed lead, keeps no file, and wakes nobody (no owner email, no bell, no visitor
+ * confirmation, no webhook); the owner gets one digest mail for the hour (LeadMailCeiling::heldBack).
+ * site_id is stamped by BelongsToSite from the current
  * tenant context (RLS).
  *
  * Files sent with a clean lead («Tệp đính kèm») are kept once the lead row exists, field by field:
@@ -49,6 +53,7 @@ final readonly class SubmitForm
      * @param  array{ip?: string|null, user_agent?: string|null, source_url?: string|null}  $meta
      * @param  array<string, list<UploadedFile>>  $files  the files sent, by file field key
      * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
+     * @param  bool  $overCeiling  the website's hourly submission ceiling is used up: keep the lead, flagged and quiet
      */
     public function handle(
         Form $form,
@@ -58,6 +63,7 @@ final readonly class SubmitForm
         array $meta = [],
         array $files = [],
         ?string $host = null,
+        bool $overCeiling = false,
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
@@ -76,12 +82,14 @@ final readonly class SubmitForm
             'ip_address' => $ip,
             'user_agent' => $meta['user_agent'] ?? null,
             'status' => $isSpam ? 'spam' : 'new',
-            'is_spam' => $isSpam,
+            'is_spam' => $isSpam || $overCeiling,
         ]);
 
-        $submission->setRelation('files', new Collection($isSpam ? [] : $this->keepFiles($form, $submission, $files)));
+        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
 
-        if (! $isSpam) {
+        if ($overCeiling && ! $isSpam) {
+            LeadMailCeiling::heldBack($form);
+        } elseif (! $isSpam) {
             $this->notify($form, $submission);
 
             // In-app: everyone on the site who may read leads sees a new one in their bell.
@@ -187,7 +195,12 @@ final readonly class SubmitForm
     private function notify(Form $form, FormSubmission $submission): void
     {
         $recipients = Cast::strings($form->notify_emails);
-        if ($recipients === [] || ! LeadMailCeiling::take($form)) {
+        if ($recipients === []) {
+            return;
+        }
+        if (! LeadMailCeiling::take($form)) {
+            LeadMailCeiling::heldBack($form);
+
             return;
         }
 

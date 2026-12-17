@@ -6,6 +6,10 @@ namespace App\Modules\Forms\Notifications;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
@@ -16,6 +20,9 @@ use Throwable;
  * platform's mail quota. Past the ceiling the lead is still kept, listed in «Khách liên hệ» and
  * shown in the bell; only its email is held back. Counted per website (`site_id` of the form's
  * row), so one website's flood never mutes another's.
+ *
+ * The first lead held back in an hour (past this ceiling, or past the submission ceiling) sends the
+ * owner one digest instead (LeadsHeldNotification); the next ones that hour send nothing.
  */
 final class LeadMailCeiling
 {
@@ -35,5 +42,42 @@ final class LeadMailCeiling
 
             return false;
         }
+    }
+
+    /**
+     * A lead of the form's website was kept without its own email: the first one this hour sends the
+     * owner the digest, any later one nothing. The mark is an atomic add in the limiter's store; a
+     * store that fails sends nothing (it could not promise the digest is not repeated).
+     */
+    public static function heldBack(Form $form): void
+    {
+        $recipients = Cast::strings($form->notify_emails);
+        if ($recipients === []) {
+            return;
+        }
+
+        $store = config('cache.limiter');
+        try {
+            $first = Cache::store(is_string($store) && $store !== '' ? $store : null)
+                ->add('lead-owner-digest:'.Cast::int($form->site_id), 1, 3600);
+        } catch (Throwable $e) {
+            report($e);
+
+            return;
+        }
+        if (! $first) {
+            return;
+        }
+
+        $notice = (new LeadsHeldNotification(route('admin.forms.index')))->forCurrentSite($recipients);
+        $notice->locale(app(SiteLocale::class)->default());
+
+        DB::afterCommit(function () use ($notice, $recipients): void {
+            try {
+                Notification::route('mail', $recipients)->notify($notice);
+            } catch (Throwable $e) {
+                report($e); // best-effort: the leads themselves are kept
+            }
+        });
     }
 }
