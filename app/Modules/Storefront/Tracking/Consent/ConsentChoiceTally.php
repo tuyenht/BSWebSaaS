@@ -110,10 +110,11 @@ final readonly class ConsentChoiceTally
 
     /**
      * Sets every day of the last $days website days (today included) to what the records say, and
-     * removes the window's days no counted record is left for; with $dryRun, only compares. The
-     * window's rows are locked first, so a choice being stored meanwhile either has committed (and
-     * is read) or waits and adds to the rebuilt count; only one that writes a day's first row during
-     * the run can be off by one (run the preview again).
+     * removes the window's days no counted record is left for; with $dryRun, only compares, locking
+     * nothing, so a choice being stored meanwhile never waits for the preview. A real run locks the
+     * window's rows first, so a choice being stored meanwhile either has committed (and is read) or
+     * waits and adds to the rebuilt count; only one that writes a day's first row during the run
+     * can be off by one (run the preview again).
      *
      * @return list<array{day: string, stored: array{int, int, int, int}, records: array{int, int, int, int}}> the days that differed, in day order
      */
@@ -128,7 +129,7 @@ final readonly class ConsentChoiceTally
             ->select(['day', ...self::COUNTERS])
             ->where('day', '>=', $from)
             ->orderBy('day')
-            ->lockForUpdate()
+            ->when(! $dryRun, static fn ($query) => $query->lockForUpdate())
             ->get();
         foreach ($rows as $row) {
             $stored[$row->day->toDateString()] = [$row->accepted, $row->rejected, $row->customized, $row->withdrawn];

@@ -3,6 +3,7 @@
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
@@ -245,6 +246,28 @@ it('rebuilds from the records exactly what the live count wrote', function (): v
 
     expect(cctRows())->toBe(array_values(array_filter($live, fn (string $row): bool => ! str_contains($row, ' '.cctToday(minusDays: 95).' '))))
         ->and(count($live))->toBe(7);
+});
+
+it('previews without locking the tally, so a choice being counted meanwhile never waits for it; the real run still locks', function (): void {
+    $notice = cctNotice(1, 'v1', []);
+    cctCount(1, cctRecord(1, $notice, ['analytics' => true, 'ads' => true, 'functional' => true]));
+    $admin = DB::connection('pgsql_admin');
+
+    // another session holds today's row, as a choice being counted does until its request ends
+    $admin->beginTransaction();
+    try {
+        $admin->select('select 1 from consent_choice_daily where site_id = 1 and day = ?::date for update', [cctToday()]);
+        $rebuild = fn (bool $dryRun) => app(Tenancy::class)->enter(1, function () use ($dryRun): array {
+            DB::statement("set local lock_timeout = '500ms'");
+
+            return app(ConsentChoiceTally::class)->rebuild(90, $dryRun);
+        });
+
+        expect($rebuild(true))->toBe([])
+            ->and(fn () => $rebuild(false))->toThrow(QueryException::class, 'lock timeout');
+    } finally {
+        $admin->rollBack();
+    }
 });
 
 it('previews with --dry-run and changes nothing, then sets each day of the window to what the records say', function (): void {
