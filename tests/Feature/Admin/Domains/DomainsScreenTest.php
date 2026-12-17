@@ -644,7 +644,7 @@ it('reads the screen on a flat query budget and never asks DNS while drawing it'
     // menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here),
     // the shell's read of the plan's domain limit (a screen with «Thêm tên miền» sits as a top-level
     // screen; measured +1) — never one per name.
-    expect($one)->toBeLessThanOrEqual(14)
+    expect($one)->toBeLessThanOrEqual(15) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($four)->toBe($one)
         ->and($this->dns->lookups)->toBe(0);
 });

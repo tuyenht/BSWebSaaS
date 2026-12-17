@@ -35,6 +35,7 @@
 <body>
 @include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
     <a class="sf-skip" href="#noi-dung"@if (! empty($preview)) target="_self"@endif>{{ __('storefront.skip_to_content') }}</a>
+@include('theme::partials.consent-bar')
 @if (! empty($preview))
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif

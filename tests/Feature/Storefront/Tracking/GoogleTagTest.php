@@ -229,7 +229,7 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
 
     // Report-Only: every host Google's guide names, regional Google domains one by one, reported to /_csp-report
     expect($report)->toStartWith("default-src 'self'")
-        ->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.GoogleTag::initHash().' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com;')
+        ->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.StorefrontChrome::consentBarBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.GoogleTag::initHash().' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com;')
         ->toContain("connect-src 'self' https://cloudflareinsights.com https://www.googletagmanager.com https://*.google-analytics.com https://*.g.doubleclick.net https://*.google.com https://*.google.com.vn https://pagead2.googlesyndication.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://www.google.com.vn https://ad.doubleclick.net;")
         ->toContain('https://googleads.g.doubleclick.net')
         ->toEndWith('; report-uri '.PageCsp::REPORT_PATH)
