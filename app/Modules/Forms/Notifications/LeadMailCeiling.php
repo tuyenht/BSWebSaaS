@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Forms\Notifications;
 
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Support\Facades\Cache;
@@ -22,7 +24,8 @@ use Throwable;
  * row), so one website's flood never mutes another's.
  *
  * The first lead held back in an hour (past this ceiling, or past the submission ceiling) sends the
- * owner one digest instead (LeadsHeldNotification); the next ones that hour send nothing.
+ * owner one digest instead (LeadsHeldNotification); the next ones that hour send nothing. A form
+ * that mails nobody rings the bell instead, once for the hour, for everyone who may read leads.
  */
 final class LeadMailCeiling
 {
@@ -46,16 +49,12 @@ final class LeadMailCeiling
 
     /**
      * A lead of the form's website was kept without its own email: the first one this hour sends the
-     * owner the digest, any later one nothing. The mark is an atomic add in the limiter's store; a
-     * store that fails sends nothing (it could not promise the digest is not repeated).
+     * owner the digest (or, for a form that mails nobody, one bell notice of that lead to everyone
+     * who may read leads), any later one nothing. The mark is an atomic add in the limiter's store; a
+     * store that fails sends nothing (it could not promise the notice is not repeated).
      */
-    public static function heldBack(Form $form): void
+    public static function heldBack(Form $form, FormSubmission $lead): void
     {
-        $recipients = Cast::strings($form->notify_emails);
-        if ($recipients === []) {
-            return;
-        }
-
         $store = config('cache.limiter');
         try {
             $first = Cache::store(is_string($store) && $store !== '' ? $store : null)
@@ -66,6 +65,16 @@ final class LeadMailCeiling
             return;
         }
         if (! $first) {
+            return;
+        }
+
+        $recipients = Cast::strings($form->notify_emails);
+        if ($recipients === []) {
+            Notify::holdersOf('forms.view', 'lead.new', [
+                'submission' => $lead->ulid,
+                'name' => $lead->name ?: ($lead->phone ?: ($lead->email ?: '—')),
+            ]);
+
             return;
         }
 

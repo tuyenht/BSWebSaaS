@@ -40,7 +40,7 @@ use Throwable;
  * controller's cross-site check). A lead past the ceiling is never refused: it is stored 'new' with
  * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
  * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
- * hour (LeadMailCeiling::heldBack).
+ * hour, or, on a form that mails nobody, one bell notice for the hour (LeadMailCeiling::heldBack).
  * site_id is stamped by BelongsToSite from the current
  * tenant context (RLS).
  *
@@ -105,7 +105,7 @@ final readonly class SubmitForm
         }
 
         if ($overCeiling) {
-            LeadMailCeiling::heldBack($form);
+            LeadMailCeiling::heldBack($form, $submission);
         } elseif (! $isSpam) {
             $this->notify($form, $submission);
 
@@ -263,7 +263,7 @@ final readonly class SubmitForm
             return;
         }
         if (! LeadMailCeiling::take($form)) {
-            LeadMailCeiling::heldBack($form);
+            LeadMailCeiling::heldBack($form, $submission);
 
             return;
         }

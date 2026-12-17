@@ -444,3 +444,25 @@ it('bounds posts whose address is unknown per website and form a minute, keeping
 it('bounds posts whose address is unknown at twenty a minute by default', function (): void {
     expect(config('forms.lead_ceilings.address_unknown_per_form_per_minute'))->toBe(20);
 });
+
+it('rings the bell once an hour for leads held past the ceiling on a form that mails nobody', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+    app(Tenancy::class)->enter(1, fn () => Form::query()->where('key', 'contact')->update(['notify_emails' => []]));
+    $reader = leadReader();
+
+    foreach (range(1, 3) as $i) {
+        botSend(ip: '203.0.113.'.$i)->assertSessionHasNoErrors()->assertSessionHas('form_success');
+    }
+
+    expect(botLeads()->where('is_spam', true))->toHaveCount(2);
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 0);
+    // the clean lead's own bell, then one for the held ones this hour
+    Notification::assertSentToTimes($reader, SiteNotice::class, 2);
+    Notification::assertSentTo($reader, SiteNotice::class, fn (SiteNotice $notice): bool => $notice->kind === 'lead.new');
+
+    $this->travel(3601)->seconds();
+    botSend(ip: '203.0.113.4')->assertSessionHasNoErrors(); // a new hour: clean, its own bell
+    botSend(ip: '203.0.113.5')->assertSessionHasNoErrors(); // held: the hour's one bell
+    Notification::assertSentToTimes($reader, SiteNotice::class, 4);
+});
