@@ -64,12 +64,13 @@ final class ThemePreferenceController
     {
         $user = $this->user();
 
-        $path = AdminPlane::isPlatform() ? ['theme', 'scheme'] : ['theme'];
-        UserPreferences::forget($user, $path);
+        UserPreferences::forget($user, AdminPlane::isPlatform() ? ['theme', 'scheme'] : ['theme']);
         UserPreferences::reload($user);
 
         if ($support->active()) {
-            $user->preferences = Arr::except(Cast::arr($user->preferences), implode('.', $path));
+            $preferences = Cast::arr($user->preferences);
+            $kept = AdminPlane::isPlatform() ? Arr::except(Cast::arr($preferences['theme'] ?? null), 'scheme') : [];
+            $user->preferences = [...$preferences, 'theme' => $kept];
         }
 
         return response()->json(['attributes' => $resolver->attributes($user)]);
