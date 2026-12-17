@@ -61,6 +61,19 @@ final class Login extends Component
         $this->dispatch('bs-turnstile-reset');
     }
 
+    /** A try refused by a used-up ceiling: one line saying how long to wait, recorded once. */
+    private function throttled(int $seconds): null
+    {
+        Audit::record('auth.login.throttled', [
+            'actor_label' => $this->email,
+            'meta' => ['available_in' => $seconds],
+        ]);
+        $this->refreshChallenge();
+        $this->addError('email', __('auth.too_many_attempts', ['seconds' => $seconds]));
+
+        return null;
+    }
+
     public function login(): mixed
     {
         // The field is labelled "Account", not "Email": name it the same way in its error message.
@@ -70,8 +83,17 @@ final class Login extends Component
         ], ['email' => Str::lower(__('auth.email_label'))]);
 
         $ip = (string) request()->ip();
+        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
+        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
-        // Bot challenge first: a missing/failed Turnstile never reaches the credential check. Active
+        // A cheap local look before anything leaves the server: when either ceiling below is already
+        // used up, this try would be refused there anyway, so it is refused here, the same way, without
+        // asking Cloudflare (a flood of tries from one address must not hold workers on remote calls).
+        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS) || RateLimiter::tooManyAttempts($ipKey, self::MAX_IP_ATTEMPTS)) {
+            return $this->throttled(max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey)));
+        }
+
+        // Bot challenge next: a missing/failed Turnstile never reaches the credential check. Active
         // only when the CF keys are configured, the operator's system-wide toggle is on, and this host
         // is one the platform's widget serves (LoginTurnstile::active) — the widget renders on the same
         // signal, so login is never gated by a challenge the user cannot see. The token must have been
@@ -90,9 +112,6 @@ final class Login extends Component
             return null;
         }
 
-        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
-        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
-
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP
         // across every email (spraying). Whichever trips first blocks the attempt. Each try is counted
         // before its password is checked (an atomic increment), so tries sent side by side get no more
@@ -107,15 +126,8 @@ final class Login extends Component
             if ($overIp) {
                 RateLimiter::decrement($key, self::DECAY_SECONDS);
             }
-            $seconds = max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
-            Audit::record('auth.login.throttled', [
-                'actor_label' => $this->email,
-                'meta' => ['available_in' => $seconds],
-            ]);
-            $this->refreshChallenge();
-            $this->addError('email', __('auth.too_many_attempts', ['seconds' => $seconds]));
 
-            return null;
+            return $this->throttled(max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey)));
         }
 
         $credentials = ['email' => $this->email, 'password' => $this->password];

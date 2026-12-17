@@ -2,9 +2,11 @@
 
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\ClientAddress;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -72,3 +74,21 @@ it('takes a token solved on the same platform host and refuses one solved on ano
     'another site of the platform' => ['shop.baoson.net', false],
     'a customer domain' => ['ckanvinh.vn', false],
 ]);
+
+it('refuses a try whose ceiling is used up before asking Cloudflare anything', function (string $ceiling): void {
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'av1.baoson.net'])]);
+    $email = 'someone@example.test';
+    $bucket = ClientAddress::bucket('127.0.0.1');
+    [$key, $max] = $ceiling === 'email+address'
+        ? ['admin-login:'.sha1($email.'|'.$bucket), 5]
+        : ['admin-login-ip:'.sha1($bucket), 30];
+    foreach (range(1, $max) as $i) {
+        RateLimiter::hit($key, 900);
+    }
+
+    URL::forceRootUrl('https://av1.baoson.net');
+    Livewire::test(Login::class)->set('email', $email)->set('password', 'whatever')->set('turnstileToken', 'a-token')->call('login')
+        ->assertHasErrors('email')->assertNoRedirect();
+
+    Http::assertNothingSent();
+})->with(['email+address', 'address']);

@@ -88,3 +88,16 @@ it('refuses every token when the store that remembers used tokens fails', functi
     Http::assertNothingSent();
     Exceptions::assertReported(RuntimeException::class);
 });
+
+it('waits at most 2 s to connect and 3 s in all for Cloudflare', function (): void {
+    $seen = [];
+    Http::fake(function ($request, array $options) use (&$seen) {
+        $seen = ['connect' => $options['connect_timeout'] ?? null, 'total' => $options['timeout'] ?? null];
+
+        return Http::response(['success' => true]);
+    });
+
+    verifyOnce();
+
+    expect($seen)->toBe(['connect' => 2, 'total' => 3]);
+});
