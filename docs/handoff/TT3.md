@@ -78,14 +78,27 @@ Báo cáo #1388 mục 7. Khuyến nghị của phiên điều phối (không ph�
 
 ## Việc 8. Mục «Văn bản»
 
-- **Issue:** #1381 (báo cáo bằng comment vào đây)
-- **Điều kiện bắt đầu:** `git grep -lqi "CREATE TABLE public.billing_items" origin/main -- database/migrations` thành công (PR 1 của #1312 đã merge, tránh trùng số tầng migration).
-- **Xong khi:** PR migration + test xanh đã merge (owner merge); màn hình ghi «⏸ chờ owner thiết kế».
+- **Issue:** #1381 (báo cáo bằng comment vào đây). Quyết định cuối của owner: 17/12/2026 21:50 (bình luận chốt trong #1381).
+- **Bản vẽ:** canvas 1797519124-a7d9, vẽ trong Admin Shell: bảng 01 (menu `legal_documents`), 05 (danh sách, `contentType=legal_documents`), 07 (trình soạn, `kind=legal_documents`), 10 (Loại văn bản, `section=legal_documents`); trang website ở `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5g. Port 1:1, không tự dựng UI khác.
+- **Xong khi:** đủ 3 PR dưới đây đã merge, guardrails + CI xanh.
 
 ```
-Nhiệm vụ: làm phần dữ liệu + chức năng của issue #1381: bảng phụ legal_document_details (entry_id PK/FK CASCADE, site_id + RLS FORCE fail-closed, doc_number citext, issued_on date, issuer citext, timestamptz), index (site_id, issued_on DESC, entry_id), (site_id, issuer, issued_on DESC, entry_id), UNIQUE (site_id, issuer, doc_number, năm của issued_on) — dùng biểu thức hoặc cột sinh issued_year; kiểm bằng test migration rằng biểu thức IMMUTABLE trên PostgreSQL 17 — báo trùng bằng lời thường «Đã có văn bản số … của … ban hành năm …»; số hiệu vào entry_search_words; mục nội dung riêng «Văn bản» (content_section) bật/tắt theo khóa sections.legal_documents (nếu prompt 1 chưa đăng ký khóa này thì đăng ký trong PR này và báo lại để tránh trùng); Policy theo quyền mục; tắt khóa thì ẩn mục, giữ dữ liệu.
-Kiểm thử: RLS cô lập A/B, Query Budget danh sách (keyset), trùng số hiệu cùng/khác năm, tìm số hiệu có/không dấu, tắt khóa.
-Màn hình: chưa có bảng thiết kế → «⏸ chờ owner thiết kế», không tự dựng UI. Merge tier: owner (migration).
+PR 1 — sửa PR #1729 (migration 2139 chưa phát hành, sửa thẳng; tầng owner: review Opus + Fable 5.2):
+  a) doc_number, issued_on, issuer cho NULL (bản nháp chưa đủ); khoá duy nhất giữ nguyên (NULL tự bỏ qua).
+  b) validity CHECK IN ('in_force','partial','expired'); «Chưa có hiệu lực» không lưu, suy ra khi effective_on > hôm nay theo SiteTime.
+  c) Chuẩn hoá khi lưu: btrim + gộp khoảng trắng liên tiếp cho số hiệu, cơ quan; thêm CHECK không có hai khoảng trắng liền.
+  d) Kiểm trùng ở MỌI lần lưu (cả nháp), gồm văn bản ở Thùng rác; câu báo có «… đang ở Thùng rác».
+  e) Bắt buộc đủ loại, số hiệu, ngày ban hành, cơ quan, trích yếu ở CẢ 3 đường lên website: Đăng, hẹn giờ (PublishDueEntries — thiếu thì không đăng, báo người soạn), duyệt qua quy trình (đích is_published). Test cho từng đường. Khi #1176 (PublishChecklist) merge thì chuyển luật này vào đó.
+  f) issued_on không sau hôm nay (SiteTime); effective_on trước issued_on được phép (hồi tố).
+PR 2 — màn quản trị theo bảng 01/05/07/10:
+  - Menu Văn bản → Thêm mới · Danh sách · Loại văn bản; tắt sections.legal_documents = ẩn hẳn, vào thẳng địa chỉ như không tồn tại.
+  - Chữ «chuyên mục» → «loại văn bản» trong mục này bằng khoá ngôn ngữ theo mục (sections.legal_documents.taxonomy*), không thêm cột/meta.
+  - Loại có sẵn (seeder idempotent, chỉ khi mục chưa có loại): Luật, Nghị định, Thông tư, Nghị quyết, Quyết định, Chỉ thị, Kế hoạch, Công văn, Thông báo, Quy chế, Điều lệ.
+  - Danh sách: hàng lọc tối đa 4 nút (thứ tự FPRI ở bảng 05) + «Lọc thêm», áp chung mọi danh sách; lọc Năm/Cơ quan/Hiệu lực KHÔNG có số đếm (ADR-18); Loại giữ số đếm (taxonomies.items_count); sắp mặc định ngày ban hành mới trước, keyset (site_id, issued_on DESC, entry_id); ô tìm: chữ đầu là tên loại → lọc loại + phần còn lại tìm trong từ của số hiệu và trích yếu.
+  - Trình soạn: thẻ «Thông tin văn bản» + «Tệp văn bản» (mediables collection riêng, sort_order: tệp chính rồi phụ lục); chỉ PDF và ảnh (JPG/PNG/WebP) ≤ 10 MB — dùng đúng đường tải tệp hiện có, KHÔNG mở DOCX/XLSX; đủ các trạng thái tệp trên bảng 07 (Tweak «Văn bản: trạng thái tải tệp»).
+  - Loại văn bản: không chuyển sang mục khác; xoá loại còn văn bản thì phải chuyển sang loại khác (không «Bỏ gắn»).
+PR 3 — trang website theo mục 5a–5g: form lọc GET không cần JS; trang lọc/tìm noindex,follow + canonical; PDF xem bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline chỉ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; bộ nhớ đệm hết hạn lúc 0 giờ (SiteTime); dán số Lighthouse/axe (§6).
+Kiểm thử: như cũ + nháp thiếu trường, partial, trùng với văn bản ở Thùng rác, 3 đường đăng, ẩn theo gói, tìm «Quyết định số 15» / «QĐ 15/2026».
 ```
 
 ## Việc 9. Dung lượng lưu trữ tính cả nội dung
