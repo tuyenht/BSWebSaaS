@@ -949,7 +949,8 @@ test('an early «Từ chối» is carried out even when a choice found meanwhile
     assert.deepEqual(p.posts[0].body.choices, { analytics: false, ads: false, functional: false });
     assert.equal(p.posts[0].body.source, 'withdraw');
     assert.equal(p.consentCookie(), V('000'));
-    assert.deepEqual(p.updates().at(-1), NO);
+    // the other tab's grant is never passed on first: the only update is the refusal
+    assert.deepEqual(p.updates(), [NO]);
     assert.equal(p.bar.hidden, true);
     assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
 });

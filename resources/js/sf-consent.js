@@ -465,11 +465,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
     const choice = valid();
     if (choice) {
-        signal(choice);
         // a kept «Từ chối» is carried out all the same: it grants nothing, and withdrawing is never harder
-        // than granting (a grant or «Tùy chọn» goes with the bar the visitor should not have seen)
+        // than granting (a grant or «Tùy chọn» goes with the bar the visitor should not have seen). It goes
+        // instead of passing on the choice found meanwhile, so that choice's grants never start on this page
         if (button && early === 'reject') {
             act({ target: button });
+        } else {
+            signal(choice);
         }
         hideBar();
     } else if (bar) {
