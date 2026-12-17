@@ -528,19 +528,40 @@ it('charges a hold in full from a raised allowance when the customer has no lot'
         ->and(aclEvent($attempt))->toBe(['units_charged' => 100, 'error_code' => null]);
 });
 
-it('charges a hold only up to the allowance once it dropped while the part ran and no lot pays, flagged over_limit', function (): void {
+it('charges a part started inside the allowance in full though the allowance dropped while it ran, spending no lot', function (): void {
     aiWordsPlan(100);
+    $lot = aclLot(50, now()->addMonths(6));
     $hold = aclBookHold(1, 60, 100);
 
-    // the plan drops to 50: the provider billed the call, the customer is charged what the month allows
+    // the plan drops to 50: the hold reserved 60 of 100, so the month pays all 60 (as before credit lots)
     aiWordsPlan(50);
     $attempt = (string) Str::ulid();
-    expect(aclBookSettle($hold, 60, $attempt))->toBe(50)
-        ->and(aclMonth())->toMatchArray(['words_used' => 50, 'words_from_lots' => 0])
-        ->and(aclEvent($attempt))->toBe(['units_charged' => 50, 'error_code' => 'over_limit'])
+    expect(aclBookSettle($hold, 60, $attempt))->toBe(60)
+        ->and(aclLeft($lot))->toBe(50)
+        ->and(aclMonth())->toMatchArray(['words_used' => 60, 'words_from_lots' => 0])
+        ->and(aclEvent($attempt))->toBe(['units_charged' => 60, 'error_code' => null])
         ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+});
 
-    // the ledger answers `clamped` for it
+it('charges a part in full from the hold\'s allowance when its website went to the trash while it ran, spending no lot', function (): void {
+    // a pool above the registry default (20,000 words), already past it
+    aiWordsPlan(100_000);
+    aclSettle(2, 30_000, 100_000);
+    $lot = aclLot(50, now()->addMonths(6));
+    $hold = aclBookHold(1, 60, 100_000);
+
+    // the website's own pool is unreadable once trashed: the registry default must never stand in for it
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['deleted_at' => now()]);
+    $attempt = (string) Str::ulid();
+    expect(aclBookSettle($hold, 60, $attempt))->toBe(30_060)
+        ->and(aclLeft($lot))->toBe(50)
+        ->and(aclEvent($attempt))->toBe(['units_charged' => 60, 'error_code' => null]);
+});
+
+it('charges a settle only up to the limit it is given when no lot pays, flagged over_limit and answered clamped', function (): void {
+    aiWordsPlan(100);
+    aclSettle(1, 50, 100);
+
     $hold = (string) Str::ulid();
     expect(aclHold(1, 10, 100, 300, $hold))->toBe(40)
         ->and(aclSettle(1, 10, 50, $hold))->toBe(['outcome' => 'clamped', 'used' => 50, 'held' => 0, 'from_lots' => 0, 'lots_left' => 0]);

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Per customer (tenant), month and book: U = used (+ the legacy held counter, 0), F = from_lots, L =
  * p_limit (the month's allowance, from Entitlement, read by the caller when it calls: the settle of a
- * hold too must pass the limit valid then, not the one its hold was taken with; lots never enter it;
+ * hold passes the larger of its hold's limit and the limit valid then; lots never enter it;
  * at most 2^62, so no sum overflows), H = live holds, Lots(t) = Σ units_left of the customer's lots of
  * the book with expires_at > t.
  *   room             = max(0, L − (U − F)) + Lots − H
@@ -37,10 +37,10 @@ use Illuminate\Support\Facades\DB;
  *    that no longer pays what was planned (spent by another month, or expired) is never an error: the
  *    charge takes what the lots still pay, the rest is flagged over_limit and answered `clamped` (the
  *    provider billed the call, so its event and cost are always written). The same holds when a hold
- *    path's charge passes the allowance with no lot to pay for it: given the limit valid at the settle,
- *    reachable only when the allowance dropped while the part ran (before, the part was charged in full
- *    past the limit). A stale p_limit lower than the real one would wrongly send units to the lots (or,
- *    with none, charge less): callers re-read it for each settle. The month's UPDATE has no limit
+ *    path's charge passes p_limit with no lot to pay for it. The caller passes the larger of the hold's
+ *    limit and the limit valid at the settle (AiQuotaBook), so a part started inside the allowance is
+ *    charged in full as before, and a raised allowance pays before any lot; a p_limit lower than that
+ *    would wrongly send units to the lots (or, with none, charge less). The month's UPDATE has no limit
  *    predicate any more (the numbers were computed under its row lock): AIQTA is gone.
  *    Returns (outcome, used, held, from_lots, lots_left); callers that read outcome, used, held by
  *    name are unchanged.
@@ -710,6 +710,19 @@ return new class extends Migration
         }
 
         DB::statement("SET LOCAL lock_timeout = '5s'");
+        // a lot is credit a customer paid for: the old functions would count lot-paid units as the
+        // allowance's, so nothing is undone while a lot exists (the table's own down() refuses too).
+        DB::unprepared(<<<'SQL'
+            DO $do$
+            BEGIN
+                LOCK TABLE public.ai_credit_lots IN ACCESS EXCLUSIVE MODE;
+                IF EXISTS (SELECT 1 FROM public.ai_credit_lots) THEN
+                    RAISE EXCEPTION 'ai_credit_lots holds paid AI credit: this migration is not undone while a lot exists'
+                        USING ERRCODE = '55000';
+                END IF;
+            END
+            $do$;
+            SQL);
         DB::unprepared('DROP FUNCTION IF EXISTS public.ai_usage_settle('.self::SETTLE_ARGS.')');
         DB::unprepared(self::OLD_SETTLE);
         DB::unprepared('DROP FUNCTION IF EXISTS public.ai_usage_pool(date, text)');

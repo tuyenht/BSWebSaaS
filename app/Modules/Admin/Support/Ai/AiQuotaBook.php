@@ -27,9 +27,11 @@ use Throwable;
  * the model's list prices (config bs-ai.prices, Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
  * tables.
  *
- * A charge is settled against the month's allowance as it is when the part ends, read again from
- * Entitlement (as AiWordQuota::state() reads it), never the limit the hold was taken with: a hold can
- * live for minutes, and an allowance raised meanwhile must pay the part before any credit lot does.
+ * A charge is settled against the larger of the allowance the hold was taken with and the allowance
+ * as it is when the part ends (read again from Entitlement, as AiWordQuota::state() reads it): a hold
+ * can live for minutes, and an allowance raised meanwhile must pay the part before any credit lot does,
+ * while a part started inside the allowance is charged in full even if the allowance dropped or the
+ * website went to the trash meanwhile (as before credit lots).
  * Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
@@ -88,7 +90,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 book: $hold->book(),
                 units: $units,
                 holdUlid: $hold->ulid,
-                limit: $units > 0 ? $this->limit($hold->book()) : $hold->limit,
+                limit: $units > 0 ? max($hold->limit, $this->limit($hold->book()) ?? 0) : $hold->limit,
                 errorCode: $errorCode,
                 inputTokens: $inputTokens,
                 outputTokens: $outputTokens,
@@ -108,14 +110,18 @@ final readonly class AiQuotaBook implements AiUsageBook
 
     /**
      * The customer's monthly allowance of $book now (the current website's pool, never below 0), read
-     * in SQL as AiWordQuota::state() reads it, so no value cached earlier in the request is used.
+     * in SQL as AiWordQuota::state() reads it, so no value cached earlier in the request is used; null
+     * when there is no pool to read (the website went to the trash), never the registry default.
      */
-    private function limit(string $book): int
+    private function limit(string $book): ?int
     {
         $feature = self::LIMIT_FEATURES[$book] ?? throw new LogicException("No AI allowance for the book {$book}.");
         $entitlement = app(Entitlement::class);
         [$sql, $bindings] = $entitlement->featureValueExpression($feature);
         $row = (array) DB::selectOne("SELECT ({$sql}) AS lim", $bindings);
+        if (($row['lim'] ?? null) === null) {
+            return null;
+        }
 
         return max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, $feature)));
     }

@@ -97,19 +97,24 @@ it('refuses to drop the lots while a customer holds one, keeping the lot and the
         'units_total' => 100, 'units_left' => 100, 'expires_at' => now()->addYear(),
     ]);
 
-    $migration = require database_path('migrations/2137_01_01_000000_create_ai_credit_lots.php');
-    $default = DB::getDefaultConnection();
-    DB::setDefaultConnection('pgsql_admin');
-    $state = null;
-    try {
-        DB::transaction(fn () => $migration->down());
-    } catch (QueryException $e) {
-        $state = $e->errorInfo[0] ?? null;
-    } finally {
-        DB::setDefaultConnection($default);
+    // both migrations refuse, the functions' one first (a rollback undoes it first)
+    $states = [];
+    foreach (['2137_01_01_000100_spend_ai_credit_lots_in_the_ledger', '2137_01_01_000000_create_ai_credit_lots'] as $file) {
+        $migration = require database_path("migrations/{$file}.php");
+        $default = DB::getDefaultConnection();
+        DB::setDefaultConnection('pgsql_admin');
+        $states[$file] = null;
+        try {
+            DB::transaction(fn () => $migration->down());
+        } catch (QueryException $e) {
+            $states[$file] = $e->errorInfo[0] ?? null;
+        } finally {
+            DB::setDefaultConnection($default);
+        }
     }
 
-    expect($state)->toBe('55000')
+    expect(array_values($states))->toBe(['55000', '55000'])
+        ->and(aclmResultColumns('ai_usage_settle'))->toBe(['outcome', 'used', 'held', 'from_lots', 'lots_left'])
         ->and($admin->table('ai_credit_lots')->count())->toBe(1)
         ->and($admin->scalar("select count(*) from information_schema.columns where table_name = 'ai_usage_monthly' and column_name like '%from_lots'"))->toBe(2)
         ->and($admin->scalar("select to_regprocedure('public.ai_credit_lots_guard()')::text"))->toBe('ai_credit_lots_guard()');
