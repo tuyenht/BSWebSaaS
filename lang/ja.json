@@ -764,6 +764,7 @@
     "entries.row_stale": "この項目は他のユーザーによって変更されました。一覧を再読み込みしました。",
     "entries.category_required": "投稿のカテゴリーを選択してください。",
     "entries.category_invalid": "カテゴリーが無効です。",
+    "entries.post_parent_refused": "投稿は親ページの下に置けません。親ページを持てるのは固定ページだけです。",
     "entries.unnamed": "（名称未設定）",
     "auth.welcome": "システムログイン",
     "auth.email_label": "アカウント",

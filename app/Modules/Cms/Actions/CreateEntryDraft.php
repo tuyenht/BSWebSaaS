@@ -44,7 +44,10 @@ use Illuminate\Validation\ValidationException;
  *    free the editor's way when none is given (BlankEntrySlug), the body written and sanitized by the
  *    editor's own «Soạn thảo» writer (EntryProseBody: a picture that is not one of the website's
  *    library pictures is refused), then the editor's rules (EntryContentRules). A language the
- *    website has not turned on, and a post category that is not one of this website's, are refused.
+ *    website has not turned on is refused. A post's category is looked up by its ulid among this
+ *    website's post categories (never by its row id): an unknown one, one of another website, one
+ *    deleted, or one made before categories had a ulid (its ulid still empty) is not found and is
+ *    refused. A parent page on a post is refused, as a category on a page is.
  *  - One transaction: the plan's cap on pages and posts under its lock (EntryCap), then the entry,
  *    always a draft by $actor, a page at the end of its level under the page-tree lock (PageRules),
  *    its translation, its block image rows (EntryBlockMediaReconciler) and a post's category
@@ -58,9 +61,17 @@ use Illuminate\Validation\ValidationException;
  *
  * Refusals: AuthorizationException (rights; its message is the member's sentence),
  * EntryCapReachedException (the cap, in the plan's words), ValidationException (fields, keyed by
- * column: title, slug, body, excerpt, seo_description, type, locale, category_id) and
- * PageMoveRejectedException (a parent page that is not a live page of this website, the Home page or
- * one level too deep). Runs only inside a website's context (CurrentSite) and holds no state.
+ * column: title, slug, body, excerpt, seo_description, type, locale, category_id, parent_id; every
+ * refusal of the body, its size included, under `body`) and PageMoveRejectedException (a parent page
+ * that is not a live page of this website, the Home page or one level too deep). Holds no state.
+ *
+ * What the caller must do first, because the admin's routes do it for the editor and this class does
+ * not repeat it:
+ *  - run it inside the website's context (Tenancy::enter), and only for a website that may be
+ *    changed now: one that is paused, closed or archived is the caller's to turn away;
+ *  - pass a User read fresh for that website. The member's roles are loaded once on the User object
+ *    and then kept, so a User object already used for another website would answer with that
+ *    website's rights.
  */
 final readonly class CreateEntryDraft
 {
@@ -97,9 +108,11 @@ final readonly class CreateEntryDraft
         if (! $this->locales->isEnabled($locale)) {
             throw ValidationException::withMessages(['locale' => __('entries.change_err_locale_disabled')]);
         }
-        // the category read in this website only (its scope and row security): another website's is not found
-        $category = $type === 'post' && $data->categoryId !== null
-            ? Taxonomy::query()->with('translations')->where('vocabulary', 'post_cat')->whereKey($data->categoryId)->first()
+        // the category read by its ulid in this website only (its scope and row security): another
+        // website's is not found, nor one whose ulid is still empty
+        $categoryUlid = $data->categoryUlid;
+        $category = $type === 'post' && $categoryUlid !== null && Str::isUlid($categoryUlid)
+            ? Taxonomy::query()->with('translations')->where('vocabulary', 'post_cat')->where('ulid', $categoryUlid)->first()
             : null;
 
         // No control character is stored, and the Google field is one line (as the editor's save).
@@ -124,19 +137,25 @@ final readonly class CreateEntryDraft
                 }
             }]
             : ['prohibited'];
-        Validator::make(
+        // a post has no parent page (a page with none is a top-level page)
+        $rules['parent_id'] = $type === 'post' ? ['prohibited'] : [];
+        $validator = Validator::make(
             [
                 'title' => $title, 'slug' => $slug, 'blocks' => $blocks, 'excerpt' => $excerpt !== '' ? $excerpt : null,
                 'seo_title' => null, 'seo_description' => $seoDescription !== '' ? $seoDescription : null,
-                'category_id' => $data->categoryId,
+                'category_id' => $categoryUlid, 'parent_id' => $data->parentUlid,
             ],
             $rules,
             [
                 ...$this->rules->messages(),
                 'category_id.required' => __('entries.category_required'),
                 'category_id.prohibited' => __('entries.category_invalid'),
+                'parent_id.prohibited' => __('entries.post_parent_refused'),
             ],
-        )->validate();
+        );
+        if ($validator->fails()) {
+            throw ValidationException::withMessages(self::bodyKeyed($validator->errors()->messages()));
+        }
 
         // what is written must lie inside the member's category limits (a page has no category, so a
         // limited member writes no page)
@@ -184,6 +203,24 @@ final readonly class CreateEntryDraft
         });
 
         return $entry;
+    }
+
+    /**
+     * The rules' errors as this class reports them: the body is checked as its stored block list
+     * (`blocks`, `blocks.*`), but the caller sent `bodyHtml`, so every one of those is said under `body`.
+     *
+     * @param  array<string, array<string>>  $errors
+     * @return array<string, list<string>>
+     */
+    private static function bodyKeyed(array $errors): array
+    {
+        $keyed = [];
+        foreach ($errors as $key => $messages) {
+            $field = $key === 'blocks' || str_starts_with($key, 'blocks.') ? 'body' : $key;
+            $keyed[$field] = [...($keyed[$field] ?? []), ...array_values($messages)];
+        }
+
+        return $keyed;
     }
 
     /**

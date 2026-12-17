@@ -764,6 +764,7 @@
     "entries.row_stale": "此项刚被其他人更改，列表已重新加载。",
     "entries.category_required": "请为文章选择分类。",
     "entries.category_invalid": "分类无效。",
+    "entries.post_parent_refused": "文章不能放在父页面下，只有页面才有父页面。",
     "entries.unnamed": "（未命名）",
     "auth.welcome": "系统登录",
     "auth.email_label": "账号",

@@ -764,6 +764,7 @@
     "entries.row_stale": "Someone else just changed this item — the list has been reloaded.",
     "entries.category_required": "Please choose a category for the post.",
     "entries.category_invalid": "Invalid category.",
+    "entries.post_parent_refused": "A post cannot go under a parent page — only pages have a parent.",
     "entries.unnamed": "(unnamed)",
     "auth.welcome": "System Login",
     "auth.email_label": "Account",

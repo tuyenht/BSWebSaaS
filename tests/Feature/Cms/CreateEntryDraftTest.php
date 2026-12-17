@@ -13,6 +13,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
@@ -23,6 +24,7 @@ use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -101,6 +103,33 @@ function cedRefusal(Closure $run): ?string
     return null;
 }
 
+/**
+ * The fields a refusal named, each with its sentences; null when nothing was refused.
+ *
+ * @return array<string, array<int, string>>|null
+ */
+function cedErrors(Closure $run): ?array
+{
+    try {
+        $run();
+    } catch (ValidationException $e) {
+        return $e->errors();
+    }
+
+    return null;
+}
+
+/** A page of website 1 under $parent, its link $slug. */
+function cedPage(string $slug, ?Entry $parent = null, string $type = 'page'): Entry
+{
+    return app(Tenancy::class)->enter(1, function () use ($slug, $parent, $type): Entry {
+        $page = Entry::query()->create(['type' => $type, 'status' => 'published', 'meta' => [], 'parent_id' => $parent?->id]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'T '.$slug, 'slug' => $slug, 'status' => 'published', 'body' => ['blocks' => []]]);
+
+        return $page;
+    });
+}
+
 /** A draft saved with the editor's «Lưu nháp» on website 1, the form filled from $data; its ulid. */
 function cedEditorSave(EntryDraftData $data, User $actor): string
 {
@@ -109,7 +138,7 @@ function cedEditorSave(EntryDraftData $data, User $actor): string
         $form->set('title', $data->title)->set('slug', $data->slug)->set('bodyHtml', $data->bodyHtml)
             ->set('excerpt', $data->excerpt)->set('seoDescription', $data->seoDescription);
         if ($data->type === 'post') {
-            $form->set('categoryId', $data->categoryId);
+            $form->set('categoryId', Taxonomy::query()->where('ulid', $data->categoryUlid)->value('id'));
         }
         if ($data->parentUlid !== null) {
             $form->set('parentUlid', $data->parentUlid);
@@ -195,7 +224,7 @@ describe('parity with the editor', function (): void {
         $writer = cedMember();
         $news = cedCategory('Tin tức', 'tin-tuc');
         cedSection($news);
-        $data = new EntryDraftData(type: 'post', locale: 'vi', title: 'Khai trương xưởng', bodyHtml: '<h2>Mở cửa</h2><p>Nội dung</p>', categoryId: $news->id);
+        $data = new EntryDraftData(type: 'post', locale: 'vi', title: 'Khai trương xưởng', bodyHtml: '<h2>Mở cửa</h2><p>Nội dung</p>', categoryUlid: $news->ulid);
 
         $byEditor = cedEditorSave($data, $writer);
         $byAction = cedCreate($data, $writer);
@@ -209,7 +238,7 @@ describe('parity with the editor', function (): void {
         $news = cedCategory('Tin tức', 'tin-tuc');
         cedSection($news);
         $initial = app(Tenancy::class)->enter(1, fn (): string => (string) app(InstantiateWorkflow::class)->handle('editorial', 'posts', active: true)->initialState()?->key);
-        $data = new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài chờ duyệt', bodyHtml: '<p>Nội dung</p>', categoryId: $news->id);
+        $data = new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài chờ duyệt', bodyHtml: '<p>Nội dung</p>', categoryUlid: $news->ulid);
 
         $byEditor = cedRow(cedEditorSave($data, $writer));
         $byAction = cedRow(cedCreate($data, $writer)->ulid);
@@ -285,12 +314,12 @@ describe('refusals', function (): void {
         cedLimit($limited, $jobs);
         $refusal = app(Tenancy::class)->enter(1, fn (): string => (string) app(CategoryScopes::class)->refusal($limited));
 
-        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Ngoài', categoryId: $news->id), $limited)))
+        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Ngoài', categoryUlid: $news->ulid), $limited)))
             ->toBe(AuthorizationException::class.':'.$refusal)
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang'), $limited)))
             ->toBe(AuthorizationException::class.':'.$refusal)
             ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0)
-            ->and(cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Trong', categoryId: $jobs->id), $limited)->status)->toBe('draft');
+            ->and(cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Trong', categoryUlid: $jobs->ulid), $limited)->status)->toBe('draft');
     });
 
     it('refuses past the free trial\'s cap in the plan\'s own words, writing nothing', function (): void {
@@ -334,7 +363,7 @@ describe('refusals', function (): void {
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', slug: 'Có Dấu'), $writer)))->toBe('validation:slug')
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: str_repeat('a', 201)), $writer)))->toBe('validation:title')
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài'), $writer)))->toBe('validation:category_id')
-            ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', categoryId: $news->id), $writer)))->toBe('validation:category_id')
+            ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', categoryUlid: $news->ulid), $writer)))->toBe('validation:category_id')
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'product', locale: 'vi', title: 'Máy'), $writer)))->toBe('validation:type')
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', excerpt: str_repeat('a', 256)), $writer)))->toBe('validation:excerpt')
             ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
@@ -347,6 +376,78 @@ describe('refusals', function (): void {
             ->toBe('validation:body')
             ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
     });
+
+    it('names a post\'s category by its ulid only: a row id, an unknown key, a deleted category or one without a ulid yet is refused as the editor refuses it', function (): void {
+        $writer = cedMember();
+        $news = cedCategory('Tin tức', 'tin-tuc');
+        cedSection($news);
+        $gone = cedCategory('Cũ', 'cu');
+        $goneUlid = (string) $gone->ulid;
+        app(Tenancy::class)->enter(1, fn () => Taxonomy::query()->whereKey($gone->id)->delete());
+        // a category made before categories had a ulid (not filled by cms:fill-ulids yet)
+        $old = cedCategory('Chưa có mã', 'chua-co-ma');
+        DB::connection('pgsql_admin')->table('taxonomies')->where('id', $old->id)->update(['ulid' => null]);
+        $refused = ['category_id' => [__('entries.category_invalid')]];
+        $post = fn (string $key): EntryDraftData => new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài', categoryUlid: $key);
+
+        expect(cedErrors(fn () => cedCreate($post((string) $news->id), $writer)))->toBe($refused)
+            ->and(cedErrors(fn () => cedCreate($post((string) $old->id), $writer)))->toBe($refused)
+            ->and(cedErrors(fn () => cedCreate($post((string) Str::ulid()), $writer)))->toBe($refused)
+            ->and(cedErrors(fn () => cedCreate($post($goneUlid), $writer)))->toBe($refused)
+            ->and(cedErrors(fn () => cedCreate($post('not-a-key'), $writer)))->toBe($refused)
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0)
+            // the editor refuses a category that is not one of the website's post categories in the same words
+            ->and(app(Tenancy::class)->enter(1, fn (): string => (string) Livewire::actingAs($writer)->test(EntryEditor::class, ['section' => 'posts'])
+                ->set('title', 'Bài')->set('categoryId', $gone->id)->call('save')->errors()->first('categoryId')))
+            ->toBe(__('entries.category_invalid'))
+            ->and(cedCreate($post((string) $news->ulid), $writer)->status)->toBe('draft');
+    });
+
+    it('refuses a parent page on a post, as it refuses a category on a page', function (): void {
+        $writer = cedMember();
+        $news = cedCategory('Tin tức', 'tin-tuc');
+        $page = cedPage('gioi-thieu');
+
+        expect(cedErrors(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài', categoryUlid: $news->ulid, parentUlid: $page->ulid), $writer)))
+            ->toBe(['parent_id' => [__('entries.post_parent_refused')]])
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::query()->where('type', 'post')->count()))->toBe(0);
+    });
+
+    it('says a body too large for any page under `body`, the field the caller sent', function (): void {
+        $writer = cedMember();
+        $huge = '<p>'.str_repeat('a', ValidPageJson::MAX_BYTES + 70_000).'</p>';
+
+        $errors = cedErrors(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Dài', bodyHtml: $huge), $writer));
+
+        expect(array_keys($errors ?? []))->toBe(['body'])
+            ->and($errors['body'] ?? [])->toContain(__('entries.err_body_too_large'))
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0);
+    });
+
+    it('refuses the parents the editor refuses: the Home page, a page on the last level, a page in the Trash, a post', function (string $case, string $reason): void {
+        $writer = cedMember();
+        $a = cedPage('a');
+        $a1 = cedPage('a1', $a);
+        $parent = match ($case) {
+            'home' => cedPage('home'),
+            'deep' => cedPage('a11', $a1),
+            'trash' => tap(cedPage('gone'), fn (Entry $gone) => app(Tenancy::class)->enter(1, fn () => $gone->delete())),
+            'post' => cedPage('bai-viet', type: 'post'),
+        };
+        $before = app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count());
+
+        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang mới', parentUlid: $parent->ulid), $writer)))
+            ->toBe(PageMoveRejectedException::class.':'.$reason)
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe($before)
+            // the editor turns the same parent away
+            ->and(app(Tenancy::class)->enter(1, fn (): bool => Livewire::actingAs($writer)->test(EntryEditor::class, ['parent' => $parent->ulid])
+                ->assertSet('parentUlid', null)->errors()->has('parentUlid')))->toBeTrue();
+    })->with([
+        'the Home page' => ['home', 'parent_home'],
+        'a page on the last level' => ['deep', 'too_deep'],
+        'a page in the Trash' => ['trash', 'parent_invalid'],
+        'a post' => ['post', 'parent_invalid'],
+    ]);
 });
 
 describe('tenant isolation', function (): void {
@@ -357,7 +458,7 @@ describe('tenant isolation', function (): void {
         $foreignPage = app(Tenancy::class)->enter(2, fn (): Entry => Entry::query()->create(['type' => 'page', 'status' => 'published', 'meta' => []]));
 
         // site B's category and page are not found from site A
-        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài', categoryId: $foreign->id), $writer)))->toBe('validation:category_id')
+        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài', categoryUlid: $foreign->ulid), $writer)))->toBe('validation:category_id')
             ->and(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Con', parentUlid: $foreignPage->ulid), $writer)))
             ->toBe(PageMoveRejectedException::class.':parent_invalid')
             // a member of site B only has no right in site A
