@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Import\Models;
 
+use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,8 +24,9 @@ use Illuminate\Support\Carbon;
  * @property int $site_id
  * @property int|null $first_run_id
  * @property int|null $last_run_id
+ * @property string $ulid
  * @property string $item_kind page | post | media | redirect
- * @property string $locale
+ * @property string $locale '' for a file: a file has no language
  * @property string $source_url
  * @property Carbon|null $source_published_at
  * @property int|null $entry_id
@@ -37,6 +39,7 @@ use Illuminate\Support\Carbon;
 final class ImportItem extends Model
 {
     use BelongsToSite;
+    use HasUlidColumn;
 
     #[\Override]
     protected $table = 'import_items';

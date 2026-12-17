@@ -73,7 +73,7 @@ function itmRun(int $site, array $values = []): int
 function itmItem(int $site, string $url = 'https://old.example.test/gioi-thieu/', array $values = []): array
 {
     return $values + [
-        'site_id' => $site, 'item_kind' => 'page', 'locale' => 'vi', 'source_key' => itmHash($url), 'source_url' => $url, 'status' => 'created',
+        'ulid' => (string) Str::ulid(), 'site_id' => $site, 'item_kind' => 'page', 'locale' => 'vi', 'source_key' => itmHash($url), 'source_url' => $url, 'status' => 'created',
     ];
 }
 
@@ -114,6 +114,7 @@ it('builds both tables as website tables, with the dedup key, the checks and the
 
     $items = $shape['import_items']['constraints'];
     expect($items)->toMatchArray([
+        'import_items_ulid_unique' => 'UNIQUE (ulid)',
         'import_items_dedup_unique' => 'UNIQUE (site_id, item_kind, locale, source_key)',
         'import_items_site_id_foreign' => 'FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE',
         'import_items_first_run_id_same_site_foreign' => 'FOREIGN KEY (site_id, first_run_id) REFERENCES import_runs(site_id, id) ON DELETE SET NULL (first_run_id)',
@@ -133,7 +134,7 @@ it('builds both tables as website tables, with the dedup key, the checks and the
         ->and(array_keys(array_filter($runs, fn (string $def): bool => str_starts_with($def, 'CHECK'))))
         ->toEqualCanonicalizing(['import_runs_channel_check', 'import_runs_counts_check', 'import_runs_source_kind_check'])
         ->and(array_keys(array_filter($items, fn (string $def): bool => str_starts_with($def, 'CHECK'))))
-        ->toEqualCanonicalizing(['import_items_item_kind_check', 'import_items_source_key_check', 'import_items_source_text_hash_check', 'import_items_status_check']);
+        ->toEqualCanonicalizing(['import_items_item_kind_check', 'import_items_media_locale_check', 'import_items_source_key_check', 'import_items_source_text_hash_check', 'import_items_status_check']);
 });
 
 it('rolls both tables back and forward on a real database', function (): void {
@@ -230,7 +231,17 @@ it('refuses a value outside each list, a key or text hash that is not 32 bytes, 
     'a status' => ['import_items', ['status' => 'done'], 'import_items_status_check'],
     'a short source key' => ['import_items', ['source_key' => 'short-hash'], 'import_items_source_key_check'],
     'a short text hash' => ['import_items', ['source_text_hash' => 'short-hash'], 'import_items_source_text_hash_check'],
+    // a file has no language: a site's default language may change, and the same file must stay one item
+    'a file with a language' => ['import_items', ['item_kind' => 'media', 'locale' => 'vi'], 'import_items_media_locale_check'],
 ]);
+
+it('takes a file once whatever the website\'s language', function (): void {
+    $db = DB::connection('pgsql_admin');
+    $db->table('import_items')->insert(itmItem(1, 'https://old.example.test/a.jpg', ['item_kind' => 'media', 'locale' => '']));
+
+    expect(fn () => $db->transaction(fn () => $db->table('import_items')->insert(itmItem(1, 'https://old.example.test/a.jpg', ['item_kind' => 'media', 'locale' => '']))))
+        ->toThrow(QueryException::class, 'import_items_dedup_unique');
+});
 
 it('names only runs and files of the row\'s own website', function (): void {
     $db = DB::connection('pgsql_admin');
@@ -255,7 +266,7 @@ it('clears a deleted user, run, entry or file, and goes with its website', funct
     $entry = itmEntry(1);
     $file = itmMedia(1, 'anh-cu');
     $page = $db->table('import_items')->insertGetId(itmItem(1, values: ['first_run_id' => $run, 'last_run_id' => $later, 'entry_id' => $entry, 'source_text_hash' => itmHash('chữ cũ')]));
-    $picture = $db->table('import_items')->insertGetId(itmItem(1, 'https://old.example.test/anh.png', ['item_kind' => 'media', 'first_run_id' => $run, 'last_run_id' => $run, 'media_id' => $file->id]));
+    $picture = $db->table('import_items')->insertGetId(itmItem(1, 'https://old.example.test/anh.png', ['item_kind' => 'media', 'locale' => '', 'first_run_id' => $run, 'last_run_id' => $run, 'media_id' => $file->id]));
     $db->table('import_items')->insert(itmItem(2));
     itmRun(2);
 
