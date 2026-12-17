@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     @php
         $brandName = config('admin.brand.name');
-        $privacyUrl = config('oauth.legal.privacy_url');
-        $termsUrl = config('oauth.legal.terms_url');
+        // only a web address (http or https) is printed as a link; anything else is left out
+        $privacyUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.privacy_url'));
+        $termsUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.terms_url'));
     @endphp
     {{-- The console host's public front page: what this app is, for a visitor and for the Google /
          Facebook app reviews (an OAuth app's home page must explain the app without a sign-in).
