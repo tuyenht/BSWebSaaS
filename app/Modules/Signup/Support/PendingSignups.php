@@ -275,12 +275,14 @@ final class PendingSignups
     /**
      * When $token has no code out, the sign-up of the same person, started from the same browser
      * session, that holds the person's newest code: the one to go on with. Null when $token has a
-     * code, or there is no such sign-up (another session's sign-up is never handed over).
+     * code, or there is no such sign-up (another session's sign-up is never handed over). Null too when
+     * $token's code was proved: a proved sign-up is never swapped for a newer one, or a copy of the
+     * session from before the proof could start one for the same email and drop the proved sign-up.
      */
     public function sibling(string $token, string $session): ?string
     {
         $record = $this->record($token);
-        if ($record === null || $this->store()->has($this->codeKey($token))) {
+        if ($record === null || $this->used($token) || $this->store()->has($this->codeKey($token))) {
             return null;
         }
 
