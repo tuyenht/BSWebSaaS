@@ -180,6 +180,10 @@ final class RebuildSiteSearchWords extends Command
         $skus = $table === ProductSiteWords::TABLE
             ? DB::table('products')->where('site_id', $siteId)->whereIn('id', $ids)->pluck('sku', 'id')->all()
             : [];
+        // the document numbers of the «Văn bản» posts among them: part of every language's words
+        $numbers = $table === EntrySearchWords::TABLE
+            ? DB::table('legal_document_details')->where('site_id', $siteId)->whereIn('entry_id', $ids)->pluck('doc_number', 'entry_id')->all()
+            : [];
         $expected = [];
         $rows = DB::table($kind['translations'])->where('site_id', $siteId)->whereIn($kind['item'], $ids)
             ->selectRaw("{$kind['item']} as item, locale, {$kind['columns']}")->get();
@@ -187,7 +191,7 @@ final class RebuildSiteSearchWords extends Command
             $row = (array) $row;
             $item = Cast::int($row['item'] ?? 0);
             $expected[$item][Cast::string($row['locale'] ?? '')] = match ($table) {
-                EntrySearchWords::TABLE => EntrySearchWords::of(Cast::stringOrNull($row['title'] ?? null), Cast::stringOrNull($row['excerpt'] ?? null)),
+                EntrySearchWords::TABLE => EntrySearchWords::of(Cast::stringOrNull($row['title'] ?? null), Cast::stringOrNull($row['excerpt'] ?? null), Cast::stringOrNull($numbers[$item] ?? null)),
                 ProductSiteWords::TABLE => ProductSiteWords::of(Cast::stringOrNull($skus[$item] ?? null), Cast::stringOrNull($row['name'] ?? null), Cast::stringOrNull($row['summary'] ?? null)),
                 default => TaxonomySearchWords::of(Cast::stringOrNull($row['name'] ?? null)),
             };

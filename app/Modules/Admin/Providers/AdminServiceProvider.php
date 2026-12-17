@@ -85,6 +85,7 @@ use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\SecretCipherBox;
+use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -311,7 +312,7 @@ final class AdminServiceProvider extends ServiceProvider
         VerifyEmail::createUrlUsing(fn (User $notifiable): string => AdminPlane::accountSignedRoute(
             'verification.verify',
             now()->addMinutes(Cast::int(config('auth.verification.expire'), 60)),
-            ['id' => $notifiable->getKey(), 'hash' => sha1($notifiable->getEmailForVerification())],
+            ['id' => $notifiable->ulid, 'hash' => sha1($notifiable->getEmailForVerification())],
         ));
         // Through the platform's shared outbox (the link verifies the account on every website, so a
         // website's own mail server must never see it), still in the website's mail log.
@@ -399,6 +400,9 @@ final class AdminServiceProvider extends ServiceProvider
             // language. Roles are team-scoped (current site, or platform team 0) and already
             // warmed by the nav build.
             $view->with('roleLabel', $user ? RoleLabel::topOf($user) : null);
+
+            // The account menu's security reminder (one indexed passkey lookup; the rest is on the user row).
+            $view->with('securityReminder', $user ? app(SecurityReminder::class)->forShell($user) : null);
         });
 
         // Livewire's AJAX update endpoint must run inside the tenant context so component

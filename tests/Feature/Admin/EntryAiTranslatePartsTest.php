@@ -133,7 +133,7 @@ it('plans the whole run — the empty languages, the words of one part, how many
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
         // adapted: a website gets one slot fewer than the platform has, so another website is never
         // shut out — 3 a website, 2 on the platform: 1 at a time
-        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 1])
+        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 1, 'version' => ''])
             ->and(aipUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
