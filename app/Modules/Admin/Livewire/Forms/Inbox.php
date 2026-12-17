@@ -252,7 +252,8 @@ final class Inbox extends Component
     {
         $this->guardWrite();
         abort_unless(in_array($status, LeadListQuery::STATUSES, true), 422);
-        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->first();
+        // locked before it is read: a colleague moving the same lead waits, then reads the status this left
+        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->lockForUpdate()->first();
         if ($lead === null) {
             $this->say(__('leads.gone'), 'error');
 
@@ -594,10 +595,17 @@ final class Inbox extends Component
         $asked = 0;
         foreach ($byStatus as $status => $ulids) {
             $asked += count($ulids);
-            // only a lead still in the status the action gave it: one a colleague changed since stays
-            app(LeadCounts::class)->statusChanging(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set']), $status);
-            $back += LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
-                ->update(['status' => $status, 'updated_at' => now()]);
+            // only a lead still in the status the action gave it: one a colleague changed since stays.
+            // Locked in id order before they are counted, so a colleague's undo of the same leads waits
+            // and then finds them moved.
+            $ids = array_values(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
+                ->orderBy('id')->lockForUpdate()->pluck('id')
+                ->map(static fn (mixed $id): int => Cast::int($id))->all());
+            if ($ids === []) {
+                continue;
+            }
+            app(LeadCounts::class)->idsChanging($ids, $status);
+            $back += FormSubmission::query()->whereIn('id', $ids)->update(['status' => $status, 'updated_at' => now()]);
         }
         if ($asked === 0) {
             return;

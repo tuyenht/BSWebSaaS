@@ -7,7 +7,6 @@ namespace App\Modules\Cms\Support;
 use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -34,8 +33,7 @@ use Throwable;
  *   corrects the drift every night and logs it.
  * - batch() gathers the changes of a bulk action and writes ONE update per category at its end;
  *   a nested batch around each row drops the changes of a row that rolled back. It holds back the
- *   categories' public totals (CategoryPublicCounts) the same way, written after these, and the
- *   website's running totals (SiteCounterBatch: pages, posts, products), written last.
+ *   categories' public totals (CategoryPublicCounts) the same way, written after these.
  *
  * Holds the open batches of one request or job: bound scoped, so nothing outlives an Octane
  * operation.
@@ -49,7 +47,6 @@ final class CategoryItemCounts
         private readonly CategoryDependents $dependents,
         private readonly CurrentSite $site,
         private readonly CategoryPublicCounts $public,
-        private readonly SiteCounterBatch $totals,
     ) {}
 
     /** An item that counts moved from one main category to another (null: none). */
@@ -110,9 +107,8 @@ final class CategoryItemCounts
     public function batch(Closure $work): mixed
     {
         // The public totals' batch is the outer one: written after these, so every writer updates
-        // `taxonomies` before `taxonomy_translations`. The website's running totals (pages, posts,
-        // products: SiteCounterBatch) are held back around both and written last.
-        return $this->totals->batch(fn (): mixed => $this->public->batch(function () use ($work): mixed {
+        // `taxonomies` before `taxonomy_translations`.
+        return $this->public->batch(function () use ($work): mixed {
             $this->batches[] = [];
             try {
                 $result = $work();
@@ -125,7 +121,7 @@ final class CategoryItemCounts
             $this->adjust(array_pop($this->batches) ?? []);
 
             return $result;
-        }));
+        });
     }
 
     /**
