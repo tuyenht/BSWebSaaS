@@ -15,6 +15,9 @@ final class MailPlainText
 {
     public static function fromMarkdown(string $text): string
     {
+        // The token marks below never come from a mail; one in the input would be read as a token.
+        $text = str_replace(["\x01", "\x02", "\x03", "\x04"], '', $text);
+
         // Escaped characters become opaque tokens, so no pattern below can see them.
         $text = (string) preg_replace_callback(
             '/\\\\([\\\\`*_\[\]{}()#+\-.!|~>=<])/',
@@ -49,7 +52,7 @@ final class MailPlainText
         );
 
         $text = (string) preg_replace_callback(
-            '~\bhttps?://[^\s<>"]*[^\s<>"*_.,;:!?)\]]|[\w.+-][\w.+*-]*@[\w-]+(?:\.[\w-]+)*~u',
+            '~\bhttps?://[^\s<>"`]*[^\s<>"`*_.,;:!?)\]]|[\w.+-][\w.+*-]*@[\w-]+(?:\.[\w-]+)*~u',
             static fn (array $m): string => $keep($m[0]),
             $text,
         );

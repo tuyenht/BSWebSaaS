@@ -161,3 +161,8 @@ it('keeps addresses, urls and code exactly as written', function (string $markdo
     'fenced code' => ["```\nmã *giữ* __nguyên__\n```", 'mã *giữ* __nguyên__'],
     'table keeps empty cells' => ["| A | B | C |\n|---|---|---|\n| 1 |  | 3 |", "A, B, C\n1, , 3"],
 ]);
+
+it('ignores stray token marks and stops a url at a backtick', function (): void {
+    expect(MailPlainText::fromMarkdown("a\x030\x04b \x01"))->toBe('a0b ')
+        ->and(MailPlainText::fromMarkdown('`https://a.test/*x*`'))->toBe('https://a.test/*x*');
+});
