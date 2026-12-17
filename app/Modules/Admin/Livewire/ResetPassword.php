@@ -70,23 +70,32 @@ final class ResetPassword extends Component
 
     public function mount(): void
     {
-        $this->token = Cast::string(request('token'));
-        $this->email = Cast::string(request('email'));
+        // Broken bytes or control characters in either one make no link (and would break the page's
+        // own state and the lookup), so they count as missing.
+        $this->token = self::clean(Cast::string(request('token')));
+        $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
     }
 
+    private static function clean(string $value): string
+    {
+        return mb_check_encoding($value, 'UTF-8') && preg_match('/[\x00-\x1F\x7F]/', $value) !== 1 ? $value : '';
+    }
+
     /**
-     * A link with no token or no address carries nothing to look up, so it is refused without a lookup.
+     * A link with no token, no address or an address that is no email (the submit's own rule) carries
+     * nothing to look up, so it is refused without a lookup.
      * Any other goes through the per-IP limit and then the same floor as the submit, whatever is wrong
      * with it. Over the limit the link is not looked up and the form shows, as before this check existed:
-     * the answer then says nothing about any link, and a visitor behind a busy shared address is not told
+     * the answer then says nothing about any link, and a visitor behind a busy shared IP is not told
      * that a good link is dead (asking for a new one would spend it). The submit still checks the link,
      * under its own limit.
      */
     private function linkHoldsOnOpen(): bool
     {
-        if ($this->token === '' || $this->email === '') {
+        if ($this->token === '' || $this->email === ''
+            || validator(['email' => $this->email], ['email' => 'email'])->fails()) {
             return false;
         }
 
