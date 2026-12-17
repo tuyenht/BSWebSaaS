@@ -1,40 +1,46 @@
 {{--
     Step two of sign-in, the owner's board «Bước 2 khi đăng nhập» (c-buoc-2-dang-nhap), inside the
     auth layout's card. One part for both ways of the step: $email (the emailed code) or the app's
-    code (with its recovery codes). Livewire\Concerns\PasskeySecondStep holds the passkey and offer
-    state; the browser's side is admin-passkey.js (lazy part bsPasskeyStep, on the empty element at
-    the end, so nothing here waits for its download).
-    Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, and
-    the component's $phase, $pkMsg, $code, $offerBusy, $offerError (+ $useRecovery for the app, $codeSent and
-    $resent for the email).
+    code (with its recovery codes). One way shows at a time, the safest the account has first; the
+    others wait in «Dùng cách khác», safest first. Livewire\Concerns\PasskeySecondStep holds the ways,
+    the passkey and the offer state; the browser's side is admin-passkey.js (lazy part bsPasskeyStep,
+    on the empty element at the end, so nothing here waits for its download).
+    Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
+    $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
+    $code, $offerBusy, $offerError (+ $codeSent and $resent for the email).
 --}}
 @php
-    $recovery = ! $email && ($useRecovery ?? false);
-    $showPk = $pkReady && ! $recovery;
-    $needSend = $email && $pkReady && ! ($codeSent ?? true);
+    $recovery = $way === 'recovery';
+    $showPk = $way === 'pk';
+    // the code shows on its own way, or under the passkey button once its prompt was cancelled or refused
+    $codeHere = ! $showPk || $pkFallback;
+    $send = $email && $pkReady && $codeHere && ! $recovery && ! ($codeSent ?? true);
+    $needSend = $send && ! $locked;
+    $showForm = $codeHere && (($send === false && ! $locked) || ($locked && ! $showPk));
     $codeMsg = $errors->first('code');
     $msg = match ($pkMsg) {
         'cancel' => ['info', 'ri-information', __('auth.step2_pk_cancelled')],
         'refused' => ['error', 'ri-error-warning', __('auth.step2_pk_refused', ['host' => $host])],
         'locked' => ['error', 'ri-lock-2', __('auth.step2_pk_locked')],
-        default => $pkUnsupported ? ['info', 'ri-information', __('auth.step2_pk_unsupported')] : null,
+        default => $pkUnsupported && $method === '' ? ['info', 'ri-information', __('auth.step2_pk_unsupported')] : null,
+    };
+    $sub = match (true) {
+        $methodsOpen => __('auth.step2_sub_list', ['way' => $wayName]),
+        $showPk => __('auth.step2_sub_pk'),
+        $recovery => __('auth.step2_sub_recovery'),
+        $email => $pkReady ? __('auth.step2_sub_email_ask', ['email' => $maskedEmail]) : __('auth.step2_sub_email', ['email' => $maskedEmail]),
+        default => __('auth.step2_sub_app'),
     };
 @endphp
 <div class="auth-glass">
     <div class="auth-step">
         <div class="auth-step-brand">
             <span class="auth-step-ic" aria-hidden="true"><x-bs-admin::icon name="ri-shield-keyhole" /></span>
-            <span>{{ $planeName }} · {{ $host }}</span>
+            <span class="auth-step-where"><span>{{ $planeName }}</span><span class="auth-step-host">{{ $host }}</span></span>
         </div>
         <div>
             <h1 class="auth-title auth-step-title">{{ __('auth.step2_title') }}</h1>
-            <p class="auth-step-sub">
-                @if ($pkReady)
-                    {{ $email ? __('auth.step2_sub_pk_email') : __('auth.step2_sub_pk_app') }}
-                @else
-                    {{ $email ? __('auth.step2_sub_email', ['email' => $maskedEmail]) : __('auth.step2_sub_app') }}
-                @endif
-            </p>
+            <p class="auth-step-sub">{{ $sub }}</p>
         </div>
 
         @if ($phase === 'done')
@@ -70,10 +76,31 @@
                     <span>{{ __('auth.step2_offer_no_ask') }}</span>
                 </label>
             </div>
+        @elseif ($methodsOpen)
+            {{-- the list takes the body's place (no drop-down, so no aria-expanded) --}}
+            <p class="auth-step-lh" id="step2-list-title" tabindex="-1">{{ __('auth.step2_list_title') }}</p>
+            <p class="auth-step-hint auth-step-list-hint">{{ __('auth.step2_list_hint') }}</p>
+            <ul class="auth-step-list" aria-labelledby="step2-list-title">
+                @foreach ($ways as $option)
+                    <li wire:key="step2-way-{{ $option['key'] }}">
+                        <button type="button" class="auth-step-opt" wire:click="useMethod('{{ $option['key'] }}')">
+                            <span class="auth-step-opt-ic" aria-hidden="true"><x-bs-admin::icon :name="$option['icon']" /></span>
+                            <span class="auth-step-opt-text">
+                                <b>{{ $option['name'] }}@if ($option['best'])<span class="auth-step-tag">{{ __('auth.step2_safest') }}</span>@endif</b>
+                                <small>{{ $option['desc'] }}</small>
+                            </span>
+                            <x-bs-admin::icon name="ri-arrow-right-s" class="auth-step-go" />
+                        </button>
+                    </li>
+                @endforeach
+            </ul>
+            <div class="auth-step-links">
+                <button type="button" class="auth-step-link" wire:click="closeMethods">{{ __('auth.step2_list_back', ['way' => $wayName]) }}</button>
+            </div>
         @else
             @if ($showPk)
                 <div class="auth-step-block">
-                    <button type="button" class="auth-submit auth-submit--big"
+                    <button type="button" id="step2-pk" class="auth-submit auth-submit--big"
                             x-on:click="$dispatch('step2-passkey-start')"
                             aria-describedby="step2-pk-hint"
                             @if ($locked) aria-disabled="true" @endif
@@ -94,7 +121,7 @@
                 </div>
             @endif
             @if ($msg !== null)
-                <div class="auth-alert auth-alert--{{ $msg[0] }} auth-alert--icon" role="alert">
+                <div class="auth-alert auth-alert--{{ $msg[0] }} auth-alert--icon" id="step2-msg" tabindex="-1" role="alert">
                     <x-bs-admin::icon :name="$msg[1]" />
                     <span>{{ $msg[2] }}</span>
                 </div>
@@ -102,19 +129,20 @@
             @if ($email && ($resent ?? '') === 'wait')
                 <div class="auth-alert auth-alert--error" role="alert">{{ __('auth.otp_resend_wait') }}</div>
             @endif
-            @if ($showPk)
+            @if ($showPk && $pkFallback && ! $locked)
                 <div class="auth-step-or">{{ $email ? __('auth.step2_or_email') : __('auth.step2_or_app') }}</div>
             @endif
 
             @if ($needSend)
                 <div class="auth-step-block">
-                    <button type="button" class="auth-submit auth-submit--secondary" wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
+                    <button type="button" id="step2-send" @class(['auth-submit', 'auth-step-send', 'auth-submit--secondary' => $showPk]) wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
                         <x-bs-admin::icon name="ri-mail-send" />
                         <span>{{ __('auth.step2_send', ['email' => $maskedEmail]) }}</span>
                     </button>
                     <p class="auth-step-hint auth-step-hint--center">{{ __('auth.step2_send_hint') }}</p>
                 </div>
-            @else
+            @endif
+            @if ($showForm)
                 <form wire:submit="verify" class="auth-step-block" novalidate>
                     <label class="auth-label" for="code">{{ $recovery ? __('auth.recovery_label') : ($email ? __('auth.step2_label_email') : __('auth.step2_label_app')) }}</label>
                     <input id="code" type="text" wire:model="code" @if (! $showPk) autofocus @endif
@@ -133,7 +161,7 @@
                             @if ($locked) aria-disabled="true" @endif>
                         <span>{{ __('auth.verify') }}</span>
                     </button>
-                    @if ($email)
+                    @if ($email && ! $recovery && (($codeSent ?? true) || ! $pkReady))
                         <div class="auth-step-center">
                             <button type="button" class="auth-step-link" wire:click="resend" wire:loading.attr="disabled" wire:target="resend">{{ __('auth.otp_resend') }}</button>
                         </div>
@@ -142,8 +170,8 @@
             @endif
 
             <div class="auth-step-links">
-                @if (! $email)
-                    <button type="button" class="auth-step-link" wire:click="switchMode">{{ $recovery ? __('auth.step2_use_app') : __('auth.step2_use_recovery') }}</button>
+                @if ($hasOther)
+                    <button type="button" id="step2-other" class="auth-step-link" wire:click="openMethods">{{ __('auth.step2_other') }}</button>
                 @endif
                 <a class="auth-step-link" href="{{ \App\Modules\Admin\Support\AdminPlane::route('login') }}"><x-bs-admin::icon name="ri-arrow-left" /><span>{{ __('auth.step2_back') }}</span></a>
             </div>
