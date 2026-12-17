@@ -14,6 +14,7 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
+use App\Modules\Tenancy\Context\SiteResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
@@ -43,8 +44,11 @@ use Throwable;
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
  * missing (an old browser) or an opaque `Origin: null` (a privacy setting, a sandboxed page) is let
- * through: only a header that is there and names another website refuses. The refusal gives the
- * form back on this website with what was typed and one plain sentence, never filed silently.
+ * through: only a header that is there and names another website refuses. `Sec-Fetch-Site: same-site`
+ * (a page under the same registrable domain, e.g. another website on the same platform base) passes
+ * only with an `Origin` that is one of this website's own hosts; with no or an opaque `Origin` it
+ * refuses, as the form itself always posts same-origin. The refusal gives the form back on this
+ * website with what was typed and one plain sentence, never filed silently.
  */
 final readonly class FormSubmissionController
 {
@@ -58,14 +62,14 @@ final readonly class FormSubmissionController
 
     private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
 
-    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions) {}
+    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private SiteResolver $sites) {}
 
     public function __invoke(StoreLeadRequest $request, string $key): RedirectResponse
     {
         $form = $request->leadForm();
         abort_if($form === null, 404);
 
-        if ($this->fromAnotherSite($request)) {
+        if ($this->fromAnotherSite($request, Cast::int($form->site_id))) {
             return redirect()->to($this->ownPage($request))->withInput()->withErrors(['form' => __('forms.cross_site')]);
         }
 
@@ -141,20 +145,34 @@ final readonly class FormSubmissionController
 
     /**
      * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
-     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through.
+     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
+     * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
      */
-    private function fromAnotherSite(StoreLeadRequest $request): bool
+    private function fromAnotherSite(StoreLeadRequest $request, int $siteId): bool
     {
-        if (strtolower((string) $request->headers->get('Sec-Fetch-Site')) === 'cross-site') {
+        $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site'));
+        if ($fetchSite === 'cross-site') {
             return true;
         }
         $origin = trim((string) $request->headers->get('Origin'));
-        if ($origin === '' || strtolower($origin) === 'null') {
+        $opaque = $origin === '' || strtolower($origin) === 'null';
+        $host = $opaque ? null : parse_url($origin, PHP_URL_HOST);
+
+        if ($fetchSite === 'same-site') {
+            // A sibling page (another website under the same base, which may hide itself behind
+            // `Origin: null`): only one of this website's own hosts is let through.
+            return ! is_string($host) || ! ($this->isThisHost($host, $request) || $this->sites->resolve($host)?->siteId === $siteId);
+        }
+        if ($opaque) {
             return false;
         }
-        $host = parse_url($origin, PHP_URL_HOST);
 
-        return ! is_string($host) || strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) !== 0;
+        return ! is_string($host) || ! $this->isThisHost($host, $request);
+    }
+
+    private function isThisHost(string $host, StoreLeadRequest $request): bool
+    {
+        return strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) === 0;
     }
 
     /** Where a refused post goes back to: the page it came from when that page is on this host, else the home page. */

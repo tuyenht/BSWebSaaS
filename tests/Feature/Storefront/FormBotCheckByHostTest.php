@@ -145,6 +145,8 @@ it('refuses a post sent from another website and gives the form back with what w
     'a foreign Origin' => [['Origin' => 'https://evil.example', 'Referer' => 'https://evil.example/x']],
     'a look-alike Origin' => [['Origin' => 'http://a.test.evil.example']],
     'another site of the platform' => [['Origin' => 'http://b.test', 'Sec-Fetch-Site' => 'same-site']],
+    'same-site with an opaque Origin (a sibling page that hides itself)' => [['Sec-Fetch-Site' => 'same-site', 'Origin' => 'null']],
+    'same-site with no Origin' => [['Sec-Fetch-Site' => 'same-site']],
 ]);
 
 it('takes a post from the page itself, and one from a browser that sends neither header', function (array $headers): void {
@@ -157,7 +159,18 @@ it('takes a post from the page itself, and one from a browser that sends neither
     'no header at all' => [[]],
     'an opaque Origin (privacy setting, sandboxed page)' => [['Origin' => 'null']],
     'typed into the address bar' => [['Sec-Fetch-Site' => 'none']],
+    'same-site from this very host' => [['Sec-Fetch-Site' => 'same-site', 'Origin' => 'http://a.test']],
 ]);
+
+it('takes a same-site post whose Origin is another of this website\'s own domains', function (): void {
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'www.a.test', 'kind' => 'custom', 'is_primary' => false, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    botSend(headers: ['Sec-Fetch-Site' => 'same-site', 'Origin' => 'https://www.a.test'])->assertSessionHasNoErrors()->assertSessionHas('form_success');
+
+    expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false]]);
+});
 
 // --- Limits ----------------------------------------------------------------------------------------
 
