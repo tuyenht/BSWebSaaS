@@ -243,6 +243,22 @@ it('sends one new link to the link\'s own address, then shows the wait', functio
     Notification::assertSentToTimes($member, ResetPasswordLinkNotification::class, 2);
 });
 
+it('holds a new link behind the shared «Quên mật khẩu» per-minute guard of the source address', function (): void {
+    $member = rnMember();
+    $query = rnExpired($member);
+    rnTimebox();
+
+    $page = rnOpen($query);
+    $fast = ForgotPassword::fastKey('admin-forgot-ip-minute:');
+    for ($i = RateLimiter::attempts($fast); $i < ForgotPassword::FLOORS_PER_IP_MINUTE; $i++) {
+        RateLimiter::hit($fast, 60);
+    }
+
+    app(Tenancy::class)->enter(1, fn () => $page->call('resend'));
+    $page->assertSet('sent', false)->assertSet('resendWait', 1)->assertSee('Gửi lại sau 1 phút');
+    Notification::assertNothingSentTo($member);
+});
+
 it('gives an address with no account the same «sent» page and the same wait, and mails nobody', function (): void {
     $email = 'quanly-'.Str::lower(Str::random(8)).'@anvinh.test';
     $box = rnTimebox();
