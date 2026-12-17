@@ -9,8 +9,9 @@
 #  - OLD    = the commit prod runs now (argument; must equal prod's HEAD).
 #  - TARGET = the wave's merge commit on main (argument). GitHub must report the wave PR MERGED with exactly that commit,
 #             TARGET^1..TARGET must change exactly the four files below (to the tested blobs, this script's own blob
-#             included), and OLD..TARGET^1 may touch scripts/deploy/, tests/, docs/ and .github/ only (nothing the app
-#             reads). A full CI run (schedule / workflow_dispatch) on TARGET must be green.
+#             included), and OLD..TARGET^1 may touch only scripts/deploy/, tests/, docs/, .github/, .claude/ and
+#             top-level *.md (nothing the app, the web server or a prod cron reads). A full CI run (schedule /
+#             workflow_dispatch) on TARGET must be green.
 #  - The app image prod gets is CANDIDATE, built and tested BEFORE the merge, by id. Never rebuilt here: the Dockerfile
 #    pulls PECL extensions and composer:2 unpinned, so a rebuild would not be the image that was tested.
 # Usage (owner, or the AI under K103; run detached at a quiet hour, about 4-7 minutes; `tmux attach -t wave`):
@@ -329,9 +330,10 @@ delta_ok() { # delta_ok <git dir>
     if [ "$parent" != "$OLD" ]; then
         git -C "$g" merge-base --is-ancestor "$OLD" "$parent" || die "commit prod ${OLD:0:8} không nằm trên đường tới cha ${parent:0:8} của đợt"
         x=$(git -C "$g" -c core.quotePath=false diff --no-renames --name-status "$OLD" "$parent")
-        bad=$(printf '%s\n' "$x" | grep -vE '^[AMD][[:space:]]+(scripts/deploy|tests|docs|\.github)/[^[:space:]]+$' | grep . || true)
-        [ -z "$bad" ] || { printf '%s\n' "$bad" | sed -n '1,30s/^/     thêm: /p'; die "từ prod ${OLD:0:8} tới cha ${parent:0:8} có thay đổi app đọc (dòng 'thêm'). Deploy phần đó bằng bộ khung trước"; }
-        echo "OK   từ prod ${OLD:0:8} tới cha ${parent:0:8}: chỉ scripts/deploy, tests, docs, .github ($(printf '%s\n' "$x" | grep -c .) tệp)"
+        # nothing the app, the web server or a prod cron reads (other scripts/* stay out: the backup scripts run on prod)
+        bad=$(printf '%s\n' "$x" | grep -vE '^[AMD][[:space:]]+((scripts/deploy|tests|docs|\.github|\.claude)/[^[:space:]]+|[^/[:space:]]+\.md)$' | grep . || true)
+        [ -z "$bad" ] || { printf '%s\n' "$bad" | sed -n '1,30s/^/     thêm: /p'; die "từ prod ${OLD:0:8} tới cha ${parent:0:8} có thay đổi ngoài nhóm công cụ (dòng 'thêm'). Deploy phần đó bằng bộ khung trước"; }
+        echo "OK   từ prod ${OLD:0:8} tới cha ${parent:0:8}: chỉ scripts/deploy, tests, docs, .github, .claude, *.md ở gốc ($(printf '%s\n' "$x" | grep -c .) tệp)"
     else echo "OK   prod ${OLD:0:8} chính là cha của đợt"; fi
 }
 ci_green() {
