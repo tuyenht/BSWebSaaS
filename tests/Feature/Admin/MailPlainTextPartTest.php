@@ -60,10 +60,10 @@ beforeEach(function (): void {
 function mptCases(): array
 {
     return [
-        'domain help' => [fn () => new DomainHelpRequestNotification('An Vinh', 'anvinh.test', 'Lan', 'lan@anvinh.test', [['label' => '@', 'kind' => 'A', 'target' => '103.82.27.129']]), []],
+        'domain help' => [fn () => new DomainHelpRequestNotification('An Vinh', 'anvinh.test', 'Lan', 'lan@anvinh.test', [['label' => '@', 'kind' => 'A', 'target' => '103.82.27.129']]), ['lan@anvinh.test', '103.82.27.129']],
         'domain notice' => [fn () => new DomainNoticeNotification('verified', ['anvinh.test'], null), []],
         'email change code' => [fn () => new EmailChangeCodeNotification('482913', 10, true), []],
-        'email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@anvinh.test'), []],
+        'email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@anvinh.test'), ['l***@anvinh.test']],
         'email otp' => [fn () => new EmailOtpNotification('482913', 10), []],
         'lead acknowledgement' => [fn () => new LeadAcknowledgementNotification('Lan'), []],
         'member invitation' => [fn () => new MemberInvitationNotification('https://a.test/admin/invitations/abc', 'An Vinh', 'Lan', [['name' => 'editor', 'system' => true]], 'Mời bạn vào', '24/12/2026'), ['https://a.test/admin/invitations/abc']],
@@ -109,7 +109,8 @@ it('shows no Markdown mark in the plain-text part of any mail', function (string
     $text = (string) app(Markdown::class)->renderText('notifications::email', $message->data());
 
     expect($text)->not->toBe('')
-        // a masked address (l***@host) is content, not bold: look for a bold pair
+        // a masked address (l***@host) is content, not bold: look for a bold pair; the listed
+        // addresses and urls must come through exactly
         ->not->toMatch('/\*\*[^*\s][^*]*\*\*/')
         ->not->toContain('](')
         ->not->toContain('<span')
@@ -147,3 +148,16 @@ it('shows what a person typed exactly as typed', function (): void {
     expect(MailPlainText::fromMarkdown('\\[x\\](https://evil.test) \\*\\*không đậm\\*\\* \\# không tiêu đề'))
         ->toBe('[x](https://evil.test) **không đậm** # không tiêu đề');
 });
+
+it('keeps addresses, urls and code exactly as written', function (string $markdown, string $plain): void {
+    expect(MailPlainText::fromMarkdown($markdown))->toBe($plain);
+})->with([
+    'masked address' => ['Mã: l***@host.test', 'Mã: l***@host.test'],
+    'masked address in bold' => ['**l***@host.test**', 'l***@host.test'],
+    'url with stars and brackets' => ['Xem https://a.test/?x=*y*&z=(1) nhé', 'Xem https://a.test/?x=*y*&z=(1) nhé'],
+    'url with underscores in bold' => ['**https://a.test/__a__b**', 'https://a.test/__a__b'],
+    'link url with stars' => ['[Mở](https://a.test/?q=*a*)', 'Mở: https://a.test/?q=*a*'],
+    'long rule of stars' => ["trên\n\n**********\n\ndưới", "trên\n\ndưới"],
+    'fenced code' => ["```\nmã *giữ* __nguyên__\n```", 'mã *giữ* __nguyên__'],
+    'table keeps empty cells' => ["| A | B | C |\n|---|---|---|\n| 1 |  | 3 |", "A, B, C\n1, , 3"],
+]);
