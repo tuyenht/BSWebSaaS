@@ -312,3 +312,27 @@ it('tells the top bar after the last passkey is removed: the passkey is back, bl
         ->call('openPasskeyRemove', $passkey->ulid)->call('removePasskey')
         ->assertDispatched('account-security-changed', srmSent(['passkey'], false)));
 });
+
+it('tells the top bar after a recovery code is spent on an email change: new codes are due, amber', function (): void {
+    fakePwnedVerifier();
+    $user = srmMember(true, true);
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890', 'klmno-24680']])->save();
+
+    srmCard($user->fresh(), fn ($page) => $page
+        ->call('openEmailChange')->set('newEmail', 'moi-'.Str::lower(Str::random(8)).'@example.test')
+        ->set('emailPassword', 'old-password-123')->call('startEmailChange')
+        ->assertSet('emailFactor', 'app')->assertNotDispatched('account-security-changed')
+        ->set('emailUseRecovery', true)->set('emailFactorCode', 'abcde-12345')->call('verifyEmailFactor')
+        ->assertHasNoErrors()->assertSet('emailStep', 3)
+        ->assertDispatched('account-security-changed', srmSent(['codes'], true)));
+});
+
+it('counts recovery codes that no longer decrypt as none, without an error page', function (): void {
+    $user = srmMember(false, true);
+    DB::connection('pgsql_admin')->table('users')->where('id', $user->id)
+        ->update(['two_factor_recovery_codes' => 'not-an-encrypted-value']);
+
+    $html = srmShell($this, $user->fresh());
+
+    expect(srmTag($html, 'data-sec-dot'))->toContain('data-sec-dot="warn"');
+});

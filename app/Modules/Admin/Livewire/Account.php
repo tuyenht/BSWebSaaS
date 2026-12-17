@@ -1262,6 +1262,10 @@ final class Account extends Component
             return;
         }
 
+        if ($recovery) {
+            // a recovery code was used up: the top bar's reminder may now ask for a new set
+            $this->securityChanged($user);
+        }
         $this->emailSentTo = (string) $change->newAddress($user, session()->getId());
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
