@@ -5,6 +5,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -171,4 +172,124 @@ it('never counts a leftover row of the retired Messenger chat as a tool that nee
     // the banner names Google Analytics alone, and its version is the one Analytics alone gets
     expect($shown[0])->toBe(['analytics' => ['Google Analytics 4']])
         ->and($shown[1]['version'])->toBe(ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4']]));
+});
+
+it('publishes every language at once under one new number, and keeps who published it', function (): void {
+    $author = User::factory()->create(['name' => 'Nguyễn Văn An']);
+
+    $first = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie'], 'en' => ['title' => 'Cookies']], $author->id));
+    $second = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie mới'], 'en' => ['title' => 'New cookies']], $author->id));
+    // another website counts on its own
+    $other = cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B']], null));
+
+    $rows = DB::connection('pgsql_admin')->table('consent_notices')->orderBy('id')->get(['site_id', 'locale', 'version', 'published_by']);
+    expect([$first, $second, $other])->toBe(['2', '3', '2'])     // «Bản 1» is the platform's own words
+        ->and($rows->map(fn (object $r): string => "{$r->site_id}:{$r->locale}:{$r->version}:{$r->published_by}")->all())
+        ->toBe(["1:vi:2:{$author->id}", "1:en:2:{$author->id}", "1:vi:3:{$author->id}", "1:en:3:{$author->id}", '2:vi:2:'])
+        ->and(cnsAs(1, fn (ConsentNotices $n) => $n->current('en')?->text['title']))->toBe('New cookies');
+});
+
+it('numbers after the highest number a website used, whatever other labels it has', function (): void {
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '2026-12-09', ['title' => 'A']));
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '7', ['title' => 'B']));
+    DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
+
+    expect(cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C']], null)))->toBe('8');
+});
+
+it('publishes all the languages or none: one bad text writes nothing', function (): void {
+    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['script' => 'x']], null)))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['VI' => ['title' => 'A']], null)))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll([], null)))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0);
+});
+
+it('refuses with a plain error, and writes none of its languages, when someone else takes the number at the same moment', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // the other publish lands between reading the next number and writing English under it
+    DB::listen(function ($query) use ($admin): void {
+        if (str_contains($query->sql, 'insert into consent_notices') && ($query->bindings[1] ?? null) === 'vi' && $admin->table('consent_notices')->count() === 0) {
+            $admin->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'en', 'version' => '2', 'text' => '{"title":"theirs"}']);
+        }
+    });
+
+    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'B']], null)))
+        ->toThrow(InvalidArgumentException::class, 'published at the same moment');
+
+    // only the other publish's row is left: this one's Vietnamese went back with it
+    expect($admin->table('consent_notices')->pluck('locale')->all())->toBe(['en']);
+});
+
+it('keeps a notice when its author’s account is removed, with no author', function (): void {
+    $author = User::factory()->create(['name' => 'Trần Thị Bình']);
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A']], $author->id));
+
+    DB::connection('pgsql_admin')->table('users')->where('id', $author->id)->delete();
+
+    $versions = cnsAs(1, fn (ConsentNotices $n) => $n->versions(10));
+    expect($versions)->toHaveCount(1)
+        ->and($versions[0]['version'])->toBe('2')
+        ->and($versions[0]['author'])->toBeNull();
+});
+
+it('lets only someone who manages the website’s settings publish every language', function (): void {
+    $member = User::factory()->create();
+
+    expect(fn () => app(Tenancy::class)->enter(1, function () use ($member) {
+        test()->actingAs($member);
+
+        return app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'A']], $member->id);
+    }))->toThrow(HttpException::class);
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0);
+});
+
+it('lists the website’s own versions newest first, each with its languages and author, in one query', function (): void {
+    $an = User::factory()->create(['name' => 'Nguyễn Văn An']);
+    $binh = User::factory()->create(['name' => 'Trần Thị Bình']);
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'old', ['title' => 'A']));     // a label from before, no author
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B'], 'en' => ['title' => 'B']], $an->id));
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C'], 'en' => ['title' => 'C']], $binh->id));
+    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'other website']], $an->id));
+    DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
+
+    $queries = 0;
+    $versions = cnsAs(1, function (ConsentNotices $n) use (&$queries): array {
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+
+        return $n->versions(10);
+    });
+
+    expect($queries)->toBe(1)
+        ->and(array_map(fn (array $v): string => $v['version'].' '.implode(',', $v['locales']).' '.($v['author'] ?? '-'), $versions))
+        ->toBe(['3 en,vi Trần Thị Bình', '2 en,vi Nguyễn Văn An', 'old vi -'])
+        ->and($versions[0]['published_at'])->toBeInstanceOf(CarbonImmutable::class)
+        ->and(cnsAs(1, fn (ConsentNotices $n) => array_column($n->versions(2), 'version')))->toBe(['3', '2']);
+});
+
+it('reads the current own notice of many languages in one query', function (): void {
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'A']], null));
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'later', ['title' => 'B']));
+    DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'en', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
+    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['zh' => ['title' => 'B']], null));
+
+    $queries = 0;
+    $current = cnsAs(1, function (ConsentNotices $n) use (&$queries): array {
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+
+        return $n->currentMany(['vi', 'en', 'zh', 'not a locale']);
+    });
+
+    expect($queries)->toBe(1)
+        // by language code, the website's newest own notice of each; none for a language it never published
+        ->and(array_map(fn ($notice): string => $notice->version, $current))->toBe(['en' => '2', 'vi' => 'later'])
+        ->and($current['en']->text['title'])->toBe('A')
+        ->and(cnsAs(1, fn (ConsentNotices $n) => $n->currentMany([])))->toBe([]);
 });

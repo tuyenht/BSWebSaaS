@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Tracking\Consent;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
@@ -21,8 +23,9 @@ use InvalidArgumentException;
  *
  * Two kinds of version:
  *  - the website's own, published by the banner settings (publish(): any label but the reserved
- *    DEFAULT_PREFIX), holding the website's parts laid over the platform's default words and the
- *    tools in use when it was published;
+ *    DEFAULT_PREFIX; publishAll(): every language under the website's next number, with its
+ *    author), holding the website's parts laid over the platform's default words and the tools in
+ *    use when it was published;
  *  - the platform's (DEFAULT_PREFIX + a hash of the snapshot), for what a page shows when no
  *    published notice of the website matches it: the default words, or the website's words with
  *    another set of tools (a tool switched on or off since). Recorded on the first choice made
@@ -81,18 +84,7 @@ final class ConsentNotices
         if (self::isDefault($version)) {
             throw new InvalidArgumentException('A version label starting with ['.self::DEFAULT_PREFIX.'] is the platform’s own; choose another.');
         }
-        if ($text === [] || array_is_list($text)) {
-            throw new InvalidArgumentException('A consent notice text is an object of named parts.');
-        }
-        foreach ($text as $part => $value) {
-            if (! in_array($part, self::PARTS, true) || ! is_string($value)) {
-                throw new InvalidArgumentException("A consent notice has no part [{$part}], or its value is not text.");
-            }
-        }
-        $json = json_encode(self::snapshot(self::words(self::defaultText($locale), $text), $this->tools()), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        if (strlen($json) > self::MAX_TEXT) {
-            throw new InvalidArgumentException('A consent notice text is at most '.self::MAX_TEXT.' bytes.');
-        }
+        $json = $this->snapshotJson($locale, $text, $this->tools());
 
         $siteId = app(CurrentSite::class)->id();
         DB::insert(
@@ -120,6 +112,155 @@ final class ConsentNotices
         }
 
         return $notice;
+    }
+
+    /**
+     * Publishes the banner text of every language in $byLocale at once, under one new version label:
+     * the website's next number (one more than the highest all-digit label it has, from 2 — «Bản 1»
+     * is the platform's own words), so the admin's «Bản N» names one publish of the whole website.
+     * Each snapshot is built as publish() builds it, with $userId as its author (published_by; null
+     * for none). All or nothing: every text is checked before anything is written, and the rows are
+     * written in one transaction (a savepoint inside the request's). Needs settings.manage. Returns
+     * the label.
+     *
+     * Two publishes at the same moment read the same next number: the second one's rows meet the
+     * first one's and it is refused, writing nothing.
+     *
+     * @param  array<mixed>  $byLocale  the website's own words of each language, by locale code, then by named part (PARTS)
+     *
+     * @throws InvalidArgumentException no language, a malformed locale or text, or a number taken at the same moment
+     */
+    public function publishAll(array $byLocale, ?int $userId): string
+    {
+        abort_unless(Gate::allows('settings.manage'), 403);
+
+        if ($byLocale === [] || array_is_list($byLocale)) {
+            throw new InvalidArgumentException('Publishing needs the text of at least one language, by locale code.');
+        }
+        $tools = $this->tools();
+        $snapshots = [];
+        foreach ($byLocale as $locale => $text) {
+            if (! is_string($locale) || preg_match(self::LOCALE, $locale) !== 1 || ! is_array($text)) {
+                throw new InvalidArgumentException('A consent notice needs a locale code and a text of named parts.');
+            }
+            $snapshots[$locale] = $this->snapshotJson($locale, $text, $tools);
+        }
+
+        $siteId = app(CurrentSite::class)->id();
+
+        return DB::transaction(function () use ($siteId, $snapshots, $userId): string {
+            $version = (string) Cast::int(DB::scalar(
+                "select coalesce(max(version::bigint), 1) + 1 from consent_notices where site_id = ? and version ~ '^[0-9]{1,15}$'",
+                [$siteId],
+            ));
+            foreach ($snapshots as $locale => $json) {
+                $written = DB::affectingStatement(
+                    'insert into consent_notices (site_id, locale, version, text, published_by) values (?, ?, ?, ?::jsonb, ?) on conflict (site_id, locale, version) do nothing',
+                    [$siteId, $locale, $version, $json, $userId],
+                );
+                if ($written !== 1) {
+                    throw new InvalidArgumentException("Version {$version} was published at the same moment by someone else; publish again.");
+                }
+            }
+
+            return $version;
+        });
+    }
+
+    /**
+     * The newest notice the website published itself of each of $locales (never one of the
+     * platform's), by locale code in code order; a language with none (or a malformed code) is left
+     * out. One query, whatever the number of languages.
+     *
+     * @param  list<string>  $locales
+     * @return array<string, ConsentNotice>
+     */
+    public function currentMany(array $locales): array
+    {
+        $locales = array_values(array_filter($locales, fn (string $locale): bool => preg_match(self::LOCALE, $locale) === 1));
+        if ($locales === []) {
+            return [];
+        }
+
+        $current = [];
+        $rows = ConsentNotice::query()
+            ->selectRaw('distinct on (locale) id, site_id, locale, version, text, published_by, created_at')
+            ->whereIn('locale', $locales)
+            ->where('version', 'not like', self::DEFAULT_PREFIX.'%')
+            ->orderBy('locale')
+            ->orderByDesc('id')
+            ->get();
+        foreach ($rows as $notice) {
+            $current[$notice->locale] = $notice;
+        }
+
+        return $current;
+    }
+
+    /**
+     * The website's own versions (never the platform's), newest first, at most $limit: each label
+     * once, with the languages published under it (in code order), when it was published and the
+     * name of the account that published it (null: none recorded, or the account is gone). One
+     * query.
+     *
+     * @return list<array{version: string, locales: list<string>, published_at: CarbonImmutable, author: string|null}>
+     */
+    public function versions(int $limit): array
+    {
+        $rows = DB::select(
+            'select g.version, g.locales, g.published_at, u.name as author
+             from (
+                 select version, max(id) as last_id, max(created_at) as published_at, max(published_by) as published_by,
+                        json_agg(locale order by locale)::text as locales
+                 from consent_notices
+                 where site_id = ? and version not like ?
+                 group by version
+                 order by max(id) desc
+                 limit ?
+             ) g
+             left join users u on u.id = g.published_by
+             order by g.last_id desc',
+            [app(CurrentSite::class)->id(), self::DEFAULT_PREFIX.'%', max(1, $limit)],
+        );
+
+        $versions = [];
+        foreach ($rows as $row) {
+            $values = (array) $row;
+            $versions[] = [
+                'version' => Cast::string($values['version']),
+                'locales' => Cast::strings(json_decode(Cast::string($values['locales']), true)),
+                'published_at' => CarbonImmutable::parse(Cast::string($values['published_at'])),
+                'author' => Cast::stringOrNull($values['author']),
+            ];
+        }
+
+        return $versions;
+    }
+
+    /**
+     * The snapshot JSON of $text in $locale with $tools: the website's parts over the default words.
+     *
+     * @param  array<mixed>  $text
+     * @param  array<string, list<string>>  $tools
+     *
+     * @throws InvalidArgumentException a text that is not named parts of text, or one over MAX_TEXT
+     */
+    private function snapshotJson(string $locale, array $text, array $tools): string
+    {
+        if ($text === [] || array_is_list($text)) {
+            throw new InvalidArgumentException('A consent notice text is an object of named parts.');
+        }
+        foreach ($text as $part => $value) {
+            if (! in_array($part, self::PARTS, true) || ! is_string($value)) {
+                throw new InvalidArgumentException("A consent notice has no part [{$part}], or its value is not text.");
+            }
+        }
+        $json = json_encode(self::snapshot(self::words(self::defaultText($locale), $text), $tools), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        if (strlen($json) > self::MAX_TEXT) {
+            throw new InvalidArgumentException('A consent notice text is at most '.self::MAX_TEXT.' bytes.');
+        }
+
+        return $json;
     }
 
     /**
