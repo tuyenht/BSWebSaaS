@@ -109,7 +109,7 @@ it('stays on the page with the thank-you card when the form names no thank-you p
 it('does not open the thank-you page for a send refused for too many attempts', function (): void {
     tyRedirectTo(tyPage(1, ['vi' => 'cam-on']));
     for ($i = 0; $i < 5; $i++) {
-        tySend()->assertStatus(303);
+        tySend(['company_website' => 'https://bot.example'])->assertStatus(303); // failed sends: the strict limit
     }
 
     tySend()->assertRedirect('http://a.test/lien-he')->assertSessionHasErrors('form')->assertSessionMissing('form_success');

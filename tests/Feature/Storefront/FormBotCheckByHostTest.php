@@ -30,8 +30,8 @@ use Illuminate\Testing\TestResponse;
  * widget serves (a platform base domain or a name under it) asks for a Turnstile token solved on
  * that very host; any other host (a customer's own domain, which never passes through our
  * Cloudflare) asks for none, so a real visitor's lead there is never filed as spam. Every host
- * refuses a post sent from another website, counts tries per /64, and has
- * two ceilings per website: submissions per hour, counting only posts
+ * refuses a post sent from another website, counts tries per /64 (failed ones strictly, every one
+ * under a higher bound), and has two ceilings per website: submissions per hour, counting only posts
  * that passed the bot check, and owner emails per hour (past that, the lead is kept and only the
  * email is held back).
  *
@@ -160,15 +160,35 @@ it('takes a post from the page itself, and one from a browser that sends neither
 
 // --- Limits ----------------------------------------------------------------------------------------
 
-it('counts tries per /64, so one line cannot dodge the limit by changing its address', function (): void {
+it('counts failed tries per /64, so one line cannot dodge the limit by changing its address', function (): void {
     foreach (range(1, 5) as $i) {
-        botSend(ip: '2001:db8:1:2::'.$i)->assertSessionHasNoErrors();
+        botSend(extra: ['company_website' => 'https://bot.example'], ip: '2001:db8:1:2::'.$i)->assertSessionHasNoErrors();
     }
 
     botSend(ip: '2001:db8:1:2::99')->assertSessionHasErrors('form');
     botSend(ip: '2001:db8:1:3::1')->assertSessionHasNoErrors(); // the next /64 is someone else
 
     expect(botLeads())->toHaveCount(6);
+});
+
+it('takes six clean leads from one address in a minute (many people share one address on a mobile network)', function (): void {
+    foreach (range(1, 6) as $i) {
+        botSend(ip: '203.0.113.77')->assertSessionHasNoErrors()->assertSessionHas('form_success');
+    }
+
+    expect(botLeads()->all())->toBe(array_fill(0, 6, ['status' => 'new', 'is_spam' => false]));
+});
+
+it('still bounds clean posts from one address at twenty a minute', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 100]);
+
+    foreach (range(1, 20) as $i) {
+        botSend(ip: '203.0.113.78')->assertSessionHasNoErrors();
+    }
+
+    botSend(ip: '203.0.113.78')->assertSessionHasErrors('form');
+    expect(botLeads())->toHaveCount(20);
 });
 
 it('lets no post that fails the bot check use up the website\'s ceiling: a real lead after them is handled as usual', function (string $host): void {
@@ -308,7 +328,8 @@ it('takes no lead unchecked when the counter store fails', function (string $pre
     expect(botLeads()->all())->toBe([]);
     Notification::assertNothingSent();
 })->with([
-    'the per-address limit' => ['lead-submit:'],
+    'the per-address limit on failed posts' => ['lead-submit:'],
+    'the per-address bound on every post' => ['lead-sends:'],
     'the website ceiling' => ['lead-site:'],
 ]);
 
@@ -369,7 +390,7 @@ it('keeps the per-address bucket for a Cloudflare edge address on a host the pla
     Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'a.test'])]);
 
     foreach (range(1, 5) as $i) {
-        botSend(extra: ['cf-turnstile-response' => 'token-'.$i], ip: '104.16.0.10')->assertSessionHasNoErrors();
+        botSend(ip: '104.16.0.10')->assertSessionHasNoErrors(); // no token: each one fails the check
     }
 
     botSend(extra: ['cf-turnstile-response' => 'token-6'], ip: '104.16.0.10')->assertSessionHasErrors('form');
