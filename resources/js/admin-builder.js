@@ -1629,9 +1629,10 @@ export function builder(cfg) {
 
                     return;
                 }
-                this.pv ??= pv;
-                if (this.pv !== pv) {
-                    pv.destroy();
+                // every caller that waited got the same engine; keep the first. (this.pv comes back
+                // wrapped by Alpine, so comparing it with pv would always differ.)
+                if (!this.pv) {
+                    this.pv = pv;
                 }
 
                 return;

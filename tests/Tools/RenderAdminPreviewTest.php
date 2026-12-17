@@ -302,6 +302,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             ['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi ngay', 'url_do' => ['k' => 'tel', 'phone' => '0915 668 383']]]]],
             ['type' => 'richtext', 'props' => ['heading' => 'Năng lực', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 'l', 'spacing_bottom' => 'l', 'corner' => 'soft', 'anchor_id' => 'nang-luc']],
             ['type' => 'richtext', 'props' => ['heading' => 'Quy trình', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 's', 'spacing_bottom' => 'xl', 'motion' => 'rise']],
+            // two formatted-text blocks, so the builder's «Soạn thảo» view draws its cards
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>Chúng tôi gia công <strong>chính xác</strong> theo bản vẽ của khách.</p>']],
+            ['type' => 'richtext_html', 'props' => ['html' => '<ul><li>Phay CNC 5 trục</li><li>Tiện CNC</li></ul>']],
         ]]]);
 
         return $entry;
@@ -345,6 +348,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
     $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    // the same page with the builder open: «Soạn thảo»'s cards are drawn only then (scripts: browser checks)
+    file_put_contents($dir.'/editor-prose.html', $open);
     $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
     $picker = $openDoc->querySelector('[data-tpl-picker]');
     expect($picker)->not->toBeNull()
@@ -2230,5 +2235,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 217);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 218);
 });

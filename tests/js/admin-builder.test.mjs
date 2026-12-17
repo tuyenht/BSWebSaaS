@@ -2187,3 +2187,19 @@ test('Escape in «Soạn thảo» steps back to the page', async (t) => {
     assert.equal(b.writing, false);
     assert.ok(log.includes('flush'));
 });
+
+test('«Soạn thảo» keeps the writing engine it waited for, even read back through a wrapper as Alpine does', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    let kept = null;
+    Object.defineProperty(b, 'pv', {
+        configurable: true,
+        get: () => (kept ? new Proxy(kept, {}) : null),
+        set: (v) => {
+            kept = v;
+        },
+    });
+    b.writing = true;
+    await Promise.all([b.pvSync(), b.pvSync()]);
+    assert.equal(kept, pv);
+    assert.ok(!log.includes('destroy'));
+});

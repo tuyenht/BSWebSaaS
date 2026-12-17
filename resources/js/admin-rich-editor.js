@@ -196,6 +196,7 @@ function editorOptions(placeholder) {
         ...(placeholder ? { placeholder } : { showPlaceholder: false }),
         language: editorLanguage(),
         hidePoweredByJodit: true, // MIT license asks for the LICENSE file, not a UI credit
+        tabIndex: 0, // Jodit's default -1 leaves the writing area out of the Tab order
         minHeight: 300,
         // Paste lands as cleaned HTML without the "keep formatting?" prompt; the server-side
         // sanitizer is the actual gate, this only keeps the UX quiet.

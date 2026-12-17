@@ -1161,8 +1161,10 @@ html.pb-lock body {
     border-radius: 0 0 9px 9px;
     background: var(--color-surface);
 
+    /* the same focus ring as the builder's fields: the writing area itself takes no outline */
     &:focus-within {
         border-color: var(--color-primary-text);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary-text) 16%, transparent);
     }
 
     & .jodit-container:not(.jodit_inline) {
