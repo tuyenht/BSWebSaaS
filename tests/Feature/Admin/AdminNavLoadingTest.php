@@ -80,9 +80,12 @@ it('draws the bar, the status line and the layer in each admin frame', function 
     // inside a top bar menu goes back to its button first, so the keyboard is not left on the page's body.
     expect($html)->toContain('@bs-nav-start.window="close()"')
         ->and($html)->toContain('x-data="{ langOpen: false }" @bs-nav-start.window="if (langOpen) { $el.contains(document.activeElement) && $refs.langButton.focus(); langOpen = false }"')
-        // The user menu's x-data may carry the security reminder's state, and its update listener sits between the two.
-        ->and($html)->toContain('x-data="{ userOpen: false, langOpen: false')
         ->and($html)->toContain('@bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }"');
+    // The user menu's x-data may also carry the security reminder's state, so the close listener is checked on the
+    // menu's own root: the nearest x-data around its button.
+    $userRoot = $doc->querySelector('button[x-ref="userButton"]')?->closest('[x-data]');
+    expect($userRoot?->getAttribute('x-data'))->toStartWith('{ userOpen: false, langOpen: false')
+        ->and($userRoot?->getAttribute('@bs-nav-start.window'))->toBe('if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }');
     expect($doc->querySelectorAll('button[x-ref="langButton"]'))->toHaveCount(1)
         ->and($doc->querySelectorAll('button[x-ref="userButton"]'))->toHaveCount(1);
     if ($frame === 'website') {
