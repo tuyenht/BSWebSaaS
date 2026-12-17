@@ -38,8 +38,8 @@ root=${LANES_ROOT:-${RUNNER_TEMP:?RUNNER_TEMP or LANES_ROOT must be set}/lanes}
 db_base=${DB_PORT:?}
 kv_base=${REDIS_PORT:?}
 : "${DB_DATABASE:?}" "${DB_ADMIN_USERNAME:?}" "${DB_ADMIN_PASSWORD:?}"
-pg_image=${POSTGRES_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${POSTGRES_SERVICE:-}" 2> /dev/null)}
-kv_image=${VALKEY_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${VALKEY_SERVICE:-}" 2> /dev/null)}
+pg_image=${POSTGRES_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${POSTGRES_SERVICE:-}")}
+kv_image=${VALKEY_IMAGE:-$(docker inspect -f '{{.Config.Image}}' "${VALKEY_SERVICE:-}")}
 if [[ -z "$pg_image" || -z "$kv_image" ]]; then
     echo "::error::no image for the lanes' servers: set POSTGRES_SERVICE and VALKEY_SERVICE, or the images" >&2
     exit 2
@@ -149,6 +149,14 @@ ran_its_shard() {
     grep -qE "^ *Shard: +$1 of $total " <<< "$text" && grep -qE '^ *Tests: .*[1-9][0-9]* passed' <<< "$text"
 }
 
+# The lane's server is removed with the script: keep the end of its log with the lane's, for a red database test.
+server_log() {
+    {
+        echo "---- the last 150 lines of this lane's PostgreSQL log ----"
+        docker logs --tail 150 "postgres-lane-$1" 2>&1 || true
+    } >> "$root/lane-$1.log"
+}
+
 failed=0
 for idx in "${!lanes[@]}"; do
     k=${lanes[$idx]}
@@ -157,9 +165,12 @@ for idx in "${!lanes[@]}"; do
     if [[ ! -f "$root/lane-$k.exit" ]]; then echo "$code" > "$root/lane-$k.exit"; fi
     if ((code != 0)); then
         failed=$((failed + 1))
+        server_log "$k"
         echo "::error::Pest lane for shard $k/$total failed (exit $code)"
     elif ! ran_its_shard "$k"; then
         failed=$((failed + 1))
+        server_log "$k"
+        echo "0, but the log does not show that the shard ran" > "$root/lane-$k.exit"
         echo "::error::Pest lane for shard $k/$total ended without an error but its log does not show that the shard ran"
     else
         echo "Pest lane for shard $k/$total passed"
