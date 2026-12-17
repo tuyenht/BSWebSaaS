@@ -24,11 +24,12 @@ use Illuminate\Database\Eloquent\Builder;
  * rows. A change to a day older than that is not written, so a removed row never comes back.
  *
  * Every write that adds or removes a counted lead calls this in its own transaction, BEFORE the write
- * for a removal or a status change (the leads are read as they still are, one grouped statement):
- * SubmitForm (received), the inbox's spam moves and their undo (statusChanging),
- * EraseLead, DeleteForm, DeleteLargeForm and PurgeOldLeads (removing). Changes go through
- * SiteCounterBatch, so a bulk action may hold them back to its end. With no website entered nothing
- * is written (the reconcile corrects it).
+ * for a removal or a status change (the leads are read as they still are, one grouped statement; the
+ * caller locks them first): SubmitForm (received), the inbox's spam moves and their undo
+ * (statusChanging), EraseLead, DeleteForm, DeleteLargeForm and PurgeOldLeads (removing). Changes are
+ * recorded in SiteCounterBatch and written when the outermost transaction commits, as its last write:
+ * a lead's day row is taken only for the commit, never while the request uploads its files or sends
+ * its notices. With no website entered nothing is written (the reconcile corrects it).
  */
 final readonly class LeadCounts
 {
@@ -171,11 +172,12 @@ final readonly class LeadCounts
         if (! $this->current->hasId()) {
             return;
         }
+        $site = $this->current->id();
         $first = $this->firstKept();
         ksort($days);
         foreach ($days as $day => $delta) {
             if ($day >= $first) {
-                $this->batch->add([self::DAY => $delta], $day);
+                $this->batch->add($site, [self::DAY => $delta], $day);
             }
         }
     }

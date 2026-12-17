@@ -11,9 +11,14 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Recounts the website's page and post totals (EntryCounts) for `counters:reconcile`: count() walks
- * the website's entries by id over the (site_id, id) index, $chunk at a time, with no lock;
- * recount() is the same totals as one statement, for the correction of a drifted website.
+ * Recounts the website's page and post totals (EntryCounts) for `counters:reconcile`, with the
+ * predicate the storefront shows an entry by (published, not in the Trash, a language published).
+ * count() and recount() are the same one statement: entries has no index that leads with
+ * (site_id, id), so a keyset walk by id would either scan the primary key across every website or
+ * sort this website's rows once per chunk (EXPLAIN on 17/12: a walk of entries_pkey filtered by
+ * site_id). One statement reads the website's rows once, through an index that leads with site_id
+ * (entries_site_id_type_status_index, entries_site_id_parent_id_index), and asks entry_translations
+ * (entry_translations_entry_id_locale_unique) only for the published ones.
  */
 final readonly class EntryCountsReconciler implements CounterReconciler
 {
@@ -26,23 +31,12 @@ final readonly class EntryCountsReconciler implements CounterReconciler
 
     public function count(int $chunk, int $subject = 0): array
     {
-        $site = $this->current->id();
-        $chunk = max(1, $chunk);
-        $totals = array_fill_keys($this->metrics(), 0);
-        $after = 0;
-
-        do {
-            $row = (array) DB::selectOne(
-                'SELECT count(*) AS n, '.$this->columns().', max(id) AS last
-                FROM (SELECT id, type, status, deleted_at FROM entries WHERE site_id = ? AND id > ? ORDER BY id LIMIT ?) AS c',
-                [EntryStatus::Published->value, EntryStatus::Published->value, $site, $after, $chunk],
-            );
-            $read = Cast::int($row['n'] ?? 0);
-            foreach ($this->metrics() as $i => $metric) {
-                $totals[$metric] += Cast::int($row["m{$i}"] ?? 0);
-            }
-            $after = Cast::int($row['last'] ?? $after, $after);
-        } while ($read === $chunk);
+        [$sql, $bindings] = $this->recount($subject);
+        $row = (array) DB::selectOne($sql, $bindings);
+        $totals = [];
+        foreach ($this->metrics() as $i => $metric) {
+            $totals[$metric] = Cast::int($row["m{$i}"] ?? 0);
+        }
 
         return $totals;
     }
@@ -50,17 +44,14 @@ final readonly class EntryCountsReconciler implements CounterReconciler
     public function recount(int $subject = 0): array
     {
         return [
-            'SELECT '.$this->columns().' FROM entries WHERE site_id = ?',
+            "SELECT count(*) FILTER (WHERE type = 'page' AND kept) AS m0, count(*) FILTER (WHERE type = 'page' AND shown) AS m1,
+                count(*) FILTER (WHERE type = 'post' AND kept) AS m2, count(*) FILTER (WHERE type = 'post' AND shown) AS m3
+            FROM (SELECT e.type, e.deleted_at IS NULL AS kept,
+                    CASE WHEN e.status = ? AND e.deleted_at IS NULL
+                        THEN EXISTS (SELECT 1 FROM entry_translations t WHERE t.site_id = e.site_id AND t.entry_id = e.id AND t.status = ?)
+                        ELSE false END AS shown
+                FROM entries e WHERE e.site_id = ?) AS c",
             [EntryStatus::Published->value, EntryStatus::Published->value, $this->current->id()],
         ];
-    }
-
-    /** The four totals as columns m0…m3 in metrics() order (two bindings: the public status, twice). */
-    private function columns(): string
-    {
-        return "count(*) FILTER (WHERE type = 'page' AND deleted_at IS NULL) AS m0,
-            count(*) FILTER (WHERE type = 'page' AND deleted_at IS NULL AND status = ?) AS m1,
-            count(*) FILTER (WHERE type = 'post' AND deleted_at IS NULL) AS m2,
-            count(*) FILTER (WHERE type = 'post' AND deleted_at IS NULL AND status = ?) AS m3";
     }
 }

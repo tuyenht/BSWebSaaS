@@ -11,9 +11,15 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Recounts the website's leads per day (LeadCounts) for `counters:reconcile`: each of the last
- * LeadCounts::DAYS days in the website's time zone is counted from its leads over the
- * (site_id, created_at) index — a day is small, so count() reads it in one statement — and the rows
- * of older days are then removed by the command.
+ * LeadCounts::DAYS days in the website's time zone is counted from its leads in one statement (a day
+ * is small), and the rows of older days are then removed by the command.
+ *
+ * A day counts the leads kept and those in the Trash alike, so the statement adds two halves. The
+ * kept half is a range of the day on form_submissions_kept_created_idx (2089, (site_id, created_at …)
+ * WHERE deleted_at IS NULL). The trashed half reads the website's handful of trashed leads; its WHERE
+ * is exactly form_submissions_trash_idx's (2089, WHERE deleted_at IS NOT NULL). While
+ * form_submissions_live_created_idx (2055) exists the planner may take it for that small half, but
+ * neither half needs it once 2089's planned drop happens.
  */
 final readonly class LeadCountsReconciler implements SubjectCounterReconciler
 {
@@ -40,9 +46,14 @@ final readonly class LeadCountsReconciler implements SubjectCounterReconciler
 
     public function recount(int $subject = 0): array
     {
+        $site = $this->current->id();
+        $from = $this->leads->startOf($subject)->toIso8601String();
+        $to = $this->leads->startOf($subject + 1)->toIso8601String();
+
         return [
-            "SELECT count(*) AS m0 FROM form_submissions WHERE site_id = ? AND status <> 'spam' AND created_at >= ?::timestamptz AND created_at < ?::timestamptz",
-            [$this->current->id(), $this->leads->startOf($subject)->toIso8601String(), $this->leads->startOf($subject + 1)->toIso8601String()],
+            "SELECT (SELECT count(*) FROM form_submissions WHERE site_id = ? AND deleted_at IS NULL AND status <> 'spam' AND created_at >= ?::timestamptz AND created_at < ?::timestamptz)
+                + (SELECT count(*) FROM form_submissions WHERE site_id = ? AND deleted_at IS NOT NULL AND status <> 'spam' AND created_at >= ?::timestamptz AND created_at < ?::timestamptz) AS m0",
+            [$site, $from, $to, $site, $from, $to],
         ];
     }
 }

@@ -72,7 +72,8 @@ final readonly class SubmitForm
             'status' => $isSpam ? 'spam' : 'new',
             'is_spam' => $isSpam,
         ]);
-        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day
+        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day. Recorded now,
+        // written when the request's transaction commits (SiteCounterBatch), after the files and notices
         app(LeadCounts::class)->received($submission);
 
         $submission->setRelation('files', new Collection($isSpam ? [] : $this->keepFiles($form, $submission, $files)));

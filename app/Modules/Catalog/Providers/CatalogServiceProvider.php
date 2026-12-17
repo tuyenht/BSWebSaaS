@@ -13,6 +13,7 @@ use App\Modules\Catalog\Console\UnpublishDueProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Observers\ProductCountsObserver;
+use App\Modules\Catalog\Observers\ProductTranslationCountsObserver;
 use App\Modules\Catalog\Policies\CatalogPolicy;
 use App\Modules\Catalog\Support\AppRoutePaths;
 use App\Modules\Catalog\Support\ProductCountsReconciler;
@@ -52,6 +53,8 @@ final class CatalogServiceProvider extends ServiceProvider
         Gate::policy(Product::class, CatalogPolicy::class);
         // The website's product totals (ProductCounts), in the transaction of every product write.
         Product::observe(ProductCountsObserver::class);
+        // ... and its first language added or last removed, which moves a product on or off the website.
+        ProductTranslation::observe(ProductTranslationCountsObserver::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, ReconcileDescriptionUsage::class, UnpublishDueProducts::class]);

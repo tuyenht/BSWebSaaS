@@ -10,14 +10,16 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Recounts the website's product totals (ProductCounts) for `counters:reconcile`: count() walks the
- * website's products by id over the (site_id, id) index, $chunk at a time, with no lock; recount()
- * is the same totals as one statement, for the correction of a drifted website.
+ * Recounts the website's product totals (ProductCounts) for `counters:reconcile`, with the predicate
+ * the storefront shows a product by (published, not in the Trash, with a language). count() and
+ * recount() are the same one statement: products has no index that leads with (site_id, id), so a
+ * keyset walk by id would either scan the primary key across every website or sort this website's
+ * rows once per chunk (EXPLAIN on 17/12: a walk of products_pkey filtered by site_id). One statement
+ * reads the website's rows once, through products_site_id_status_index (site_id leads), and asks
+ * product_translations only for the published ones.
  */
 final readonly class ProductCountsReconciler implements CounterReconciler
 {
-    private const string COLUMNS = 'count(*) FILTER (WHERE deleted_at IS NULL) AS m0, count(*) FILTER (WHERE deleted_at IS NULL AND status = ?) AS m1';
-
     public function __construct(private CurrentSite $current) {}
 
     public function metrics(): array
@@ -27,29 +29,22 @@ final readonly class ProductCountsReconciler implements CounterReconciler
 
     public function count(int $chunk, int $subject = 0): array
     {
-        $site = $this->current->id();
-        $chunk = max(1, $chunk);
-        $total = 0;
-        $public = 0;
-        $after = 0;
+        [$sql, $bindings] = $this->recount($subject);
+        $row = (array) DB::selectOne($sql, $bindings);
 
-        do {
-            $row = (array) DB::selectOne(
-                'SELECT count(*) AS n, '.self::COLUMNS.', max(id) AS last
-                FROM (SELECT id, status, deleted_at FROM products WHERE site_id = ? AND id > ? ORDER BY id LIMIT ?) AS c',
-                [ProductCounts::PUBLISHED, $site, $after, $chunk],
-            );
-            $read = Cast::int($row['n'] ?? 0);
-            $total += Cast::int($row['m0'] ?? 0);
-            $public += Cast::int($row['m1'] ?? 0);
-            $after = Cast::int($row['last'] ?? $after, $after);
-        } while ($read === $chunk);
-
-        return [ProductCounts::TOTAL => $total, ProductCounts::PUBLIC => $public];
+        return [ProductCounts::TOTAL => Cast::int($row['m0'] ?? 0), ProductCounts::PUBLIC => Cast::int($row['m1'] ?? 0)];
     }
 
     public function recount(int $subject = 0): array
     {
-        return ['SELECT '.self::COLUMNS.' FROM products WHERE site_id = ?', [ProductCounts::PUBLISHED, $this->current->id()]];
+        return [
+            'SELECT count(*) FILTER (WHERE kept) AS m0, count(*) FILTER (WHERE shown) AS m1
+            FROM (SELECT p.deleted_at IS NULL AS kept,
+                    CASE WHEN p.status = ? AND p.deleted_at IS NULL
+                        THEN EXISTS (SELECT 1 FROM product_translations t WHERE t.site_id = p.site_id AND t.product_id = p.id)
+                        ELSE false END AS shown
+                FROM products p WHERE p.site_id = ?) AS c',
+            [ProductCounts::PUBLISHED, $this->current->id()],
+        ];
     }
 }

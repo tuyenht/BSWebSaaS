@@ -6,11 +6,15 @@ use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\LeadCounts;
+use App\Modules\Forms\Support\LeadCountsReconciler;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -142,4 +146,52 @@ it('reads the last seven days and the seven before them in one expression', func
     $window = app(Tenancy::class)->enter(1, fn (): array => LeadCounts::window(app(SiteCounters::class)->read([], app(LeadCounts::class)->windowSql())['also']));
 
     expect($window)->toBe(['last' => 3, 'before' => 2]);
+});
+
+it('writes a lead\'s day as the last statement of the request, after the lead, its notices and its mail', function (): void {
+    $form = lcForm();
+    $log = [];
+    Event::listen(QueryExecuted::class, function (QueryExecuted $query) use (&$log): void {
+        $log[] = trim($query->sql);
+    });
+    Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use (&$log): void {
+        if ($event->connection->transactionLevel() === 0) {
+            $log[] = 'COMMIT';
+        }
+    });
+
+    lcSubmit($form, 'Khách A');
+
+    $commit = array_search('COMMIT', $log, true);
+    $upserts = array_keys(array_filter($log, static fn (string $sql): bool => str_starts_with($sql, 'INSERT INTO site_counters')));
+    $lead = array_key_first(array_filter($log, static fn (string $sql): bool => str_starts_with($sql, 'insert into "form_submissions"')));
+    expect($upserts)->toBe([$commit - 1])
+        ->and($lead)->toBeLessThan($commit - 2)
+        ->and(lcDays())->toBe([lcToday() => 1]);
+});
+
+it('plans the nightly recount of a day on the kept leads\' index, with no scan of the whole table', function (): void {
+    $form = lcForm();
+    $admin = DB::connection('pgsql_admin');
+    // 2,000 leads over 200 days, 1 in 40 in the Trash
+    $admin->statement(<<<'SQL'
+        insert into form_submissions (site_id, ulid, form_id, name, status, created_at, updated_at, deleted_at)
+        select 1, lpad('L' || g::text, 26, '0'), ?, 'Khách ' || g, case when g % 33 = 0 then 'spam' else 'read' end,
+               now() - g * interval '144 minutes', now() - g * interval '144 minutes',
+               case when g % 40 = 0 then now() - g * interval '100 minutes' end
+        from generate_series(1, 2000) g
+    SQL, [$form->id]);
+    $admin->statement('analyze form_submissions');
+
+    $plan = app(Tenancy::class)->enter(1, function (): string {
+        DB::statement('SET LOCAL enable_seqscan = off');
+        [$sql, $bindings] = app(LeadCountsReconciler::class)->recount(app(LeadCounts::class)->today() - 3);
+
+        return implode("\n", array_map(static fn (object $row): string => (string) $row->{'QUERY PLAN'}, DB::select('EXPLAIN '.$sql, $bindings)));
+    });
+
+    // the trashed half reads the website's few trashed leads by whichever index is cheaper today; its
+    // WHERE is exactly form_submissions_trash_idx's, so it keeps an index once 2055's is dropped
+    expect($plan)->toContain('form_submissions_kept_created_idx')
+        ->and($plan)->not->toContain('Seq Scan');
 });

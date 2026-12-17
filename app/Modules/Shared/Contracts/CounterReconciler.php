@@ -25,8 +25,9 @@ interface CounterReconciler
 
     /**
      * The true value of each of metrics() for the current website, counted from the module's own
-     * rows $chunk at a time (keyset), inside the caller's tenant context and transaction. Takes no
-     * lock and is not one snapshot: it only tells whether the totals look drifted.
+     * rows inside the caller's tenant context and transaction: $chunk at a time by keyset when the
+     * table has an index that walks one website's rows by id, else in one statement like recount().
+     * Takes no lock and need not be one snapshot: it only tells whether the totals look drifted.
      *
      * @return array<string, int>
      */

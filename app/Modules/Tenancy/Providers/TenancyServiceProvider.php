@@ -24,13 +24,21 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Closure;
+use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Events\ConnectionEvent;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionCommitting;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 use PDO;
 use RuntimeException;
+use Throwable;
 
 final class TenancyServiceProvider extends ServiceProvider
 {
@@ -95,6 +103,8 @@ final class TenancyServiceProvider extends ServiceProvider
             $this->commands([ReconcileCounters::class, BackfillSitePlans::class]);
         }
 
+        $this->writeSiteCountersAtCommit();
+
         if (config('tenancy.assert', 'strict') === 'off') {
             return;
         }
@@ -109,6 +119,55 @@ final class TenancyServiceProvider extends ServiceProvider
                 throw new RuntimeException('Tenant query executed outside a transaction — SET LOCAL site_id is not active.');
             }
         });
+    }
+
+    /**
+     * SiteCounterBatch follows the default connection's transactions and writes the running totals they
+     * hold when the outermost one commits (`committing` fires before the database commit, in the same
+     * transaction). If that write fails, the transaction is rolled back here before the error goes on:
+     * Laravel's transaction() would otherwise leave the database transaction open (it only lowers its
+     * own count), and the work must never be committed without its totals.
+     */
+    private function writeSiteCountersAtCommit(): void
+    {
+        Event::listen(TransactionBeginning::class, static function (TransactionBeginning $event): void {
+            self::siteCounterBatch($event)?->began($event->connection->transactionLevel());
+        });
+        Event::listen(TransactionCommitted::class, static function (TransactionCommitted $event): void {
+            self::siteCounterBatch($event)?->committed($event->connection->transactionLevel());
+        });
+        Event::listen(TransactionRolledBack::class, static function (TransactionRolledBack $event): void {
+            self::siteCounterBatch($event)?->rolledBack($event->connection->transactionLevel());
+        });
+        Event::listen(TransactionCommitting::class, static function (TransactionCommitting $event): void {
+            $batch = self::siteCounterBatch($event);
+            if ($batch === null) {
+                return;
+            }
+            try {
+                $batch->committing();
+            } catch (Throwable $e) {
+                try {
+                    $event->connection->rollBack(0);
+                } catch (Throwable) {
+                    // the connection is gone: the database dropped the transaction with it
+                }
+
+                throw $e;
+            }
+        });
+    }
+
+    /** The operation's SiteCounterBatch when it holds changes and $event is the default connection's. */
+    private static function siteCounterBatch(ConnectionEvent $event): ?SiteCounterBatch
+    {
+        $app = Container::getInstance();
+        if (! $app->resolved(SiteCounterBatch::class) || $event->connectionName !== DB::getDefaultConnection()) {
+            return null;
+        }
+        $batch = $app->make(SiteCounterBatch::class);
+
+        return $batch->hasPending() ? $batch : null;
     }
 
     /**

@@ -967,7 +967,8 @@ final class Index extends Component
                 }
                 $before = $product->status;
                 try {
-                    app(ChangeProductStatus::class)->handle($product, $to);
+                    // a batch of its own: a row that fails is rolled back with its category totals
+                    app(CategoryItemCounts::class)->batch(fn (): Product => app(ChangeProductStatus::class)->handle($product, $to));
                 } catch (RouteConflictException) {
                     $failed++;   // an address taken: this row only
 
@@ -1037,7 +1038,8 @@ final class Index extends Component
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                         try {
-                            app(ChangeProductStatus::class)->handle($product, $status);
+                            // a batch of its own: a row that fails is rolled back with its category totals
+                            app(CategoryItemCounts::class)->batch(fn (): Product => app(ChangeProductStatus::class)->handle($product, $status));
                             $back++;
                         } catch (RouteConflictException) {
                             $blocked++;
