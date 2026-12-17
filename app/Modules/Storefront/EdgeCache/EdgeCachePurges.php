@@ -45,6 +45,8 @@ final class EdgeCachePurges
         // visitors' consent choices: written by visitors, read as proof; the banner a page prints
         // carries no stored choice (its words, consent_notices, are shown)
         'consent_records',
+        // their daily tally: the admin's «Lượt chọn 30 ngày qua»
+        'consent_choice_daily',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
         // which pages show which form: written with the page that shows it, read by the admin
