@@ -233,6 +233,7 @@ it('refuses a value outside each list, a key or text hash that is not 32 bytes, 
     'a short text hash' => ['import_items', ['source_text_hash' => 'short-hash'], 'import_items_source_text_hash_check'],
     // a file has no language: a site's default language may change, and the same file must stay one item
     'a file with a language' => ['import_items', ['item_kind' => 'media', 'locale' => 'vi'], 'import_items_media_locale_check'],
+    'a page without a language' => ['import_items', ['locale' => ''], 'import_items_media_locale_check'],
 ]);
 
 it('takes a file once whatever the website\'s language', function (): void {
@@ -299,4 +300,13 @@ it('keeps the two hashes out of a model\'s array and JSON', function (): void {
     expect($item->toArray())->not->toHaveKeys(['source_key', 'source_text_hash'])
         ->and($item->locale)->toBe('vi')
         ->and($item->status)->toBe('created');
+});
+
+it('gives an item made through the model its own ulid', function (): void {
+    $item = app(Tenancy::class)->enter(1, fn (): ImportItem => ImportItem::query()->create([
+        'item_kind' => 'post', 'locale' => 'vi', 'source_key' => itmHash('https://old.example.test/tin/'),
+        'source_url' => 'https://old.example.test/tin/', 'status' => 'created',
+    ]));
+
+    expect($item->ulid)->toHaveLength(26);
 });

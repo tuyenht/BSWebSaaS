@@ -19,7 +19,10 @@ use Illuminate\Support\Facades\DB;
  *    reference.
  *
  *  - import_items — one row per source item, kept across runs:
- *     - item_kind `page` | `post` | `media` | `redirect`, locale (varchar(12) like every locale column);
+ *     - ulid, the item's public reference (the bigint id never leaves the server);
+ *     - item_kind `page` | `post` | `media` | `redirect`, locale (varchar(12) like every locale column):
+ *       '' for a file and only for a file (CHECK), since a file has no language and a site's default
+ *       language may change, while every other kind always names its language;
  *     - source_key: SHA-256 of the normalised source address or guid (32 bytes, CHECK), source_url the
  *       address as read; source_text_hash: SHA-256 of the source text when it was imported, so a later
  *       run can say the old page changed without overwriting anything (32 bytes when set);
@@ -113,7 +116,7 @@ return new class extends Migration
                     REFERENCES media (site_id, id) ON DELETE SET NULL (media_id),
                 CONSTRAINT import_items_item_kind_check CHECK (item_kind IN ('page', 'post', 'media', 'redirect')),
                 CONSTRAINT import_items_status_check CHECK (status IN ('created', 'skipped', 'failed')),
-                CONSTRAINT import_items_media_locale_check CHECK (item_kind <> 'media' OR locale = ''),
+                CONSTRAINT import_items_media_locale_check CHECK ((item_kind = 'media') = (locale = '')),
                 CONSTRAINT import_items_source_key_check CHECK (octet_length(source_key) = 32),
                 CONSTRAINT import_items_source_text_hash_check CHECK (source_text_hash IS NULL OR octet_length(source_text_hash) = 32)
             )
