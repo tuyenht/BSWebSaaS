@@ -4794,7 +4794,7 @@ final class Editor extends Component
             }
             $this->shareWrite = $share;
             if ($held) {
-                return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody ?? $this->blocks, $reparent, $filled);
+                return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
             }
             // not held back: no change is open (one put on the website in another tab is gone from the bar too)
             $this->changeSeen = null;
@@ -4881,7 +4881,7 @@ final class Editor extends Component
         $translation->fill([
             'title' => $this->title,
             'slug' => $this->slug,
-            'body' => ['blocks' => $proseBody ?? $layoutBody ?? $this->blocks],
+            'body' => ['blocks' => $proseBody ?? $layoutBody],
             'excerpt' => $this->excerpt !== '' ? $this->excerpt : null,
             'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
