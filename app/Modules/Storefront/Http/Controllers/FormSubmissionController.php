@@ -33,10 +33,11 @@ use Throwable;
  * (an IPv6 line counted by its /64) are throttled with a plain-language message (no 429 dead end) and
  * never leave the page (on a customer domain behind the customer's own Cloudflare the address is
  * unknown: no per-address bucket, only counted). The per-address limit counts every post that passed
- * validation, spam or not. Past the website's hourly ceiling
- * (`forms.lead_ceilings.submissions_per_site_per_hour`, counted per site_id, each file sent counting
- * one more) a person is never refused: the lead is saved, flagged for review and mailed to nobody
- * (SubmitForm), and the owner gets one digest mail for the hour.
+ * validation, spam or not.
+ * Past the website's hourly ceiling (`forms.lead_ceilings.submissions_per_site_per_hour`, counted
+ * per site_id by SubmitForm for a lead that passed the honeypot and the bot check, each file sent
+ * counting one more) a person is never refused: the lead is saved, flagged for review and mailed to
+ * nobody, and the owner gets one digest mail for the hour.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
@@ -49,8 +50,6 @@ final readonly class FormSubmissionController
     private const int MAX_ATTEMPTS = 5;
 
     private const int DECAY_SECONDS = 60;
-
-    private const int SITE_DECAY_SECONDS = 3600;
 
     private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
 
@@ -69,7 +68,7 @@ final readonly class FormSubmissionController
         if (! TurnstileHosts::covers($request->getHost()) && ClientAddress::isCloudflareEdge($address)) {
             // A customer domain behind the customer's own Cloudflare: the visitor's address is unknown, so
             // there is no per-address bucket (it would hold every visitor of the domain); the website's
-            // ceiling below still applies. Counted per website and day, to see how often it happens.
+            // ceiling (SubmitForm) still applies. Counted per website and day, to see how often it happens.
             RateLimiter::hit('lead-address-unknown:'.Cast::int($form->site_id).':'.now()->format('Ymd'), self::UNKNOWN_COUNT_SECONDS);
         } else {
             $throttle = 'lead-submit:'.$form->id.'|'.ClientAddress::bucket($address);
@@ -84,11 +83,7 @@ final readonly class FormSubmissionController
 
         [$data, $files] = $request->answersAndFiles();
 
-        // The lead and each file it carries count toward the website's hour. A counter store that
-        // fails throws here: no lead is taken unchecked.
         $sent = array_sum(array_map(count(...), $files));
-        $overCeiling = RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::SITE_DECAY_SECONDS, 1 + $sent)
-            > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
 
         $lead = $this->submit->handle(
             $form,
@@ -102,7 +97,9 @@ final readonly class FormSubmissionController
             ],
             files: $files,
             host: $request->getHost(),
-            overCeiling: $overCeiling,
+            // The lead and each file it carries count toward the website's hour, once SubmitForm has
+            // found the lead clean: a post that fails the checks never uses the hour up.
+            ceilingWeight: 1 + $sent,
         );
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the

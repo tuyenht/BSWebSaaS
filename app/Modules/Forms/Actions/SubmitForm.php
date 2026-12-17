@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
@@ -30,10 +31,15 @@ use Throwable;
  * for none. A clean lead is stored 'new', its typed columns (name/email/phone) are graduated for
  * the inbox, and recipients are notified best-effort (a mail failure must never lose the captured
  * lead), up to the website's hourly mail ceiling (LeadMailCeiling: past it the lead is kept and
- * listed, only the email is held back). A lead past the website's hourly submission ceiling
- * ($overCeiling) is never refused: it is stored 'new' with the review flag (is_spam) the inbox shows
- * on a listed lead, keeps no file, and wakes nobody (no owner email, no bell, no visitor
- * confirmation, no webhook); the owner gets one digest mail for the hour (LeadMailCeiling::heldBack).
+ * listed, only the email is held back). The website's hourly submission ceiling
+ * (`forms.lead_ceilings.submissions_per_site_per_hour`, per site_id) counts only a lead that passed
+ * the honeypot and the bot check, weighed by $ceilingWeight (the lead and each file it carries), so
+ * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
+ * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
+ * controller's cross-site check). A lead past the ceiling is never refused: it is stored 'new' with
+ * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
+ * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
+ * hour (LeadMailCeiling::heldBack).
  * site_id is stamped by BelongsToSite from the current
  * tenant context (RLS).
  *
@@ -46,6 +52,8 @@ use Throwable;
  */
 final readonly class SubmitForm
 {
+    private const int CEILING_SECONDS = 3600;
+
     public function __construct(private TurnstileVerifier $turnstile, private StoreLeadFile $storeFile) {}
 
     /**
@@ -53,7 +61,8 @@ final readonly class SubmitForm
      * @param  array{ip?: string|null, user_agent?: string|null, source_url?: string|null}  $meta
      * @param  array<string, list<UploadedFile>>  $files  the files sent, by file field key
      * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
-     * @param  bool  $overCeiling  the website's hourly submission ceiling is used up: keep the lead, flagged and quiet
+     * @param  int  $ceilingWeight  what this lead weighs on the website's hourly submission ceiling (1 + the
+     *                              files sent); 0 counts nothing (no request: an import, a test)
      */
     public function handle(
         Form $form,
@@ -63,11 +72,12 @@ final readonly class SubmitForm
         array $meta = [],
         array $files = [],
         ?string $host = null,
-        bool $overCeiling = false,
+        int $ceilingWeight = 0,
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
         $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host, 'lead:'.Cast::int($form->site_id));
+        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight);
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -87,7 +97,7 @@ final readonly class SubmitForm
 
         $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
 
-        if ($overCeiling && ! $isSpam) {
+        if ($overCeiling) {
             LeadMailCeiling::heldBack($form);
         } elseif (! $isSpam) {
             $this->notify($form, $submission);
@@ -164,6 +174,20 @@ final readonly class SubmitForm
         }
 
         return $rows;
+    }
+
+    /**
+     * Counts a lead that passed the checks toward the website's hour; true once the hour is used up.
+     * A counter store that fails throws: no lead is taken unchecked.
+     */
+    private function overCeiling(Form $form, int $weight): bool
+    {
+        if ($weight <= 0) {
+            return false;
+        }
+
+        return RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $weight)
+            > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
     }
 
     /** Narrow to a non-empty string capped to $limit characters (the column width), else null. */

@@ -1,9 +1,16 @@
 <?php
 
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Identity\Models\User;
+use App\Modules\Notifications\Messages\SiteNotice;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Permission;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter as Limiter;
@@ -11,6 +18,7 @@ use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -22,9 +30,10 @@ use Illuminate\Testing\TestResponse;
  * widget serves (a platform base domain or a name under it) asks for a Turnstile token solved on
  * that very host; any other host (a customer's own domain, which never passes through our
  * Cloudflare) asks for none, so a real visitor's lead there is never filed as spam. Every host
- * refuses a post sent from another website, counts tries per /64, and has two ceilings per
- * website: submissions per hour, and owner emails per hour (past that, the lead is kept and only
- * the email is held back).
+ * refuses a post sent from another website, counts tries per /64, and has
+ * two ceilings per website: submissions per hour, counting only posts
+ * that passed the bot check, and owner emails per hour (past that, the lead is kept and only the
+ * email is held back).
  *
  * In these tests the sites are a.test and b.test. With the platform base `platform.test` they are
  * customer domains; with the base set to `test` they are hosts the widget serves.
@@ -162,9 +171,55 @@ it('counts tries per /64, so one line cannot dodge the limit by changing its add
     expect(botLeads())->toHaveCount(6);
 });
 
+it('lets no post that fails the bot check use up the website\'s ceiling: a real lead after them is handled as usual', function (string $host): void {
+    if ($host === 'widget') {
+        onWidgetHosts();
+    }
+    Http::fake(['*siteverify*' => fn (HttpRequest $request) => Http::response(
+        ['success' => $request['response'] === 'good-token', 'hostname' => 'a.test'],
+    )]);
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 60]);
+
+    foreach (range(1, 61) as $i) {
+        $bot = match (true) {
+            $host === 'customer' => ['company_website' => 'https://bot.example/'.$i],
+            $i % 2 === 0 => [], // no token
+            default => ['cf-turnstile-response' => 'bad-token-'.$i], // one Cloudflare refuses
+        };
+        botSend(extra: $bot, ip: '198.51.100.'.$i); // one address each: no per-address bucket is in the way
+    }
+    botSend(extra: $host === 'widget' ? ['cf-turnstile-response' => 'good-token'] : [], ip: '203.0.113.200')->assertSessionHasNoErrors()->assertSessionHas('form_success');
+
+    expect(botLeads()->where('status', 'spam'))->toHaveCount(61)
+        ->and(botLeads()->last())->toBe(['status' => 'new', 'is_spam' => false])
+        ->and(RateLimiter::attempts('lead-site:1'))->toBe(1);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 1);
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 0);
+})->with([
+    'a host the widget serves: no token, or one Cloudflare refuses' => ['widget'],
+    'a customer domain: the honeypot filled' => ['customer'],
+]);
+
+/** A member of website 1 who may read leads: the bell tells them of each new one. */
+function leadReader(): User
+{
+    $reader = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($reader): void {
+        Permission::findOrCreate('forms.view', PermissionRegistry::GUARD);
+        $role = Role::findOrCreate('lead-reader', PermissionRegistry::GUARD);
+        $role->syncPermissions(['forms.view']);
+        $reader->assignRole($role);
+    });
+    app(TeamContext::class)->forget();
+
+    return $reader;
+}
+
 it('keeps every lead past the website\'s hourly ceiling, flagged for review and mailed to nobody, with one digest for the hour', function (): void {
     $this->freezeSecond();
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 2]);
+    Event::fake([LeadReceived::class]);
+    $reader = leadReader();
 
     foreach (range(1, 4) as $i) {
         botSend(ip: '203.0.113.'.$i)->assertSessionHasNoErrors()->assertSessionHas('form_success'); // a person is never refused
@@ -179,6 +234,9 @@ it('keeps every lead past the website\'s hourly ceiling, flagged for review and 
     ]);
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 2);
     Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
+    // no bell and no visitor confirmation for the two held leads (the webhook: LeadWebhookTest)
+    Notification::assertSentToTimes($reader, SiteNotice::class, 2);
+    Event::assertDispatchedTimes(LeadReceived::class, 2);
 
     // the other website is not touched by this one's ceiling
     botSend('b.test', ip: '203.0.113.9')->assertSessionHasNoErrors();
