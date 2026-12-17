@@ -11,6 +11,7 @@ use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
@@ -23,9 +24,9 @@ use InvalidArgumentException;
  *
  * Two kinds of version:
  *  - the website's own, published by the banner settings (publish(): any label but the reserved
- *    DEFAULT_PREFIX; publishAll(): every language under the website's next number, with its
- *    author), holding the website's parts laid over the platform's default words and the tools in
- *    use when it was published;
+ *    DEFAULT_PREFIX; publishAll(): every language under the website's next number, with the
+ *    signed-in account as its author), holding the website's parts laid over the platform's
+ *    default words and the tools in use when it was published;
  *  - the platform's (DEFAULT_PREFIX + a hash of the snapshot), for what a page shows when no
  *    published notice of the website matches it: the default words, or the website's words with
  *    another set of tools (a tool switched on or off since). Recorded on the first choice made
@@ -46,6 +47,9 @@ final class ConsentNotices
 
     /** The start of every version label the platform makes, and of no label a website publishes. */
     public const string DEFAULT_PREFIX = 'default-';
+
+    /** The advisory lock a publish of every language takes, with the website's id, before it reads the next number. */
+    public const string PUBLISH_LOCK = 'consent-publish:';
 
     /**
      * The named parts of the banner and its «Cài đặt cookie» dialog, each a storefront translation
@@ -118,37 +122,48 @@ final class ConsentNotices
      * Publishes the banner text of every language in $byLocale at once, under one new version label:
      * the website's next number (one more than the highest all-digit label it has, from 2 — «Bản 1»
      * is the platform's own words), so the admin's «Bản N» names one publish of the whole website.
-     * Each snapshot is built as publish() builds it, with $userId as its author (published_by; null
-     * for none). All or nothing: every text is checked before anything is written, and the rows are
-     * written in one transaction (a savepoint inside the request's). Needs settings.manage. Returns
-     * the label.
+     * Each snapshot is built as publish() builds it, with the signed-in account as its author
+     * (published_by; null when no one is signed in). Only languages the website has switched on for
+     * its editors (SiteLocale::enabled()) are taken. All or nothing: every text is checked before
+     * anything is written, and the rows are written in one transaction (a savepoint inside the
+     * request's). Needs settings.manage. Returns the label.
      *
-     * Two publishes at the same moment read the same next number: the second one's rows meet the
-     * first one's and it is refused, writing nothing.
+     * The website's publishes take turns (an advisory lock per website, held until the request's
+     * transaction ends) from reading the next number on, whatever their languages, so one number
+     * names one publish. A label written meanwhile without the lock (publish() of an all-digit label)
+     * makes this publish refused, writing nothing.
      *
      * @param  array<mixed>  $byLocale  the website's own words of each language, by locale code, then by named part (PARTS)
      *
-     * @throws InvalidArgumentException no language, a malformed locale or text, or a number taken at the same moment
+     * @throws InvalidArgumentException no language, a malformed locale or text, a language the website
+     *                                  has not switched on, or a number taken at the same moment
      */
-    public function publishAll(array $byLocale, ?int $userId): string
+    public function publishAll(array $byLocale): string
     {
         abort_unless(Gate::allows('settings.manage'), 403);
 
         if ($byLocale === [] || array_is_list($byLocale)) {
             throw new InvalidArgumentException('Publishing needs the text of at least one language, by locale code.');
         }
+        // keys of one array: each language once, and only exactly as the website writes its code
+        $enabled = $this->locales->enabled();
         $tools = $this->tools();
         $snapshots = [];
         foreach ($byLocale as $locale => $text) {
             if (! is_string($locale) || preg_match(self::LOCALE, $locale) !== 1 || ! is_array($text)) {
                 throw new InvalidArgumentException('A consent notice needs a locale code and a text of named parts.');
             }
+            if (! in_array($locale, $enabled, true)) {
+                throw new InvalidArgumentException("The language [{$locale}] is not switched on for this website; switch it on in its languages first.");
+            }
             $snapshots[$locale] = $this->snapshotJson($locale, $text, $tools);
         }
 
         $siteId = app(CurrentSite::class)->id();
+        $author = Auth::id();
 
-        return DB::transaction(function () use ($siteId, $snapshots, $userId): string {
+        return DB::transaction(function () use ($siteId, $snapshots, $author): string {
+            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::PUBLISH_LOCK.$siteId]);
             $version = (string) Cast::int(DB::scalar(
                 "select coalesce(max(version::bigint), 1) + 1 from consent_notices where site_id = ? and version ~ '^[0-9]{1,15}$'",
                 [$siteId],
@@ -156,7 +171,7 @@ final class ConsentNotices
             foreach ($snapshots as $locale => $json) {
                 $written = DB::affectingStatement(
                     'insert into consent_notices (site_id, locale, version, text, published_by) values (?, ?, ?, ?::jsonb, ?) on conflict (site_id, locale, version) do nothing',
-                    [$siteId, $locale, $version, $json, $userId],
+                    [$siteId, $locale, $version, $json, $author],
                 );
                 if ($written !== 1) {
                     throw new InvalidArgumentException("Version {$version} was published at the same moment by someone else; publish again.");

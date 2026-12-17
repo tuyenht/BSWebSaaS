@@ -6,7 +6,9 @@ use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
@@ -24,10 +26,18 @@ beforeEach(function (): void {
     app(TeamContext::class)->forget();
 });
 
-/** Runs $run in $siteId's context, signed in as someone who may manage its settings. */
-function cnsAs(int $siteId, Closure $run): mixed
+/** Switches $locale on for $siteId's editors (not yet open to visitors), as the migration role. */
+function cnsLanguage(int $siteId, string $locale): void
 {
-    $admin = User::factory()->create();
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        'site_id' => $siteId, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => false, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+/** Runs $run in $siteId's context, signed in as $admin (a new account by default), who may manage its settings. */
+function cnsAs(int $siteId, Closure $run, ?User $admin = null): mixed
+{
+    $admin ??= User::factory()->create();
     app(Tenancy::class)->enter($siteId, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
 
     return app(Tenancy::class)->enter($siteId, function () use ($admin, $run): mixed {
@@ -175,18 +185,33 @@ it('never counts a leftover row of the retired Messenger chat as a tool that nee
 });
 
 it('publishes every language at once under one new number, and keeps who published it', function (): void {
+    cnsLanguage(1, 'en');
     $author = User::factory()->create(['name' => 'Nguyễn Văn An']);
 
-    $first = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie'], 'en' => ['title' => 'Cookies']], $author->id));
-    $second = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie mới'], 'en' => ['title' => 'New cookies']], $author->id));
+    $first = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie'], 'en' => ['title' => 'Cookies']]), $author);
+    $second = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'Cookie mới'], 'en' => ['title' => 'New cookies']]), $author);
     // another website counts on its own
-    $other = cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B']], null));
+    $someone = User::factory()->create();
+    $other = cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B']]), $someone);
 
     $rows = DB::connection('pgsql_admin')->table('consent_notices')->orderBy('id')->get(['site_id', 'locale', 'version', 'published_by']);
     expect([$first, $second, $other])->toBe(['2', '3', '2'])     // «Bản 1» is the platform's own words
         ->and($rows->map(fn (object $r): string => "{$r->site_id}:{$r->locale}:{$r->version}:{$r->published_by}")->all())
-        ->toBe(["1:vi:2:{$author->id}", "1:en:2:{$author->id}", "1:vi:3:{$author->id}", "1:en:3:{$author->id}", '2:vi:2:'])
+        ->toBe(["1:vi:2:{$author->id}", "1:en:2:{$author->id}", "1:vi:3:{$author->id}", "1:en:3:{$author->id}", "2:vi:2:{$someone->id}"])
         ->and(cnsAs(1, fn (ConsentNotices $n) => $n->current('en')?->text['title']))->toBe('New cookies');
+});
+
+it('records the signed-in account as the author, and none when no one is signed in', function (): void {
+    $author = User::factory()->create();
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A']]), $author);
+    // a console run has no account; the gate is let through here to reach the write
+    Gate::before(fn (?User $user): bool => true);
+    app(Tenancy::class)->enter(1, function (): void {
+        Auth::forgetGuards();
+        app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'B']]);
+    });
+
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->orderBy('id')->pluck('published_by')->all())->toBe([$author->id, null]);
 });
 
 it('numbers after the highest number a website used, whatever other labels it has', function (): void {
@@ -194,30 +219,77 @@ it('numbers after the highest number a website used, whatever other labels it ha
     cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '7', ['title' => 'B']));
     DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
 
-    expect(cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C']], null)))->toBe('8');
+    expect(cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C']])))->toBe('8');
 });
 
 it('publishes all the languages or none: one bad text writes nothing', function (): void {
-    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['script' => 'x']], null)))
+    cnsLanguage(1, 'en');
+
+    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['script' => 'x']])))
         ->toThrow(InvalidArgumentException::class)
-        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['VI' => ['title' => 'A']], null)))
+        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['VI' => ['title' => 'A']])))
         ->toThrow(InvalidArgumentException::class)
-        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll([], null)))
+        ->and(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll([])))
         ->toThrow(InvalidArgumentException::class);
 
     expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0);
 });
 
-it('refuses with a plain error, and writes none of its languages, when someone else takes the number at the same moment', function (): void {
+it('refuses a language the website has not switched on, or one it has only for another website, and writes nothing', function (): void {
+    cnsLanguage(1, 'zh-Hant');
+    cnsLanguage(2, 'en');
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'fr', 'is_default' => false, 'enabled' => false, 'is_public' => false, 'created_at' => now(), 'updated_at' => now()]);
+
+    foreach ([
+        'never added' => ['vi' => ['title' => 'A'], 'de' => ['title' => 'B']],
+        'switched off' => ['fr' => ['title' => 'B']],
+        'another website’s' => ['en' => ['title' => 'B']],
+        'the same language written another way' => ['zh-Hant' => ['title' => 'A'], 'zh-HANT' => ['title' => 'B']],
+    ] as $case => $byLocale) {
+        expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll($byLocale)))
+            ->toThrow(InvalidArgumentException::class, 'not switched on', $case);
+    }
+
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0)
+        ->and(cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['zh-Hant' => ['title' => 'A'], 'vi' => ['title' => 'A']])))->toBe('2');
+});
+
+it('lets one publish of a website at a time read the next number, whatever its languages', function (): void {
+    cnsLanguage(1, 'en');
     $admin = DB::connection('pgsql_admin');
-    // the other publish lands between reading the next number and writing English under it
+    $free = [];
+    // between reading the next number and writing under it, ask from another session whether this
+    // website's publish lock (and another website's) could be taken
+    DB::listen(function ($query) use ($admin, &$free): void {
+        if ($query->connectionName !== 'pgsql_admin' && str_contains($query->sql, 'coalesce(max(version::bigint), 1) + 1')) {
+            foreach ([1, 2] as $site) {
+                $free[$site] = (bool) $admin->scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', [ConsentNotices::PUBLISH_LOCK.$site]);
+            }
+        }
+    });
+
+    $vi = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A']]));
+    $en = cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['en' => ['title' => 'B']]));
+
+    // held for this website only, so a publish of English waits for the one of Vietnamese and numbers after it
+    expect($free)->toBe([1 => false, 2 => true])
+        ->and([$vi, $en])->toBe(['2', '3'])
+        ->and(cnsAs(1, fn (ConsentNotices $n) => array_map(fn (array $v): string => $v['version'].' '.implode(',', $v['locales']), $n->versions(10))))
+        ->toBe(['3 en', '2 vi']);
+});
+
+it('refuses with a plain error, and writes none of its languages, when someone else takes the number at the same moment', function (): void {
+    cnsLanguage(1, 'en');
+    $admin = DB::connection('pgsql_admin');
+    // a label written without the publish lock (publish() of an all-digit label) lands between
+    // reading the next number and writing English under it
     DB::listen(function ($query) use ($admin): void {
         if (str_contains($query->sql, 'insert into consent_notices') && ($query->bindings[1] ?? null) === 'vi' && $admin->table('consent_notices')->count() === 0) {
             $admin->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'en', 'version' => '2', 'text' => '{"title":"theirs"}']);
         }
     });
 
-    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'B']], null)))
+    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'B']])))
         ->toThrow(InvalidArgumentException::class, 'published at the same moment');
 
     // only the other publish's row is left: this one's Vietnamese went back with it
@@ -226,7 +298,7 @@ it('refuses with a plain error, and writes none of its languages, when someone e
 
 it('keeps a notice when its author’s account is removed, with no author', function (): void {
     $author = User::factory()->create(['name' => 'Trần Thị Bình']);
-    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A']], $author->id));
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A']]), $author);
 
     DB::connection('pgsql_admin')->table('users')->where('id', $author->id)->delete();
 
@@ -242,7 +314,7 @@ it('lets only someone who manages the website’s settings publish every languag
     expect(fn () => app(Tenancy::class)->enter(1, function () use ($member) {
         test()->actingAs($member);
 
-        return app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'A']], $member->id);
+        return app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'A']]);
     }))->toThrow(HttpException::class);
     expect(DB::connection('pgsql_admin')->table('consent_notices')->count())->toBe(0);
 });
@@ -251,9 +323,10 @@ it('lists the website’s own versions newest first, each with its languages and
     $an = User::factory()->create(['name' => 'Nguyễn Văn An']);
     $binh = User::factory()->create(['name' => 'Trần Thị Bình']);
     cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'old', ['title' => 'A']));     // a label from before, no author
-    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B'], 'en' => ['title' => 'B']], $an->id));
-    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C'], 'en' => ['title' => 'C']], $binh->id));
-    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'other website']], $an->id));
+    cnsLanguage(1, 'en');
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'B'], 'en' => ['title' => 'B']]), $an);
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'C'], 'en' => ['title' => 'C']]), $binh);
+    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'other website']]), $an);
     DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
 
     $queries = 0;
@@ -273,10 +346,12 @@ it('lists the website’s own versions newest first, each with its languages and
 });
 
 it('reads the current own notice of many languages in one query', function (): void {
-    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'A']], null));
+    cnsLanguage(1, 'en');
+    cnsLanguage(2, 'zh');
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['title' => 'A'], 'en' => ['title' => 'A']]));
     cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'later', ['title' => 'B']));
     DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'en', 'version' => ConsentNotices::DEFAULT_PREFIX.'aaaaaaaaaaaa', 'text' => '{}']);
-    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['zh' => ['title' => 'B']], null));
+    cnsAs(2, fn (ConsentNotices $n) => $n->publishAll(['zh' => ['title' => 'B']]));
 
     $queries = 0;
     $current = cnsAs(1, function (ConsentNotices $n) use (&$queries): array {
