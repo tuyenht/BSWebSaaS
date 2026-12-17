@@ -40,7 +40,7 @@ it('lands a verified email on the login page with its confirmation', function ()
 
     URL::forceRootUrl('http://a.test');
     $link = URL::temporarySignedRoute('admin.verification.verify', now()->addMinutes(30), [
-        'id' => $user->id,
+        'id' => $user->ulid,
         'hash' => sha1($user->getEmailForVerification()),
     ]);
 
