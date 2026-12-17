@@ -466,3 +466,27 @@ it('rings the bell once an hour for leads held past the ceiling on a form that m
     botSend(ip: '203.0.113.5')->assertSessionHasNoErrors(); // held: the hour's one bell
     Notification::assertSentToTimes($reader, SiteNotice::class, 4);
 });
+
+it('still sends the hour\'s digest for a form that mails when a form that mails nobody had its leads held first', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->where('key', 'contact')->update(['notify_emails' => []]);
+        Form::query()->create([
+            'key' => 'quote',
+            'name' => ['vi' => 'Báo giá'],
+            'notify_emails' => ['quote@site1.test'],
+            'status' => 'active',
+        ]);
+    });
+    leadReader();
+
+    foreach (range(1, 3) as $i) {
+        botSend(ip: '203.0.113.'.$i)->assertSessionHasNoErrors(); // the first is clean, the rest held: the bell's mark
+    }
+    test()->withServerVariables(['REMOTE_ADDR' => '203.0.113.20'])->from('http://a.test/bao-gia')
+        ->post('http://a.test/forms/quote', ['name' => 'Khách', 'email' => 'k@example.test', 'message' => 'Báo giá'])
+        ->assertSessionHasNoErrors();
+
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
+});

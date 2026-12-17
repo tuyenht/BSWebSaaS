@@ -50,15 +50,19 @@ final class LeadMailCeiling
     /**
      * A lead of the form's website was kept without its own email: the first one this hour sends the
      * owner the digest (or, for a form that mails nobody, one bell notice of that lead to everyone
-     * who may read leads), any later one nothing. The mark is an atomic add in the limiter's store; a
+     * who may read leads), any later one of the same channel nothing. The mark is an atomic add in the limiter's store; a
      * store that fails sends nothing (it could not promise the notice is not repeated).
      */
     public static function heldBack(Form $form, FormSubmission $lead): void
     {
+        $recipients = Cast::strings($form->notify_emails);
+        // One mark per website and channel: a flood on a form that mails nobody must not use up the
+        // hour's digest of the forms that do mail.
+        $channel = $recipients === [] ? 'bell' : 'mail';
         $store = config('cache.limiter');
         try {
             $first = Cache::store(is_string($store) && $store !== '' ? $store : null)
-                ->add('lead-owner-digest:'.Cast::int($form->site_id), 1, 3600);
+                ->add('lead-owner-digest:'.Cast::int($form->site_id).':'.$channel, 1, 3600);
         } catch (Throwable $e) {
             report($e);
 
@@ -68,7 +72,6 @@ final class LeadMailCeiling
             return;
         }
 
-        $recipients = Cast::strings($form->notify_emails);
         if ($recipients === []) {
             Notify::holdersOf('forms.view', 'lead.new', [
                 'submission' => $lead->ulid,

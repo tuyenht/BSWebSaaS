@@ -210,7 +210,12 @@ final readonly class SubmitForm
             return;
         }
         try {
-            RateLimiter::decrement('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $files);
+            $key = 'lead-site:'.Cast::int($form->site_id);
+            // The hour may have ended between the count and this give-back: never start the new
+            // hour below zero.
+            if (RateLimiter::decrement($key, self::CEILING_SECONDS, $files) < 0) {
+                RateLimiter::clear($key);
+            }
         } catch (Throwable $e) {
             report($e);
         }
