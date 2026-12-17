@@ -21,7 +21,7 @@
             class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-[12.5px] text-body-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
-    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-accent) 10%, transparent); color: var(--color-accent);">
+    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-primary-text) 10%, transparent); color: var(--color-primary-text);">
         <x-bs-admin::icon name="ri-image" class="size-4" />
     </span>
     <span class="text-sm font-semibold text-heading">{{ __('media.picker_source_device') }}</span>

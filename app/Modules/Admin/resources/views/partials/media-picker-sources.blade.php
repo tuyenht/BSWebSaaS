@@ -34,7 +34,7 @@
                 <x-bs-admin::icon name="ri-upload-cloud-2" class="size-[22px] text-accent" />
             </div>
             <div class="text-[15px] font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
-            <div class="text-[12.5px] text-body-muted">{{ __('media.picker_drop_sub') }}</div>
+            <div class="text-[12.5px] text-text-muted">{{ __('media.picker_drop_sub') }}</div>
         </div>
         <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
             @foreach ($sources as $source)
@@ -45,7 +45,7 @@
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
-                    <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-body-text">{{ $source['label'] }}</span>
+                    <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-text">{{ $source['label'] }}</span>
                 </button>
                 </div>
             @endforeach

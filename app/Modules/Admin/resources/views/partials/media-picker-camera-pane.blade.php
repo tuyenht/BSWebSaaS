@@ -7,13 +7,13 @@
      a file input instead. --}}
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
     <button type="button" wire:click="backToPickerSources"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-[12.5px] text-body-text">
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-[11px] py-1.5 text-[12.5px] text-text">
         <x-bs-admin::icon name="ri-arrow-left" class="size-3.5" />{{ __('media.picker_back_sources') }}
     </button>
-    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-admin-success) 10%, transparent); color: var(--color-admin-success);">
+    <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-success-base) 10%, transparent); color: var(--color-success-base);">
         <x-bs-admin::icon name="ri-camera" class="size-4" />
     </span>
-    <span class="text-sm font-semibold text-heading">{{ __('media.picker_source_camera') }}</span>
+    <span class="text-sm font-semibold text-text-strong">{{ __('media.picker_source_camera') }}</span>
 </div>
 
 <div class="flex flex-col items-center gap-[18px] p-6" wire:ignore
