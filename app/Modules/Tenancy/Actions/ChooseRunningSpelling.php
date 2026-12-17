@@ -71,7 +71,7 @@ final readonly class ChooseRunningSpelling
             // The other spelling first: a site has one primary, and a redirect is never primary.
             $other?->forceFill(['is_redirect' => true, 'is_primary' => false])->save();
             $chosen->forceFill(['is_redirect' => false, 'is_primary' => $takesPrimary])->save();
-            event(new PublicSiteChanged($siteId, primaryMoved: $takesPrimary));
+            event(new PublicSiteChanged($siteId));
 
             return $chosen;
         });

@@ -20,7 +20,9 @@ use Throwable;
  * website's context, Tenancy's events for one made outside it — but whatever the edge cache driver is.
  *
  *  - A change queues one job per website, WAIT seconds later: everything saved meanwhile goes with it.
- *  - An own domain that becomes the primary queues every page at once.
+ *  - Which pages go — the changed ones or the whole website — is the job's to know: it remembers where
+ *    the website stood when it was last announced, so a new primary domain, opening to search engines
+ *    or another public language only has to queue it like any change.
  *  - It asks the database nothing. The one thing known for free is the host the request came in on: a
  *    website that still goes by its platform subdomain queues nothing. Everything else about who may
  *    be announced is checked by the job.
@@ -74,7 +76,7 @@ final class IndexNowNotices
     public function site(PublicSiteChanged $event): void
     {
         if (self::on()) {
-            self::queue($event->siteId, all: $event->primaryMoved);
+            self::queue($event->siteId);
         }
     }
 
@@ -86,10 +88,10 @@ final class IndexNowNotices
         }
     }
 
-    private static function queue(int $siteId, bool $all = false): void
+    private static function queue(int $siteId): void
     {
         try {
-            $all ? AnnounceSitePages::dispatch($siteId, all: true) : AnnounceSitePages::dispatch($siteId)->delay(self::WAIT);
+            AnnounceSitePages::dispatch($siteId)->delay(self::WAIT);
         } catch (Throwable $e) {
             report($e);
         }

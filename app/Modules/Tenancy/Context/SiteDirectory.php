@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -120,24 +121,26 @@ final readonly class SiteDirectory
     }
 
     /**
-     * The customer's own domain a running website is read at right now: its primary, verified, still
-     * pointing here, with HTTPS on. Null for a website that goes by its platform subdomain, is not
-     * open, or is gone. Read from the database, for a caller outside any tenant context.
+     * The address a running website is read at right now: its primary, and whether that is the
+     * customer's own domain (then verified, still pointing here, with HTTPS on) or a platform subdomain.
+     * Null for a website that is not open or is gone, and while its own domain is not in service. Read
+     * from the database, for a caller outside any tenant context.
+     *
+     * @return array{host: string, own: bool}|null
      */
-    public function ownDomainInService(int $siteId): ?string
+    public function addressInService(int $siteId): ?array
     {
-        $host = Domain::query()
+        $domain = Domain::query()
             ->where('site_id', $siteId)
-            ->where('kind', 'custom')
             ->where('is_primary', true)
             ->where('is_redirect', false)
-            ->where('ssl_status', 'active')
-            ->whereNotNull('verified_at')
-            ->whereNull('failing_since')
+            ->where(fn (EloquentBuilder $query) => $query->where('kind', 'subdomain')
+                ->orWhere(fn (EloquentBuilder $own) => $own->where('kind', 'custom')->where('ssl_status', 'active')
+                    ->whereNotNull('verified_at')->whereNull('failing_since')))
             ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
-            ->value('hostname');
+            ->first(['hostname', 'kind']);
 
-        return is_string($host) && $host !== '' ? strtolower($host) : null;
+        return $domain === null ? null : ['host' => strtolower($domain->hostname), 'own' => $domain->kind === 'custom'];
     }
 
     /**

@@ -47,19 +47,14 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  */
 final readonly class SitemapRoutes
 {
+    /** When a page's content last changed, for the sitemap's lastmod (see slice()). */
+    private const string CONTENT_DATE = 'greatest(coalesce(t.content_changed_at, t.updated_at), o.published_at)';
+
     /**
-     * When the page at a listed route last changed (see slice()). For a category route it is the
-     * route's own change only: its list changes whenever a post joins it, which no column records.
+     * When a page, or the row behind it, was last saved (see changed()). A page taken down and published
+     * again keeps its publish date and its content mark; only the rows' own save times show it is back.
      */
-    private const string CHANGED = <<<'SQL'
-        greatest(routes.updated_at,
-            (select greatest(coalesce(t.content_changed_at, t.updated_at), o.published_at) from entry_translations t
-                join entries o on o.site_id = t.site_id and o.id = t.entry_id
-                where t.site_id = routes.site_id and t.entry_id = routes.entry_id and t.locale = routes.locale),
-            (select greatest(coalesce(t.content_changed_at, t.updated_at), o.published_at) from product_translations t
-                join products o on o.site_id = t.site_id and o.id = t.product_id
-                where t.site_id = routes.site_id and t.product_id = routes.product_id and t.locale = routes.locale))
-        SQL;
+    private const string SAVED = 'greatest(t.content_changed_at, t.updated_at, o.published_at, o.updated_at)';
 
     public function __construct(
         private SiteLocale $locales,
@@ -109,7 +104,7 @@ final readonly class SitemapRoutes
             ->orderBy('routes.id')
             ->limit($limit)
             ->select(['routes.path', 'routes.locale'])
-            ->selectRaw('case when routes.taxonomy_id is null then '.self::CHANGED.' end as updated_at')
+            ->selectRaw('case when routes.taxonomy_id is null then '.self::changedSql(self::CONTENT_DATE).' end as updated_at')
             // the share picture is every language's, set on the default language: a language naming none takes that one
             ->selectRaw('case when routes.entry_id is not null then
                 coalesce(
@@ -143,8 +138,10 @@ final readonly class SitemapRoutes
 
     /**
      * Up to $limit listed routes after the $after cursor in (path, id) order: those that changed after
-     * $since (a Unix time), or every one when it is null. A category counts when its address is new
-     * or moved, which is all that is known of it.
+     * $since (a Unix time), or every one when it is null. A page counts once it or the row behind it was
+     * saved, so one put back on the website counts too, at the cost of a few whose save shows nowhere; its
+     * lastmod stays slice()'s. A category counts when its address is new or moved, which is all that is
+     * known of it.
      *
      * @param  array{0: string, 1: int}|null  $after
      * @return list<array{path: string, locale: string, id: int}>
@@ -154,7 +151,7 @@ final readonly class SitemapRoutes
         $this->withoutJit();
 
         return array_values($this->listed()
-            ->when($since !== null, fn (Builder $query) => $query->whereRaw(self::CHANGED.' > ?', [self::moment((int) $since)]))
+            ->when($since !== null, fn (Builder $query) => $query->whereRaw(self::changedSql(self::SAVED).' > ?', [self::moment((int) $since)]))
             ->when($after !== null, fn (Builder $query) => $query->whereRaw('(routes.path, routes.id) > (?, ?)', $after))
             ->orderBy('routes.path')
             ->orderBy('routes.id')
@@ -168,8 +165,13 @@ final readonly class SitemapRoutes
     /**
      * Public addresses left after $since (a Unix time), so a search engine can drop them: the old
      * address of a listed page that moved (RouteSync's redirect) and the address of a live page or
-     * product put in the trash. At most $limit of each, the latest first. A page taken back to a draft
-     * is not told apart from one never shown, so it is left out: no unpublished address ever leaves.
+     * product put in the trash. At most $limit of each, the latest first.
+     *
+     * Only addresses the sitemap could have listed: no thank-you page, no product without a text in the
+     * route's language, no page taken back to a draft (not told apart from one never shown), and no
+     * address left before its page was first published. Two cases no column tells: an address held only by
+     * one language's draft while the page was live in another, and one held only by the draft of a page a
+     * content pack then published under an older date.
      *
      * @return list<array{path: string, locale: string}>
      */
@@ -183,7 +185,12 @@ final readonly class SitemapRoutes
             ->where('source', Redirect::SOURCE_AUTO)
             ->where('updated_at', '>', $after)
             ->whereIn('locale', $public)
-            ->whereExists($this->listed()->whereColumn('routes.path', 'redirects.to_path')->whereColumn('routes.locale', 'redirects.locale')->toBase())
+            ->whereExists($this->listed()->whereColumn('routes.path', 'redirects.to_path')->whereColumn('routes.locale', 'redirects.locale')
+                // created_at: a later move of the page saves the rows of its older addresses again
+                ->where(fn (Builder $query) => $query->whereNotNull('routes.taxonomy_id')
+                    ->orWhereHas('entry', fn (Builder $entry) => $entry->whereColumn('entries.published_at', '<', 'redirects.created_at'))
+                    ->orWhereExists(Product::query()->whereColumn('products.id', 'routes.product_id')->whereColumn('products.published_at', '<', 'redirects.created_at')->toBase()))
+                ->toBase())
             ->orderByDesc('updated_at')
             ->limit($limit)
             ->toBase()
@@ -192,10 +199,14 @@ final readonly class SitemapRoutes
         $trashed = SiteRoute::query()
             ->whereIn('locale', $public)
             ->where(fn (Builder $query) => $query
-                ->whereIn('entry_id', Entry::onlyTrashed()->select('entries.id')->where('status', 'published')->where('deleted_at', '>', $after)
+                // EXISTS by id, one probe a route: an IN list tied to the route's language is read again for each
+                ->whereExists(Entry::onlyTrashed()->whereColumn('entries.id', 'routes.entry_id')->where('status', 'published')->where('deleted_at', '>', $after)
+                    ->whereNotIn('entries.ulid', $this->thankYou->all())
                     ->whereHas('translations', fn (Builder $translation) => $translation
-                        ->whereColumn('entry_translations.locale', 'routes.locale')->where('entry_translations.status', 'published')))
-                ->orWhereIn('product_id', Product::onlyTrashed()->select('products.id')->where('status', 'published')->where('deleted_at', '>', $after)))
+                        ->whereColumn('entry_translations.locale', 'routes.locale')->where('entry_translations.status', 'published'))->toBase())
+                ->orWhereExists(Product::onlyTrashed()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')->where('deleted_at', '>', $after)
+                    ->whereHas('translations', fn (Builder $translation) => $translation
+                        ->whereColumn('product_translations.locale', 'routes.locale'))->toBase()))
             ->orderByDesc('id')
             ->limit($limit)
             ->toBase()
@@ -204,6 +215,27 @@ final readonly class SitemapRoutes
         return array_values($moved->concat($trashed)
             ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'locale' => Cast::string($row->locale)])
             ->all());
+    }
+
+    /**
+     * When a listed route last changed: its own change (its path) or $page, the date of the page behind it
+     * read from its translation `t` and its owner `o`. For a category route it is the route's own change
+     * only: its list changes whenever a post joins it, which no column records.
+     *
+     * @param  literal-string  $page
+     * @return literal-string
+     */
+    private static function changedSql(string $page): string
+    {
+        return <<<SQL
+            greatest(routes.updated_at,
+                (select {$page} from entry_translations t
+                    join entries o on o.site_id = t.site_id and o.id = t.entry_id
+                    where t.site_id = routes.site_id and t.entry_id = routes.entry_id and t.locale = routes.locale),
+                (select {$page} from product_translations t
+                    join products o on o.site_id = t.site_id and o.id = t.product_id
+                    where t.site_id = routes.site_id and t.product_id = routes.product_id and t.locale = routes.locale))
+            SQL;
     }
 
     private static function moment(int $at): string

@@ -6,9 +6,14 @@ namespace App\Modules\Storefront\IndexNow;
 
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Support\SitemapRoutes;
+use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
+use App\Modules\Tenancy\Actions\RememberModuleState;
 use App\Modules\Tenancy\Context\SiteDirectory;
+use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteSettings;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Bus\Queueable;
@@ -30,18 +35,28 @@ use Illuminate\Support\Facades\Log;
  * one) with HTTPS on, open to search engines. Checked here at every run, since the job may wait; any
  * other website sends nothing.
  *
- * What: every page of its sitemap list (`$all`, after its domain became the primary), or the pages
- * changed since the last successful send, with the addresses pages left meanwhile (SitemapRoutes::gone).
- * That moment lives in the cache; without one the last day is sent, never the whole website.
+ * What: every page of its sitemap list until one complete run was taken for where the website stands
+ * now — its domain, its default language, its public languages. That is remembered with the website
+ * (site_settings, RememberModuleState), so whatever kept an earlier run from happening or from being
+ * taken, the next one still sends everything; it is forgotten while the website is closed to search
+ * engines or goes by a platform address, where its pages leave the results. After that only the pages
+ * changed since the last run, with the addresses pages left meanwhile (SitemapRoutes::gone). That
+ * moment lives in the cache; without one the last day is sent.
  *
  * How: at most perCall() addresses a call, read in keyset order inside the website's context and sent
  * after that transaction, so no database connection waits on the network. One call per job: when more
- * pages are left, the next job goes on from the cursor. The last one also sends the addresses left,
- * and records the moment once every call was taken.
+ * pages are left, the next job goes on from the cursor, or starts over when the website moved in
+ * between. The last one also sends the addresses left, and records the run.
  *
  * One waiting job per website: changes made while it waits go with it, one made while it runs queues
- * the next. An answer that says "later" (429, 5xx, no connection) is tried again with growing pauses; a
- * refusal (403 the key, 422 the addresses, any other 4xx) is logged once and not repeated.
+ * the next. What the service answers:
+ *  - "later" (429, 5xx, no connection): tried again with growing pauses. A 429 also holds back every
+ *    other website's job for a while (PAUSE_KEY): the limit is the platform's, not one website's. A job
+ *    held back goes back on the queue as it is, with the tries it has left.
+ *  - the addresses refused (422): logged once and counted as sent, since the same addresses would be
+ *    refused again and keep everything after them from being announced.
+ *  - any other refusal (403, the key): logged once. Nothing is recorded, so the next change of the
+ *    website sends the same pages again.
  */
 final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
@@ -50,6 +65,12 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
     use Queueable;
 
     private const string ENDPOINT = 'https://api.indexnow.org/indexnow';
+
+    /** The setting that holds what the last complete run covered (group SiteSettings::INDEXNOW). */
+    private const string COVERED_KEY = 'announced';
+
+    /** The cache key of the moment (Unix time) until which the service asked the platform for quiet. */
+    private const string PAUSE_KEY = 'indexnow:pause:v1';
 
     /** The most addresses the protocol takes in one call. */
     private const int MAX_PER_CALL = 10000;
@@ -69,37 +90,47 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
     /** Seconds to wait before each try after the first. */
     private const array BACKOFF = [300, 900, 3600, 10800];
 
-    /** The longest wait the service may ask for (Retry-After). */
+    /** The longest wait of one website's job the service may ask for (Retry-After). */
     private const int LONGEST_WAIT = 21600;
+
+    /** Seconds every website waits after a 429 that names no time, and the most it waits for one that does. */
+    private const int PAUSE = 300;
+
+    private const int LONGEST_PAUSE = 1800;
 
     public int $tries = 5;
 
-    /** Three calls at most (the last pages, then the addresses left) and the read, below the worker's 60 s. */
-    public int $timeout = 55;
+    /**
+     * Three calls at most (the last pages, then the addresses left) of 10 s and the read, below the 40 s
+     * of the queue's supervisor (config/horizon.php).
+     */
+    public int $timeout = 38;
 
-    /** The wait before a job starts, with room for a busy queue. */
-    public int $uniqueFor = IndexNowNotices::WAIT + 1200;
+    /** The longest wait before a job starts, with room for a busy queue. */
+    public int $uniqueFor = self::LONGEST_PAUSE + 1200;
 
     /**
-     * @param  bool  $all  every page, not only the changed ones
      * @param  array{0: string, 1: int}|null  $after  the (path, id) the previous call ended at
-     * @param  int|null  $since  the moment the first call of this run looked from (Unix time)
+     * @param  int|null  $since  the moment the first call of this run looked from (Unix time); null when every page goes
      * @param  int|null  $startedAt  when the first call of this run read its pages (Unix time)
+     * @param  array{host: string, default: string, public: list<string>}|null  $covers  where the website stood at the first call of a run of every page
+     * @param  int  $tried  tries made before this job was held back by the platform's pause
      */
     public function __construct(
         public readonly int $siteId,
-        public readonly bool $all = false,
         public readonly ?array $after = null,
         public readonly ?int $since = null,
         public readonly ?int $startedAt = null,
-    ) {}
+        public readonly ?array $covers = null,
+        public readonly int $tried = 0,
+    ) {
+        $this->onQueue(SendLeadConversion::QUEUE);
+    }
 
     public function uniqueId(): string
     {
-        $id = $this->siteId.($this->all ? ':all' : ':changed');
-
         // a next call is never dropped as a duplicate of a change queued meanwhile
-        return $this->after === null ? $id : $id.':'.$this->startedAt.':'.$this->after[1];
+        return $this->after === null ? (string) $this->siteId : $this->siteId.':'.$this->startedAt.':'.$this->after[1];
     }
 
     /** @return list<int> */
@@ -124,22 +155,48 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         return min(self::MAX_PER_CALL, max(1, Cast::int(config('services.indexnow.urls_per_call'), self::MAX_PER_CALL)));
     }
 
-    public function handle(Tenancy $tenancy, SiteDirectory $sites, SiteSeo $seo, SitemapRoutes $routes, PathBuilder $paths): void
-    {
-        $host = IndexNowNotices::on() ? $sites->ownDomainInService($this->siteId) : null;
-        if ($host === null || PurgeSiteEdgeCache::inZone([$host]) !== []) {
+    public function handle(
+        Tenancy $tenancy,
+        SiteDirectory $sites,
+        SiteSeo $seo,
+        SiteLocale $locales,
+        SiteSettings $settings,
+        SitemapRoutes $routes,
+        PathBuilder $paths,
+        RememberModuleState $state,
+        EdgeCachePause $edge,
+    ): void {
+        $address = IndexNowNotices::on() ? $sites->addressInService($this->siteId) : null;
+        if ($address === null) {
             return;
         }
+        $host = $address['host'];
+        $onPlatform = ! $address['own'] || PurgeSiteEdgeCache::inZone([$host]) !== [];
 
-        $startedAt = $this->startedAt ?? now()->getTimestamp();
-        $since = $this->all ? null : $this->since ?? Cast::int(Cache::get(self::sentKey($this->siteId)), $startedAt - self::LOOK_BACK);
+        $run = $tenancy->enter($this->siteId, function () use ($host, $onPlatform, $seo, $locales, $settings, $routes, $paths, $state, $edge): ?array {
+            if ($onPlatform || ! $seo->indexable()) {
+                self::remember($state, $edge, null);
 
-        [$urls, $next] = $tenancy->enter($this->siteId, function () use ($host, $since, $seo, $routes, $paths): array {
-            if (! $seo->indexable()) {
-                return [[], null];
+                return null;
             }
+            $wait = self::pausedFor();
+            if ($wait > 0) {
+                return ['wait' => $wait];
+            }
+
+            $public = $locales->public();
+            sort($public);
+            $stands = ['host' => $host, 'default' => $locales->default(), 'public' => $public];
+            $covers = self::covered($settings) === $stands ? null : $stands;
+            // the next call of a run goes on only while that run is still the one to make
+            $goesOn = $this->after !== null && $this->covers === $covers;
+            $after = $goesOn ? $this->after : null;
+            $startedAt = ($goesOn ? $this->startedAt : null) ?? now()->getTimestamp();
+            $since = $covers !== null ? null
+                : ($goesOn ? $this->since : null) ?? Cast::int(Cache::get(self::sentKey($this->siteId)), $startedAt - self::LOOK_BACK);
+
             $limit = self::perCall();
-            $rows = $routes->changed($since, $this->after, $limit + 1);
+            $rows = $routes->changed($since, $after, $limit + 1);
             $more = count($rows) > $limit;
             $rows = array_slice($rows, 0, $limit);
             $last = $more ? $rows[$limit - 1] : null;
@@ -148,30 +205,91 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
             }
 
             return [
-                array_values(array_unique(array_map(static fn (array $row): string => 'https://'.$host.$paths->publicUrl($row['path'], $row['locale']), $rows))),
-                $last === null ? null : [$last['path'], $last['id']],
+                'wait' => 0,
+                'urls' => array_values(array_unique(array_map(static fn (array $row): string => 'https://'.$host.$paths->publicUrl($row['path'], $row['locale']), $rows))),
+                'next' => $last === null ? null : [$last['path'], $last['id']],
+                'first' => ! $goesOn,
+                'since' => $since,
+                'startedAt' => $startedAt,
+                'covers' => $covers,
             ];
         });
 
-        if ($urls === []) {
+        if ($run === null) {
             return;
         }
-        foreach (array_chunk($urls, self::perCall()) as $batch) {
+        if (! isset($run['urls'])) {
+            self::dispatch($this->siteId, $this->after, $this->since, $this->startedAt, $this->covers, $this->tried + $this->attempts() - 1)->delay($run['wait']);
+
+            return;
+        }
+        if ($run['urls'] === [] && $run['first']) {
+            return;
+        }
+        foreach (array_chunk($run['urls'], self::perCall()) as $batch) {
             if (! $this->send($host, $batch)) {
                 return;
             }
         }
 
-        if ($next !== null) {
-            self::dispatch($this->siteId, $this->all, $next, $since, $startedAt);
+        if ($run['next'] !== null) {
+            self::dispatch($this->siteId, $run['next'], $run['since'], $run['startedAt'], $run['covers']);
 
             return;
         }
-        Cache::put(self::sentKey($this->siteId), $startedAt - self::OVERLAP, self::REMEMBER);
+        if ($run['covers'] !== null) {
+            $tenancy->enter($this->siteId, static fn () => self::remember($state, $edge, $run['covers']));
+        }
+        Cache::put(self::sentKey($this->siteId), $run['startedAt'] - self::OVERLAP, self::REMEMBER);
     }
 
     /**
-     * One call. False when it was not taken: put back on the queue, or given up with a warning.
+     * What the last complete run covered, null when none was taken. Rebuilt key by key: jsonb keeps no
+     * order of keys, and a row of any other shape counts as none.
+     *
+     * @return array{host: string, default: string, public: list<string>}|null
+     */
+    private static function covered(SiteSettings $settings): ?array
+    {
+        $stored = $settings->value(SiteSettings::INDEXNOW, self::COVERED_KEY);
+
+        return $stored === null ? null : [
+            'host' => Cast::string($stored['host'] ?? null),
+            'default' => Cast::string($stored['default'] ?? null),
+            'public' => Cast::strings($stored['public'] ?? null),
+        ];
+    }
+
+    /**
+     * Keeps what a complete run covered; null forgets it. Written inside the edge cache's pause: it shows
+     * on no page, so it neither drops the website's cached pages nor queues another announcement.
+     *
+     * @param  array{host: string, default: string, public: list<string>}|null  $covered
+     */
+    private static function remember(RememberModuleState $state, EdgeCachePause $edge, ?array $covered): void
+    {
+        $edge->during(static fn () => $state->handle(SiteSettings::INDEXNOW, self::COVERED_KEY, $covered));
+    }
+
+    /** Seconds left of the quiet the service asked the platform for, 0 when there is none. */
+    private static function pausedFor(): int
+    {
+        return max(0, Cast::int(Cache::get(self::PAUSE_KEY)) - now()->getTimestamp());
+    }
+
+    /** Holds every website's announcements back: as long as the service asks for, within LONGEST_PAUSE. */
+    private static function pause(Response $response): void
+    {
+        $asked = Cast::int($response->header('Retry-After'));
+        $seconds = $asked > 0 ? min(self::LONGEST_PAUSE, $asked) : self::PAUSE;
+        if ($seconds > self::pausedFor()) {
+            Cache::put(self::PAUSE_KEY, now()->getTimestamp() + $seconds, $seconds);
+        }
+    }
+
+    /**
+     * One call. False when it was not taken: put back on the queue, or given up with a warning. Addresses
+     * the service refuses count as taken (see the class comment).
      *
      * @param  list<string>  $urls
      */
@@ -180,7 +298,7 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         $key = IndexNowKey::of($this->siteId);
 
         try {
-            $response = Http::connectTimeout(5)->timeout(15)->withoutRedirecting()->acceptJson()->post(self::ENDPOINT, [
+            $response = Http::connectTimeout(5)->timeout(10)->withoutRedirecting()->acceptJson()->post(self::ENDPOINT, [
                 'host' => $host,
                 'key' => $key,
                 'keyLocation' => 'https://'.$host.'/'.$key.'.txt',
@@ -193,15 +311,18 @@ final class AnnounceSitePages implements ShouldBeUniqueUntilProcessing, ShouldQu
         if ($response?->successful() === true) {
             return true;
         }
+        if ($response?->status() === 429) {
+            self::pause($response);
+        }
 
         $context = ['site_id' => $this->siteId, 'host' => $host, 'status' => $response?->status(), 'urls' => count($urls)];
         if ($response !== null && $response->status() !== 429 && ! $response->serverError()) {
             Log::warning('IndexNow refused a website\'s pages.', $context);
 
-            return false;
+            return $response->status() === 422;
         }
 
-        $attempt = $this->attempts();
+        $attempt = $this->tried + $this->attempts();
         if ($attempt < $this->tries) {
             $this->release($this->wait($attempt, $response));
         } else {

@@ -108,7 +108,7 @@ final readonly class SetPrimaryDomain
                 Domain::query()->where('site_id', $siteId)->where('is_primary', true)->update(['is_primary' => false]);
                 $domain->forceFill(['is_primary' => true])->save();
                 // its other hosts now send visitors to the new primary instead of showing pages
-                event(new PublicSiteChanged($siteId, primaryMoved: true));
+                event(new PublicSiteChanged($siteId));
             }
 
             return [$domain, Cast::strings($rows->pluck('hostname')->all())];
