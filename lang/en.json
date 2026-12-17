@@ -1927,6 +1927,8 @@
     "admin.members.noperm_title": "You do not have permission to manage members",
     "admin.members.noperm_text": "The “:role” role does not include “Members · Manage”. Ask the website owner or an administrator to grant it.",
     "admin.members.noperm_text_plain": "You do not have “Members · Manage”. Ask the website owner or an administrator to grant it.",
+    "admin.members.plan_up_title": "The current plan does not include Members",
+    "admin.members.plan_up_text": "Invite colleagues to write posts with you, each with a role of their own.",
     "admin.members.perm.entries.view": "View posts",
     "admin.members.perm.entries.create": "Write posts",
     "admin.members.perm.entries.edit.own": "Edit own posts",

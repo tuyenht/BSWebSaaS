@@ -1927,6 +1927,8 @@
     "admin.members.noperm_title": "您没有管理成员的权限",
     "admin.members.noperm_text": "“:role”组不包含“成员 · 管理”。请网站所有者或管理员为您添加。",
     "admin.members.noperm_text_plain": "您没有“成员 · 管理”权限。请网站所有者或管理员为您添加。",
+    "admin.members.plan_up_title": "当前套餐不包含“成员”",
+    "admin.members.plan_up_text": "邀请同事一起写文章，每个人都有自己的权限组。",
     "admin.members.perm.entries.view": "查看文章",
     "admin.members.perm.entries.create": "撰写文章",
     "admin.members.perm.entries.edit.own": "编辑自己的文章",
