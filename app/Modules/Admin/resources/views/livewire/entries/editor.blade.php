@@ -448,7 +448,7 @@
                                              data-lock="{{ $category['locked'] ? '1' : '0' }}" x-show="hit(@js($category['path'].$category['label']))">
                                             <label for="entry-cat-{{ $i }}">
                                                 <input id="entry-cat-{{ $i }}" type="checkbox" @checked($category['on']) @disabled($category['locked'])
-                                                       @if ($category['locked']) aria-describedby="entry-cat-why-{{ $i }}" @endif
+                                                       @if ($category['why'] !== null) aria-describedby="entry-cat-why-{{ $i }}" @endif
                                                        wire:click="toggleCategory('{{ $category['ulid'] }}')" wire:loading.attr="disabled" wire:target="toggleCategory,setMainCategory,addCategory">
                                                 @if ($category['locked'])
                                                     <x-bs-admin::icon name="ri-lock" class="size-3.5 shrink-0 text-text-muted" />
@@ -458,7 +458,7 @@
                                             @if ($category['section'] !== null)
                                                 <x-bs-admin::badge color="secondary" soft pill class="relative z-[1]">{{ $category['section'] }}</x-bs-admin::badge>
                                             @endif
-                                            @if ($category['locked'])
+                                            @if ($category['why'] !== null)
                                                 <span class="entry-cat-why" id="entry-cat-why-{{ $i }}">{{ $category['why'] }}</span>
                                             @elseif ($category['moves'])
                                                 <span class="entry-cat-why">{{ __('entries.ed.cat_moves', ['section' => $category['section']]) }}</span>

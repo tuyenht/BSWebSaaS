@@ -308,7 +308,9 @@ it('keeps an old filing in another section ticked and removable, locking it only
     // not governed: the old filing is a ticked row with its section beside it, and can be taken out
     app(Tenancy::class)->enter(1, function () use ($editor, $post, $it, $events): void {
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
-        expect(eccRows($form)[$it->ulid])->toMatchArray(['locked' => false, 'on' => true, 'section' => 'Tuyển dụng']);
+        // the chip names the other section and the line says why it cannot be picked anew (the board's words)
+        expect(eccRows($form)[$it->ulid])->toMatchArray(['locked' => false, 'on' => true, 'section' => 'Tuyển dụng',
+            'why' => 'Chuyên mục này thuộc mục Tuyển dụng. Bài của Tin tức chỉ chọn được chuyên mục của Tin tức.']);
         $form->call('toggleCategory', $it->ulid)->assertSet('categoryIds', [$events->id])
             ->call('save')->assertHasNoErrors();
     });
@@ -364,9 +366,51 @@ it('refuses to file a post under another section\'s category on the server, by e
         // the one-category field the earlier picker used: the save refuses, in words, and files nothing
         $other = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
             ->set('categoryId', $it->id)->call('save');
-        expect($other->errors()->first('categoryId'))->toContain('Tin tức')->toContain('chuyên mục của');
+        expect($other->errors()->first('categoryId'))->toBe('Chưa lưu được chuyên mục: «Kỹ thuật» thuộc mục Tuyển dụng. Bài của Tin tức chỉ chọn được chuyên mục của Tin tức — bỏ tích dòng đó rồi lưu lại.');
+        // the refusal is drawn inside the card
+        $other->assertSeeHtml('id="entry-category-e"')->assertSee('Chưa lưu được chuyên mục: «Kỹ thuật»', false);
     });
 
+    expect(eccCategoriesOf($post))->toBe([$events->id]);
+});
+
+it('refuses a new post the form files under another section\'s category, nothing filed', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $it = eccCategory('Kỹ thuật', $jobs);
+    $editor = eccMember('editor');
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $it): void {
+        $form = Livewire::actingAs($editor)->test(Editor::class, ['section' => 'tin-tuc'])
+            ->set('title', 'Bài lạc mục')->set('slug', 'bai-lac-muc')->set('categoryId', $it->id)->call('save');
+        expect($form->errors()->first('categoryId'))->toContain('«Kỹ thuật» thuộc mục Tuyển dụng')->toContain('Bài của Tin tức');
+        expect(Entry::query()->count())->toBe(0);
+
+        // the device's copy of the one-category field may carry it into the form too: the save still refuses
+        $kept = Livewire::actingAs($editor)->test(Editor::class, ['section' => 'tin-tuc'])
+            ->call('restoreKept', ['categoryId' => $it->id])
+            ->set('title', 'Bài từ bản nhớ')->set('slug', 'bai-tu-ban-nho')->call('save');
+        expect($kept->errors()->first('categoryId'))->toContain('«Kỹ thuật» thuộc mục Tuyển dụng')
+            ->and(Entry::query()->count())->toBe(0);
+    });
+});
+
+it('refuses, on the whole save path, a category made after the card was read when it is another section\'s', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $events = eccCategory('Sự kiện', $news);
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events);
+
+    // Livewire reads the categories again on every request, so by the save this one is in the read; the
+    // single-id lookup for one the read never reached is covered by the reflection test below.
+    $form = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]));
+    $other = eccCategory('Kỹ thuật', $jobs);
+    app(Tenancy::class)->enter(1, function () use ($form, $other): void {
+        $form->set('categoryId', $other->id)->call('save');
+        expect($form->errors()->first('categoryId'))->toContain('«Kỹ thuật» thuộc mục Tuyển dụng');
+    });
     expect(eccCategoriesOf($post))->toBe([$events->id]);
 });
 

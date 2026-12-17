@@ -252,6 +252,8 @@ final class PostCategoryChoices
                 'why' => match (true) {
                     $outside => Cast::string(__('entries.ed.cat_why_scope')),
                     $locked => Cast::string(__('entries.ed.cat_why_workflow', ['section' => $this->sectionLabel($homeKey) ?? '', 'unit' => $unit])),
+                    // a row of another section the post is still filed under: said beside its chip, as the board does
+                    $other && $section !== null => Cast::string(__('entries.ed.cat_other_section', ['other' => $this->sectionLabel($section) ?? '', 'section' => $this->sectionLabel($homeKey) ?? ''])),
                     default => null,
                 },
                 // the main category in another section: saving moves the post there
