@@ -40,8 +40,8 @@ use LogicException;
  *
  * The link is checked as soon as the page opens, so a used, expired or wrong one says so before the
  * visitor types a new password. That check only reads the token (never spends it), answers every bad
- * case after the same floor as the submit, and has its own per-address limit; the submit checks again,
- * as the link may run out in between.
+ * case after the same floor as the submit, and has its own per-IP limit; the submit checks again, as the
+ * link may run out in between, and a link it finds dead takes the form away too.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
@@ -78,8 +78,11 @@ final class ResetPassword extends Component
 
     /**
      * A link with no token or no address carries nothing to look up, so it is refused without a lookup.
-     * Any other goes through the per-address limit (over it: refused like a bad link, no distinct line)
-     * and then the same floor as the submit, whatever is wrong with it.
+     * Any other goes through the per-IP limit and then the same floor as the submit, whatever is wrong
+     * with it. Over the limit the link is not looked up and the form shows, as before this check existed:
+     * the answer then says nothing about any link, and a visitor behind a busy shared address is not told
+     * that a good link is dead (asking for a new one would spend it). The submit still checks the link,
+     * under its own limit.
      */
     private function linkHoldsOnOpen(): bool
     {
@@ -88,7 +91,7 @@ final class ResetPassword extends Component
         }
 
         if (ForgotPassword::tooFast('admin-reset-open-ip-minute:')) {
-            return false;
+            return true;
         }
 
         return (bool) app(Timebox::class)->call(fn (): bool => $this->linkHolds(), ForgotPassword::REPLY_FLOOR_US);
@@ -147,6 +150,7 @@ final class ResetPassword extends Component
     private function attempt(): mixed
     {
         if (! $this->mayResetHere()) {
+            $this->linkValid = false;
             $this->addError('email', __('auth.reset_failed'));
 
             return null;
@@ -178,6 +182,8 @@ final class ResetPassword extends Component
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
+        // The link did not hold (used, run out or wrong since the page opened): no form to fill in again.
+        $this->linkValid = false;
         $this->addError('email', __('auth.reset_failed'));
 
         return null;
