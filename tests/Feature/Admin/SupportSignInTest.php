@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\SupportSignIn;
@@ -10,6 +11,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Actions\AcceptInvitation as AcceptInvitationAction;
 use App\Modules\Rbac\Actions\AssignRole;
 use App\Modules\Rbac\Actions\CreateCustomRole;
@@ -27,6 +29,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -560,6 +563,23 @@ it('switches only the session\'s language for support staff, never the member\'s
 
     expect($owner->fresh()->preferences['locale'] ?? null)->toBeNull()
         ->and(session('locale'))->toBe('en');
+});
+
+it('changes the look on the staff member\'s screen, never the member\'s saved one', function (): void {
+    $this->withoutMiddleware(PreventRequestForgery::class);
+    $owner = supportMember(1, 'owner');
+    UserPreferences::set($owner, ['theme', 'contrast'], 'high');
+    $stored = $owner->fresh()->preferences;
+    enterSupport($this, supportToken(platformStaff('support'), $owner));
+
+    $this->postJson('http://a.test/admin/theme-preference', ['scheme' => 'dark'])
+        ->assertOk()->assertJsonPath('attributes.data-bs-theme', 'dark');
+    $this->deleteJson('http://a.test/admin/theme-preference')
+        ->assertOk()->assertJsonPath('attributes.data-contrast-auto', fn (mixed $auto): bool => $auto !== null);
+    $this->postJson('http://a.test/admin/hint-preference', ['key' => FirstHints::KEYS[0]])->assertOk();
+
+    expect(app(SupportSession::class)->active())->toBeTrue()
+        ->and($owner->fresh()->preferences)->toBe($stored);
 });
 
 it('locks linking a sign-in account or connecting a sender through OAuth during a support session', function (string $purpose): void {
