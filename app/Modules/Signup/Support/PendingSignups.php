@@ -282,7 +282,9 @@ final class PendingSignups
     public function sibling(string $token, string $session): ?string
     {
         $record = $this->record($token);
-        if ($record === null || $this->used($token) || $this->store()->has($this->codeKey($token))) {
+        // the code is read before the proof: verify() claims the proof before it drops the code, so a
+        // code found gone here means a proof made at the same moment is already seen just below
+        if ($record === null || $this->store()->has($this->codeKey($token)) || $this->used($token)) {
             return null;
         }
 
