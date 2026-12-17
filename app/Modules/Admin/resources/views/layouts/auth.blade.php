@@ -41,6 +41,10 @@
                 o.fontSize = v;
                 try { localStorage.setItem('bs-ui', JSON.stringify(o)); } catch (e) { /* storage off: the level lasts this page */ }
             }
+            // An explicit pick (never the page load) leaves a one-time mark the admin reads after sign-in.
+            function mark(v) {
+                try { localStorage.setItem('bs-text-size-picked', v); } catch (e) { /* storage off: nothing to hand over */ }
+            }
             var current = level();
             apply(current);
 
@@ -77,6 +81,7 @@
                 current = v;
                 apply(v);
                 save(v);
+                mark(v);
                 var p = parts();
                 if (p.pop) { sync(p.pop); }
             }
