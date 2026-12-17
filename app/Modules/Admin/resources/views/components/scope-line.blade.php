@@ -2,8 +2,9 @@
 @php
     /*
      * A member's (or invitation's) category scope in one line, as board 22 draws it: the full list is
-     * printed on the server (it reads right before Alpine starts and for a screen reader); in the table layout (from 48rem of the list's width) Alpine folds it to what fits in two lines by measured width, with «+N» glued to the last
-     * name that opens the whole list («Thu gọn» closes it). Every line label must end with :names.
+     * printed on the server (it reads right before Alpine starts and for a screen reader); in the table
+     * layout (from 48rem of the list's width) Alpine folds it to what fits in two lines by measured width, with «+N»
+     * glued to the last name that opens the whole list («Thu gọn» closes it). Every line label must end with :names.
      */
     $names = array_values(array_map('strval', $names));
     $mark = "\u{E000}";
@@ -14,13 +15,14 @@
         <script>
             (() => {
                 const def = () => window.Alpine.data('bsScopeLine', () => ({
-                    open: false, n: 0, names: [], pre: '', off: '', canvas: null, w: -1,
+                    open: false, n: 0, glued: true, names: [], pre: '', off: '', canvas: null, w: -1,
                     get folded() { return !this.open && this.n > 0 && this.n < this.names.length; },
                     get more() { return this.names.length - this.n; },
                     get short() { return this.pre + this.names.slice(0, this.n - 1).join(', ') + (this.n > 1 ? ', ' : ''); },
                     get tail() { return this.names[this.n - 1] + ','; },
                     get moreText() { return '+' + this.more; },
-                    get moreAria() { return this.$el.dataset.moreAria.replace(':n', this.more); },
+                    /* $root, not $el: read from the button, $el is the button itself */
+                    get moreAria() { return this.$root.dataset.moreAria.replace(':n', this.more); },
                     init() {
                         this.read();
                         if (window.ResizeObserver) { new ResizeObserver(() => { const w = this.$refs.text.clientWidth; if (Math.abs(w - this.w) > 1) { this.measure(); } }).observe(this.$refs.text); }
@@ -29,8 +31,9 @@
                         this.measure();
                     },
                     read() { this.names = JSON.parse(this.$el.dataset.names || '[]'); this.pre = this.$el.dataset.pre || ''; this.off = this.$el.dataset.off || ''; this.measure(); },
-                    /* the button that was pressed hides itself: focus goes to its counterpart so a keyboard user keeps their place */
-                    toggle() { this.open = !this.open; this.$nextTick(() => [...this.$refs.text.querySelectorAll('button')].find((b) => b.offsetParent)?.focus()); },
+                    /* the button that was pressed hides itself: focus goes to its counterpart so a keyboard user keeps their place
+                       (hidden by class, not x-show, which waits a frame: the counterpart must be there to take the focus) */
+                    toggle() { this.open = !this.open; this.$nextTick(() => (this.open ? this.$refs.less : this.$refs.more).focus()); },
                     lines(str, last, more, w, wOf) {
                         const tail = more > 0 ? last + ', +' + more : last;
                         const toks = (str.slice(0, str.length - tail.length).match(/\S+\s*/g) || []).concat([tail], this.off ? (' ' + this.off).match(/\s*\S+/g) : []);
@@ -57,6 +60,8 @@
                             n--;
                         }
                         this.n = n;
+                        /* a cell too narrow for the last name and «+N» on one line: they may break, never stick out of it */
+                        this.glued = wOf(all[n - 1] + ', +' + (all.length - n)) + 8 <= w;
                         this.w = el.clientWidth;
                         this.$nextTick(() => this.verify());
                     },
@@ -78,8 +83,7 @@
       data-more-aria="{{ __('admin.members.scope_more_aria', ['n' => ':n']) }}">
     <x-bs-admin::icon :name="$icon" class="mt-0.5 size-4 shrink-0" />
     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]" x-ref="text">
-        <span data-scope-full :class="{ '@min-[48rem]/tv:hidden': folded }">{{ $pre }}{{ implode(', ', $names) }}</span>&#8288;<button type="button" class="{{ $btn }}" style="display:none" x-show="open" x-on:click="toggle()" aria-expanded="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-label="{{ __('admin.members.scope_less_aria') }}">{{ __('admin.members.scope_less') }}</button>
-        <span data-scope-short class="@max-[48rem]/tv:hidden" style="display:none" x-show="folded"><span x-text="short"></span><span class="whitespace-nowrap"><span x-text="tail"></span> <button type="button" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" x-bind:aria-label="moreAria" x-text="moreText"></button></span></span>
+        <span data-scope-full :class="{ '@min-[48rem]/tv:hidden': folded }">{{ $pre }}{{ implode(', ', $names) }}</span><span class="hidden" :class="{ hidden: !open }">&#8288;<button type="button" x-ref="less" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-label="{{ __('admin.members.scope_less_aria') }}">{{ __('admin.members.scope_less') }}</button></span><span data-scope-short class="hidden @max-[48rem]/tv:hidden" :class="{ hidden: !folded }"><span x-text="short"></span><span :class="{ 'whitespace-nowrap': glued }"><span x-text="tail"></span> <button type="button" x-ref="more" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" x-bind:aria-label="moreAria" x-text="moreText"></button></span></span>
         @if ($off){{ ' '.__('admin.members.scope_off') }}@endif
     </span>
 </span>
