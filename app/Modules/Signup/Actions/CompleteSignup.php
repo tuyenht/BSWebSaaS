@@ -178,6 +178,18 @@ final readonly class CompleteSignup
     }
 
     /**
+     * The account a press of this sign-up made and committed, as kept for any later press; null when there
+     * is none (none made, refused, or not committed). A press that read its session before another press
+     * of step 3 saved the account there finds the sign-up already forgotten: this is its answer.
+     */
+    public function made(string $token): ?SignupCompletion
+    {
+        $done = SignupCompletion::fromArray(SignupStore::repository()->get($this->resultKey(hash('sha256', $token))));
+
+        return $done !== null && $done->ok() && DB::table('tenants')->where('ulid', $done->customer)->exists() ? $done : null;
+    }
+
+    /**
      * Keeps a refusal for any later press (never over a result already kept), and forgets the proved
      * sign-up: it can make nothing more.
      */
