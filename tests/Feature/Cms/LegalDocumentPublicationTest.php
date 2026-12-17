@@ -773,24 +773,41 @@ it('says why on each screen that publishes', function (): void {
     });
 });
 
-it('tells the editor why a live post of another section cannot be filed here, and leaves it where it was', function (): void {
+it('tells the editor why a live post cannot be filed here, and leaves it where it was', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $publisher = ldpPublisher();
         $documents = ldpSection();
         $news = ldpSection('tin_tuc');
+        app()->setLocale('vi');
+
+        // a post of another section: the category card does not take the tick, so the save has nothing to refuse
         $post = ldpPost($news, ['status' => 'published', 'published_at' => now()->subDay()]);
         $count = $news->fresh()->items_count;
         expect($count)->toBe(1);
-
         Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $post->ulid])
             ->set('title', 'Tên mới')
             ->call('toggleCategory', $documents->ulid)
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains(json_encode($params, JSON_UNESCAPED_UNICODE), 'Không chọn được'))
+            ->call('save')
+            ->assertHasNoErrors();
+        expect($post->fresh()->taxonomies()->pluck('taxonomies.id')->all())->toBe([$news->id])
+            ->and($news->fresh()->items_count)->toBe($count)
+            ->and($documents->fresh()->items_count)->toBe(0)
+            ->and($post->fresh()->status)->toBe('published');
+
+        // a post in no section is offered the first section's categories, here this one's: the save says what is missing
+        $loose = ldpCategory();
+        $post = ldpLive([$loose]);
+        Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSet('sectionKey', LegalDocumentSection::KEY)
+            ->call('toggleCategory', $documents->ulid)
             ->call('setMainCategory', $documents->ulid)
+            ->assertSet('categoryId', $documents->id)
             ->assertHasNoErrors()
             ->call('save')
-            ->assertHasErrors('workflow');
-        expect($post->fresh()->primaryCategory()?->id)->toBe($news->id)
-            ->and($news->fresh()->items_count)->toBe($count)
+            ->assertHasErrors('workflow')
+            ->assertSee('cơ quan ban hành');
+        expect($post->fresh()->primaryCategory()?->id)->toBe($loose->id)
             ->and($documents->fresh()->items_count)->toBe(0)
             ->and($post->fresh()->status)->toBe('published');
     });
