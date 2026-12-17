@@ -2203,3 +2203,44 @@ test('«Soạn thảo» keeps the writing engine it waited for, even read back t
     assert.equal(kept, pv);
     assert.ok(!log.includes('destroy'));
 });
+
+test('the bar\'s «Soạn thảo» opens the writing areas with no block in context and the focus left on it; «Trình dựng» closes', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const btn = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+    const prose = btn('prose-tab');
+    const layout = btn('builder-tab');
+
+    await b.mode(false, layout);
+    assert.equal(b.writing, false, '«Trình dựng» while the layout shows does nothing');
+
+    await b.mode(true, prose);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pvCtx, false, 'no block in context: «Quay lại bố cục» stays hidden, the pair shows');
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [], 'no writing area takes the caret');
+
+    log.length = 0;
+    await b.mode(false, layout);
+    assert.equal(b.writing, false);
+    assert.equal(log.at(-1), 'builder-tab', 'the focus stays on the button pressed');
+});
+
+test('«Soạn thảo» opened from a block is in that block\'s context until it closes; from the bar a layout card focuses its block', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+
+    await b.openProse(1, el('panel'));
+    assert.equal(b.pvCtx, true);
+    await b.closeProse();
+    assert.equal(b.pvCtx, false);
+    assert.equal(log.at(-1), 'panel', 'back on «Mở trình soạn đầy đủ»');
+
+    b.$root = { querySelector: (q) => (q === '[data-pb-pick="2"]' ? el('pick-2') : null) };
+    await b.mode(true, el('prose-tab'));
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.sel, 2);
+    assert.equal(log.at(-1), 'pick-2');
+});

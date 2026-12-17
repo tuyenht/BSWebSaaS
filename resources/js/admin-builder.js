@@ -558,6 +558,9 @@ export function builder(cfg) {
         writing: false,
         pv: null,
         pvFrom: null,
+        // opened from one block's «Mở trình soạn đầy đủ» (board 27 blockCtx): «Quay lại bố cục» shows and
+        // the bar's «Soạn thảo | Trình dựng» hides
+        pvCtx: false,
         pvWait: null,
 
         init() {
@@ -1595,7 +1598,8 @@ export function builder(cfg) {
         },
 
         // «Mở trình soạn đầy đủ» on a formatted-text block's panel: «Soạn thảo» in place of the page, the
-        // caret in that block's area (board 27 editProseFor)
+        // caret in that block's area (board 27 editProseFor). From the bar's «Soạn thảo» (no block, $i
+        // null) the focus stays on that button
         async openProse(i, from = null) {
             if (this.busy || this.writing) {
                 return;
@@ -1603,13 +1607,26 @@ export function builder(cfg) {
             await this.flush();
             this.writing = true;
             this.pvFrom = from;
+            this.pvCtx = Number.isInteger(i);
             if (this.drawer) {
                 this.closeDrawer();
             }
             this.$nextTick(async () => {
                 await this.pvSync();
-                this.pv?.focus(i);
+                if (Number.isInteger(i)) {
+                    this.pv?.focus(i);
+                }
             });
+        },
+
+        // the bar's «Soạn thảo | Trình dựng» (board 27 setTab): the focus stays on the button pressed
+        async mode(writing, el = null) {
+            if (writing) {
+                await this.openProse(null, el);
+            } else if (this.writing) {
+                this.pvFrom = el;
+                await this.closeProse();
+            }
         },
 
         // the writing areas follow the cards the editor drew
@@ -1642,6 +1659,7 @@ export function builder(cfg) {
 
         pvOff() {
             this.writing = false;
+            this.pvCtx = false;
             if (this.pv) {
                 // what was typed since the last blur goes into its field before the areas go
                 this.pv.flush();
@@ -1658,7 +1676,8 @@ export function builder(cfg) {
             }
             this.pv?.flush();
             await this.flush();
-            const from = this.pvFrom;
+            // opened from the bar, a layout block's card puts the focus on that block, not back on the bar
+            const from = Number.isInteger(sel) && !this.pvCtx ? null : this.pvFrom;
             this.pvFrom = null;
             this.pvOff();
             if (Number.isInteger(sel) && sel >= 0 && sel < this.liveCount()) {
@@ -1808,9 +1827,11 @@ export function builder(cfg) {
             }
             this.$nextTick(() => {
                 const n = this.liveCount();
-                // from a card of «Soạn thảo»: the focus stays in it, on «Quay lại bố cục»
+                // from a card of «Soạn thảo»: the focus stays in it, on «Quay lại bố cục» (or on the bar's
+                // «Soạn thảo» when it was opened from there)
                 if (this.writing) {
-                    this.$refs.prose?.querySelector('[data-pv-back]')?.focus();
+                    const back = this.$refs.prose?.querySelector('[data-pv-back]');
+                    (shownEl(back) ? back : this.$refs.pvTab)?.focus();
 
                     return;
                 }

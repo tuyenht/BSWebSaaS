@@ -152,6 +152,24 @@ html.pb-lock body {
     cursor: default;
 }
 
+/* «Soạn thảo | Trình dựng» beside the title (board 27:464-469; 8px sides at 400px and below, no lead
+   gap on a short landscape phone) */
+.pb-modeseg {
+    margin-left: 6px;
+}
+
+@media (max-width: 400px) {
+    .pb-modeseg .pb-seg__b {
+        padding-inline: 8px;
+    }
+}
+
+@media (max-height: 480px) and (max-width: 1023px) {
+    .pb-modeseg {
+        margin-left: 0;
+    }
+}
+
 /* segmented control (languages, frame size) */
 .pb-seg {
     display: inline-flex;

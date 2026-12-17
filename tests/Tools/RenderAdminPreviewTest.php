@@ -343,6 +343,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ])->assertOk()->getContent();
         expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
         file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+        if ($many === 20) {
+            // a page with no formatted text, the builder open: «Soạn thảo» from the bar shows «Chưa có nội
+            // dung văn bản» (scripts: browser checks)
+            app('livewire')->flushState();
+            $empty = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit?builder=1')->assertOk()->getContent();
+            expect($empty)->toContain('data-pb-tab="prose"', e(__('entries.pb.pv_empty_title')))->not->toContain('data-pv-card');
+            file_put_contents($dir.'/editor-prose-empty.html', $empty);
+        }
     }
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
@@ -2235,5 +2243,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 218);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 219);
 });

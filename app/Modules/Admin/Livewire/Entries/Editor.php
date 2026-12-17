@@ -1552,15 +1552,13 @@ final class Editor extends Component
     /**
      * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
      * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
-     * its form opened; or «Thêm đoạn văn bản» of «Soạn thảo» (a formatted-text block, which «Thêm Khối»
-     * does not list: `richtext_html` stays off that list, because shared blocks and category bands still edit
-     * its field as a raw text area, so only this method lets it in). Returns where it went, or null when nothing was added (a kind the website does
-     * not list, a page that already holds the most blocks).
+     * its form opened; or «Thêm đoạn văn bản» of «Soạn thảo». Returns where it went, or null when nothing
+     * was added (a kind this builder does not offer, a page that already holds the most blocks).
      */
     public function addBlock(string $type, mixed $at = null): ?int
     {
         $this->authorizeEditing();
-        if ($type !== EntryProseBody::TYPE && ! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
+        if (! in_array($type, $this->addableTypes(), true)) {
             $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
             return null;
@@ -1578,6 +1576,23 @@ final class Editor extends Component
         }
 
         return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+    }
+
+    /**
+     * The page builder's «Thêm khối» (board 27 LIB): the listed kinds and the formatted-text block
+     * («Đoạn văn», before «Tiêu đề + đoạn ngắn»), which «Soạn thảo» and the block's panel edit as
+     * formatted text. Shared blocks and category bands keep it off their lists: there its field is
+     * still a raw HTML text area.
+     *
+     * @return list<string>
+     */
+    private function addableTypes(): array
+    {
+        $types = array_values(array_filter(app(ComponentRegistry::class)->listedTypes(), fn (string $type): bool => $type !== EntryProseBody::TYPE));
+        $at = array_search('richtext', $types, true);
+        array_splice($types, $at === false ? count($types) : $at, 0, [EntryProseBody::TYPE]);
+
+        return $types;
     }
 
     /**
@@ -3034,7 +3049,7 @@ final class Editor extends Component
             'publicUrl' => $this->publicUrl(),
             'buttons' => $buttonPanel['buttons'],
             'buttonPanel' => $buttonPanel,
-            'availableTypes' => app(ComponentRegistry::class)->listedTypes(),
+            'availableTypes' => $this->addableTypes(),
             'kinds' => $this->blockKinds(),
             // «Khối dùng chung» (board 27): the picker, and what the cards of the blocks this layout places say
             'sharedPicker' => $this->sharedBlocksOffered() ? [

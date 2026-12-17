@@ -1,6 +1,7 @@
 {{-- «Soạn thảo» (board 27, PROSE VIEW): the builder's middle column while it is open, in place of the page.
-     Opened by «Mở trình soạn đầy đủ» on a formatted-text block's panel (block-form), closed by «Quay lại
-     bố cục». The page's blocks in their order: each formatted-text block («Văn bản có định dạng») a card
+     Opened by «Soạn thảo» on the top bar (builder/toolbar), closed by its «Trình dựng»; or opened by «Mở
+     trình soạn đầy đủ» on a formatted-text block's panel (block-form), closed by «Quay lại bố cục», which
+     shows in that case only (board 27 blockCtx). The page's blocks in their order: each formatted-text block («Văn bản có định dạng») a card
      with its formatting bar (Đậm · Nghiêng · Gạch chân | Tiêu đề 2 · Tiêu đề 3 · Đoạn văn | Danh sách ·
      Danh sách số · Trích dẫn · Chèn link · Xóa định dạng | Xóa khối) over its writing area; any other block
      a card that goes back to the builder with that block chosen. With no formatted text: «Chưa có nội dung
@@ -51,7 +52,7 @@
      data-pv-words="{{ json_encode(['ask' => __('entries.pb.pv_link_ask'), 'bad' => __('entries.pb.pv_link_bad')], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}">
     @if ($builderOpen)
     <div class="pb-pv__in">
-        <div>
+        <div x-show="pvCtx">
             <button type="button" class="pb-pv__back" x-on:click="closeProse()" data-pv-back>
                 <x-bs-admin::icon name="ri-arrow-left" :class="$pvGlyph" />{{ __('entries.pb.pv_back') }}
             </button>

@@ -114,6 +114,25 @@ it('says there is no text yet on a page without formatted text, and draws nothin
     });
 });
 
+it('puts «Soạn thảo | Trình dựng» on the bar, and «Quay lại bố cục» only for a view opened from one block', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bpvMember();
+        $page = bpvPage($member, [bpvCta('Gọi ngay')]);
+
+        $html = bpvOpen($member, $page)->html();
+        $bar = substr($html, (int) strpos($html, 'class="pb-tb"'), 4000);
+
+        // the pair after the title, «Soạn thảo» first; pressed as the view shows; hidden in a block's context
+        expect($bar)->toMatch('/class="pb-title".*data-pb-mode.*data-pb-tab="prose".*Soạn thảo.*data-pb-tab="builder".*Trình dựng/s')
+            ->toContain('x-show="!pvCtx" data-pb-mode')
+            ->toContain('x-on:click="mode(true, $el)"')
+            ->toContain('x-on:click="mode(false, $el)"')
+            ->and($html)->toMatch('/<div x-show="pvCtx">\s*<button type="button" class="pb-pv__back"/')
+            // a page with no formatted text: the bar's «Soạn thảo» opens on the empty state
+            ->toContain('Chưa có nội dung văn bản');
+    });
+});
+
 it('adds a formatted-text block at the end from «Thêm đoạn văn bản», and still refuses a kind it does not know', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bpvMember();
