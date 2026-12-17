@@ -14,7 +14,7 @@
 #             workflow_dispatch) on TARGET must be green.
 #  - The app image prod gets is CANDIDATE, built and tested BEFORE the merge, by id. Never rebuilt here: the Dockerfile
 #    pulls PECL extensions and composer:2 unpinned, so a rebuild would not be the image that was tested.
-# Usage (owner, or the AI under K103; run detached at a quiet hour, about 4-7 minutes; `tmux attach -t wave`):
+# Usage (owner, or the AI with the owner's permission; run detached at a quiet hour, about 4-7 minutes; `tmux attach -t wave`):
 #     bash <this script> check <OLD sha> [<TARGET sha>]   # read-only; without TARGET only prod and the images are checked
 #     tmux new-session -d -s wave 'bash <this script> run <OLD sha> <TARGET sha>; exec bash'
 #     bash <this script> 3                                # resume at a step after a stop (1-4)
@@ -29,6 +29,8 @@
 # Rollback = the checkout back to OLD first (so the app trio is recreated from OLD's compose file; a git that cannot write
 # does not hold the image back), then the app image, then Valkey back to 8.1.12. After a later engine release moved prod
 # past TARGET it puts back the app image only, and leaves the checkout and Valkey.
+# A stop after step 2 moved the checkout does not block the deploy engine, so a release may move prod past TARGET while the
+# wave is half done. Steps 2-4 then still finish it, as long as that release left the compose file and the Dockerfile alone.
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
@@ -38,7 +40,7 @@ DF=docker/frankenphp/Dockerfile
 CTX=docker/frankenphp
 ME=scripts/deploy/runtime-wave-prod-261217.sh
 WAVE_FILES="$CF docker-compose.yml $DF $ME "   # TARGET^1..TARGET, LC_ALL=C sorted
-DF_OLD=238b4f5e11a3d10d4190912df3fab5756f6ad7f0   # Dockerfile blob of the running image (#1146: FrankenPHP 1.13.6)
+DF_OLD=238b4f5e11a3d10d4190912df3fab5756f6ad7f0   # Dockerfile blob of the running image (FrankenPHP 1.13.6)
 DF_NEW=0088d24517380c9f2d0c6c475e953a9a2758e735   # Dockerfile blob the candidate was built from (FROM 1.14.1-php8.5-trixie)
 FP_OLD=02f2bdeb4b3caa78d100bebedf898129d4a50904   # tree of docker/frankenphp = build context of the running image
 FP_NEW=86c43f1b0071b590d94f10dca549872e67fde721   # the same tree with the new Dockerfile = the candidate's build context
@@ -66,7 +68,7 @@ BACKUPS=/opt/bswebsaas/db-backups
 LOCKFILE=$DEV/plans/reports/deploy-runs/.lock   # the deploy engine's lock (scripts/deploy/deploy.sh: flock -n 9)
 APP_LOG=$PROD/storage/logs/laravel.log   # the app's own log, times in UTC; `docker logs` shows none of its errors
 REPO=tuyenht/BSWebSaaS
-HOST=ckanvinh.vn   # An Vinh's own domain since release 67; av1.baoson.net now answers 301 to it
+HOST=ckanvinh.vn   # An Vinh's own domain; av1.baoson.net answers 301 to it
 EDGE=("https://$HOST/admin/login" https://website.baoson.net/login)   # never cached; through the edge Caddy
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login /sitemap.xml)
 APPS=(bsweb_prod_app bsweb_prod_horizon bsweb_prod_scheduler)
@@ -124,6 +126,7 @@ die() {
         rollback_lines >&2
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
+    case "$CUR" in 2|3|4|rollback) printf '!!!!! ĐỪNG phát hành bản khác bằng bộ khung cho tới khi script này báo XONG (chạy tiếp hoặc lùi).\n' >&2 ;; esac
     case "$CUR" in -|check|rollback) ;; *) printf '!!!!! Khi AI bảo chạy tiếp: bash %s %s   (hoặc: rollback)\n' "$SELF" "$CUR" >&2 ;; esac
     exit 1
 }
@@ -412,10 +415,19 @@ moved() { # MIXED=1 when part of the wave is on prod; FIN=1 when all of it is an
     if [ -s "$STATE/done" ] && [ "$n" = 4 ] && { [ "$h" = "$TARGET" ] || after_target "$h"; }; then MIXED=; FIN=1; fi
     return 0
 }
-no_later() { # no step runs over a prod that a later engine release moved past TARGET, or after the wave finished
+same_server_files() { git -C "$PROD" diff --quiet "$TARGET" "$1" -- "$CF" "$DF"; }   # a later release left them as the wave set them
+no_later() { # steps 2 and 3: not after the wave finished; past TARGET only when a later release left the server files alone
     local h
     h=$(git -C "$PROD" rev-parse HEAD)
-    if after_target "$h"; then die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước $CUR không còn việc gì. Lùi riêng hộp app (code giữ nguyên): bash $SELF rollback"; fi
+    if after_target "$h" && [ -z "$FIN" ]; then
+        [ "$CUR" != 1 ] || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF 2"
+        same_server_files "$h" || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $DF: không chạy tiếp bước $CUR. Nhắn AI"
+        if [ "$CUR" = "$START" ]; then   # that release's own restarts and errors are not the wave's: measure from this resume
+            backends > "$STATE/backends-before"
+            date -u +%FT%TZ > "$STATE/t2"
+        fi
+        echo "LƯU Ý prod đã ở ${h:0:8}, sau đích ${TARGET:0:8} (bộ khung đã deploy tiếp khi đợt này còn dở): chạy tiếp phần còn lại trên commit đó"
+    fi
     [ -z "$FIN" ] || die "script này đã XONG lúc $(cat "$STATE/done"): không làm lại bước $CUR. Kiểm tra lại: bash $SELF 4 ; lùi: bash $SELF rollback"
 }
 
@@ -428,6 +440,7 @@ s0() {
         moved
         [ -z "$MIXED" ] || die "prod đã đổi một phần: không làm lại bước 0. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
         [ -z "$FIN" ] || die "script này đã XONG lúc $(cat "$STATE/done"); không làm lại"
+        if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ] && after_target "$(git -C "$PROD" rev-parse HEAD)"; then die "đợt này còn dở và bộ khung đã deploy tiếp: không làm lại bước 0. Chạy tiếp: bash $SELF 2"; fi
         rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3" "$STATE/keys" "$STATE/vk-after"
         [ -n "$WANT_TARGET" ] || die "thiếu commit đích (TARGET): bash $SELF run <OLD> <TARGET>"
     fi
@@ -531,13 +544,14 @@ s1() { # prepare while the old stack serves: nothing running, the checkout or bs
     live old   # nothing running has moved
     date '+%F %T' > "$STATE/s1-ok"
 }
+on_wave() { [ "$1" = "$TARGET" ] || { after_target "$1" && same_server_files "$1"; }; }   # the checkout holds the wave
 s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not touched
     local head t
     take_lock
     moved; load; no_later
     need_state s1-ok 1
     head=$(git -C "$PROD" rev-parse HEAD)
-    [ "$head" = "$OLD" ] || [ "$head" = "$TARGET" ] || die "prod ở commit lạ $head"
+    [ "$head" = "$OLD" ] || on_wave "$head" || die "prod ở commit lạ $head"
     [ "$head" != "$OLD" ] || fresh "$STATE/s0-ok" "Số đo 'trước' của bước 0"
     tree_clean
     expect "tag $IMAGE vẫn là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
@@ -547,11 +561,11 @@ s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not tou
     # `up` below is --no-deps on valkey alone)
     [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
     # files left by an interrupted earlier merge would make `merge --ff-only` refuse: stop while nothing has changed
-    [ "$head" = "$TARGET" ] || [ -z "$(added_left)" ] || die "cây prod còn tệp của lần chạy trước bị ngắt: $(added_left | tr '\n' ' '). Chưa đổi container nào; dọn bằng: bash $SELF rollback ; rồi nhắn AI"
+    [ "$head" != "$OLD" ] || [ -z "$(added_left)" ] || die "cây prod còn tệp của lần chạy trước bị ngắt: $(added_left | tr '\n' ' '). Chưa đổi container nào; dọn bằng: bash $SELF rollback ; rồi nhắn AI"
     MIXED=1
     HINT="Mới đổi cây code, container chưa đổi: website vẫn chạy bản cũ. Chạy: bash $SELF rollback ; rồi nhắn AI"
-    [ "$head" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
-    expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
+    [ "$head" != "$OLD" ] || { git -C "$PROD" merge -q --ff-only "$TARGET"; head=$TARGET; }
+    expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$head"
     # the compose file Valkey is about to be recreated from is TARGET's: preview it too (code-only state, nothing restarted)
     [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
     HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
@@ -581,7 +595,9 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     take_lock
     moved; load; no_later
     need_state s2-ok 2
-    expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
+    t=$(git -C "$PROD" rev-parse HEAD)
+    on_wave "$t" || die "prod ở commit $t, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $DF)"
+    echo "OK   commit prod = $t"
     tree_clean
     expect "Valkey chạy ảnh mới" "$(ctr_img "$VK")" "$VK_NEW"
     expect "tag lùi $KEEP" "$(tag_id "$KEEP")" "$OLD_IMAGE"
@@ -604,9 +620,10 @@ s4() {
     take_lock
     moved; load
     x=$(git -C "$PROD" rev-parse HEAD)
-    after_target "$x" && die "prod đã ở ${x:0:8}, sau đích: không còn gì để kiểm ở đây"
+    if after_target "$x" && [ -n "$FIN" ]; then die "đợt này đã XONG lúc $(cat "$STATE/done") và prod đã ở ${x:0:8}, sau đích: không còn gì để kiểm ở đây"; fi
     need_state s3-ok 3; need_state t2 2; need_state t3-up 3
-    expect "commit prod" "$x" "$TARGET"
+    on_wave "$x" || die "prod ở commit $x, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $DF)"
+    echo "OK   commit prod = $x"
     expect "tag $IMAGE" "$(tag_id "$IMAGE")" "$CANDIDATE"
     expect "tag lùi $KEEP" "$(tag_id "$KEEP")" "$OLD_IMAGE"
     MIXED=1
@@ -669,7 +686,7 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
     fi
     u=
     if [ -z "$IMGONLY" ] && [ "$head" = "$OLD" ]; then u=$(added_left); fi
-    if [ "$head" = "$OLD" ] && [ "$(tag_id "$IMAGE")" = "$OLD_IMAGE" ] && [ -z "$(on_image "$OLD_IMAGE")" ] && [ "$(ctr_img "$VK")" = "$VK_OLD" ] && [ -z "$d" ] && [ -z "$u" ]; then
+    if [ "$head" = "$OLD" ] && [ "$(tag_id "$IMAGE")" = "$OLD_IMAGE" ] && [ -z "$(on_image "$OLD_IMAGE")" ] && [ "$(ctr_img "$VK")" = "$VK_OLD" ] && [ "$(init_of)" != true ] && [ -z "$d" ] && [ -z "$u" ]; then
         UNCHANGED=1; echo "Prod chưa đổi gì (commit ${OLD:0:8}, hộp app cũ, Valkey $VK_OLD_VER): chỉ kiểm tra lại."
     else
         # a strange app tag stops the rollback before anything changes (and before MIXED prints a manual retag line)
@@ -697,6 +714,9 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
             die "app, horizon, scheduler đã chạy hộp cũ; cây code trong prod chưa về ${OLD:0:8} nên Valkey chưa lùi. Lý do: $GITWHY"
         else
             expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$OLD"
+            # an earlier rollback whose git could not write recreated the scheduler from TARGET's compose file
+            if [ "$(init_of)" = true ]; then compose up -d --no-deps --pull never --force-recreate scheduler; fi
+            expect "scheduler không còn init" "$(init_of)" "false"
             if [ "$(ctr_img "$VK")" != "$VK_OLD" ]; then
                 x=$(date +%s%N)
                 compose up -d --no-deps --pull never -t 60 valkey
@@ -716,7 +736,9 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
     x=$(restarts)
     [ -z "$x" ] || echo "LƯU Ý container từng tự khởi động lại: $x"
     MIXED=
-    rm -f "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE"/s*-ok "$STATE/done" "$STATE/keys" "$STATE/vk-after"
+    rm -f "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE/s3-ok" "$STATE/s4-ok" "$STATE/done"
+    # past TARGET the checkout and Valkey stay, so steps 1 and 2 stay done and the wave can be finished later
+    [ -n "$IMGONLY" ] || rm -f "$STATE"/s*-ok "$STATE/keys" "$STATE/vk-after"
     DONE=1
 }
 
@@ -737,7 +759,7 @@ case "$START" in
         [ -n "$DONE" ] || die "lệnh lùi chưa chạy tới cuối; không tin kết quả ở trên"
         trap - ERR INT TERM HUP
         if [ -n "$UNCHANGED" ]; then printf '\n===== XONG: prod chưa từng đổi; đã kiểm tra lại đều đạt. Log %s =====\n' "$LOG"
-        elif [ -n "$IMGONLY" ]; then printf '\n===== XONG: đã lùi RIÊNG hộp app (FrankenPHP 1.13.6); code ở %s và Valkey giữ nguyên. Nhắn AI: "đã lùi riêng hộp, xem log %s" =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$LOG"
+        elif [ -n "$IMGONLY" ]; then printf '\n===== XONG: đã lùi RIÊNG hộp app (FrankenPHP 1.13.6); code ở %s và Valkey giữ nguyên. Nhắn AI: "đã lùi riêng hộp, xem log %s". Làm nốt đợt này khi AI bảo: bash %s 2 =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$LOG" "$SELF"
         else printf '\n===== XONG: prod đã lùi về %s, hộp app cũ, Valkey %s. Main vẫn có đợt này: lần deploy tới bằng bộ khung sẽ DỪNG ở tệp compose/docker. Nhắn AI: "đã lùi, xem log %s" =====\n' "${OLD:0:8}" "$VK_OLD_VER" "$LOG"; fi
         exit 0 ;;
 esac
