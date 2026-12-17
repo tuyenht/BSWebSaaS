@@ -33,7 +33,8 @@ use Throwable;
  * as far as the visitor's consent allows (Tracking\Leads\LeadConversions). Too many attempts from one IP
  * (an IPv6 line counted by its /64) are throttled with a plain-language message (no 429 dead end) and
  * never leave the page (on a customer domain behind the customer's own Cloudflare the address is
- * unknown: no per-address bucket, only counted). Per form and address, two limits: failed posts
+ * unknown: no per-address bucket; every such post to the form shares one bound a minute,
+ * `forms.lead_ceilings.address_unknown_per_form_per_minute`). Per form and address, two limits: failed posts
  * (filed as spam) at 5 a minute, and every post that passed validation at 20 a minute, so the many
  * people behind one mobile carrier's address are not refused for each other's clean leads.
  * Past the website's hourly ceiling (`forms.lead_ceilings.submissions_per_site_per_hour`, counted
@@ -77,23 +78,29 @@ final readonly class FormSubmissionController
         $failures = null;
         if (! TurnstileHosts::covers($request->getHost()) && ClientAddress::isCloudflareEdge($address)) {
             // A customer domain behind the customer's own Cloudflare: the visitor's address is unknown, so
-            // there is no per-address bucket (it would hold every visitor of the domain); the website's
-            // ceiling (SubmitForm) still applies. Counted per website and day, to see how often it happens.
-            RateLimiter::hit('lead-address-unknown:'.Cast::int($form->site_id).':'.now()->format('Ymd'), self::UNKNOWN_COUNT_SECONDS);
+            // there is no per-address bucket (it would hold every visitor of the domain). Every such post
+            // to this form of this website shares one bound a minute
+            // (`forms.lead_ceilings.address_unknown_per_form_per_minute`), and the website's ceiling
+            // (SubmitForm) still applies. Counted per website and day, to see how often it happens.
+            $site = Cast::int($form->site_id);
+            RateLimiter::hit('lead-address-unknown:'.$site.':'.now()->format('Ymd'), self::UNKNOWN_COUNT_SECONDS);
+            $sends = 'lead-unknown-sends:'.$site.'|'.$form->id;
+            $limits = [$sends => Cast::int(config('forms.lead_ceilings.address_unknown_per_form_per_minute'))];
         } else {
             $bucket = $form->id.'|'.ClientAddress::bucket($address);
             $failures = 'lead-submit:'.$bucket;
             $sends = 'lead-sends:'.$bucket;
-
-            foreach ([$failures => self::MAX_FAILURES, $sends => self::MAX_SENDS] as $throttle => $max) {
-                if (RateLimiter::tooManyAttempts($throttle, $max)) {
-                    return back()->withInput()->withErrors([
-                        'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
-                    ]);
-                }
-            }
-            RateLimiter::hit($sends, self::DECAY_SECONDS);
+            $limits = [$failures => self::MAX_FAILURES, $sends => self::MAX_SENDS];
         }
+
+        foreach ($limits as $throttle => $max) {
+            if (RateLimiter::tooManyAttempts($throttle, $max)) {
+                return back()->withInput()->withErrors([
+                    'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
+                ]);
+            }
+        }
+        RateLimiter::hit($sends, self::DECAY_SECONDS);
 
         [$data, $files] = $request->answersAndFiles();
 

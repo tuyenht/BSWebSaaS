@@ -421,3 +421,26 @@ it('keeps the per-address bucket for a Cloudflare edge address on a host the pla
     botSend(extra: ['cf-turnstile-response' => 'token-6'], ip: '104.16.0.10')->assertSessionHasErrors('form');
     expect(RateLimiter::attempts('lead-address-unknown:1:'.now()->format('Ymd')))->toBe(0);
 });
+
+it('bounds posts whose address is unknown per website and form a minute, keeping what was typed, and leaves another website alone', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.address_unknown_per_form_per_minute' => 3, 'forms.lead_ceilings.submissions_per_site_per_hour' => 100]);
+
+    foreach (range(1, 3) as $i) {
+        botSend(ip: '104.16.0.'.$i)->assertSessionHasNoErrors(); // a Cloudflare edge: every visitor looks alike
+    }
+    botSend(ip: '2606:4700::9')->assertSessionHasErrors('form')->assertSessionHasInput('name', 'Khách thật');
+    expect(botLeads())->toHaveCount(3);
+
+    // another website behind Cloudflare in the same minute is not affected
+    botSend('b.test', ip: '104.16.0.1')->assertSessionHasNoErrors();
+    expect(botLeads(2))->toHaveCount(1);
+
+    $this->travel(61)->seconds();
+    botSend(ip: '104.16.0.1')->assertSessionHasNoErrors();
+    expect(botLeads())->toHaveCount(4);
+});
+
+it('bounds posts whose address is unknown at twenty a minute by default', function (): void {
+    expect(config('forms.lead_ceilings.address_unknown_per_form_per_minute'))->toBe(20);
+});

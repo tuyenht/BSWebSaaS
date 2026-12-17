@@ -45,5 +45,9 @@ return [
     'lead_ceilings' => [
         'submissions_per_site_per_hour' => (int) env('FORMS_SUBMISSIONS_PER_SITE_PER_HOUR', 60),
         'owner_mails_per_site_per_hour' => (int) env('FORMS_OWNER_MAILS_PER_SITE_PER_HOUR', 30),
+        // A post whose sender's address is unknown (a customer domain reached through Cloudflare): no
+        // per-address bucket can hold it, so every such post to one form of one website shares this
+        // bound a minute; past it the post is refused with what was typed, like the per-address limits.
+        'address_unknown_per_form_per_minute' => (int) env('FORMS_ADDRESS_UNKNOWN_PER_FORM_PER_MINUTE', 20),
     ],
 ];
