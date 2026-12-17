@@ -48,7 +48,7 @@ final class ForgotPassword extends Component
     public const int REPLY_FLOOR_US = 1_000_000;
 
     /** Floored replies one source address may start per minute, on each of the two pages. */
-    private const int FLOORS_PER_IP_MINUTE = 10;
+    public const int FLOORS_PER_IP_MINUTE = 10;
 
     private const int MAX_PER_IP = 20;     // reset requests per source IP per hour (spray guard)
 
@@ -101,14 +101,25 @@ final class ForgotPassword extends Component
 
     private function answer(): void
     {
+        self::sendLink($this->email);
+        $this->sentResponse();
+    }
+
+    /**
+     * Sends a reset link to $email when this page would: under both hourly caps (shared by every page
+     * that asks for one, per email+IP and per IP), to an account that may enter this website, with a
+     * safe host for the link. Every other way out sends nothing and returns the same, so a caller's
+     * reply says nothing about the address. The caller wraps it in the reply floor.
+     */
+    public static function sendLink(string $email): void
+    {
         $ip = ClientAddress::current();
-        $key = 'admin-forgot:'.sha1(Str::lower($this->email).'|'.$ip);
+        $key = 'admin-forgot:'.sha1(Str::lower($email).'|'.$ip);
         $ipKey = 'admin-forgot-ip:'.sha1($ip);
 
         // Over the cap → same generic reply (no enumeration, no throttle signal), just no send.
         if (RateLimiter::tooManyAttempts($key, self::MAX_PER_EMAIL) || RateLimiter::tooManyAttempts($ipKey, self::MAX_PER_IP)) {
-            Audit::record('auth.password.forgot_throttled', ['actor_label' => $this->email]);
-            $this->sentResponse();
+            Audit::record('auth.password.forgot_throttled', ['actor_label' => $email]);
 
             return;
         }
@@ -118,10 +129,8 @@ final class ForgotPassword extends Component
 
         // An unknown address, or not a member here → the same reply, no token made (an existing link
         // of theirs stays valid).
-        $user = Password::broker()->getUser(['email' => $this->email]);
-        if (! $user instanceof User || ! $this->mayResetHere($user)) {
-            $this->sentResponse();
-
+        $user = Password::broker()->getUser(['email' => $email]);
+        if (! $user instanceof User || ! self::mayResetHere($user)) {
             return;
         }
 
@@ -137,13 +146,12 @@ final class ForgotPassword extends Component
                 'site_id' => app(CurrentSite::class)->id(),
                 'host' => request()->getHost(),
             ]);
-            Audit::record('auth.password.reset_send_failed', ['actor_label' => $this->email]);
-            $this->sentResponse();
+            Audit::record('auth.password.reset_send_failed', ['actor_label' => $email]);
 
             return;
         }
 
-        Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
+        Password::sendResetLink(['email' => $email], function (User $user, string $token): void {
             $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                 'token' => $token,
                 'email' => $user->getEmailForPasswordReset(),
@@ -152,12 +160,10 @@ final class ForgotPassword extends Component
 
             $user->notify($notification);
         });
-
-        $this->sentResponse();
     }
 
     /** No website (the platform console) serves every account; a website only its members. */
-    private function mayResetHere(User $user): bool
+    private static function mayResetHere(User $user): bool
     {
         return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
