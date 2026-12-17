@@ -496,7 +496,7 @@
                     <div class="flex flex-col gap-1.5">
                         <label for="members-inv-email" class="text-body font-medium text-text-strong">{{ __('admin.members.inv_email') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.members.required') }}</span></label>
                         <textarea id="members-inv-email" rows="2" inputmode="email" autocomplete="off" spellcheck="false" wire:model.blur="inviteEmail"
-                            placeholder="ha.vu@anvinh.vn" aria-describedby="members-inv-email-h" @error('inviteEmail') aria-invalid="true" @enderror
+                            placeholder="thuha@congty.vn" aria-describedby="members-inv-email-h" @error('inviteEmail') aria-invalid="true" @enderror
                             class="field w-full rounded border border-border-input bg-surface px-3 py-2 text-text-strong"></textarea>
                         @error('inviteEmail')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
                         <p id="members-inv-email-h" class="m-0 text-small text-text-muted">{{ __('admin.members.inv_email_hint') }}</p>
