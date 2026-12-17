@@ -43,11 +43,11 @@
 website.baoson.net {
 	encode zstd gzip
 	import static_cache
-	# Đẩy IP khách THẬT (Caddy đã giải qua trusted_proxies + CF-Connecting-IP) xuống app trong
-	# X-Forwarded-For. App tin Caddy (dải private) → request()->ip() ra đúng khách sau Cloudflare;
-	# host xám thì {client_ip} = remote trực tiếp = khách thật → cùng một đường, không rẽ nhánh.
+	# Host này chỉ trỏ DNS thẳng về máy chủ (đám mây xám), không đi qua Cloudflare của ta. Một
+	# Cloudflare Worker của bất kỳ ai gọi tới nó vẫn ra từ dải Cloudflare và tự đặt được
+	# CF-Connecting-IP, nên ở đây không tin header đó: đẩy địa chỉ TCP thật ({remote_host}).
 	reverse_proxy app:80 {
-		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-For {remote_host}
 	}
 }
 
@@ -58,8 +58,22 @@ website.baoson.net {
 	}
 	encode zstd gzip
 	import static_cache
-	reverse_proxy app:80 {
-		header_up X-Forwarded-For {client_ip}
+	# Tên miền con của nền tảng đi qua Cloudflare của ta (đám mây cam): {client_ip} lấy khách thật
+	# từ CF-Connecting-IP (chỉ khi peer thuộc dải Cloudflare, xem trusted_proxies ở trên).
+	@platform_zone host *.baoson.net
+	handle @platform_zone {
+		reverse_proxy app:80 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	# Tên miền riêng của khách trỏ DNS thẳng về máy chủ, không qua Cloudflare của ta. Một Worker
+	# Cloudflare của bất kỳ ai cũng tự đặt được CF-Connecting-IP, nên chỉ tin địa chỉ TCP thật.
+	# Khách tự cho tên miền đi qua Cloudflare của họ thì app thấy địa chỉ Cloudflare: app coi là
+	# «không rõ địa chỉ» (không gom theo IP; trần theo website vẫn áp).
+	handle {
+		reverse_proxy app:80 {
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 }
 
