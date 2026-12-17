@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Forms\Support;
+namespace App\Modules\Forms\Notifications;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Support\Cast;
