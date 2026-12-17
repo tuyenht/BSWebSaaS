@@ -22,8 +22,9 @@ use Throwable;
  *    left this month, paused after repeated failures, every slot taken, or the same item and language
  *    ($job) already running.
  *  - The words: `bs-ai.seo_pair.units` are held before the call (AiGateway::reserve) and the words of the
- *    pair that came back are charged, never more than were held, whatever the number of calls it took.
- *    No accepted pair charges nothing; its calls are recorded with their cost and count toward the pause.
+ *    pair that came back are charged, at least MIN_CHARGE and never more than were held, whatever the
+ *    number of calls it took. No accepted pair (SeoPairLint refuses one too short) charges nothing; its
+ *    calls are recorded with their cost and count toward the pause.
  *  - The charge is settled in a savepoint of the REQUEST's transaction, as a translation's is
  *    (AiTranslationRun), and the pair travels in that same request's answer, so no pair is shown that was
  *    not paid for. A real rollback of that transaction (a database error that aborts it, or a caller that
@@ -49,6 +50,16 @@ final readonly class AiSeoRun
         private AiWordQuota $quota,
         private SiteTranslationBrief $brief,
     ) {}
+
+    /**
+     * The least an accepted suggestion is charged (never more than units()). A call reads up to
+     * `source_words` of the page whatever comes back, and the shortest pair SeoPairLint accepts (a title of
+     * 20 characters, a description of 70) counts about 15 to 20 words in a language with spaces between
+     * words (Japanese and Chinese count each character, so more): a pair that comes back shorter than
+     * that, or one that counts few words because they are long, is charged as the shortest real answer is,
+     * so no answer makes a call cheaper than a real one.
+     */
+    public const int MIN_CHARGE = 20;
 
     /** AI words one suggestion holds, and the most it is charged. */
     public static function units(): int
@@ -110,7 +121,7 @@ final readonly class AiSeoRun
 
                 return self::failed();
             }
-            $words = min($units, AiWordQuota::words([$pair->title, $pair->description]));
+            $words = min($units, max(self::MIN_CHARGE, AiWordQuota::words([$pair->title, $pair->description])));
             $used = DB::transaction(fn (): ?int => $this->ai->settle($slot, 'ok', $words));
             if ($used === null) {
                 $this->ai->failed(AiTask::SeoPair, $siteId);

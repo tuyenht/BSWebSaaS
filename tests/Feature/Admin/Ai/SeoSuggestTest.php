@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -57,7 +58,7 @@ afterEach(function (): void {
 });
 
 const SSG_TITLE = 'Gia công CNC chính xác';
-const SSG_DESCRIPTION = 'Nhận gia công chi tiết mẫu và sản xuất loạt, báo giá trong ngày.';
+const SSG_DESCRIPTION = 'Nhận gia công chi tiết mẫu và sản xuất loạt theo bản vẽ, báo giá trong ngày.';
 
 /** The AI answers $title and $description with the tokens it used; null: it does not answer. */
 function ssgFake(?string $title = SSG_TITLE, string $description = SSG_DESCRIPTION): void
@@ -132,15 +133,15 @@ it('previews a pair, charges its words, and changes the fields only when it is u
             ->assertSee('xem trước, chưa điền vào ô')->assertSee(SSG_DESCRIPTION)->assertSee(mb_strlen(SSG_TITLE).'/60 ký tự')
             ->assertDispatched('bs-toast');
 
-        // 5 + 14 words (syllables) of the pair, not those of the page
-        expect(ssgUsed())->toBe(19)->and(ssgHolds())->toBe(0);
-        expect(ssgEvents())->toEqual([['site_id' => 1, 'task' => 'seo_pair', 'status' => 'ok', 'error_code' => null, 'units_charged' => 19, 'input_tokens' => 1500, 'output_tokens' => 150, 'cost_micro_usd' => 2250]]);
+        // 5 + 17 words (syllables) of the pair, not those of the page
+        expect(ssgUsed())->toBe(22)->and(ssgHolds())->toBe(0);
+        expect(ssgEvents())->toEqual([['site_id' => 1, 'task' => 'seo_pair', 'status' => 'ok', 'error_code' => null, 'units_charged' => 22, 'input_tokens' => 1500, 'output_tokens' => 150, 'cost_micro_usd' => 2250]]);
 
         // both fields were empty: nothing to undo; nothing is saved
         $c->call('acceptSeo')->assertSet('seoTitle', SSG_TITLE)->assertSet('seoDescription', SSG_DESCRIPTION)
             ->assertSet('seoProposal', null)->assertSet('seoUndo', null)->assertViewHas('changes', 2)->assertSee('Gợi ý lại tiêu đề');
         expect($page->translations()->where('locale', 'vi')->value('seo_title'))->toBeNull()
-            ->and(ssgUsed())->toBe(19);
+            ->and(ssgUsed())->toBe(22);
     });
 });
 
@@ -163,7 +164,7 @@ it('asks again for a new charge, and drops the preview', function (): void {
     $site(fn () => $c->call('suggestSeo'));
     $site(fn () => $c->call('suggestSeo')->call('dropSeo')->assertSet('seoProposal', null)->call('acceptSeo')->assertSet('seoTitle', ''));
 
-    expect(ssgUsed())->toBe(38)->and(ssgHolds())->toBe(0)->and($this->asked)->toBe(2);
+    expect(ssgUsed())->toBe(44)->and(ssgHolds())->toBe(0)->and($this->asked)->toBe(2);
 });
 
 it('reads the form as it stands, as plain text, and at most the configured words of the body', function (): void {
@@ -199,6 +200,61 @@ it('never charges more than 45 words', function (): void {
         $member = $this->member;
         ssgOpen($member, ssgPage($member))->call('suggestSeo')->assertSet('seoAiFailed', false);
         expect(ssgUsed())->toBe(45);
+    });
+});
+
+it('charges an accepted pair at least 20 words, however few it counts', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        // 5 + 14 words (syllables): long enough to be accepted, fewer words than the least charge
+        ssgFake(SSG_TITLE, 'Chuyên nghiệp nhận gia công những chi tiết khuôn mẫu, sản xuất hàng loạt.');
+        ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo')->assertSet('seoAiFailed', false)
+            ->assertSet('seoProposal.title', SSG_TITLE);
+
+        expect(AiSeoRun::MIN_CHARGE)->toBe(20)->and(ssgUsed())->toBe(20)->and(ssgEvents()[0]['units_charged'])->toBe(20);
+    });
+});
+
+it('repairs a pair too short to be an answer, then charges nothing and counts it toward the pause', function (string $language, string $title, string $description): void {
+    app(Tenancy::class)->enter(1, function () use ($language, $title, $description): void {
+        ssgFake($title, $description);
+        $source = new SeoSource('page', 'Gia công CNC', 'Từ mẫu đến loạt', ['Năng lực xưởng'], 'Nhận chi tiết mẫu và sản xuất loạt.');
+        $result = app(AiSeoRun::class)->run($source, $language, 'short-'.$language, 'no text');
+
+        expect($result['pair'])->toBeNull()->and($result['failed'])->toBeTrue()->and($result['words'])->toBe(0)
+            ->and($this->asked)->toBe(2);
+    });
+    expect(ssgUsed())->toBe(0)->and(ssgHolds())->toBe(0)->and(ssgEvents())->toHaveCount(1)
+        ->and(ssgEvents()[0])->toMatchArray(['status' => 'failed', 'error_code' => 'no_answer', 'units_charged' => 0, 'input_tokens' => 3000]);
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $i) {
+        expect($ai->pausedFor(AiTask::SeoPair, 1))->toBe(0);
+        $ai->failed(AiTask::SeoPair, 1);
+    }
+    expect($ai->pausedFor(AiTask::SeoPair, 1))->toBeGreaterThan(0);
+})->with([
+    'Vietnamese' => ['vi', 'A', 'B'],
+    'English' => ['en', 'CNC parts', 'Parts made to order.'],
+    'Japanese' => ['ja', '加工', 'はい。'],
+]);
+
+it('keeps the button off on a page whose blocks hold no text, as the run refuses it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        ssgFake();
+        $member = $this->member;
+        $page = ssgPage($member, '');
+        $gallery = ['id' => 'blk-pic-01', 'type' => 'gallery', 'props' => ['heading' => '', 'images' => [['image' => 'xuong-a1b2c3d4e5f6', 'caption' => '']]]];
+        $page->translations()->where('locale', 'vi')->first()?->update(['body' => ['blocks' => [$gallery]]]);
+        $c = ssgOpen($member, $page)->assertSet('prose', false)->assertSet('seoAi.blank', true)
+            ->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
+            ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+        expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
+
+        // a block with words lights it, as the run reads them
+        $page->translations()->where('locale', 'vi')->first()?->update(['body' => ['blocks' => [$gallery,
+            ['id' => 'blk-two-01', 'type' => 'cta', 'props' => ['heading' => 'Liên hệ ngay', 'text' => 'Báo giá trong ngày']]]]]);
+        ssgOpen($member, $page)->assertSet('prose', false)->assertSet('seoAi.blank', false)
+            ->assertDontSeeHtml('aria-describedby="entry-seo-ai-why"');
     });
 });
 
@@ -250,9 +306,9 @@ it('keeps a preview already paid for when the words run out', function (): void 
     ssgFake();
     $site = fn (Closure $do): mixed => app(Tenancy::class)->enter(1, $do);
     $c = $site(fn () => ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo'));
-    $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->assertSee('Không đủ từ AI — cần ~45, còn 41.'));
+    $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->assertSee('Không đủ từ AI — cần ~45, còn 38.'));
 
-    expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(19);
+    expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(22);
 });
 
 it('refuses while another suggestion runs, the same page is being read, or the website is paused', function (): void {
@@ -292,7 +348,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
     $c = $site(fn () => ssgOpen($this->member, ssgPage($this->member))->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE));
     $admin = DB::connection('pgsql_admin');
     if ($why === 'held') {
-        // another website of the customer holds 40 of the 81 words left: 19 used + 40 + 45 do not fit in 100
+        // another website of the customer holds 40 of the 81 words left: 22 used + 40 + 45 do not fit in 100
         $admin->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2, 'period' => app(AiQuotaBook::class)->period(),
             'book' => 'words', 'units' => 40, 'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
     } else {
@@ -331,7 +387,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
         ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true));
 
     // nothing sent, charged or recorded, no hold of this website left, and no pause counted
-    expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(19)->and(count(ssgEvents()))->toBe(1)
+    expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(22)->and(count(ssgEvents()))->toBe(1)
         ->and($admin->table('ai_usage_holds')->where('site_id', 1)->count())->toBe(0);
     $ai = app(AiGateway::class);
     foreach (range(1, 4) as $i) {
@@ -344,7 +400,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
     $admin->table('ai_usage_holds')->delete();
     app()->bind(AiUsageBook::class, AiQuotaBook::class);
     $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE));
-    expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(38);
+    expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(44);
 })->with(['held', 'busy']);
 
 it('runs one suggestion at a time for a page not saved yet by one member, never blocking another member\'s', function (): void {
@@ -368,7 +424,7 @@ it('runs one suggestion at a time for a page not saved yet by one member, never 
         $running?->release();
         Livewire::actingAs($member);
         $mine->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE);
-        expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(38);
+        expect($this->asked)->toBe(2)->and(ssgUsed())->toBe(44);
     });
 });
 
@@ -497,7 +553,7 @@ it('suggests for a page not saved yet, to a member who may create one', function
         ssgFake();
         Livewire::actingAs($this->member)->test(Editor::class)->set('title', 'Trang mới')->set('bodyHtml', '<p>Nhận gia công chi tiết</p>')
             ->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->call('acceptSeo')->assertSet('seoTitle', SSG_TITLE)->assertSet('ulid', null);
-        expect(ssgUsed())->toBe(19);
+        expect(ssgUsed())->toBe(22);
     });
 });
 
@@ -531,7 +587,7 @@ it('keeps one website out of another: its page is not found and its words are no
         ssgOpen($member, $page)->assertNotFound();
         ssgOpen($member, ssgPage($member))->call('suggestSeo');
     });
-    expect(ssgUsed(1))->toBe(19)->and(ssgUsed(2))->toBe(0);
+    expect(ssgUsed(1))->toBe(22)->and(ssgUsed(2))->toBe(0);
     app(Tenancy::class)->enter(3, fn () => expect(DB::table('ai_usage_events')->count())->toBe(0));
 });
 
@@ -544,6 +600,6 @@ it('takes no suggestion while the post is approved for later', function (): void
         $page->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay(), 'scheduled_by' => $member->id])->save();
         expect($page->fresh()?->approvedForLater())->toBeTrue();
         $c->call('acceptSeo')->assertSet('seoTitle', '')->call('suggestSeo');
-        expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(19);
+        expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(22);
     });
 });

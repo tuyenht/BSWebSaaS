@@ -18,7 +18,9 @@
 
     // «Gợi ý tiêu đề & mô tả» (design 07, the Google card): the AI button with the words left, why it is off,
     // the preview of a suggestion and the box of a call that gave none. What is typed changes the button at
-    // once, with no request ($wire); the server refuses by itself whatever the button shows.
+    // once, with no request ($wire); blocks follow the server's reading of their text ($seoAi['blank']) until a
+    // field of theirs is typed in, which the server reads with the click. The server refuses by itself
+    // whatever the button shows.
     $texts = [
         'noBody' => __('entries.seo_ai.no_body', ['doc' => $doc]),
         'noBodyTip' => __('entries.seo_ai.no_body_tip', ['doc' => $doc]),
@@ -33,8 +35,14 @@
 <div data-seo-suggest class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-muted px-3 py-2.5" x-data="{
          t: {{ Js::from($texts) }},
          busy: false,
+         drawn: '',
+         init() {
+             // the blocks as the server last read them; a field typed since is not sent yet, so the click goes to the server
+             this.drawn = JSON.stringify($wire.blocks ?? {});
+             $wire.$hook('commit', ({ succeed }) => succeed(() => { this.drawn = JSON.stringify($wire.blocks ?? {}) }));
+         },
          get noBody() {
-             if (! $wire.prose) return Object.keys($wire.blocks ?? {}).length === 0;
+             if (! $wire.prose) return $wire.seoAi.blank === true && JSON.stringify($wire.blocks ?? {}) === this.drawn;
              return ! $wire.proseHead && String($wire.bodyHtml ?? '').replace(/<[^>]*>|&amp;nbsp;/g, ' ').trim() === '';
          },
          get filled() { return String($wire.seoTitle ?? '').trim() !== '' && String($wire.seoDescription ?? '').trim() !== '' },

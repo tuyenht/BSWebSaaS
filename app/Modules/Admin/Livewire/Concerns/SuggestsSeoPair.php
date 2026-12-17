@@ -52,12 +52,13 @@ trait SuggestsSeoPair
     public ?int $seoAiLeft = null;
 
     /**
-     * What the button says of the month's words, read by the browser beside what is typed.
+     * What the button says of the month's words, read by the browser beside what is typed, and whether the
+     * form holds no text the AI would read (`blank`, seoBlank()) as the server last drew it.
      *
-     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null}
+     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null, blank: bool}
      */
     #[Locked]
-    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null];
+    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'blank' => false];
 
     /** «Gợi ý tiêu đề & mô tả», «Gợi ý khác», «Thử lại». */
     public function suggestSeo(): void
@@ -147,14 +148,16 @@ trait SuggestsSeoPair
 
     /**
      * Before each draw: the month's words for the button, as the language bar read them, else (one
-     * language, an entry not saved yet) read here once and kept. AI off: no query.
+     * language, an entry not saved yet) read here once and kept, and whether the form holds no text yet.
+     * AI off: no query.
      */
     private function readSeoAi(): void
     {
         $words = ['doc' => $this->docNoun()];
+        $blank = $this->seoBlank();
         $on = AiGateway::enabled(AiTask::SeoPair);
         if (! $on) {
-            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null];
+            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'blank' => $blank];
 
             return;
         }
@@ -169,6 +172,7 @@ trait SuggestsSeoPair
             'fill' => $tip.' '.Cast::string(__('entries.seo_ai.tip_fill', $words)),
             'again' => $tip.' '.Cast::string(__('entries.seo_ai.tip_again')),
             'quota' => Cast::string(__('entries.ai.quota', ['left' => AiSeoRun::number($left)])),
+            'blank' => $blank,
         ];
     }
 
@@ -185,6 +189,9 @@ trait SuggestsSeoPair
 
     /** The form's text now. */
     abstract private function seoSource(): SeoSource;
+
+    /** Whether the form holds no text the AI would read, so that suggestSeo() would refuse it (no query). */
+    abstract private function seoBlank(): bool;
 
     /** One piece of work: this item in this language (AiGateway::acquire). */
     abstract private function seoJob(): string;

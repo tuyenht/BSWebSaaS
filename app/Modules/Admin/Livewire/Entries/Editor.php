@@ -3233,7 +3233,7 @@ final class Editor extends Component
                 'ai' => $this->seoAi,
                 'proposal' => $this->seoProposal === null ? null : $this->seoProposal + ['lang' => Locales::label($this->seoProposal['locale'])],
                 'failed' => $this->seoAiFailed,
-                'noBody' => $this->prose ? $this->proseHead === null && ! PlainText::htmlHasVisible($this->bodyHtml) : $this->blocks === [],
+                'noBody' => $this->seoAi['blank'],
                 'filled' => trim($this->seoTitle) !== '' && trim($this->seoDescription) !== '',
                 'doc' => $this->docNoun(),
                 'undo' => $this->seoUndo !== null,
@@ -6000,6 +6000,16 @@ final class Editor extends Component
     private function seoSource(): SeoSource
     {
         return app(EntrySeoSource::class)->read($this->type, $this->title, $this->excerpt, $this->prose ? $this->proseLayout() : $this->blocks);
+    }
+
+    /**
+     * The written body: what the browser checks as it is typed (the page's band before it counts). Blocks:
+     * the run's own test (SeoSource::hasContent), so blocks that hold no text (pictures only) keep the
+     * button off as the run would refuse them. Reads the form only, no query.
+     */
+    private function seoBlank(): bool
+    {
+        return $this->prose ? $this->proseHead === null && ! PlainText::htmlHasVisible($this->bodyHtml) : ! $this->seoSource()->hasContent();
     }
 
     /** This entry in this language; one not saved yet has no id: one at a time for its member. */

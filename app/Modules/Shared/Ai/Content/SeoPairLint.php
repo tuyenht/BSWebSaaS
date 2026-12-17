@@ -11,7 +11,7 @@ use Normalizer;
 
 /**
  * The deterministic check of a suggested Google title and description (no AI, no cost): both say
- * something, neither is longer than its limit, the language is the one asked (as far as
+ * enough (TITLE_MIN, DESCRIPTION_MIN), neither is longer than its limit, the language is the one asked (as far as
  * TranslationLint::wrongLanguage can tell), and no number stands in them that the text sent does not
  * hold — a price, a year or a percentage the page never gave is a false claim about the customer.
  *
@@ -26,6 +26,27 @@ final class SeoPairLint
     public const int DESCRIPTION_MAX = 160;
 
     /**
+     * The fewest characters of a title and of a description, and the fewest words of a title. Shorter is
+     * no answer: it gets the repair call, then the suggestion fails (charged nothing, counted toward the
+     * pause). A page's own text can tell the AI to answer one letter; accepted, that pair would cost a full
+     * call yet charge a word or two and never count toward the pause. 20 characters hold a page's name and
+     * the brand («Liên hệ | Cơ khí An Vinh» has 24); 70 is the least a translated description is given
+     * (TranslationRules::DESCRIPTION_RANGE). Both sit well under what the prompt asks (30 and 110), so a
+     * real answer for a page with little text still passes. Japanese, Chinese and Korean say as much in
+     * about half the characters: their minimums are halved, as the prompt's ranges are
+     * (TranslationRules::range). Words count only where spaces part them: Japanese, Chinese and Thai write
+     * a sentence without spaces, so their title is held to its characters alone.
+     */
+    public const int TITLE_MIN = 20;
+
+    public const int DESCRIPTION_MIN = 70;
+
+    public const int TITLE_MIN_WORDS = 3;
+
+    /** Languages that put no space between words. */
+    private const array UNSPACED_LANGUAGES = ['ja', 'zh', 'th', 'lo', 'km', 'my'];
+
+    /**
      * What is wrong with the pair, in English for the repair call; empty: accepted.
      *
      * @return list<string>
@@ -33,12 +54,20 @@ final class SeoPairLint
     public static function problems(SeoSource $source, SeoPair $pair, string $language): array
     {
         $problems = [];
-        foreach (['title' => [$pair->title, self::TITLE_MAX], 'description' => [$pair->description, self::DESCRIPTION_MAX]] as $field => [$text, $max]) {
+        [$titleMin, $descriptionMin] = TranslationRules::range([self::TITLE_MIN, self::DESCRIPTION_MIN], $language);
+        $fields = ['title' => [$pair->title, $titleMin, self::TITLE_MAX], 'description' => [$pair->description, $descriptionMin, self::DESCRIPTION_MAX]];
+        foreach ($fields as $field => [$text, $min, $max]) {
             if (! PlainText::hasVisible($text)) {
                 $problems[] = "The {$field} is empty.";
             } elseif (($length = mb_strlen($text)) > $max) {
                 $problems[] = "The {$field} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}.";
+            } elseif ($length < $min) {
+                $problems[] = "The {$field} has {$length} characters, counting every letter, space and punctuation mark: write at least {$min}.";
             }
+        }
+        $spaced = ! in_array(strtolower(explode('-', str_replace('_', '-', $language))[0]), self::UNSPACED_LANGUAGES, true);
+        if ($spaced && PlainText::hasVisible($pair->title) && ($words = self::words($pair->title)) < self::TITLE_MIN_WORDS) {
+            $problems[] = "The title has {$words} words: write at least ".self::TITLE_MIN_WORDS.'.';
         }
         if ($problems === [] && TranslationLint::wrongLanguage($source->text(), [$pair->title, $pair->description], $language, $source->brand)) {
             $problems[] = 'The answer is not in the language asked for.';
@@ -49,6 +78,12 @@ final class SeoPairLint
         }
 
         return $problems;
+    }
+
+    /** The parts between spaces that hold a letter or a digit. */
+    private static function words(string $text): int
+    {
+        return count(preg_grep('/[\p{L}\p{N}]/u', preg_split('/[\s\x{00A0}\x{3000}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []) ?: []);
     }
 
     /**

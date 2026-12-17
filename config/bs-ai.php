@@ -94,7 +94,7 @@ return [
         'source_words' => (int) env('AI_SEO_SOURCE_WORDS', 400),
 
         // AI words held before the call, and the most one suggestion is charged: the words of the pair
-        // that comes back, never more than this.
+        // that comes back, at least 20 (Admin\Support\Ai\AiSeoRun::MIN_CHARGE) and never more than this.
         'units' => (int) env('AI_SEO_UNITS', 45),
     ],
 
