@@ -23,9 +23,10 @@ use Throwable;
  * (preview with --dry-run; after the real run the preview reports 0 days), and after an incident.
  *
  * A real run holds each website's window rows locked while it reads that website's records, so the
- * website's consent saves wait for it: run it at a quiet hour. A website's first save of the day
- * that lands while its rebuild runs can be set back by one; the preview after the run shows that
- * day, and a second run puts it right.
+ * website's consent saves wait for it: run it at a quiet hour. A day that has no tally row yet
+ * (today, on the first fill) has nothing to lock, so every save stored on it while its website's
+ * rebuild counts is lost from the tally; the preview after the run shows that day, and a second
+ * run puts it right.
  */
 final class ReconcileConsentChoices extends Command
 {

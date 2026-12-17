@@ -113,8 +113,9 @@ final readonly class ConsentChoiceTally
      * removes the window's days no counted record is left for; with $dryRun, only compares, locking
      * nothing, so a choice being stored meanwhile never waits for the preview. A real run locks the
      * window's rows first, so a choice being stored meanwhile either has committed (and is read) or
-     * waits and adds to the rebuilt count; only one that writes a day's first row during the run
-     * can be off by one (run the preview again).
+     * waits and adds to the rebuilt count. A day with no row yet has nothing to lock: every choice
+     * stored on it while the run counts is overwritten by the rebuilt count. On the first fill that
+     * is today, so the preview afterwards shows the day and a second run puts it right.
      *
      * @return list<array{day: string, stored: array{int, int, int, int}, records: array{int, int, int, int}}> the days that differed, in day order
      */
