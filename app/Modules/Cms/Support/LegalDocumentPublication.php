@@ -11,9 +11,10 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
-use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What an official document must have to be on the website: its type (the post's main category), its
@@ -25,27 +26,31 @@ use Illuminate\Database\Query\JoinClause;
  *    ApplyEntryWorkflowTransition (so an approval for later too, when its time comes);
  *  - guardLive(), after a change to a published post: its facts (SaveLegalDocument), its categories
  *    (EntryCategoryWriter) and a content pack's load;
- *  - strandsPublicPosts(), before a category that holds posts comes under the section;
- *  - leavesUnfinished(), before posts lose a category and the next one becomes their main one.
+ *  - unfinishedOnline() before and newlyUnfinished() after a change to the categories or the sections
+ *    themselves, in its own transaction: DeleteTaxonomy, MoveTaxonomy and a content pack's load. They ask
+ *    the rule about the result, so no road has to predict what it does to the posts it moves.
  *
  * What holds at all times: a post of the section stored as published is complete, in the Trash too. A
  * post keeps its status there and a restore puts it straight back on the website, asking nothing, so
- * the last three count the posts in the Trash like the others.
+ * guardLive() and the two counts take the posts in the Trash like the others.
  *
  * A post belongs to the section through its main category (SectionResolver). One with no main category
- * is a document when it carries a document's facts: its type is what is missing. Any other post is
- * never refused. A post with a main category in another section costs no read of the facts, and none of
- * its categories when they are loaded (the three roads above load them once, under the lock); one with
- * no main category costs the one read of the facts. The section's own category is not a type: the editor
- * files a post there while no type is picked. The rule does not ask whether the website's plan
- * includes the section: a post scheduled before the plan changed must not go up unfinished either.
+ * is a document when it carries a document's facts: its type is what is missing. So a document re-filed
+ * to another section keeps its facts and is an ordinary post there, but cannot lose its last category
+ * while it is published: it would be a document again, without a type (a facet or a tag is no category).
+ * Any other post is never refused. A post with a main category in another section costs guard() no read
+ * of the facts, and none of its categories when they are loaded (its roads load them once, under the
+ * lock); one with no main category costs the one read of the facts. The section's own category is not a
+ * type: the editor files a post there while no type is picked. The rule does not ask whether the
+ * website's plan includes the section: a post scheduled before the plan changed must not go up
+ * unfinished either.
  */
 final readonly class LegalDocumentPublication
 {
     /** What is asked, in the order a person is told. */
     public const array PARTS = ['type', 'number', 'issued_on', 'issuer', 'summary'];
 
-    public function __construct(private SectionResolver $sections, private ContentSections $own) {}
+    public function __construct(private SectionResolver $sections, private ContentSections $own, private CurrentSite $site) {}
 
     /**
      * Refuse to put $entry on the website while something is missing. $locale: the language going live
@@ -105,84 +110,77 @@ final readonly class LegalDocumentPublication
     }
 
     /** Whether the category is the section's own one, which stands for «no type picked». */
-    public function isSectionItself(int $categoryId): bool
+    private function isSectionItself(int $categoryId): bool
     {
         return $this->own->taxonomyIdOf(LegalDocumentSection::KEY) === $categoryId;
     }
 
     /**
-     * Whether a published post (in the Trash too), filed first under one of $categoryIds, has no complete
-     * facts: asked before those categories come under the section from outside it, which would show such a
-     * post there. $losesType: the change also takes their type from them, so any such post counts. One query.
+     * The website's published posts (in the Trash too) that break the rule now, for newlyUnfinished() to
+     * leave out: normally none.
      *
-     * @param  list<int>  $categoryIds
+     * @return list<int>
      */
-    public function strandsPublicPosts(array $categoryIds, bool $losesType = false): bool
+    public function unfinishedOnline(): array
     {
-        if ($categoryIds === []) {
-            return false;
-        }
+        $ids = $this->unfinished()?->pluck('id')->all() ?? [];
 
-        return $this->publishedPosts()
-            ->whereExists(static fn (Builder $main) => $main->selectRaw('1')->from('entry_taxonomies as et')
-                ->whereColumn('et.site_id', 'entries.site_id')
-                ->whereColumn('et.entry_id', 'entries.id')
-                ->where('et.position', 0)
-                ->whereIn('et.taxonomy_id', $categoryIds))
-            ->when(! $losesType, static fn (EloquentBuilder $posts) => $posts->where(self::lacksFacts(...)))
-            ->exists();
+        return array_values(array_map(Cast::int(...), $ids));
     }
 
     /**
-     * Whether a published post (in the Trash too) would be an unfinished document under the main category
-     * it is about to get: in the section without complete facts or without a type, or with a document's
-     * facts and no main category at all. The same answer as missing(), but for the title, for many posts
-     * at once; a post the change takes out of the section is an ordinary one there. The number of queries
-     * does not depend on the number of posts.
+     * How many published posts (in the Trash too) break the rule now and did not before the change: those
+     * not in $before, what unfinishedOnline() said then. Compared post by post, not as two totals, so a
+     * change that finishes one document never hides that it spoils another; and a post that was already
+     * wrong never stands in the way of an unrelated change.
      *
-     * @param  Builder  $mains  the posts whose main category changes, each with the one it gets:
-     *                          rows (entry_id, taxonomy_id), null for none
+     * @param  list<int>  $before
      */
-    public function leavesUnfinished(Builder $mains): bool
+    public function newlyUnfinished(array $before): int
     {
+        return $this->unfinished()
+            ?->when($before !== [], static fn (Builder $posts) => $posts->whereRaw('id <> ALL (CAST(? AS bigint[]))', ['{'.implode(',', $before).'}']))
+            ->count() ?? 0;
+    }
+
+    /**
+     * Rows (id) of the published posts that break the rule: missing() for many posts at once, but for the
+     * title, which no category or section changes. They are the posts filed first under a category of the
+     * section that lack a fact or stand in the section's own category, and the posts with a document's
+     * facts and no main category. So it reads the section's posts and the website's facts, never the
+     * other posts. Null, after one query, on a website without the section (or whose section covers no
+     * category yet).
+     */
+    private function unfinished(): ?Builder
+    {
+        $categories = $this->sections->categoriesOf(LegalDocumentSection::KEY);
+        if ($categories === []) {
+            return null;
+        }
+        $site = $this->site->id();
         $own = $this->own->taxonomyIdOf(LegalDocumentSection::KEY);
 
-        // the categories that would be wrong if they are in the section: one row each, not one per post
-        $suspects = $this->publishedPosts()
-            ->joinSub($mains, 'main', 'main.entry_id', '=', 'entries.id')
-            ->where(static fn (EloquentBuilder $posts) => $posts
-                ->where(static fn (EloquentBuilder $untyped) => $untyped->whereNull('main.taxonomy_id')->whereNotNull('d.entry_id'))
-                ->orWhere(static fn (EloquentBuilder $filed) => $filed->whereNotNull('main.taxonomy_id')
-                    ->where(static fn (EloquentBuilder $bad) => $bad->where('main.taxonomy_id', $own)->orWhere(self::lacksFacts(...)))))
-            ->distinct()
-            ->pluck('main.taxonomy_id')
-            ->all();
-        if (in_array(null, $suspects, true)) {
-            return true;
-        }
+        $filed = DB::table('entry_taxonomies as et')
+            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'et.entry_id')->on('e.site_id', '=', 'et.site_id'))
+            ->leftJoin('legal_document_details as d', static fn (JoinClause $join) => $join->on('d.entry_id', '=', 'e.id')->on('d.site_id', '=', 'e.site_id'))
+            ->where('et.site_id', $site)
+            ->whereIntegerInRaw('et.taxonomy_id', $categories)
+            ->where('et.position', 0)
+            ->where('e.type', 'post')
+            ->where('e.status', 'published')
+            ->where(static fn (Builder $lacking) => $lacking->where('et.taxonomy_id', $own)
+                ->orWhereNull('d.doc_number')->orWhereNull('d.issued_on')->orWhereNull('d.issuer'))
+            ->select('e.id');
+        $untyped = DB::table('legal_document_details as d')
+            ->join('entries as e', static fn (JoinClause $join) => $join->on('e.id', '=', 'd.entry_id')->on('e.site_id', '=', 'd.site_id'))
+            ->where('d.site_id', $site)
+            ->where('e.type', 'post')
+            ->where('e.status', 'published')
+            // a scalar look-up, not NOT EXISTS: that becomes an anti join the planner may run over every post
+            ->whereRaw('(select et.id from entry_taxonomies as et where et.site_id = ? and et.entry_id = d.entry_id and et.position = 0 limit 1) is null', [$site])
+            ->select('e.id');
 
-        $sections = $this->sections->forCategories(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $suspects)));
-
-        return in_array(LegalDocumentSection::KEY, array_column($sections, 'key'), true);
-    }
-
-    /**
-     * The website's published posts, in the Trash too, each with its document's facts (`d`) when it has any.
-     *
-     * @return EloquentBuilder<Entry>
-     */
-    private function publishedPosts(): EloquentBuilder
-    {
-        return Entry::withTrashed()
-            ->where('entries.type', 'post')
-            ->where('entries.status', 'published')
-            ->leftJoin('legal_document_details as d', static fn (JoinClause $join) => $join->on('d.entry_id', '=', 'entries.id')->on('d.site_id', '=', 'entries.site_id'));
-    }
-
-    /** @param  EloquentBuilder<Entry>  $posts  of publishedPosts() */
-    private static function lacksFacts(EloquentBuilder $posts): void
-    {
-        $posts->whereNull('d.doc_number')->orWhereNull('d.issued_on')->orWhereNull('d.issuer');
+        return DB::query()->fromSub($filed->unionAll($untyped), 'unfinished');
     }
 
     /** Whether each language that is, or goes, live with the post has a title. */

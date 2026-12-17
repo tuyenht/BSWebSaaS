@@ -18,13 +18,15 @@ use Throwable;
  * description_invalid · seo_invalid · card_label_invalid · cover_invalid (not a picture of this site's library) ·
  * move_stale (an undo of a move after the tree changed since) · version_stale (a category's band
  * changed elsewhere since the screen read it) · documents_incomplete (published posts, in the Trash
- * too, would be in the «Văn bản» section without a document's facts, or documents without a type). A category's block slots add
+ * too, would be in the «Văn bản» section without a document's facts, or documents without a type;
+ * $count says how many). A category's block slots add
  * slot_invalid · blocks_invalid · blocks_too_many (and locale_invalid), with the plain-language text
  * and the slot in the previous exception (LayoutBlocksRejectedException).
  */
 final class TaxonomyChangeRejectedException extends DomainException
 {
-    public function __construct(public readonly string $reason, ?Throwable $previous = null)
+    /** @param  int  $count  how many posts the reason is about, for a text that says it; 0 when it is not told */
+    public function __construct(public readonly string $reason, ?Throwable $previous = null, public readonly int $count = 0)
     {
         parent::__construct($reason, 0, $previous);
     }

@@ -6,12 +6,14 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Resolves which permalink SECTION a post belongs to — the (key, type) pair PermalinkConfig is
@@ -181,42 +183,47 @@ final class SectionResolver
             return;
         }
 
-        $ids = [];
+        $site = $this->current->id();
+        $todo = [];
         foreach ($entries as $entry) {
             $primary = $entry->primaryCategory();
-            if ($primary instanceof Taxonomy) {
-                $ids[] = $primary->id;
+            if ($primary instanceof Taxonomy && ! array_key_exists($site.':'.$primary->id, $this->memo)) {
+                $todo[$primary->id] = $primary->id;
             }
         }
-        $this->forCategories($ids);
+
+        foreach ($this->resolveMany(array_values($todo)) as $id => $section) {
+            $this->memo[$site.':'.$id] = $section;
+        }
     }
 
     /**
-     * forCategory() for many categories by id, in a few queries for the whole set: category id => its
-     * section, or null when none covers it.
+     * The other way round: every category whose posts belong to the section with $key, that is the ones
+     * it covers and what lies under them, less what a section nested there takes. resolveMany() judges
+     * each, read fresh and not from the memo, so a category or a section written earlier in this
+     * transaction counts. Empty, after one query, when the site has no such section or it covers nothing;
+     * else one query per level of the tree and three more, however many categories there are.
      *
-     * @param  list<int>  $ids
-     * @return array<int, array{key: string, type: string}|null>
+     * @return list<int>
      */
-    public function forCategories(array $ids): array
+    public function categoriesOf(string $key): array
     {
-        $ids = array_values(array_unique($ids));
-        if (! $this->current->hasId()) {
-            return $this->resolveMany($ids);
+        $covered = DB::table('content_section_categories as csc')
+            ->join('content_sections as cs', static fn (JoinClause $join) => $join->on('cs.id', '=', 'csc.content_section_id')->on('cs.site_id', '=', 'csc.site_id'))
+            ->where('csc.site_id', $this->current->id())
+            ->where('cs.key', $key)
+            ->orderBy('csc.taxonomy_id')
+            ->pluck('csc.taxonomy_id')
+            ->all();
+        if ($covered === []) {
+            return [];
         }
+        $candidates = array_keys(TaxonomyTree::branchesOf(array_map(Cast::int(...), array_values($covered))));
 
-        $site = $this->current->id();
-        $todo = array_values(array_filter($ids, fn (int $id): bool => ! array_key_exists($site.':'.$id, $this->memo)));
-        foreach ($this->resolveMany($todo) as $id => $section) {
-            $this->memo[$site.':'.$id] = $section;
-        }
-
-        $out = [];
-        foreach ($ids as $id) {
-            $out[$id] = $this->memo[$site.':'.$id] ?? null;
-        }
-
-        return $out;
+        return array_keys(array_filter(
+            $this->resolveMany($candidates),
+            static fn (?array $section): bool => ($section['key'] ?? null) === $key,
+        ));
     }
 
     /**

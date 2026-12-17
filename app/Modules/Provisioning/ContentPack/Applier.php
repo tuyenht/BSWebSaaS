@@ -103,6 +103,7 @@ final class Applier
         }
 
         $this->media = $this->mediaRows($plan, $planner);
+        $unfinished = $this->documents->unfinishedOnline();
 
         $written = 0;
         $settingsWritten = false;
@@ -131,6 +132,13 @@ final class Applier
             $written++;
         }
         $this->flushSettings();
+
+        // Every post of the website, not only the pack's: a section made, removed or given a category, or a
+        // category moved, can turn posts staff published into official documents.
+        $left = $this->documents->newlyUnfinished($unfinished);
+        if ($left > 0) {
+            throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (fill them in or take the posts off the website in the admin, then run the dry run again; nothing was changed).");
+        }
 
         return $written;
     }

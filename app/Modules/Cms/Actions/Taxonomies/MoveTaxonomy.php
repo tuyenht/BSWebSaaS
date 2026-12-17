@@ -16,7 +16,6 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
-use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
@@ -38,7 +37,9 @@ use Illuminate\Support\Facades\DB;
  * where first); a branch without posts, or posts joining a section from none, move freely. Posts whose
  * section runs an active approval workflow never leave it this way, confirmed or not
  * (workflow_governed): the editor refuses the same re-filing post by post, and a category move must
- * not be the way around it.
+ * not be the way around it. A move that would leave published posts (in the Trash too) as official
+ * documents without what one must have is refused as well, confirmed or not (documents_incomplete,
+ * LegalDocumentPublication); a publish that has not committed when the move checks is not seen.
  * Reordering under the current parent skips those checks, so a tree that predates the rules can
  * still be sorted. On a new parent the branch's structural paths are
  * rewritten and — where the permalink presets carry the category chain — the posts and products
@@ -109,9 +110,7 @@ final readonly class MoveTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
-            if ($reparented && $this->bringsUnfinishedDocuments($taxonomy, $parent, array_keys($branch))) {
-                throw new TaxonomyChangeRejectedException('documents_incomplete');
-            }
+            $unfinished = $reparented ? $this->documents->unfinishedOnline() : [];
 
             $siblings = $this->siblings($taxonomy->vocabulary, $newParent, except: $taxonomy->id);
             array_splice($siblings, max(0, min($position, count($siblings))), 0, [$taxonomy->id]);
@@ -144,6 +143,11 @@ final readonly class MoveTaxonomy
                     $routesMoved = $this->relinker->relink(array_keys($branch), CategoryChange::Moved);
                 } catch (RouteConflictException) {
                     throw new TaxonomyChangeRejectedException('path_taken');
+                }
+                $left = $this->documents->newlyUnfinished($unfinished);
+                if ($left > 0) {
+                    $this->sections->flush();   // what it remembers now is the tree that rolls back
+                    throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
                 }
             }
 
@@ -180,41 +184,10 @@ final readonly class MoveTaxonomy
             return false;
         }
 
-        return $this->relinker->hasPrimaryPosts($this->following($branch, $before));
-    }
-
-    /**
-     * Whether the move brings a published post (in the Trash too) with no complete document's facts into
-     * the «Văn bản» section: a post is there only with them (LegalDocumentPublication).
-     *
-     * @param  list<int>  $branch
-     */
-    private function bringsUnfinishedDocuments(Taxonomy $taxonomy, ?Taxonomy $parent, array $branch): bool
-    {
-        if ($parent === null || ($this->sections->forCategory($parent)['key'] ?? null) !== LegalDocumentSection::KEY
-            || $this->sections->boundAmong([$taxonomy->id]) !== []) {
-            return false;
-        }
-        $before = $this->sections->forCategory($taxonomy);
-
-        return ($before['key'] ?? null) !== LegalDocumentSection::KEY
-            && $this->documents->strandsPublicPosts($this->following($branch, $before));
-    }
-
-    /**
-     * The categories of the branch that take their section from the moved one (those now in $section): a
-     * section root inside the branch, and what is below it, keeps its own.
-     *
-     * @param  list<int>  $branch
-     * @param  array{key: string, type: string}|null  $section
-     * @return list<int>
-     */
-    private function following(array $branch, ?array $section): array
-    {
-        $ids = Taxonomy::query()->whereKey($branch)->get()
-            ->filter(fn (Taxonomy $category): bool => $this->sections->forCategory($category) === $section)
+        $following = Taxonomy::query()->whereKey($branch)->get()
+            ->filter(fn (Taxonomy $category): bool => $this->sections->forCategory($category) === $before)
             ->modelKeys();
 
-        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $ids));
+        return $this->relinker->hasPrimaryPosts(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $following)));
     }
 }

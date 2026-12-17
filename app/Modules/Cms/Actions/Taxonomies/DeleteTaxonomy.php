@@ -24,7 +24,6 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
-use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -49,6 +48,8 @@ use Illuminate\Support\Facades\DB;
  * permissions and approval workflow (section_changed). Posts whose section runs an active approval
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
+ * Published posts (in the Trash too) that the delete would leave as official documents without what one
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication).
  *
  * Members limited to a deleted category (member_category_scopes) never end up limited to nothing —
  * which reads as "every category": with a target their limit moves onto it, without one (items
@@ -138,9 +139,7 @@ final readonly class DeleteTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
-            if ($this->leavesUnfinishedDocuments($deleted, $targetId)) {
-                throw new TaxonomyChangeRejectedException('documents_incomplete');
-            }
+            $unfinished = $this->documents->unfinishedOnline();
 
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
             $retired = SiteRoute::query()->whereIn('taxonomy_id', $deleted)->get(['locale', 'path']);
@@ -160,6 +159,12 @@ final readonly class DeleteTaxonomy
                 $routesMoved = $refiled['routes'] + $this->relinker->relink($liftedBranches, CategoryChange::Moved);
             } catch (RouteConflictException) {
                 throw new TaxonomyChangeRejectedException('path_taken');
+            }
+            // Asked of the result, with every re-filed post locked: one published since this began counts too.
+            $left = $this->documents->newlyUnfinished($unfinished);
+            if ($left > 0) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
+                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
             }
 
             $landingPaths = [];
@@ -401,30 +406,6 @@ final readonly class DeleteTaxonomy
             SQL, [$targetId, $site, ...$deleted]);
 
         return Cast::int(MemberCategoryScope::query()->where('site_id', $site)->whereIn('taxonomy_id', $deleted)->delete());
-    }
-
-    /**
-     * Whether the delete would leave a published post (in the Trash too) as a document without what it
-     * must have (LegalDocumentPublication): brought into the «Văn bản» section without complete facts, or
-     * left there without a type. With no target, each post is judged by the category that becomes its main
-     * one once the deleted ones are gone, whichever section that is in.
-     *
-     * @param  list<int>  $deleted
-     */
-    private function leavesUnfinishedDocuments(array $deleted, ?int $targetId): bool
-    {
-        if ($targetId === null) {
-            return $this->documents->leavesUnfinished($this->relinker->primariesOnceDetached($deleted));
-        }
-        $there = fn (Taxonomy $category): bool => ($this->sections->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY;
-        $target = Taxonomy::query()->whereKey($targetId)->first();
-        if (! $target instanceof Taxonomy || ! $there($target)) {
-            return false;
-        }
-
-        return $this->documents->isSectionItself($targetId)
-            ? $this->documents->strandsPublicPosts($deleted, losesType: true)
-            : $this->documents->strandsPublicPosts($this->ids(array_values(Taxonomy::query()->whereKey($deleted)->get()->reject($there)->all())));
     }
 
     /**
