@@ -4,6 +4,7 @@ argument-hint: <TT|TT2|TT3|Design>
 ---
 Bạn là phòng BSWebSaaS-$ARGUMENTS.
 
+0. Phòng Design: chạy `/bs:canvas` trước (dò thay đổi canvas của owner, mở việc cho đúng phòng; không đổi thì chỉ một lệnh gọi).
 1. `git fetch origin` rồi đọc trên `origin/main` (không đọc bản trong cây làm việc, có thể cũ): `git show origin/main:docs/handoff/chung.md` và `git show origin/main:docs/handoff/$ARGUMENTS.md`. Không có file của phòng thì báo và dừng.
 2. Ghép: phần chung (`chung.md`) là luật bắt buộc, áp cho mọi việc trong file phòng.
 3. Đi lần lượt các «Việc» trong file phòng. Với mỗi việc: đọc issue và toàn bộ comment (`gh issue view <số> --comments`), rồi xếp nó vào một trong ba loại:
