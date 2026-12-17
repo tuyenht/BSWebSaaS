@@ -30,7 +30,9 @@
 # does not hold the image back), then the app image, then Valkey back to 8.1.12. After a later engine release moved prod
 # past TARGET it puts back the app image only, and leaves the checkout and Valkey.
 # A stop after step 2 moved the checkout does not block the deploy engine, so a release may move prod past TARGET while the
-# wave is half done. Steps 2-4 then still finish it, as long as that release left the compose file and the app image's build folder alone.
+# wave is half done. If Valkey was already switched, a resume at 2 or 3 then still finishes it, as long as that release left
+# the compose file and the app image's build folder alone (4 alone is refused: step 3 takes the new measurements). With
+# Valkey not yet switched the script stops: it could no longer put Valkey back.
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
@@ -91,6 +93,8 @@ MIXED=
 FIN=
 IMGONLY=
 HINT=
+NORESUME=
+RESUME=   # the step to resume at, when it is not the one that stopped
 CUR=-
 LOCKED=
 UNCHANGED=
@@ -127,9 +131,14 @@ die() {
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
     [ -n "$FIN" ] || case "$CUR" in 2|3|4|rollback) printf '!!!!! ĐỪNG phát hành bản khác bằng bộ khung cho tới khi script này báo XONG (chạy tiếp hoặc lùi).\n' >&2 ;; esac
-    case "$CUR" in -|check|rollback) ;; *) printf '!!!!! Khi AI bảo chạy tiếp: bash %s %s   (hoặc: rollback)\n' "$SELF" "$CUR" >&2 ;; esac
+    [ -n "$NORESUME" ] || case "$CUR" in
+        -|check|rollback) ;;
+        0) printf '!!!!! Khi AI bảo chạy lại: bash %s run %s %s\n' "$SELF" "${WANT_OLD:-<OLD>}" "${WANT_TARGET:-<TARGET>}" >&2 ;;
+        *) printf '!!!!! Khi AI bảo chạy tiếp: bash %s %s   (hoặc: rollback)\n' "$SELF" "${RESUME:-$CUR}" >&2 ;;
+    esac
     exit 1
 }
+refuse() { NORESUME=1; die "$@"; }   # the message itself names the way on: no "resume at this step" line
 trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
 trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
 trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
@@ -288,7 +297,11 @@ live() { # live old|new: the three containers run that image; the app that Frank
     for c in "${APPS[@]}"; do expect "$c chạy hộp (id)" "$(ctr_img "$c")" "$i"; done
     expect "PHP|FrankenPHP của app" "$(versions)" "$v"
 }
-init_of() { docker inspect -f '{{.HostConfig.Init}}' bsweb_prod_scheduler; }
+init_of() { # true or false: docker prints <nil> for a container created without `init`
+    local x
+    x=$(docker inspect -f '{{.HostConfig.Init}}' bsweb_prod_scheduler) || return 1
+    if [ "$x" = true ]; then echo true; else echo false; fi
+}
 no_admin_password() { # a recreate re-reads .env: still no app process holds the superuser password (prints SET/empty and a count only)
     local c x
     for c in "${APPS[@]}"; do
@@ -420,15 +433,18 @@ no_later() { # steps 2 and 3: not after the wave finished; past TARGET only when
     local h
     h=$(git -C "$PROD" rev-parse HEAD)
     if after_target "$h" && [ -z "$FIN" ]; then
-        [ "$CUR" != 1 ] || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF 2"
+        [ "$CUR" != 1 ] || refuse "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF 2"
         same_server_files "$h" || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $CTX: không chạy tiếp bước $CUR. Nhắn AI"
-        if [ "$CUR" = "$START" ]; then   # that release's own restarts and errors are not the wave's: measure from this resume
+        # that release's own restarts and errors are not the wave's: measure from the first resume after it, once per
+        # release (a second resume keeps the start, or it would hide the errors of the first)
+        if [ "$CUR" = "$START" ] && [ "$(cat "$STATE/measured" 2>/dev/null || true)" != "$h" ]; then
             backends > "$STATE/backends-before"
             date -u +%FT%TZ > "$STATE/t2"
+            printf '%s\n' "$h" > "$STATE/measured"
         fi
         echo "LƯU Ý prod đã ở ${h:0:8}, sau đích ${TARGET:0:8} (bộ khung đã deploy tiếp khi đợt này còn dở): chạy tiếp phần còn lại trên commit đó"
     fi
-    [ -z "$FIN" ] || die "script này đã XONG lúc $(cat "$STATE/done"): không làm lại bước $CUR. Kiểm tra lại: bash $SELF 4 ; lùi: bash $SELF rollback"
+    [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"): không làm lại bước $CUR. Kiểm tra lại: bash $SELF 4 ; lùi: bash $SELF rollback"
 }
 
 s0() {
@@ -438,10 +454,10 @@ s0() {
     if [ -z "$ro" ]; then
         take_lock
         moved
-        [ -z "$MIXED" ] || die "prod đã đổi một phần: không làm lại bước 0. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
-        [ -z "$FIN" ] || die "script này đã XONG lúc $(cat "$STATE/done"); không làm lại"
-        if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ] && after_target "$(git -C "$PROD" rev-parse HEAD)"; then die "đợt này còn dở và bộ khung đã deploy tiếp: không làm lại bước 0. Chạy tiếp: bash $SELF 2"; fi
-        rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3" "$STATE/keys" "$STATE/vk-after"
+        [ -z "$MIXED" ] || refuse "prod đã đổi một phần: không làm lại bước 0. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
+        [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"); không làm lại"
+        if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ] && after_target "$(git -C "$PROD" rev-parse HEAD)"; then refuse "đợt này còn dở và bộ khung đã deploy tiếp: không làm lại bước 0. Chạy tiếp: bash $SELF 2"; fi
+        rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3" "$STATE/keys" "$STATE/vk-after" "$STATE/measured"
         [ -n "$WANT_TARGET" ] || die "thiếu commit đích (TARGET): bash $SELF run <OLD> <TARGET>"
     fi
     [ -n "$WANT_OLD" ] || die "thiếu commit prod (OLD)"
@@ -508,7 +524,7 @@ s1() { # prepare while the old stack serves: nothing running, the checkout or bs
     local d a f t x m
     take_lock
     moved; load; no_later
-    [ -z "$MIXED" ] || die "prod đã đổi một phần: bước 1 chỉ chạy trước khi đổi. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
+    [ -z "$MIXED" ] || refuse "prod đã đổi một phần: bước 1 chỉ chạy trước khi đổi. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
     need_state s0-ok 0
     fresh "$STATE/s0-ok" "Lần kiểm tra bước 0"
     expect "prod vẫn ở OLD" "$(git -C "$PROD" rev-parse HEAD)" "$OLD"
@@ -553,6 +569,10 @@ s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not tou
     head=$(git -C "$PROD" rev-parse HEAD)
     [ "$head" = "$OLD" ] || on_wave "$head" || die "prod ở commit lạ $head"
     [ "$head" != "$OLD" ] || fresh "$STATE/s0-ok" "Số đo 'trước' của bước 0"
+    # past TARGET a rollback leaves the checkout and Valkey, so a switch made here could not be undone
+    if after_target "$head" && [ "$(ctr_img "$VK")" != "$VK_NEW" ]; then
+        refuse "Valkey chưa đổi mà bộ khung đã deploy tiếp (prod ở ${head:0:8}): đổi Valkey lúc này thì script không lùi lại được, nên không đổi gì. Nhắn AI"
+    fi
     tree_clean
     expect "tag $IMAGE vẫn là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
     ids_of "${APPS[@]}" > "$STATE/apps-before-vk"
@@ -620,7 +640,10 @@ s4() {
     take_lock
     moved; load
     x=$(git -C "$PROD" rev-parse HEAD)
-    if after_target "$x" && [ -n "$FIN" ]; then die "đợt này đã XONG lúc $(cat "$STATE/done") và prod đã ở ${x:0:8}, sau đích: không còn gì để kiểm ở đây"; fi
+    if after_target "$x" && [ -n "$FIN" ]; then refuse "đợt này đã XONG lúc $(cat "$STATE/done") và prod đã ở ${x:0:8}, sau đích: không còn gì để kiểm ở đây"; fi
+    # a release after the wave restarts containers and logs errors of its own: only a resume at 2 or 3 measures again
+    if after_target "$x" && [ "$START" = 4 ]; then refuse "bộ khung đã deploy tiếp (prod ở ${x:0:8}) khi đợt này còn dở: phải đo lại từ đầu bước 3. Chạy: bash $SELF 3"; fi
+    if after_target "$x"; then RESUME=3; fi
     need_state s3-ok 3; need_state t2 2; need_state t3-up 3
     on_wave "$x" || die "prod ở commit $x, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $CTX)"
     echo "OK   commit prod = $x"
@@ -629,6 +652,7 @@ s4() {
     MIXED=1
     HINT="Nếu website đang lỗi trang (mở thử https://$HOST/): lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
     rm -f "$STATE/done"
+    FIN=   # a failed check of a finished wave is a wave not finished
     live new
     healthy
     expect "scheduler chạy dưới init (HostConfig.Init)" "$(init_of)" "true"
@@ -736,7 +760,7 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
     x=$(restarts)
     [ -z "$x" ] || echo "LƯU Ý container từng tự khởi động lại: $x"
     MIXED=
-    rm -f "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE/s3-ok" "$STATE/s4-ok" "$STATE/done"
+    rm -f "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE/measured" "$STATE/s3-ok" "$STATE/s4-ok" "$STATE/done"
     # past TARGET the checkout and Valkey stay, so steps 1 and 2 stay done and the wave can be finished later
     [ -n "$IMGONLY" ] || rm -f "$STATE"/s*-ok "$STATE/keys" "$STATE/vk-after"
     DONE=1
