@@ -140,3 +140,24 @@ Canvas bản 1797475368-3304, project/21-ten-mien.dc.html (owner sửa sau #1605
 Không port lại phần đã khớp; chỉ sửa chỗ lệch (lang/*.json đủ khóa theo en.json).
 ```
 
+## Việc 12. Nhắc bật bảo mật sau khi đăng nhập: ba lớp, không chặn việc (owner 17/12/2026 09:23, 10:43)
+
+- **Issue:** mở issue mới «Nhắc bật bảo mật sau đăng nhập: ba lớp» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** sau khi PR của Việc 10 merge (cùng partial step-two; không mở hai PR cùng sửa một file). Lớp 2 và 3 (khung, Tài khoản) làm được ngay trong PR riêng.
+- **Xong khi:** PR merge theo **tầng owner** (§2 đăng nhập/tài khoản: review Opus + Fable 5.2 trên đúng head); ảnh so bảng đủ trạng thái; admin preview + axe + contrast đạt.
+
+```
+Owner: «sau khi đăng nhập rồi, nếu người dùng chưa bật các tuỳ chọn nâng cao để bảo mật thì cũng nên có khuyến cáo ở đâu đó … nhưng không được làm ảnh hưởng đến các công việc của người dùng»; 10:43 «tự động xử lý theo khuyến nghị tốt nhất phù hợp».
+Bảng: canvas bản 1797479382-18c7 trở lên — project/c-buoc-2-dang-nhap.dc.html (pha «offer»), project/01-khung-quan-tri.dc.html (chấm ảnh đại diện + dòng menu, prop «secTodo»), project/23-tai-khoan-cua-toi.dc.html (thẻ «Kiểm tra bảo mật», prop «codesLeftSim»).
+Việc nên làm của tài khoản (một nguồn dùng chung cho cả ba lớp, xếp an toàn nhất trước):
+ 1. Chưa có khóa truy cập cho đúng địa chỉ (và trình duyệt hỗ trợ — chỉ biết ở trình duyệt) → «Thêm khóa truy cập».
+ 2. Bước 2 đang là mã qua email → «Bật ứng dụng xác thực» (mức cảnh báo).
+ 3. Đã bật ứng dụng xác thực mà two_factor_recovery_codes còn < 3 mã → «Tạo lại mã khôi phục» (mức cảnh báo).
+ Tính từ dữ liệu sẵn có (passkeys, two_factor_*), không thêm bảng; nếu cần lưu «Để sau» theo người dùng thì đó là cột/schema → COUNCIL trước (đề xuất: dùng lại chỗ lưu offerLater/offerNoAsk hiện có nếu đủ).
+Lớp 1 — sau bước 2 (PasskeySecondStep offerLater/offerNoAsk): chỉ khi vừa qua bằng MÃ (qua bằng khóa truy cập thì không nhắc). Hiện MỘT việc đầu danh sách trên, đúng câu chữ/biểu tượng/nút của bảng. Khóa truy cập: nút tạo ngay như hiện có; hai việc kia: nút đưa tới Tài khoản của tôi › Bảo mật đúng mục. «Để sau» = 7 ngày sau mới nhắc lại (nhắc không giới hạn số lần); «Không hỏi lại trên máy này» chỉ có với việc khóa truy cập (như cũ). Không còn việc → vào thẳng.
+Lớp 2 — khung quản trị: chấm nhỏ trên ảnh đại diện (vàng = việc 2/3, xanh = chỉ còn việc 1) + một dòng «Bảo mật tài khoản» trong menu tài khoản kèm tên việc; aria-label nút tài khoản thêm « · 1 việc bảo mật nên làm». Ẩn khi đang xem với tư cách người khác (impersonation). Không banner, không thẻ trên tổng quan, không popup.
+Lớp 3 — Tài khoản của tôi › Bảo mật: thẻ «Kiểm tra bảo mật» đứng đầu tab: chip «Tài khoản an toàn» / «N việc nên làm», danh sách theo thứ tự trên + «Thiết bị đang đăng nhập» (trung tính); làm xong việc nào thì dòng đó thành «Đã xong» và chấm ở ảnh đại diện tự mất.
+Không ép bật (không chặn đăng nhập vì thiếu khóa/ứng dụng); đo tỉ lệ bật trước khi tính tới bắt buộc.
+Test (Pest): danh sách việc theo từng tổ hợp (khóa có/không × ứng dụng/email × số mã khôi phục); qua bằng khóa → không nhắc; «Để sau» → không nhắc trong 7 ngày, nhắc lại sau đó; impersonation → không chấm; quyền + Query Budget không đổi (không thêm truy vấn N+1 ở khung — tính một lần mỗi request, eager).
+```
+
