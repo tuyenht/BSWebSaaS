@@ -98,7 +98,7 @@ it('renders contact cards with tel and mailto links and a hidden h2 when there i
     ]]]);
 
     expect(substr_count($html, '<li class="sf-contact-card">'))->toBe(3)
-        ->and($html)->toContain('<h2 class="sr-only">Thông tin liên hệ</h2>')
+        ->and($html)->toMatch('~<h2 class="sr-only" id="sf-map-h-[0-9a-f]{8}">Thông tin liên hệ</h2>~')
         ->and($html)->toContain('href="tel:0901234567"')
         ->and($html)->toContain('href="mailto:lienhe@mau.test"')
         ->and($html)->toContain('<h3 class="sf-contact-card__title">Trụ sở &amp; Nhà máy</h3>')

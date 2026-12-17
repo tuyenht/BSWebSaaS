@@ -125,7 +125,7 @@
     <section class="lead-form" id="{{ $sfFormId }}">
 @endif
         @if (! empty($heading))
-            <h2 class="lead-form__heading">{{ $heading }}</h2>
+            <h2 class="lead-form__heading"@if ($sfCard && $sfBranches === []) id="{{ $sfFormId }}--heading"@endif>{{ $heading }}</h2>
         @endif
 @if (! empty($props['description']))
         <p class="lead-form__description">{{ $props['description'] }}</p>
@@ -309,7 +309,7 @@
 @if ($sfBranches !== [])
         @include('theme::partials.branch-map', ['places' => $sfBranches, 'callLink' => $callLink ?? null, 'uid' => $sfFormId.'-map'])
 @else
-        @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => __('storefront.map'), 'box' => 'lead-form__map', 'open' => \App\Modules\Theme\Components\MapLink::open((string) $sfMap)])
+        @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => __('storefront.map'), 'box' => 'lead-form__map', 'focus' => empty($heading) ? null : $sfFormId.'--heading'])
 @endif
 @endif
     </section>

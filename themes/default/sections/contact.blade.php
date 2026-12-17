@@ -4,11 +4,12 @@
      a small line of working hours under the address. --}}
 @php($sfMap = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts')))
 @php($sfZalo = is_string($props['zalo'] ?? null) ? \App\Modules\Theme\Components\ButtonLink::zalo($props['zalo']) : null)
+@php($sfHid = $sfMap === null ? null : 'sf-map-h-'.substr(md5((string) $sfMap.($props['heading'] ?? '')), 0, 8))
 <section class="contact contact--cards">
 @if (! empty($props['heading']))
-    <h2 class="contact__heading">{{ $props['heading'] }}</h2>
+    <h2 class="contact__heading"@if ($sfHid !== null) id="{{ $sfHid }}"@endif>{{ $props['heading'] }}</h2>
 @else
-    <h2 class="sr-only">{{ __('storefront.contact_info') }}</h2>
+    <h2 class="sr-only"@if ($sfHid !== null) id="{{ $sfHid }}"@endif>{{ __('storefront.contact_info') }}</h2>
 @endif
     <ul class="sf-contact-cards">
 @if (! empty($props['phone']))
@@ -51,13 +52,16 @@
 @endif
     </ul>
 @if ($sfMap !== null)
-    @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'sf-map', 'open' => \App\Modules\Theme\Components\MapLink::open($sfMap, is_string($props['address'] ?? null) ? $props['address'] : null)])
+    @include('theme::partials.sf-map-open', ['open' => \App\Modules\Theme\Components\MapLink::open($sfMap, is_string($props['address'] ?? null) ? $props['address'] : null)])
+    @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'sf-map', 'focus' => $sfHid])
 @endif
 </section>
 @else
+@php($sfMapPlain = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts')))
+@php($sfHidPlain = $sfMapPlain === null || empty($props['heading']) ? null : 'sf-map-h-'.substr(md5($sfMapPlain.$props['heading']), 0, 8))
 <section class="contact">
     @if (! empty($props['heading']))
-        <h2 class="contact__heading">{{ $props['heading'] }}</h2>
+        <h2 class="contact__heading"@if ($sfHidPlain !== null) id="{{ $sfHidPlain }}"@endif>{{ $props['heading'] }}</h2>
     @endif
     @if (! empty($props['address']))
         <p class="contact__address">{{ $props['address'] }}</p>
@@ -73,10 +77,11 @@
     @if (! empty($props['email']))
         <a class="contact__email" href="{{ 'mailto:'.$props['email'] }}">{{ $props['email'] }}</a>
     @endif
-    @if (($sfMapPlain = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts'))) !== null)
+    @if ($sfMapPlain !== null)
         {{-- Tenant's own map embed URL (scheme-checked at save, host-checked here against cms.map_hosts);
              it loads only when the visitor presses the placeholder's button, in the same fixed box (no CLS). --}}
-        @include('theme::partials.sf-map-load', ['src' => $sfMapPlain, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'contact__map', 'open' => \App\Modules\Theme\Components\MapLink::open($sfMapPlain, is_string($props['address'] ?? null) ? $props['address'] : null)])
+        @include('theme::partials.sf-map-open', ['open' => \App\Modules\Theme\Components\MapLink::open($sfMapPlain, is_string($props['address'] ?? null) ? $props['address'] : null)])
+        @include('theme::partials.sf-map-load', ['src' => $sfMapPlain, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'contact__map', 'focus' => $sfHidPlain])
     @endif
 </section>
 @endif

@@ -42,48 +42,74 @@ function mapClickPage(array $blocks): string
     return test()->get('http://mau.platform.test/ban-do')->assertOk()->getContent();
 }
 
-/** The part of the page from the map's column to its end. */
+/** The map's column: the box with its button and note. */
 function mapColumn(string $html): string
 {
     $at = strpos($html, '<div class="sf-map__col">');
     expect($at)->not->toBeFalse();
 
-    return substr($html, (int) $at, (int) strpos($html, '</a>', (int) $at) + 4 - (int) $at);
+    return substr($html, (int) $at, (int) strpos($html, '</p>', (int) $at) + 4 - (int) $at);
 }
 
-it('draws the contact cards map as a placeholder with a button and an open-in-Google-Maps link, and no frame', function (): void {
+const OPEN_CARDS = '<a class="sf-map__btn sf-map__open" href="https://www.google.com/maps/search/?api=1&amp;query=KCN%20Th%C4%83ng%20Long%2C%20H%C3%A0%20N%E1%BB%99i" target="_blank" rel="noopener">Mở Google Maps';
+
+it('draws the contact cards map as a placeholder, with the open link under the info list and the focus on the heading', function (): void {
     $html = mapClickPage([['type' => 'contact', 'props' => [
         'variant' => 'cards', 'heading' => 'Liên hệ xưởng', 'address' => 'KCN Thăng Long, Hà Nội', 'map_embed' => MAP_PB,
     ]]]);
     $column = mapColumn($html);
+    preg_match('/<h2 class="contact__heading" id="([^"]+)">Liên hệ xưởng/', $html, $heading);
 
     expect($html)->not->toContain('<iframe')
         ->and(substr_count($html, 'https://www.google.com/maps/embed'))->toBe(1)                  // only in data-src
-        ->and($column)->toContain('<div class="sf-map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Liên hệ xưởng">')
+        ->and($heading)->toHaveCount(2)
+        ->and($column)->toContain('<div class="sf-map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Liên hệ xưởng" data-focus="'.$heading[1].'">')
         ->and($column)->toContain('<button type="button" class="sf-map__btn">')
         ->and($column)->toContain('Xem bản đồ</button>')
         ->and($column)->toContain('<p class="sf-map__note">Bản đồ tải khi bạn bấm</p>')
-        ->and($column)->toContain('<a class="sf-map__btn sf-map__open" href="https://www.google.com/maps/search/?api=1&amp;query=KCN%20Th%C4%83ng%20Long%2C%20H%C3%A0%20N%E1%BB%99i" target="_blank" rel="noopener">Mở Google Maps')
-        ->and($column)->toContain('<span class="sr-only"> (mở thẻ mới)</span></a>')
+        ->and($column)->not->toContain('sf-map__open')                                            // the link is not in the map's column
+        ->and($html)->toContain(OPEN_CARDS)
+        ->and($html)->toContain('<span class="sr-only"> (mở thẻ mới)</span></a>')
+        ->and(strpos($html, 'sf-contact-card__text'))->toBeLessThan(strpos($html, OPEN_CARDS))      // under the info list …
+        ->and(strpos($html, OPEN_CARDS))->toBeLessThan(strpos($html, 'data-sf-map'))                 // … and before the map
         ->and($html)->toContain('<script type="module" src="/resources/js/sf-map.js"></script>');
 });
 
-it('draws the plain contact map the same way, sized by its own box', function (): void {
-    $html = mapClickPage([['type' => 'contact', 'props' => ['address' => 'Số 1 Lê Lợi', 'map_embed' => MAP_PB]]]);
+it('names the hidden heading as the focus target when the cards block has none of its own', function (): void {
+    $html = mapClickPage([['type' => 'contact', 'props' => ['variant' => 'cards', 'address' => 'Số 1 Lê Lợi', 'map_embed' => MAP_PB]]]);
+    preg_match('/<h2 class="sr-only" id="([^"]+)">/', $html, $heading);
 
-    expect($html)->not->toContain('<iframe')
-        ->and($html)->toContain('<div class="contact__map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Bản đồ">')
-        ->and(mapColumn($html))->toContain('href="https://www.google.com/maps/search/?api=1&amp;query=S%E1%BB%91%201%20L%C3%AA%20L%E1%BB%A3i"');
+    expect($heading)->toHaveCount(2)->and($html)->toContain('data-focus="'.$heading[1].'"');
 });
 
-it('draws the map beside a form as a placeholder whose link opens the map\'s own centre', function (): void {
-    $html = mapClickPage([['type' => 'form', 'props' => ['form_key' => 'contact', 'map_embed' => MAP_PB]]]);
-    $column = mapColumn($html);
+it('draws the plain contact map the same way, the link before it', function (): void {
+    $html = mapClickPage([['type' => 'contact', 'props' => ['address' => 'Số 1 Lê Lợi', 'map_embed' => MAP_PB]]]);
+    $open = 'href="https://www.google.com/maps/search/?api=1&amp;query=S%E1%BB%91%201%20L%C3%AA%20L%E1%BB%A3i"';
 
     expect($html)->not->toContain('<iframe')
-        ->and($column)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Bản đồ">')
+        ->and($html)->toContain('<div class="contact__map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Bản đồ">')   // no heading: no data-focus
+        ->and($html)->toContain($open)
+        ->and(strpos($html, $open))->toBeLessThan(strpos($html, 'data-sf-map'));
+});
+
+it('points the plain block\'s focus at its heading when it has one', function (): void {
+    $html = mapClickPage([['type' => 'contact', 'props' => ['heading' => 'Liên hệ', 'address' => 'Số 1', 'map_embed' => MAP_PB]]]);
+    preg_match('/<h2 class="contact__heading" id="([^"]+)">Liên hệ/', $html, $heading);
+
+    expect($heading)->toHaveCount(2)->and($html)->toContain('data-focus="'.$heading[1].'"');
+});
+
+it('draws the map beside a form as a placeholder with no open link, focusing the form heading', function (): void {
+    $html = mapClickPage([['type' => 'form', 'props' => ['form_key' => 'contact', 'heading' => 'Gửi câu hỏi', 'map_embed' => MAP_PB]]]);
+    $column = mapColumn($html);
+    preg_match('/<h2 class="lead-form__heading" id="([^"]+)">/', $html, $heading);
+
+    expect($html)->not->toContain('<iframe')
+        ->and($heading)->toHaveCount(2)
+        ->and($column)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="'.e(MAP_PB).'" data-title="Bản đồ" data-focus="'.$heading[1].'">')
         ->and($column)->toContain('<button type="button" class="sf-map__btn">')
-        ->and($column)->toContain('href="https://www.google.com/maps/search/?api=1&amp;query=21.29902948043917%2C105.85833024594946" target="_blank" rel="noopener"')
+        ->and($html)->not->toContain('sf-map__open')
+        ->and($html)->not->toContain('Mở Google Maps')
         ->and($html)->toContain('src="/resources/js/sf-map.js"');
 });
 

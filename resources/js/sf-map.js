@@ -2,7 +2,7 @@
 // a page with one. The server prints a placeholder with a real button and keeps the map's address in
 // data-src, so nothing is requested from the map host until the visitor presses the button. On the
 // press the map's frame takes the placeholder's place in the same box (the box keeps its size, so
-// nothing below moves) and the focus moves to it, so a keyboard user stays in place.
+// nothing below moves) and the focus moves to the block's heading (else the box), so a keyboard user stays in place.
 const ADDRESS = /^(?:https?:\/\/|\/(?!\/))/i;
 
 for (const box of document.querySelectorAll('[data-sf-map]')) {
@@ -21,6 +21,13 @@ for (const box of document.querySelectorAll('[data-sf-map]')) {
         frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
         box.replaceChildren(frame);
         box.classList.add('sf-map__box--on');
-        frame.focus();
+        // Focus goes to the block's heading, as the board does; the frame is next in reading order. A block
+        // without a heading focuses the map region itself.
+        const heading = box.dataset.focus ? document.getElementById(box.dataset.focus) : null;
+        const target = heading || box;
+        if (!target.hasAttribute('tabindex')) {
+            target.setAttribute('tabindex', '-1');
+        }
+        target.focus();
     }, { once: true });
 }

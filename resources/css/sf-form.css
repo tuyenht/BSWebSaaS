@@ -223,6 +223,17 @@
     transition: background-color 0.2s;
 }
 
+.sf-map__open {
+    display: flex;
+    width: fit-content;
+    margin-top: 1.5rem;
+}
+
+.sf-map__open + .sf-map__col,
+.sf-map__open + .contact__map {
+    margin-top: 1.5rem;
+}
+
 .sf-map__btn:hover {
     background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
 }
@@ -651,10 +662,10 @@
         height: 100%;
     }
 
+    /* Beside the form the map takes the board's 4:3 box; full-width maps keep their fixed height. */
     .lead-form--map .lead-form__map {
-        flex: 1;
         height: auto;
-        min-height: 20rem;
+        aspect-ratio: 4 / 3;
     }
 }
 
