@@ -604,3 +604,22 @@
     width: min(1.5rem, calc(0.875rem + var(--user-text-boost)));
     height: min(1.5rem, calc(0.875rem + var(--user-text-boost)));
 }
+
+/* a confirmation's own note line (bsConfirm `note`): icon + text, left-aligned under the question */
+.bs-swal-text {
+    margin: 0;
+}
+
+.bs-swal-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    text-align: start;
+    color: var(--color-text);
+
+    & > svg {
+        flex: none;
+        margin-top: 0.125rem;
+    }
+}
