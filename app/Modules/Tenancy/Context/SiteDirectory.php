@@ -133,6 +133,23 @@ final readonly class SiteDirectory
     }
 
     /**
+     * The website's own domain that is its primary one, by the rule it is served on
+     * (SiteResolver::primaryOf: verified and not failing), or null while it goes by its platform
+     * subdomain. Read from the database.
+     */
+    public function ownPrimaryOf(int $siteId): ?string
+    {
+        $primary = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('is_primary', true)
+            ->whereNotNull('verified_at')
+            ->whereNull('failing_since')
+            ->first(['hostname', 'kind']);
+
+        return $primary !== null && $primary->kind !== 'subdomain' ? $primary->hostname : null;
+    }
+
+    /**
      * Every host name of the platform — or only of the websites on $planId — handed to $each $size at
      * a time, walked by id (never the whole table at once). A website on the plan is one that carries
      * it or whose customer is on it: what Entitlement reads from it, whichever of the two it reads.

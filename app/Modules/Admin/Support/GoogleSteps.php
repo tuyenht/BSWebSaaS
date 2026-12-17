@@ -7,8 +7,8 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Entitlement\Entitlement;
-use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -130,15 +130,8 @@ final class GoogleSteps
         $kept = self::stored($value(self::GROUP, self::KEY));
         $codes = array_column(SiteVerification::tags($value('storefront', 'verification')), 'name');
 
-        // The primary domain, by the rule the website is served on (SiteResolver::primaryOf): verified and
-        // not failing. Only one of the website's own counts; the platform's address is never on Google.
-        $primary = Domain::query()
-            ->where('site_id', app(CurrentSite::class)->id())
-            ->where('is_primary', true)
-            ->whereNotNull('verified_at')
-            ->whereNull('failing_since')
-            ->first(['hostname', 'kind']);
-        $domain = $primary !== null && $primary->kind !== 'subdomain' ? $primary->hostname : null;
+        // Only a domain of the website's own counts; the platform's address is never on Google.
+        $domain = app(SiteDirectory::class)->ownPrimaryOf(app(CurrentSite::class)->id());
 
         $done = [
             'v' => in_array(SiteVerification::PROVIDERS['google']['meta'], $codes, true),
