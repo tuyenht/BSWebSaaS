@@ -312,7 +312,7 @@ final class AdminServiceProvider extends ServiceProvider
         VerifyEmail::createUrlUsing(fn (User $notifiable): string => AdminPlane::accountSignedRoute(
             'verification.verify',
             now()->addMinutes(Cast::int(config('auth.verification.expire'), 60)),
-            ['id' => $notifiable->getKey(), 'hash' => sha1($notifiable->getEmailForVerification())],
+            ['id' => $notifiable->ulid, 'hash' => sha1($notifiable->getEmailForVerification())],
         ));
         // Through the platform's shared outbox (the link verifies the account on every website, so a
         // website's own mail server must never see it), still in the website's mail log.
