@@ -47,14 +47,31 @@ it('verifies through a ulid link on a website and on the platform console', func
     'platform' => ['platform.verification.verify', 'http://platform.bswebsaas.test', 'platform.login'],
 ]);
 
-it('still opens a link signed with the numeric id before the change', function (): void {
+it('still opens a link signed with the numeric id before the change', function (string $route, string $root, string $login): void {
+    seedTenancy();
+    URL::forceRootUrl($root);
+    $user = User::factory()->unverified()->create();
+
+    $this->get(verifyLinkFor($route, (string) $user->id, $user))->assertRedirect(route($login));
+
+    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+})->with([
+    'website' => ['admin.verification.verify', 'http://a.test', 'admin.login'],
+    'platform' => ['platform.verification.verify', 'http://platform.bswebsaas.test', 'platform.login'],
+]);
+
+it('refuses a signed ulid link whose hash is of another address', function (): void {
     seedTenancy();
     URL::forceRootUrl('http://a.test');
     $user = User::factory()->unverified()->create();
 
-    $this->get(verifyLinkFor('admin.verification.verify', (string) $user->id, $user))->assertRedirect(route('admin.login'));
+    $link = URL::temporarySignedRoute('admin.verification.verify', now()->addMinutes(30), [
+        'id' => $user->ulid,
+        'hash' => sha1('someone-else@example.com'),
+    ]);
+    $this->get($link)->assertForbidden();
 
-    expect($user->fresh()?->hasVerifiedEmail())->toBeTrue();
+    expect($user->fresh()?->hasVerifiedEmail())->toBeFalse();
 });
 
 it('refuses a signed link whose key names no account, without a server error', function (string $key): void {
@@ -69,7 +86,9 @@ it('refuses a signed link whose key names no account, without a server error', f
     'unknown ulid' => ['01JZZZZZZZZZZZZZZZZZZZZZZZ'],
     'not a key' => ['abc'],
     'past bigint' => ['99999999999999999999'],
-    'leading zero' => ['0'],
+    'zero' => ['0'],
+    'leading zero' => ['012'],
+    'trailing newline' => ["12\n"],
 ]);
 
 it('refuses a ulid link whose signature was not made by the platform', function (): void {

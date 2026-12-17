@@ -132,7 +132,7 @@ class User extends Authenticatable implements MustVerifyEmail
             return static::query()->where('ulid', $key)->first();
         }
 
-        return preg_match('/^[1-9][0-9]{0,17}$/', $key) === 1 ? static::query()->find((int) $key) : null;
+        return preg_match('/\A[1-9][0-9]{0,17}\z/', $key) === 1 ? static::query()->find((int) $key) : null;
     }
 
     /**
