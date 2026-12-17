@@ -600,7 +600,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
     expect($to)->not->toBeNull();
     file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
-    // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
+    // «Đăng nhập hỗ trợ» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
     $this->flushSession();
