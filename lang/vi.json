@@ -767,6 +767,8 @@
     "entries.row_stale": "Bài này vừa được người khác thay đổi — danh sách đã được tải lại.",
     "entries.category_required": "Vui lòng chọn danh mục cho bài viết.",
     "entries.category_invalid": "Danh mục không hợp lệ.",
+    "entries.post_parent_refused": "Bài viết không đặt dưới trang cha được — chỉ trang mới có trang cha.",
+    "entries.err_not_utf8": "Đoạn chữ này có ký tự không đọc được (không phải mã UTF-8). Hãy lưu lại nguồn dạng UTF-8 rồi thử lại.",
     "entries.unnamed": "(không tên)",
     "auth.welcome": "Đăng nhập Hệ thống",
     "auth.email_label": "Tài khoản",
