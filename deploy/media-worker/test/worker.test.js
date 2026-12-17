@@ -170,6 +170,9 @@ test('an svg is served as itself under the sandbox, with or without a width, and
       assert.equal(res.headers.get('Content-Type'), 'image/svg+xml', p);
       assert.equal(res.headers.get('Content-Disposition'), null, p);
       assertSafe(res, p);
+      const head = await get(p, e, {}, 'HEAD');
+      assert.equal(head.headers.get('Content-Type'), 'image/svg+xml', `HEAD ${p}`);
+      assertSafe(head, `HEAD ${p}`);
     }
     assert.equal(asked, 0);
   } finally {

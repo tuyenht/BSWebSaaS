@@ -101,8 +101,9 @@ export default {
       return shortLived(await serveRaw(request, env, key, type));
     }
 
-    // Only raster output we asked for or that cf.image passes through; anything else (an svg, a
-    // body that is not an image) falls back to the master under its extension's type.
+    // Only raster output we asked for or that cf.image passes through; anything else (a vector or a
+    // body that is not an image, from a raster master that did not transform) falls back to the
+    // master under its extension's type. An svg master never gets here: (b) serves it as itself.
     const outType = (resp.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (!RASTER.has(outType)) return shortLived(await serveRaw(request, env, key, type));
     const headers = new Headers();
