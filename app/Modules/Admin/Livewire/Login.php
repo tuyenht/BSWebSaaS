@@ -176,7 +176,12 @@ final class Login extends Component
         // website's own host, where a customer domain may ask no bot check) an operator's right password
         // is answered exactly like a wrong one — the same line, the same audit action, both counters kept
         // — so a website's sign-in page can neither be used to guess an operator's password nor
-        // confirm one, and the console's check cannot be side-stepped.
+        // confirm one, and the console's check cannot be side-stepped. Equal timing rests on Argon2id's
+        // cost: Auth::validate() keeps a wrong password inside a 200 ms Timebox but returns at once on a
+        // right one. A verify at the configured cost (about 280 ms measured) already outlasts the box, so
+        // a right and a wrong password both take one verify and differ only by the queries above (about
+        // 1 ms). Lowering ARGON_* until a verify fits inside 200 ms would make an operator's right
+        // password answer measurably faster here than a wrong one.
         if (! AdminPlane::isPlatform() && app(PlatformAccess::class)->isOperator($user)) {
             Audit::record('auth.login.failed', [
                 'actor_label' => $this->email,
