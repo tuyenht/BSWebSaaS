@@ -6315,6 +6315,7 @@
     "admin.gs.hint.name": "The name visitors see on the browser tab, header, footer and emails. It may be short; one version per language.",
     "admin.gs.hint.description": "A short introduction — shown in the footer and at the top of the Contact page.",
     "admin.gs.hint.legalName": "Write it exactly as on the licence. Shared by every language — shown in the footer and on invoices.",
+    "admin.gs.hint.license_text": "Business registration is issued by the Department of Finance since 01/03/2025 (before that, the Department of Planning and Investment) — write it exactly as on the licence.",
     "admin.gs.hint.moitOn": "A website that sells must be notified to the Ministry of Industry and Trade. Turn on to show the “Notified” mark in the footer.",
     "admin.gs.hint.provinceId": "The list of 34 provinces and cities from 01/07/2025. Addresses have only 2 levels, no districts.",
     "admin.gs.hint.wardId": "Only the wards and communes of :province are listed.",

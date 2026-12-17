@@ -6315,6 +6315,7 @@
     "admin.gs.hint.name": "访客在浏览器标签、页眉、页脚和邮件中看到的名称。可以简写；每种语言一个版本。",
     "admin.gs.hint.description": "简短介绍——显示在页脚和联系页面顶部。",
     "admin.gs.hint.legalName": "请与营业执照完全一致。所有语言通用——显示在页脚和发票上。",
+    "admin.gs.hint.license_text": "自2025年3月1日起，企业登记由财政厅颁发（此前为计划投资厅）——请与营业执照完全一致。",
     "admin.gs.hint.moitOn": "销售型网站需向工贸部备案。开启后页脚显示“已备案”标识。",
     "admin.gs.hint.provinceId": "自2025年7月1日起的34个省市名录。地址只有两级，没有郡/县。",
     "admin.gs.hint.wardId": "只显示属于 :province 的坊、社。",

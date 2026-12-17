@@ -6315,6 +6315,7 @@
     "admin.gs.hint.name": "Tên khách thấy trên thẻ trình duyệt, đầu trang, chân trang và email. Được viết tắt; mỗi ngôn ngữ một bản.",
     "admin.gs.hint.description": "Đoạn giới thiệu ngắn — hiện ở chân trang và đầu trang Liên hệ.",
     "admin.gs.hint.legalName": "Ghi đúng như trên giấy phép. Dùng chung cho mọi ngôn ngữ — hiện ở chân trang và hóa đơn.",
+    "admin.gs.hint.license_text": "Đăng ký doanh nghiệp do Sở Tài chính cấp từ 01/03/2025 (trước đó là Sở Kế hoạch và Đầu tư) — ghi đúng như trên giấy phép.",
     "admin.gs.hint.moitOn": "Website bán hàng cần thông báo với Bộ Công Thương. Bật để hiện biểu tượng “Đã thông báo” ở chân trang.",
     "admin.gs.hint.provinceId": "Danh mục 34 tỉnh, thành từ 01/07/2025. Địa chỉ chỉ còn 2 cấp, không có Quận/Huyện.",
     "admin.gs.hint.wardId": "Chỉ hiện phường, xã thuộc :province.",

@@ -127,9 +127,11 @@ it('shows neutral examples marked «Ví dụ:», never one customer\'s details',
         expect($html)->toContain('placeholder="Ví dụ: CÔNG TY TNHH ABC"')
             ->toContain('placeholder="Ví dụ: 0312345678"')
             ->toContain('placeholder="Ví dụ: Sở Tài chính TP. Hồ Chí Minh"')
+            // the placeholder stays short; why the issuer changed goes on the line under the field
+            ->toContain('Đăng ký doanh nghiệp do Sở Tài chính cấp từ 01/03/2025 (trước đó là Sở Kế hoạch và Đầu tư) — ghi đúng như trên giấy phép.')
+            ->not->toContain('placeholder="Ví dụ: Sở Kế hoạch')
             ->not->toContain('AN VINH')
-            ->not->toContain('An Vinh')
-            ->not->toContain('Kế hoạch và Đầu tư');
+            ->not->toContain('An Vinh');
     });
 });
 
