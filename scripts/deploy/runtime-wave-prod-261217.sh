@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runtime wave on prod, 17/12/2026: Valkey 8.1.12 -> 8.1.13, the app image on FrankenPHP 1.13.6 -> 1.14.1 (PHP stays
 # 8.5.13), and the scheduler under an init (`init: true`, so the orphaned runInBackground processes are reaped).
-# One squash commit on main carries all three: the two compose files, docker/frankenphp/Dockerfile and this script.
+# One squash commit on main carries all three (the files of WAVE_FILES), with the engine's hold-file check beside them.
 # The deploy engine stops on compose and docker/* paths (class `server`), so this one-off script carries the wave and
 # moves the prod checkout to the wave's merge commit; the next engine release then starts from that commit as OLD.
 # Built from the two December precedents that ran clean: plans/tools/runtime-valkey-prod-261130.sh (08/12, data copy,
@@ -30,8 +30,9 @@
 # Rollback = the checkout back to OLD first (so the app trio is recreated from OLD's compose file; a git that cannot write
 # does not hold the image back), then the app image, then Valkey back to 8.1.12. After a later engine release moved prod
 # past TARGET it puts back the app image only, and leaves the checkout and Valkey.
-# From just before step 2 moves the checkout until XONG or a rollback, a hold file stops the deploy engine: no release can
-# pass a half-done wave. (Should one have passed it all the same, the steps refuse and rollback puts back the image only.)
+# From just before step 2 moves the checkout until XONG or a rollback, a hold file stops every deploy engine that has the
+# check (this wave's commit and later; step 0 wants the dev tree there, since a release plan pins the engine of that tree).
+# Should an older engine have passed a half-done wave all the same, the steps refuse and rollback puts back the image only.
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
@@ -103,8 +104,12 @@ case "$MODE" in
     check) START=check; WANT_OLD=${2:-}; WANT_TARGET=${3:-} ;;
     run) START=0; WANT_OLD=${2:-}; WANT_TARGET=${3:-} ;;
     rollback|1|2|3|4) START=$MODE; WANT_OLD=; WANT_TARGET=; LOG_READ=${2:-} ;;
-    *) printf 'Cách dùng: bash %s check <OLD> [<TARGET>] | run <OLD> <TARGET> | 1-4 | rollback\n' "$0" >&2; exit 2 ;;
+    *) START= ;;
 esac
+# the word that accepts the errors already shown is for step 4 alone: at another step they have not happened yet
+if [ -z "$START" ] || { [ -n "$LOG_READ" ] && [ "$START $LOG_READ" != "4 log-da-xem" ]; }; then
+    printf 'Cách dùng: bash %s check <OLD> [<TARGET>] | run <OLD> <TARGET> | 1-4 | 4 log-da-xem | rollback\n' "$0" >&2; exit 2
+fi
 TS=$(date +%Y%m%d-%H%M%S)
 LOG=$DEV/plans/reports/$NAME-run-$TS.log
 ( umask 077 && : > "$LOG" && mkdir -p "$STATE" && chmod 700 "$STATE" ) || [ "$START" = rollback ]   # a full disk stops no rollback
@@ -120,6 +125,7 @@ rollback_lines() { # the exact lines, for a stop where the script itself cannot 
     printf '!!!!! Lùi tay nếu script không chạy được (theo thứ tự; dòng 2 chỉ khi prod còn ở %s):\n' "${TARGET:-<TARGET>}"
     printf '!!!!!   docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n' "$OLD_IMAGE" "$IMAGE" "$PROD"
     printf '!!!!!   cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n' "$PROD" "${OLD:-<OLD>}"
+    printf '!!!!!   khi cả hai dòng trên đã xong: rm -f %s   (bỏ chặn bộ khung deploy)\n' "$HOLD"
 }
 die() {
     if [ "$BASH_SUBSHELL" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
@@ -130,7 +136,7 @@ die() {
         rollback_lines >&2
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
-    [ ! -e "$HOLD" ] || printf '!!!!! Bộ khung deploy đang bị chặn (tệp %s) cho tới khi script này báo XONG: chạy tiếp hoặc lùi.\n' "$HOLD" >&2
+    [ ! -e "$HOLD" ] || ! hold_ours || printf '!!!!! Bộ khung deploy đang bị chặn (tệp %s) cho tới khi script này báo XONG: chạy tiếp hoặc lùi.\n' "$HOLD" >&2
     [ -n "$NORESUME" ] || case "$CUR" in
         -|check|rollback) ;;
         0) printf '!!!!! Khi AI bảo chạy lại: bash %s run %s %s\n' "$SELF" "${WANT_OLD:-<OLD>}" "${WANT_TARGET:-<TARGET>}" >&2 ;;
@@ -430,17 +436,24 @@ moved() { # MIXED=1 when part of the wave is on prod; FIN=1 when all of it is an
     [ "$(ctr_img "$VK" 2>/dev/null || true)" != "$VK_NEW" ] || MIXED=1
     [ "$(tag_id "$IMAGE")" != "$CANDIDATE" ] || { MIXED=1; n=1; }
     for c in "${APPS[@]}"; do [ "$(ctr_img "$c" 2>/dev/null || true)" != "$CANDIDATE" ] || { MIXED=1; n=$(( n + 1 )); }; done
-    if [ -s "$STATE/done" ] && [ "$n" = 4 ] && { [ "$h" = "$TARGET" ] || after_target "$h"; }; then MIXED=; FIN=1; fi
+    if [ -s "$STATE/done" ] && [ "$n" = 4 ] && { [ "$h" = "$TARGET" ] || after_target "$h"; }; then MIXED=; FIN=1; hold_off; fi   # a stop right after `done` was written
     return 0
 }
+hold_ours() { [ ! -s "$HOLD" ] || grep -q '^Đợt nâng máy chủ 17/12 ' "$HOLD"; }   # an empty one: cut short by a full disk or a power loss
 hold_on() { # from here a stop leaves prod half changed; another job's hold file is left as it is
-    [ -e "$HOLD" ] || printf 'Đợt nâng máy chủ 17/12 còn dở từ %s. Gỡ bằng cách chạy tiếp hoặc lùi: bash %s\n' "$(date '+%F %T')" "$SELF" > "$HOLD"
+    [ ! -s "$HOLD" ] || return 0
+    printf 'Đợt nâng máy chủ 17/12 còn dở từ %s. Gỡ bằng cách lùi: bash %s rollback (hoặc chạy tiếp bước đang dở: nhắn AI)\n' "$(date '+%F %T')" "$SELF" > "$HOLD.tmp" \
+        && mv -f "$HOLD.tmp" "$HOLD" && sync "$HOLD"
 }
-hold_off() { ! grep -q '^Đợt nâng máy chủ 17/12 ' "$HOLD" 2>/dev/null || rm -f "$HOLD"; }
+hold_off() {
+    ! hold_ours || rm -f "$HOLD" "$HOLD.tmp"
+    [ ! -e "$HOLD" ] || echo "LƯU Ý bộ khung deploy vẫn bị một việc khác chặn ($HOLD): $(head -c 300 "$HOLD")"
+}
 still_open() { # a step may go on: the wave is not finished and no release has passed it
     local h
     [ -z "$FIN" ] || refuse "đợt này đã XONG lúc $(cat "$STATE/done"): không còn bước nào phải chạy. Lùi: bash $SELF rollback"
     h=$(git -C "$PROD" rev-parse HEAD)
+    hold_ours || refuse "bộ khung deploy đang bị một việc khác chặn ($HOLD): $(head -c 300 "$HOLD"). Chưa đổi gì ở bước này; nhắn AI"
     ! after_target "$h" || refuse "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: có bản khác lên prod khi đợt này còn dở. Không chạy tiếp được; nhắn AI"
 }
 
@@ -454,13 +467,13 @@ s0() {
         [ -z "$MIXED" ] || refuse "prod đã đổi một phần: không làm lại bước 0. Dùng: bash $SELF 2, 3, 4 hoặc rollback"
         [ -z "$FIN" ] || refuse "script này đã XONG lúc $(cat "$STATE/done"); không làm lại"
         if [ -n "$TARGET" ] && [ -s "$STATE/s1-ok" ]; then still_open; fi
-        rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE/keys" "$STATE/vk-after"
+        rm -f "$STATE"/s*-ok "$STATE/done" "$STATE/t2" "$STATE/t3-up" "$STATE/log-seen" "$STATE/keys" "$STATE/vk-after"
         [ -n "$WANT_TARGET" ] || die "thiếu commit đích (TARGET): bash $SELF run <OLD> <TARGET>"
     fi
     [ -n "$WANT_OLD" ] || die "thiếu commit prod (OLD)"
     head=$(git -C "$PROD" log -1 --format=%H)
     echo "Prod đang ở $head ($(git -C "$PROD" log -1 --format=%s))"
-    [ ! -e "$HOLD" ] || grep -q '^Đợt nâng máy chủ 17/12 ' "$HOLD" || die "bộ khung deploy đang bị một việc khác chặn: $(head -c 300 "$HOLD")"
+    hold_ours || die "bộ khung deploy đang bị một việc khác chặn: $(head -c 300 "$HOLD")"
     expect "commit prod (dòng lệnh)" "$head" "$(git -C "$DEV" rev-parse --verify "$WANT_OLD^{commit}")"
     OLD=$head
     # containers and images
@@ -493,6 +506,7 @@ s0() {
     echo "Đích: $TARGET ($(git -C "$DEV" log -1 --format=%s "$TARGET"))"
     target_ok
     delta_ok "$DEV"
+    git -C "$DEV" merge-base --is-ancestor "$TARGET" HEAD || die "cây $DEV chưa tới đích ${TARGET:0:8}: kế hoạch phát hành lập ở đó sẽ dùng bộ khung chưa biết tệp chặn. Đưa cây dev lên main mới rồi chạy lại"
     ci_green
     [ -z "$ro" ] || return 0
     # a run: the prod checkout itself, then the "before" picture
@@ -615,7 +629,6 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     expect "Valkey chạy ảnh mới" "$(ctr_img "$VK")" "$VK_NEW"
     expect "tag lùi $KEEP" "$(tag_id "$KEEP")" "$OLD_IMAGE"
     expect "hộp đã thử $CANDIDATE_TAG" "$(tag_id "$CANDIDATE_TAG")" "$CANDIDATE"
-    [ -s "$STATE/t3" ] || date -u +%FT%TZ > "$STATE/t3"
     hold_on
     MIXED=1
     HINT="Website có thể đang lỗi (container chưa tạo lại xong). Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
@@ -631,13 +644,29 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     [ -s "$STATE/t3-up" ] || date -u +%FT%TZ > "$STATE/t3-up"
     date '+%F %T' > "$STATE/s3-ok"
 }
-log_stop() { # errors in the app log, every other check passed: a person or the AI reads them, then says so
-    if [ "$LOG_READ" = log-da-xem ]; then echo "LƯU Ý $1; đã có người xem log, coi là không do đợt này"; return 0; fi
+log_ok() { # both groups of errors are counted and shown before any stop; what is accepted is what a stop has shown, no more
+    local t2 up all n during since seen= x
+    t2=$(utc "$(cat "$STATE/t2")"); up=$(utc "$(cat "$STATE/t3-up")")
+    all=$(errors_since "$t2")
+    n=$(grep -c . <<<"$all" || true)
+    x=$(awk -v t="$up" 'substr($0, 1, 19) < t' <<<"$all")
+    during=$(grep -c . <<<"$x" || true)
+    since=$(( n - during ))
+    echo "     lỗi trong log app trong lúc đổi (Valkey khởi động lại, app tạo lại): $during"
+    [ "$during" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
+    echo "     lỗi trong log app từ khi app chạy lại ($up UTC): $since"
+    [ "$since" = 0 ] || awk -v t="$up" 'substr($0, 1, 19) >= t' <<<"$all" | sed -n '1,8s/^/     /p'
+    if [ "$during" -le 10 ] && [ "$since" = 0 ]; then echo "OK   log app: 0 lỗi mới, không quá 10 lỗi trong lúc đổi"; return 0; fi
+    [ ! -s "$STATE/log-seen" ] || seen=$(cat "$STATE/log-seen")
+    if [ -n "$LOG_READ" ] && [ "$seen" = "$t2|$n" ]; then echo "LƯU Ý log app có $n lỗi như lần dừng trước; đã có người xem, coi là không do đợt này"; return 0; fi
     MIXED=
-    refuse "$1; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi. Khi AI đã xem log và bảo chạy tiếp: bash $SELF 4 log-da-xem"
+    printf '%s\n' "$t2|$n" > "$STATE/log-seen"
+    x="log app có $during lỗi trong lúc đổi (cho phép 10) và $since lỗi mới từ khi app chạy lại (cho phép 0)"
+    [ -z "$LOG_READ" ] || x="$x; số lỗi đã khác lần dừng trước nên chưa ai xem hết"
+    refuse "$x; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi. Khi AI đã xem log và bảo chạy tiếp: bash $SELF 4 log-da-xem"
 }
 s4() {
-    local x n since
+    local x n
     take_lock
     moved; load; still_open
     need_state s3-ok 3; need_state t2 2; need_state t3-up 3
@@ -674,17 +703,7 @@ s4() {
     echo "OK   app, horizon, scheduler: chưa lần nào tự khởi động lại từ khi tạo"
     HINT=
     [ -r "$APP_LOG" ] || { MIXED=; die "không đọc được log lỗi $APP_LOG; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi"; }
-    x=$(errors_since "$(utc "$(cat "$STATE/t2")")" | awk -v t="$(utc "$(cat "$STATE/t3-up")")" 'substr($0, 1, 19) < t')
-    n=$(grep -c . <<<"$x" || true)
-    [ "$n" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
-    echo "     lỗi trong log app trong lúc đổi (Valkey khởi động lại, app tạo lại): $n"
-    [ "$n" -le 10 ] || log_stop "log app có $n lỗi trong lúc đổi (quá 10)"
-    since=$(utc "$(cat "$STATE/t3-up")")
-    x=$(errors_since "$since")
-    n=$(grep -c . <<<"$x" || true)
-    [ "$n" = 0 ] || sed -n '1,8s/^/     /p' <<<"$x"
-    [ "$n" = 0 ] || log_stop "log app có $n lỗi mới từ khi app chạy lại ($since UTC)"
-    [ "$n" != 0 ] || echo "OK   log app: 0 lỗi mới từ khi app chạy lại ($since UTC)"
+    log_ok
     MIXED=
     date '+%F %T' > "$STATE/done"
     hold_off
@@ -712,10 +731,10 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
         # a strange app tag stops the rollback before anything changes (and before MIXED prints a manual retag line)
         x=$(tag_id "$IMAGE")
         [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x (không phải hộp cũ hay hộp của đợt này): chưa lùi gì. Nhắn AI"
-        hold_on
         MIXED=1
         HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
-        rm -f "$STATE/done" "$STATE/s3-ok" "$STATE/s4-ok" || true
+        hold_on || echo "LƯU Ý chưa ghi được tệp chặn bộ khung $HOLD (đĩa đầy?): vẫn lùi; đừng phát hành bản khác cho tới khi lùi XONG"
+        rm -f "$STATE/done" "$STATE/s3-ok" || true
         # the checkout first, so compose recreates app, horizon and scheduler from OLD's compose file (the scheduler without
         # init) and no later `up` recreates them again. Safe while the new image still serves: OLD..TARGET holds nothing
         # the app reads. A git that cannot write does not hold the app image back: it goes back below, then the stop.
@@ -751,16 +770,16 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
         sleep 20   # horizon:status would read the stopped master's records in Valkey for about 15 s
     fi
     live old
+    hold_off   # nothing of the wave is left half changed; a page that fails below must not keep the engine held
     pages_ok
     horizon_ok
     no_admin_password
     x=$(restarts)
     [ -z "$x" ] || echo "LƯU Ý container từng tự khởi động lại: $x"
     MIXED=
-    rm -f "$STATE/t2" "$STATE/t3" "$STATE/t3-up" "$STATE/s3-ok" "$STATE/s4-ok" "$STATE/done"
+    rm -f "$STATE/t2" "$STATE/t3-up" "$STATE/log-seen" "$STATE/s3-ok" "$STATE/done"
     # past TARGET the checkout and Valkey stay as they are
     [ -n "$IMGONLY" ] || rm -f "$STATE"/s*-ok "$STATE/keys" "$STATE/vk-after"
-    hold_off
     DONE=1
 }
 
@@ -799,5 +818,5 @@ trap - ERR INT TERM HUP
 printf '\n===== XONG: prod ở %s, Valkey %s, FrankenPHP 1.14.1, scheduler có init. Nhắn AI: "xong đợt runtime, xem log %s" =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$VK_NEW_VER" "$LOG"
 printf 'Giữ %s và ảnh Valkey %s ít nhất một ngày (để lùi); bản sao dữ liệu Valkey: %s\n' "$KEEP" "$VK_OLD_VER" "$(cat "$STATE/copy" 2>/dev/null || true)"
 printf 'Lùi: bash %s rollback\n' "$SELF"
-printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
+printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n  rm -f %s\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD" "$HOLD"
 printf 'Bộ khung deploy lần sau dùng OLD = %s.\n' "$(git -C "$PROD" rev-parse HEAD)"
