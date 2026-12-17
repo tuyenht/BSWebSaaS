@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Models;
 use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
+use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,7 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * The facts of an official document a post of the «Văn bản» section carries (legal_document_details,
  * one row per post): number, day issued, day in force, issuer and whether it is still in force. Written
- * only through SaveLegalDocument, which locks the post first and takes site_id from it.
+ * only through SaveLegalDocument, which locks the post first and takes site_id from it. The number, the
+ * day issued and the issuer are null while a draft is not finished.
  *
  * Its number is part of the post's search words in every language (EntrySearchWords): a row created,
  * a number changed or a row deleted writes them again in the same transaction. A post purged from the
@@ -22,10 +24,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @property int $entry_id
  * @property int $site_id
- * @property string $doc_number
- * @property CarbonImmutable $issued_on
+ * @property string|null $doc_number
+ * @property CarbonImmutable|null $issued_on
  * @property CarbonImmutable|null $effective_on
- * @property string $issuer
+ * @property string|null $issuer
  * @property LegalDocumentValidity $validity
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
@@ -81,14 +83,23 @@ class LegalDocumentDetail extends Model
         return $this->belongsTo(Entry::class);
     }
 
-    /** The year the document was issued: the year of the duplicate key. */
-    public function year(): int
+    /** The year the document was issued (the year of the duplicate key); null while the day is not set. */
+    public function year(): ?int
     {
-        return (int) $this->issued_on->format('Y');
+        return $this->issued_on === null ? null : (int) $this->issued_on->format('Y');
     }
 
-    /** The day the document takes effect: the one set, else the day it was issued. */
-    public function inForceFrom(): CarbonImmutable
+    /**
+     * «Chưa có hiệu lực»: the day the document takes effect is still to come, in the website's time zone.
+     * Worked out when it is read, never stored, so it ends by itself at midnight there.
+     */
+    public function notYetInForce(): bool
+    {
+        return $this->effective_on !== null && $this->effective_on->toDateString() > app(SiteTime::class)->now()->toDateString();
+    }
+
+    /** The day the document takes effect: the one set, else the day it was issued (null: neither is set). */
+    public function inForceFrom(): ?CarbonImmutable
     {
         return $this->effective_on ?? $this->issued_on;
     }

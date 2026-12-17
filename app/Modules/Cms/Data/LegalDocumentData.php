@@ -13,26 +13,36 @@ use Normalizer;
  * issued, the day it takes effect (null: the day it was issued), who issued it and whether it is still in
  * force. Only the calendar day of each date is kept.
  *
+ * A draft may leave the number, the day issued and the issuer out (null; an empty text counts as left
+ * out): a post goes on the website only with all of them (LegalDocumentPublication).
+ *
  * The number and the issuer are tidied as they come in (normalized(): Unicode NFC, outer spaces cut,
  * inner runs of spaces made one), so the same number typed twice, with its accents composed one way
- * or the other, meets the duplicate check as the same text. Length and emptiness are the screen's to
+ * or the other, meets the duplicate check as the same text. Length is the screen's to
  * check; the table's CHECKs refuse what slips through.
  */
 final readonly class LegalDocumentData
 {
-    public string $docNumber;
+    public ?string $docNumber;
 
-    public string $issuer;
+    public ?string $issuer;
 
     public function __construct(
-        string $docNumber,
-        public CarbonImmutable $issuedOn,
-        string $issuer,
+        ?string $docNumber = null,
+        public ?CarbonImmutable $issuedOn = null,
+        ?string $issuer = null,
         public ?CarbonImmutable $effectiveOn = null,
         public LegalDocumentValidity $validity = LegalDocumentValidity::InForce,
     ) {
-        $this->docNumber = self::normalized($docNumber);
-        $this->issuer = self::normalized($issuer);
+        $this->docNumber = self::textOrNull($docNumber);
+        $this->issuer = self::textOrNull($issuer);
+    }
+
+    private static function textOrNull(?string $text): ?string
+    {
+        $text = self::normalized($text ?? '');
+
+        return $text === '' ? null : $text;
     }
 
     /** $text in NFC, its outer spaces cut and each inner run of white space made one space. */

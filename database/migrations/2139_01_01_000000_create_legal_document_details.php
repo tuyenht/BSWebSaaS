@@ -18,17 +18,23 @@ use Illuminate\Support\Facades\DB;
  *    below refuses a row of another site.
  *  - site_id CASCADE (D4).
  *  - doc_number («Số hiệu», e.g. `15/2026/NĐ-CP`) and issuer («Cơ quan ban hành»): citext (D12), so the
- *    duplicate check ignores case. Trimmed, never empty, at most 100 and 255 characters: a key column
- *    has to fit a btree entry.
+ *    duplicate check ignores case. Trimmed, no two spaces in a row, never an empty string, at most 100
+ *    and 255 characters: a key column has to fit a btree entry.
  *  - issued_on («Ngày ban hành») and effective_on («Ngày hiệu lực»; null = in force from the day it was
- *    issued): calendar days, not instants, so `date` (D11 is for instants).
- *  - validity («Tình trạng»): `in_force` or `expired`, chosen by hand (a repealed document has no end
- *    date set in advance); varchar + CHECK (D13). A document no longer in force is still listed.
+ *    issued; before issued_on = retroactive, allowed): calendar days, not instants, so `date` (D11 is
+ *    for instants).
+ *  - doc_number, issued_on and issuer are NULL while a draft is not finished. A public post of the
+ *    section has all three: the application holds that on every road to the website
+ *    (LegalDocumentPublication), since the post's status lives in another table.
+ *  - validity («Tình trạng»): `in_force`, `partial` (some of its articles no longer are) or `expired`,
+ *    chosen by hand (a repealed document has no end date set in advance); varchar + CHECK (D13). «Not yet
+ *    in force» is never stored: it follows from effective_on and today's date. A document no longer in
+ *    force is still listed.
  *  - created_at, updated_at: timestamptz (D11).
  *
  * Indexes (ADR-18, each led by site_id as the list queries are shaped):
  *  - (site_id, issued_on DESC, entry_id): the newest first, keyset by (issued_on, entry_id), and the
- *    year filter (a range on issued_on).
+ *    year filter (a range on issued_on). DESC puts the drafts with no day yet (NULL) before the rest.
  *  - (site_id, issuer_key, issued_on DESC, entry_id): the same, for one issuer, case ignored, and the
  *    lookup of the spelling a website already uses for an issuer (SaveLegalDocument keeps it). Under RLS
  *    only a leakproof operator can be an index condition for app_user: citext's `=` and lower() are not,
@@ -38,7 +44,8 @@ use Illuminate\Support\Facades\DB;
  *  - UNIQUE (site_id, issuer, doc_number, year of issued_on): one number per issuer per year, case
  *    ignored. The year is in the key because a number that carries no year (`123/QĐ-UBND`) starts again
  *    from 1 every year; one that carries it is still refused. `EXTRACT(year FROM date)` is IMMUTABLE on
- *    PostgreSQL 14+ (its `extract(text, date)` form), which an index expression requires. Enforced by
+ *    PostgreSQL 14+ (its `extract(text, date)` form), which an index expression requires. A draft that
+ *    lacks one of the three clashes with nothing (NULLs are distinct). Enforced by
  *    the index at every write, under the writer's lock or not: the writer turns its violation into
  *    DuplicateLegalDocumentException.
  *  - RLS + FORCE, fail closed, like every website table; app_user reads and writes.
@@ -58,17 +65,17 @@ return new class extends Migration
             CREATE TABLE IF NOT EXISTS legal_document_details (
                 entry_id     bigint PRIMARY KEY REFERENCES entries (id) ON DELETE CASCADE,
                 site_id      bigint NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
-                doc_number   citext NOT NULL,
-                issued_on    date NOT NULL,
+                doc_number   citext,
+                issued_on    date,
                 effective_on date,
-                issuer       citext NOT NULL,
+                issuer       citext,
                 issuer_key   text GENERATED ALWAYS AS (lower(issuer::text)) STORED,
                 validity     varchar(16) NOT NULL DEFAULT 'in_force',
                 created_at   timestamptz,
                 updated_at   timestamptz,
-                CONSTRAINT legal_document_details_doc_number_check CHECK (doc_number::text = btrim(doc_number::text) AND doc_number::text <> '' AND char_length(doc_number::text) <= 100),
-                CONSTRAINT legal_document_details_issuer_check CHECK (issuer::text = btrim(issuer::text) AND issuer::text <> '' AND char_length(issuer::text) <= 255),
-                CONSTRAINT legal_document_details_validity_check CHECK (validity IN ('in_force', 'expired'))
+                CONSTRAINT legal_document_details_doc_number_check CHECK (doc_number::text = btrim(doc_number::text) AND doc_number::text <> '' AND position('  ' in doc_number::text) = 0 AND char_length(doc_number::text) <= 100),
+                CONSTRAINT legal_document_details_issuer_check CHECK (issuer::text = btrim(issuer::text) AND issuer::text <> '' AND position('  ' in issuer::text) = 0 AND char_length(issuer::text) <= 255),
+                CONSTRAINT legal_document_details_validity_check CHECK (validity IN ('in_force', 'partial', 'expired'))
             )
             SQL);
         DB::statement('CREATE INDEX IF NOT EXISTS legal_document_details_site_issued_idx ON legal_document_details (site_id, issued_on DESC, entry_id)');

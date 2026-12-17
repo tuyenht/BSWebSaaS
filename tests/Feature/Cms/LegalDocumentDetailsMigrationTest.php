@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -63,8 +65,8 @@ it('rolls legal_document_details back and forward on a real database', function 
             ->and($shape['policies'])->toBe(['legal_document_details_site_isolation'])
             ->and($shape['grants'])->toBe(['DELETE', 'INSERT', 'SELECT', 'UPDATE'])
             ->and($shape['columns'])->toBe([
-                'entry_id:int8:NO', 'site_id:int8:NO', 'doc_number:citext:NO', 'issued_on:date:NO', 'effective_on:date:YES',
-                'issuer:citext:NO', 'issuer_key:text:YES', 'validity:varchar:NO', 'created_at:timestamptz:YES', 'updated_at:timestamptz:YES',
+                'entry_id:int8:NO', 'site_id:int8:NO', 'doc_number:citext:YES', 'issued_on:date:YES', 'effective_on:date:YES',
+                'issuer:citext:YES', 'issuer_key:text:YES', 'validity:varchar:NO', 'created_at:timestamptz:YES', 'updated_at:timestamptz:YES',
             ])
             ->and($shape['checks'])->toBe([
                 'legal_document_details_doc_number_check', 'legal_document_details_entry_id_fkey', 'legal_document_details_issuer_check',
@@ -128,6 +130,8 @@ it('keeps a number once per website, issuer and year, case ignored, and checks w
     foreach ([
         ['doc_number' => ''],
         ['doc_number' => ' 1/2026'],
+        ['doc_number' => 'QĐ  1/2026'],
+        ['doc_number' => '1/2026', 'issuer' => 'Bộ  Tài chính'],
         ['doc_number' => str_repeat('1', 101)],
         ['doc_number' => '1/2026', 'issuer' => ''],
         ['doc_number' => '1/2026', 'issuer' => 'Bộ '],
@@ -135,7 +139,14 @@ it('keeps a number once per website, issuer and year, case ignored, and checks w
     ] as $bad) {
         expect(fn () => lddInsert(['entry_id' => $d, 'site_id' => 1] + $bad))->toThrow(QueryException::class, 'check');
     }
-    lddInsert(['entry_id' => $d, 'site_id' => 1, 'doc_number' => '1/2026', 'validity' => 'expired', 'effective_on' => '2026-04-01']);
+    // in force from a day before it was issued (retroactive), and only some articles still are
+    lddInsert(['entry_id' => $d, 'site_id' => 1, 'doc_number' => '1/2026', 'validity' => 'partial', 'effective_on' => '2026-01-01']);
+
+    // a draft may lack any of the three, and clashes with nothing while it does
+    foreach ([['issuer' => null], ['issued_on' => null], ['doc_number' => null], ['doc_number' => null, 'issued_on' => null, 'issuer' => null]] as $blank) {
+        lddInsert(['entry_id' => $draft = lddEntry(1), 'site_id' => 1, ...['doc_number' => '1/2026', ...$blank]]);
+        DB::connection('pgsql_admin')->table('entries')->where('id', $draft)->delete();
+    }
 
     $db = DB::connection('pgsql_admin');
     expect($db->table('legal_document_details')->where('entry_id', $a)->value('validity'))->toBe('in_force');
@@ -166,5 +177,30 @@ it('serves the list and its issuer filter from their indexes for app_user under 
         // the save's lookup of the spelling the website already uses
         $spelling = LegalDocumentDetail::query()->whereRaw('issuer_key = lower(?)', ['CHÍNH PHỦ'])->where('entry_id', '<>', 1)->limit(1)->toBase()->select(DB::raw('issuer::text'));
         expect($plan($spelling))->toContain('legal_document_details_site_issuer_issued_idx')->toMatch('/Index Cond: .*issuer_key = /');
+    });
+});
+
+it('pages on from a draft with no day issued along the index, for app_user under RLS on a filled table', function (): void {
+    $db = DB::connection('pgsql_admin');
+    $db->statement("insert into entries (site_id, ulid, type, status, meta, created_at, updated_at)
+        select 1, lpad(g::text, 26, '0'), 'post', 'draft', '{}', now(), now() from generate_series(1, 3000) g");
+    $db->statement("insert into legal_document_details (entry_id, site_id, doc_number, issued_on, issuer)
+        select id, 1, ulid, case when id % 10 = 0 then null else date '2026-01-01' - (id % 900)::int end, 'Chính phủ' from entries where site_id = 1");
+    $db->statement('analyze entries');
+    $db->statement('analyze legal_document_details');
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $list = app(LegalDocumentList::class);
+        $after = $list->page('vi')['cursor'];
+        expect(LegalDocumentDetail::query()->whereIn('entry_id', Entry::query()->select('id')->where('ulid', $after))->firstOrFail()->issued_on)->toBeNull();
+
+        DB::enableQueryLog();
+        $page = $list->page('vi', after: $after);
+        $query = collect(DB::getQueryLog())->first(fn (array $q): bool => str_contains($q['query'], 'limit 21'));
+        DB::disableQueryLog();
+        $plan = implode("\n", array_map(fn ($r): string => (string) ((array) $r)['QUERY PLAN'], DB::select('explain '.$query['query'], $query['bindings'])));
+
+        expect($page['rows'])->toHaveCount(20)
+            ->and($plan)->toContain('legal_document_details_site_issued_idx')->toMatch('/Index Cond: .*site_id = /')->not->toContain('Sort');
     });
 });

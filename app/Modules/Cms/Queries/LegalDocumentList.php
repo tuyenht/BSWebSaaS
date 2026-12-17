@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  * Read side of the «Văn bản» section's documents (legal_document_details) of the current website.
  *
  * The list pages by keyset on (issued_on DESC, entry_id ASC), the order of the table's index
- * (site_id, issued_on DESC, entry_id), never OFFSET: the newest first. It filters by issuer, tidied as a
+ * (site_id, issued_on DESC, entry_id), never OFFSET: the drafts with no day issued yet first (NULL sorts
+ * first in that order; none of them is public), then the newest. It filters by issuer, tidied as a
  * save tidies it (LegalDocumentData::normalized()) and case ignored, through the lower-cased issuer_key
  * so the index (site_id, issuer_key, …) serves it (citext's `=` is not leakproof and could not be an
  * index condition under RLS), and by the year issued (a range on issued_on). It selects only the
@@ -76,10 +77,16 @@ final readonly class LegalDocumentList
             if (! $cursor instanceof LegalDocumentDetail) {
                 return $empty;
             }
-            $day = $cursor->issued_on->toDateString();
-            // the first condition walks the index from the cursor's day; the second skips that day's rows already shown
-            $query->where('issued_on', '<=', $day)
-                ->where(static fn (Builder $q) => $q->where('issued_on', '<', $day)->orWhere('entry_id', '>', $cursor->entry_id));
+            $day = $cursor->issued_on?->toDateString();
+            if ($day === null) {
+                // still among the drafts with no day: the rest of them, then every dated document
+                $query->where(static fn (Builder $q) => $q->whereNotNull('issued_on')->orWhere('entry_id', '>', $cursor->entry_id));
+            } else {
+                // the first condition walks the index from the cursor's day (and leaves the undated drafts
+                // behind it); the second skips that day's rows already shown
+                $query->where('issued_on', '<=', $day)
+                    ->where(static fn (Builder $q) => $q->where('issued_on', '<', $day)->orWhere('entry_id', '>', $cursor->entry_id));
+            }
         }
 
         // One row past the page answers "is there more?" without a second query.
@@ -97,7 +104,8 @@ final readonly class LegalDocumentList
     /**
      * The issuers the website has used, each once (case ignored) as stored, in Vietnamese alphabetical
      * order (the filter's and the form's suggestions), at most $limit of them. Saves keep one spelling
-     * per issuer; should two ever be stored, the one of the newest document is offered.
+     * per issuer; should two ever be stored, the one of the document listed first is offered.
+     * A draft with no issuer yet offers none.
      *
      * @return list<string>
      */
@@ -105,6 +113,7 @@ final readonly class LegalDocumentList
     {
         $issuers = LegalDocumentDetail::query()
             ->selectRaw('distinct on (issuer_key) issuer::text as name')
+            ->whereNotNull('issuer_key')
             ->orderBy('issuer_key')
             ->orderByDesc('issued_on')
             ->orderBy('entry_id');
