@@ -203,7 +203,8 @@
                                                 <span class="ac-chkok"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ $t('chk_done') }}</span>
                                             @elseif ($c['key'] === 'passkey' && $passkeyLock === null)
                                                 <x-bs-admin::button size="sm" data-chk-btn="passkey" wire:click="openPasskeyAdd">{{ __('admin.sec_todo_passkey') }}</x-bs-admin::button>
-                                            @elseif ($c['key'] === 'app' && ! $readOnly)
+                                            @elseif ($c['key'] === 'app' && ! $readOnly && $tfaStep === 0)
+                                                {{-- not while the app is being set up below: starting again would make a new key the scanned code no longer matches --}}
                                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="app" wire:click="openDialog('enable')">{{ __('admin.sec_todo_app') }}</x-bs-admin::button>
                                             @elseif ($c['key'] === 'codes' && ! $readOnly)
                                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="codes" wire:click="openDialog('regen')">{{ $t('regen') }}</x-bs-admin::button>

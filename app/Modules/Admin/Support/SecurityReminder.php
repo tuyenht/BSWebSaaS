@@ -21,13 +21,17 @@ use App\Modules\Shared\Support\Cast;
  * emailed code or runs out of recovery codes, blue when only the passkey is left.
  *
  * Nothing while staff are signed in as the member (support session): the reminder is the
- * member's, and staff cannot act on it anyway.
+ * member's, and staff cannot act on it anyway. Outside one the shell always gets the state, an empty
+ * task list included, so the account page can redraw it in place after a sign-in factor changes
+ * (Account `account-security-changed`).
  */
 final readonly class SecurityReminder
 {
     public function __construct(private AccountSecurity $security) {}
 
     /**
+     * Null only in a support session; no task left = an empty list.
+     *
      * @return array{warn: bool, tasks: list<array{key: string, label: string, href: string}>}|null
      */
     public function forShell(User $user): ?array
@@ -39,7 +43,7 @@ final readonly class SecurityReminder
         $check = $this->security->check($user, request()->getHost());
         $todo = $check->todo();
         if ($todo === []) {
-            return null;
+            return ['warn' => false, 'tasks' => []];
         }
 
         $account = AdminPlane::route('account', ['tab' => 'security']);

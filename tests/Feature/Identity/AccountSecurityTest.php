@@ -60,6 +60,14 @@ it('counts only a passkey on the address the page is open on', function (): void
         ->and(app(AccountSecurity::class)->check($user, 'b.test')->todo())->toBe([]);
 });
 
+it('counts only the member\'s own passkey, not another member\'s on the same address', function (): void {
+    $member = secMember(passkey: false, app: true);
+    $other = secMember(passkey: true, app: true);
+
+    expect(app(AccountSecurity::class)->check($member, 'a.test')->todo())->toBe([SecurityTask::Passkey])
+        ->and(app(AccountSecurity::class)->check($other, 'a.test')->todo())->toBe([]);
+});
+
 it('asks the database one question: whether the member holds a passkey here', function (): void {
     $user = secMember(passkey: false, app: true, codes: 2);
 

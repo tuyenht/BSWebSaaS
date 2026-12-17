@@ -14,20 +14,26 @@
     $locales = \App\Modules\Admin\Support\Locales::available();
     $currentLocale = collect($locales)->firstWhere('active', true)
         ?? ['code' => app()->getLocale(), 'label' => strtoupper(app()->getLocale())];
-    // The security reminder (board 01, «secTodo»; SecurityReminder via the layout composer): null when nothing is left
-    // to do or staff are signed in as the member. The first task is drawn on the server; on a browser without passkeys
-    // Alpine skips a passkey task (secTask) and the dot, row and label follow.
+    // The security reminder (board 01, «secTodo»; SecurityReminder via the layout composer): null only while staff are
+    // signed in as the member (then nothing of it is drawn); an empty task list when nothing is left to do. The first
+    // task is drawn on the server; on a browser without passkeys Alpine skips a passkey task (secTask) and the dot, row
+    // and label follow. «Tài khoản › Bảo mật» sends the new list after each change (account-security-changed), so the
+    // dot, row and label follow at once, appearing or going away without a new page.
     $sec = $securityReminder ?? null;
     $secFirst = $sec['tasks'][0] ?? null;
+    $secTone = $secFirst === null ? 'none' : ($sec['warn'] ? 'warn' : 'info');
     $userAria = $name.(! empty($roleLabel) ? ' · '.$roleLabel : '');
     $secAria = ' · '.__('admin.sec_aria');
     $userData = '{ userOpen: false, langOpen: false'.($sec === null ? '' : ', sec: '.\Illuminate\Support\Js::from($sec['tasks'])
+        .', warn: '.\Illuminate\Support\Js::from($sec['warn'])
         .", pk: !! (window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === 'function')"
         .", get secTask() { return this.sec.find((t) => t.key !== 'passkey' || this.pk) || null }").' }';
 @endphp
 {{-- A link that starts opening another page closes the menu (bs-nav-start, admin-nav-loading.js), as board 01 does;
      focus inside it goes back to the button first, as the menu's own close actions do. --}}
-<div class="relative" x-data="{{ $userData }}" @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }">
+<div class="relative" x-data="{{ $userData }}"
+     @if ($sec !== null) @account-security-changed.window="sec = $event.detail.tasks || []; warn = !! $event.detail.warn" @endif
+     @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }">
     {{-- Velzon reference 1:1 — .header-item sets an EXPLICIT height: $header-height (not a
          percentage chain), so the gray slab spans the full 70px topbar regardless of the
          flex cluster around it, and ENDS at the header's 1.5rem end-padding; 32px avatar,
@@ -41,8 +47,10 @@
         <span class="relative grid size-8 shrink-0 place-items-center rounded-full bg-topbar-user text-sm font-semibold text-topbar-user-fg">
             {{ \App\Modules\Admin\Support\DisplayName::initials($name) }}
             @if ($sec !== null)
-                {{-- amber: the account leans on the emailed code or is short of recovery codes; blue: only a passkey is left --}}
-                <span data-sec-dot="{{ $sec['warn'] ? 'warn' : 'info' }}" x-show="secTask" aria-hidden="true"
+                {{-- amber: the account leans on the emailed code or is short of recovery codes; blue: only a passkey is left.
+                     x-cloak: nothing shows before Alpine knows whether this browser makes passkeys. --}}
+                <span data-sec-dot="{{ $secTone }}" :data-sec-dot="secTask ? (warn ? 'warn' : 'info') : 'none'" x-show="secTask" x-cloak aria-hidden="true"
+                      :class="{ 'bg-warning-base': warn, 'bg-secondary-base': ! warn }"
                       @class(['absolute start-6 top-[3px] size-2.5 rounded-full ring-2 ring-topbar-bg', 'bg-warning-base' => $sec['warn'], 'bg-secondary-base' => ! $sec['warn']])></span>
             @endif
         </span>
@@ -74,16 +82,14 @@
         </a>
 
         {{-- The next security task, safest first; the link opens «Bảo mật» at the card that does it. --}}
-        @if ($secFirst !== null)
-            <a href="{{ $secFirst['href'] }}" :href="secTask ? secTask.href : @js($secFirst['href'])" x-show="secTask" wire:navigate role="menuitem" data-sec-row
+        @if ($sec !== null)
+            @php($secHref = $secFirst['href'] ?? \App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'security']))
+            <a href="{{ $secHref }}" :href="secTask ? secTask.href : @js($secHref)" x-show="secTask" x-cloak wire:navigate role="menuitem" data-sec-row
                class="flex min-h-menu-row items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-                @if ($sec['warn'])
-                    <x-bs-admin::icon name="ri-shield-flash" class="size-4 text-warning-text" />
-                @else
-                    <x-bs-admin::icon name="ri-shield-check" class="size-4 text-info-text" />
-                @endif
+                <x-bs-admin::icon name="ri-shield-flash" class="size-4 text-warning-text" x-show="warn" x-cloak />
+                <x-bs-admin::icon name="ri-shield-check" class="size-4 text-info-text" x-show="! warn" x-cloak />
                 {{ __('admin.sec_menu') }}
-                <span class="ms-auto text-caption text-text-muted" x-text="secTask ? secTask.label : ''">{{ $secFirst['label'] }}</span>
+                <span class="ms-auto text-caption text-text-muted" x-text="secTask ? secTask.label : ''">{{ $secFirst['label'] ?? '' }}</span>
             </a>
         @endif
 

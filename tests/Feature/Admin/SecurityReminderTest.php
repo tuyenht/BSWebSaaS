@@ -14,8 +14,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use PragmaRX\Google2FA\Google2FA;
+use Tests\Fixtures\SoftPasskey;
 
 /*
  * Reminding a member to make their account safer without getting in their way (boards 01 and 23):
@@ -59,6 +62,14 @@ function srmMember(bool $passkey, bool $app, int $codes = 8, string $name = 'Ng�
     return $user->fresh();
 }
 
+/** The opening tag of the one element carrying $attribute in $html. */
+function srmTag(string $html, string $attribute): string
+{
+    expect(preg_match_all('/<[a-z]+\b[^>]*\b'.preg_quote($attribute, '/').'\b[^>]*>/', $html, $m))->toBe(1);
+
+    return $m[0][0];
+}
+
 /** The user area of the website admin's top bar, as $user sees it. */
 function srmShell(mixed $test, User $user): string
 {
@@ -93,15 +104,35 @@ it('lists every task for the browser, so one without passkeys moves on to the ne
         ->toContain('Bật ứng dụng xác thực');
 });
 
-it('shows nothing when every task is done', function (bool $codesAtThree): void {
+it('shows nothing when every task is done, but keeps the dot and row ready (hidden) for a change on «Bảo mật»', function (bool $codesAtThree): void {
     $html = srmShell($this, srmMember(true, true, $codesAtThree ? 3 : 8));
 
-    expect($html)->not->toContain('data-sec-dot')
-        ->not->toContain('data-sec-row')
-        ->not->toContain('Bảo mật tài khoản')
-        ->not->toContain('việc bảo mật nên làm')
-        ->toContain('aria-label="Ngọc Anh');
+    // no task: the list is empty, the dot says «none», both stay hidden (x-cloak until Alpine, then x-show on secTask)
+    expect($html)->toContain('sec: []')
+        ->toContain('data-sec-dot="none"')
+        ->not->toContain('data-sec-dot="warn"')
+        ->not->toContain('data-sec-dot="info"')
+        // the label says nothing more now; Alpine adds the suffix only once a task comes back
+        ->not->toContain(' · 1 việc bảo mật nên làm"')
+        ->toContain('@account-security-changed.window')
+        ->toContain('aria-label="Ngọc Anh')
+        ->and(srmTag($html, 'data-sec-dot'))->toContain('x-show="secTask"')->toContain('x-cloak')
+        ->and(srmTag($html, 'data-sec-row'))->toContain('x-show="secTask"')->toContain('x-cloak');
 })->with(['8 codes' => false, '3 codes' => true]);
+
+it('hides the dot and the row until Alpine has looked at the browser, so nothing flashes', function (): void {
+    $html = srmShell($this, srmMember(false, false));
+
+    expect(srmTag($html, 'data-sec-dot'))->toContain('data-sec-dot="warn"')->toContain('x-show="secTask"')->toContain('x-cloak')
+        ->and(srmTag($html, 'data-sec-row'))->toContain('x-show="secTask"')->toContain('x-cloak');
+});
+
+it('does not count another member\'s passkey on the same address', function (): void {
+    srmMember(true, true, name: 'Thu Hà');
+
+    expect(srmShell($this, srmMember(false, true)))->toContain('data-sec-dot="info"')
+        ->toContain('/admin/account?tab=security#ac-h-pk"');
+});
 
 it('shows no dot, row or label while staff are signed in as the member', function (): void {
     $member = srmMember(false, false);
@@ -115,7 +146,8 @@ it('shows no dot, row or label while staff are signed in as the member', functio
 
     expect($html)->not->toContain('data-sec-dot')
         ->not->toContain('data-sec-row')
-        ->not->toContain('việc bảo mật nên làm');
+        ->not->toContain('việc bảo mật nên làm')
+        ->not->toContain('account-security-changed');
 });
 
 it('adds one passkey lookup to the page and nothing per row', function (): void {
@@ -203,4 +235,80 @@ it('keeps only «Xem thiết bị» while staff are signed in as the member', fu
         ->assertDontSeeHtml('data-chk-btn="passkey"')
         ->assertDontSeeHtml('data-chk-btn="app"')
         ->call('openDialog', 'enable')->assertForbidden());
+});
+
+it('hides the card\'s «Bật ứng dụng xác thực» while the app is being set up below', function (): void {
+    fakePwnedVerifier();
+    srmCard(srmMember(true, false), fn ($page) => $page
+        ->assertSeeHtml('data-chk-btn="app"')
+        ->call('openDialog', 'enable')->set('confirmPassword', 'old-password-123')->call('startTwoFactor')
+        ->assertSet('tfaStep', 1)->assertDontSeeHtml('data-chk-btn="app"')
+        ->call('twoFactorNext')->assertSet('tfaStep', 2)->assertDontSeeHtml('data-chk-btn="app"')
+        ->call('cancelTwoFactor')->assertSet('tfaStep', 0)->assertSeeHtml('data-chk-btn="app"'));
+});
+
+// ───────────────────────────── the top bar follows «Bảo mật» ─────────────────────────────
+
+/** The event the top bar's account menu redraws from: the tasks left (keys) and the tone. */
+function srmSent(array $keys, bool $warn): Closure
+{
+    return fn (string $name, array $params): bool => $params['warn'] === $warn
+        && array_column($params['tasks'], 'key') === $keys
+        && array_filter($params['tasks'], fn (array $t): bool => ! str_contains($t['href'], '/admin/account?tab=security#ac-h-')) === [];
+}
+
+it('tells the top bar after the app goes on: only the passkey is left, blue', function (): void {
+    fakePwnedVerifier();
+    $user = srmMember(false, false);
+    RateLimiter::clear('account-2fa:'.$user->id);
+
+    srmCard($user, function ($page): void {
+        $page->call('openDialog', 'enable')->set('confirmPassword', 'old-password-123')->call('startTwoFactor')
+            ->call('twoFactorNext')->assertNotDispatched('account-security-changed');
+        $secret = (string) session('account.tfa_secret');
+        $page->set('tfaCode', (new Google2FA)->getCurrentOtp($secret))->call('confirmTwoFactor')
+            ->assertSet('tfaStep', 3)
+            ->assertDispatched('account-security-changed', srmSent(['passkey'], false));
+    });
+});
+
+it('tells the top bar after the app goes off: the app is back on the list, amber', function (): void {
+    fakePwnedVerifier();
+    srmCard(srmMember(true, true), fn ($page) => $page
+        ->call('openDialog', 'disable')->set('confirmPassword', 'sai-mat-khau')->call('disableTwoFactor')
+        ->assertHasErrors('confirmPassword')->assertNotDispatched('account-security-changed')
+        ->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')
+        ->assertDispatched('account-security-changed', srmSent(['app'], true)));
+});
+
+it('tells the top bar after new recovery codes: nothing is left', function (): void {
+    fakePwnedVerifier();
+    srmCard(srmMember(true, true, 2), fn ($page) => $page
+        ->call('openDialog', 'regen')->set('confirmPassword', 'old-password-123')->call('regenerateRecoveryCodes')
+        ->assertSet('dialog', 'codes')
+        ->assertDispatched('account-security-changed', srmSent([], false)));
+});
+
+it('tells the top bar after a passkey is added: nothing is left', function (): void {
+    fakePwnedVerifier();
+    $user = srmMember(false, true);
+    RateLimiter::clear('confirm-identity:'.$user->id);
+    $key = new SoftPasskey('a.test');
+
+    srmCard($user, function ($page) use ($key): void {
+        $page->call('openPasskeyAdd')->set('confirmPassword', 'old-password-123')->call('passkeyOptions')
+            ->assertSet('pkStep', 'wait')->assertNotDispatched('account-security-changed');
+        $page->call('passkeyCreated', $key->create($page->get('pkOptions')))
+            ->assertSet('pkStep', 'name')
+            ->assertDispatched('account-security-changed', srmSent([], false));
+    });
+});
+
+it('tells the top bar after the last passkey is removed: the passkey is back, blue', function (): void {
+    $user = srmMember(true, true);
+    $passkey = Passkey::query()->where('user_id', $user->id)->firstOrFail();
+
+    srmCard($user, fn ($page) => $page
+        ->call('openPasskeyRemove', $passkey->ulid)->call('removePasskey')
+        ->assertDispatched('account-security-changed', srmSent(['passkey'], false)));
 });
