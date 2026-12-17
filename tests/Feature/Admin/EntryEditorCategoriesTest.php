@@ -684,3 +684,56 @@ it('holds the categories in order and the fields added later (cover words, look,
         expect($again->get('stale'))->toBeNull();
     });
 });
+
+it('never lets an old filing in another section lead when the section\'s own category is unticked, by toggle or by the device copy', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $it = eccCategory('Kỹ thuật', $jobs);
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events, $it);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $post, $news, $events, $it): void {
+        $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
+        $form->call('toggleCategory', $events->ulid)->assertSet('categoryId', $news->id)->assertSet('categoryIds', [$news->id, $it->id])
+            ->call('save')->assertHasNoErrors();
+
+        $again = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
+        $again->call('restoreKept', ['categoryIds' => [$it->id]])->assertSet('categoryId', $news->id)
+            ->call('save')->assertHasNoErrors();
+    });
+
+    expect(eccCategoriesOf($post))->toBe([$news->id, $it->id]);
+});
+
+it('refuses to make an old filing in another section the main category, and a save that does not govern keeps it untouched', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
+    $it = eccCategory('Kỹ thuật', $jobs);
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events, $it);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $post, $events, $it): void {
+        $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
+        $form->call('setMainCategory', $it->ulid)->assertDispatched('bs-toast')
+            ->assertSet('categoryId', $events->id)->assertSet('categoryIds', [$events->id, $it->id]);
+        $form->set('title', 'Bài đã sửa')->call('save')->assertHasNoErrors();
+    });
+
+    expect(eccCategoriesOf($post))->toBe([$events->id, $it->id]);
+});
+
+it('does not judge a main category the categories read never reached', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+    $editor = eccMember('editor');
+    $post = eccPost($editor, $events);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $post): void {
+        $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
+        $component = $form->instance();
+        $choices = (new ReflectionMethod($component, 'choices'))->invoke($component);
+        expect((new ReflectionMethod($component, 'ownCategory'))->invoke($component, $choices, 987654321))->toBeTrue();
+    });
+});

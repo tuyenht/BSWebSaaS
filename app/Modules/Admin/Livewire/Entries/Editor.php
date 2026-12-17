@@ -973,6 +973,10 @@ final class Editor extends Component
     /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
     private function ownCategory(PostCategoryChoices $choices, int $id): bool
     {
+        // one the read never reached (a very large website) is not judged: it keeps the way it was filed
+        if (! $choices->has($id)) {
+            return true;
+        }
         $section = $choices->sectionOf($id);
 
         return $section === $this->sectionKey || ($section === null && $this->looseHome);
@@ -1007,9 +1011,9 @@ final class Editor extends Component
             return;
         }
         $previous = $this->categoryId;
-        // a category the member may lead with: inside their limits and, while an approval workflow
+        // a category the member may lead with: inside their limits, in this section (or one no section is built on, for a post under none) and, while an approval workflow
         // governs this section, in this section (the save refuses any other as the main one)
-        $free = fn (int $id): bool => $scopes->coversId($user, $id) && (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey);
+        $free = fn (int $id): bool => $scopes->coversId($user, $id) && $this->ownCategory($choices, $id) && (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey);
         if ($ids !== [] && ! $scopes->coversId($user, $ids[0]) || $ids !== [] && $ids[0] !== $previous && ! $free($ids[0])) {
             $lead = null;
             foreach ($ids as $at => $id) {
