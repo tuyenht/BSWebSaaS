@@ -48,7 +48,7 @@ it('starts with the whole list visible and the fold button hidden until Alpine m
     expect($html)->toContain('data-scope-full')
         ->toContain('data-scope-short')
         ->toMatch('/data-scope-short class="hidden /')
-        ->toMatch('/<span class="hidden" :class="{ hidden: !open }">[^<]*<button/');
+        ->toMatch('/<span class="hidden @max-\[48rem\]\/tv:hidden" :class="{ hidden: !open }">[^<]*<button/');
 });
 
 it('writes every line label so that the names come last, in all four languages', function (): void {

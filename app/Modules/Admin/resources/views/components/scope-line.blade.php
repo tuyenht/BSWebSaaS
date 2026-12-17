@@ -15,7 +15,7 @@
         <script>
             (() => {
                 const def = () => window.Alpine.data('bsScopeLine', () => ({
-                    open: false, n: 0, glued: true, names: [], pre: '', off: '', canvas: null, w: -1,
+                    open: false, n: 0, glued: true, names: [], pre: '', off: '', canvas: null, refit: null, w: -1,
                     get folded() { return !this.open && this.n > 0 && this.n < this.names.length; },
                     get more() { return this.names.length - this.n; },
                     get short() { return this.pre + this.names.slice(0, this.n - 1).join(', ') + (this.n > 1 ? ', ' : ''); },
@@ -27,9 +27,11 @@
                         this.read();
                         if (window.ResizeObserver) { new ResizeObserver(() => { const w = this.$refs.text.clientWidth; if (Math.abs(w - this.w) > 1) { this.measure(); } }).observe(this.$refs.text); }
                         new MutationObserver(() => { this.read(); }).observe(this.$el, { attributes: true, attributeFilter: ['data-names'] });
-                        if (document.fonts) { document.fonts.ready.then(() => this.measure()); document.fonts.addEventListener('loadingdone', () => this.measure()); }
+                        if (document.fonts) { document.fonts.ready.then(() => this.measure()); this.refit = () => this.measure(); document.fonts.addEventListener('loadingdone', this.refit); }
                         this.measure();
                     },
+                    /* document.fonts outlives the row: without this every row that leaves would be kept */
+                    destroy() { if (this.refit) { document.fonts.removeEventListener('loadingdone', this.refit); } },
                     read() { this.names = JSON.parse(this.$el.dataset.names || '[]'); this.pre = this.$el.dataset.pre || ''; this.off = this.$el.dataset.off || ''; this.measure(); },
                     /* the button that was pressed hides itself: focus goes to its counterpart so a keyboard user keeps their place
                        (hidden by class, not x-show, which waits a frame: the counterpart must be there to take the focus) */
@@ -83,7 +85,7 @@
       data-more-aria="{{ __('admin.members.scope_more_aria', ['n' => ':n']) }}">
     <x-bs-admin::icon :name="$icon" class="mt-0.5 size-4 shrink-0" />
     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]" x-ref="text">
-        <span data-scope-full :class="{ '@min-[48rem]/tv:hidden': folded }">{{ $pre }}{{ implode(', ', $names) }}</span><span class="hidden" :class="{ hidden: !open }">&#8288;<button type="button" x-ref="less" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-label="{{ __('admin.members.scope_less_aria') }}">{{ __('admin.members.scope_less') }}</button></span><span data-scope-short class="hidden @max-[48rem]/tv:hidden" :class="{ hidden: !folded }"><span x-text="short"></span><span :class="{ 'whitespace-nowrap': glued }"><span x-text="tail"></span> <button type="button" x-ref="more" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" x-bind:aria-label="moreAria" x-text="moreText"></button></span></span>
+        <span data-scope-full :class="{ '@min-[48rem]/tv:hidden': folded }">{{ $pre }}{{ implode(', ', $names) }}</span><span class="hidden @max-[48rem]/tv:hidden" :class="{ hidden: !open }">&#8288;<button type="button" x-ref="less" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-label="{{ __('admin.members.scope_less_aria') }}">{{ __('admin.members.scope_less') }}</button></span><span data-scope-short class="hidden @max-[48rem]/tv:hidden" :class="{ hidden: !folded }"><span x-text="short"></span><span :class="{ 'whitespace-nowrap': glued }"><span x-text="tail"></span> <button type="button" x-ref="more" class="{{ $btn }}" x-on:click="toggle()" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" x-bind:aria-label="moreAria" x-text="moreText"></button></span></span>
         @if ($off){{ ' '.__('admin.members.scope_off') }}@endif
     </span>
 </span>
