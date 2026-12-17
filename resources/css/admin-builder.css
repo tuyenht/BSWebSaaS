@@ -996,6 +996,250 @@ html.pb-lock body {
     color: var(--color-text-muted);
 }
 
+/* ---- «Soạn thảo» (board 27 PROSE VIEW, builder/prose): the page's formatted text in place of the frame -- */
+.pb-pv {
+    align-self: stretch;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.pb-pv__in {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 56rem;
+    margin-inline: auto;
+    padding: 22px clamp(12px, 3vw, 40px) 44px;
+}
+
+.pb-pv__back,
+.pb-pv__more,
+.pb-pv-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--spacing-control);
+    padding: 0 14px;
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface);
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-primary-text);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+}
+
+.pb-pv__back {
+    border-radius: 999px;
+}
+
+.pb-pv__more {
+    border-style: dashed;
+    border-radius: 7px;
+}
+
+/* the panel's button for a formatted-text field (board 27 f.isHtml) */
+.pb-pv-open {
+    border-color: color-mix(in srgb, var(--color-primary-text) 20%, var(--color-surface));
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--color-primary-text) 3%, var(--color-surface));
+}
+
+.pb-pv__empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 340px;
+    text-align: center;
+}
+
+.pb-pv__empty-ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--color-surface-muted);
+    color: var(--color-text-muted);
+}
+
+.pb-pv__empty-t {
+    margin: 0;
+    font-size: var(--text-lead);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pb-pv__empty-x {
+    max-width: 22rem;
+    margin: 0;
+    font-size: var(--text-small);
+    line-height: 1.6;
+    color: var(--color-text-muted);
+}
+
+.pb-pv__card {
+    margin-bottom: 6px;
+}
+
+/* the card's bar: one row while it fits, sticking to the top of the column while the text scrolls */
+.pb-pv__tb {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    padding: 5px 7px;
+    border: 1px solid var(--color-border);
+    border-bottom: 0;
+    border-radius: 9px 9px 0 0;
+    background: var(--color-surface-muted);
+}
+
+.pb-pv__b {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--spacing-control);
+    min-height: var(--spacing-control);
+    padding: 0 7px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: 700;
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+        color: var(--color-primary-text);
+    }
+
+    &.pb-pv__b--del {
+        color: var(--color-danger-text);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+}
+
+.pb-pv__sep {
+    align-self: center;
+    width: 1px;
+    height: 20px;
+    margin: 0 3px;
+    background: var(--color-border);
+}
+
+.pb-pv__fill {
+    flex: 1;
+}
+
+.pb-pv__area {
+    min-height: 180px;
+    border: 1px solid var(--color-border);
+    border-radius: 0 0 9px 9px;
+    background: var(--color-surface);
+
+    &:focus-within {
+        border-color: var(--color-primary-text);
+    }
+
+    & .jodit-container:not(.jodit_inline) {
+        border: 0;
+        border-radius: 0 0 9px 9px;
+        background: transparent;
+    }
+
+    & .jodit-workplace {
+        background: transparent;
+    }
+
+    & .jodit-container .jodit-wysiwyg,
+    & .jodit-container .jodit-placeholder {
+        padding: 22px 24px;
+        font-size: var(--text-body);
+    }
+
+    & .jodit-container .jodit-wysiwyg:focus {
+        outline: none;
+    }
+
+    & .jodit-container .jodit-placeholder {
+        color: var(--color-text-muted);
+    }
+}
+
+/* a layout block: «<tên khối>» · «Khối bố cục — sửa trong Trình dựng», back to the builder with it chosen */
+.pb-pv__ph {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    min-height: var(--spacing-hit);
+    padding: 12px 16px;
+    border: 1px dashed var(--color-border-strong);
+    border-radius: 10px;
+    background: var(--color-surface-muted);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:hover {
+        border-color: var(--color-primary-text);
+    }
+}
+
+.pb-pv__ph-ic {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.pb-pv__ph-t {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pb-pv__ph-n {
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.pb-pv__ph-x {
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+}
+
 @keyframes pb-spin {
     to {
         transform: rotate(360deg);

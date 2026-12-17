@@ -1552,13 +1552,15 @@ final class Editor extends Component
     /**
      * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
      * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
-     * its form opened. Returns where it went, or null when nothing was added (a kind the website does
+     * its form opened; or «Thêm đoạn văn bản» of «Soạn thảo» (a formatted-text block, which «Thêm Khối»
+     * does not list: `richtext_html` stays off that list, because shared blocks and category bands still edit
+     * its field as a raw text area, so only this method lets it in). Returns where it went, or null when nothing was added (a kind the website does
      * not list, a page that already holds the most blocks).
      */
     public function addBlock(string $type, mixed $at = null): ?int
     {
         $this->authorizeEditing();
-        if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
+        if ($type !== EntryProseBody::TYPE && ! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
             $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
             return null;
