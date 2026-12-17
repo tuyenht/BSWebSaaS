@@ -213,7 +213,7 @@ it('opens within a fixed query budget on the console and reads no website table'
     // Every request reads the operator's linked accounts and the sign-in apps of the platform tier;
     // the first also asks the operator's platform roles and the host's domain row, which the test's
     // later requests find memoized.
-    foreach (['profile' => 9, 'sessions' => 5, 'linked' => 5, 'prefs' => 5] as $tab => $budget) {
+    foreach (['profile' => 10, 'sessions' => 6, 'linked' => 6, 'prefs' => 6] as $tab => $budget) { // +1: the account menu's security reminder (one passkey lookup on this address)
         [$count, $sql] = $read($tab);
         expect($count)->toBeLessThanOrEqual($budget, $tab);
         foreach ($sql as $statement) {

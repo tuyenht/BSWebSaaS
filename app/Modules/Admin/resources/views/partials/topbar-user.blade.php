@@ -14,10 +14,20 @@
     $locales = \App\Modules\Admin\Support\Locales::available();
     $currentLocale = collect($locales)->firstWhere('active', true)
         ?? ['code' => app()->getLocale(), 'label' => strtoupper(app()->getLocale())];
+    // The security reminder (board 01, «secTodo»; SecurityReminder via the layout composer): null when nothing is left
+    // to do or staff are signed in as the member. The first task is drawn on the server; on a browser without passkeys
+    // Alpine skips a passkey task (secTask) and the dot, row and label follow.
+    $sec = $securityReminder ?? null;
+    $secFirst = $sec['tasks'][0] ?? null;
+    $userAria = $name.(! empty($roleLabel) ? ' · '.$roleLabel : '');
+    $secAria = ' · '.__('admin.sec_aria');
+    $userData = '{ userOpen: false, langOpen: false'.($sec === null ? '' : ', sec: '.\Illuminate\Support\Js::from($sec['tasks'])
+        .", pk: !! (window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === 'function')"
+        .", get secTask() { return this.sec.find((t) => t.key !== 'passkey' || this.pk) || null }").' }';
 @endphp
 {{-- A link that starts opening another page closes the menu (bs-nav-start, admin-nav-loading.js), as board 01 does;
      focus inside it goes back to the button first, as the menu's own close actions do. --}}
-<div class="relative" x-data="{ userOpen: false, langOpen: false }" @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }">
+<div class="relative" x-data="{{ $userData }}" @bs-nav-start.window="if (userOpen) { $el.contains(document.activeElement) && $refs.userButton.focus(); userOpen = false; langOpen = false }">
     {{-- Velzon reference 1:1 — .header-item sets an EXPLICIT height: $header-height (not a
          percentage chain), so the gray slab spans the full 70px topbar regardless of the
          flex cluster around it, and ENDS at the header's 1.5rem end-padding; 32px avatar,
@@ -25,10 +35,16 @@
          the reader's text size) and a ⌄ that says the block opens a menu. Below 1024px only the
          avatar shows, in a 40px tile (44px on touch). --}}
     <button type="button" x-ref="userButton" @click="userOpen = ! userOpen" :aria-expanded="userOpen" aria-haspopup="true"
-            aria-label="{{ $name }}{{ ! empty($roleLabel) ? ' · '.$roleLabel : '' }}"
+            aria-label="{{ $userAria }}{{ $secFirst !== null ? $secAria : '' }}"
+            @if ($sec !== null) :aria-label="@js($userAria) + (secTask ? @js($secAria) : '')" @endif
             class="flex h-(--topbar-height) items-center gap-2.5 bg-topbar-user-block px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg max-lg:size-control max-lg:justify-center max-lg:rounded-lg max-lg:px-1 max-lg:any-pointer-coarse:size-hit">
-        <span class="grid size-8 shrink-0 place-items-center rounded-full bg-topbar-user text-sm font-semibold text-topbar-user-fg">
+        <span class="relative grid size-8 shrink-0 place-items-center rounded-full bg-topbar-user text-sm font-semibold text-topbar-user-fg">
             {{ \App\Modules\Admin\Support\DisplayName::initials($name) }}
+            @if ($sec !== null)
+                {{-- amber: the account leans on the emailed code or is short of recovery codes; blue: only a passkey is left --}}
+                <span data-sec-dot="{{ $sec['warn'] ? 'warn' : 'info' }}" x-show="secTask" aria-hidden="true"
+                      @class(['absolute start-6 top-[3px] size-2.5 rounded-full ring-2 ring-topbar-bg', 'bg-warning-base' => $sec['warn'], 'bg-secondary-base' => ! $sec['warn']])></span>
+            @endif
         </span>
         <span class="hidden text-start leading-tight lg:block">
             <span class="block text-small leading-tight font-semibold text-topbar-fg-strong">{{ $shortName }}</span>
@@ -56,6 +72,20 @@
             <x-bs-admin::icon name="user" class="size-4 text-text-muted" />
             {{ __('admin.settings_account') }}
         </a>
+
+        {{-- The next security task, safest first; the link opens «Bảo mật» at the card that does it. --}}
+        @if ($secFirst !== null)
+            <a href="{{ $secFirst['href'] }}" :href="secTask ? secTask.href : @js($secFirst['href'])" x-show="secTask" wire:navigate role="menuitem" data-sec-row
+               class="flex min-h-menu-row items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
+                @if ($sec['warn'])
+                    <x-bs-admin::icon name="ri-shield-flash" class="size-4 text-warning-text" />
+                @else
+                    <x-bs-admin::icon name="ri-shield-check" class="size-4 text-info-text" />
+                @endif
+                {{ __('admin.sec_menu') }}
+                <span class="ms-auto text-caption text-text-muted" x-text="secTask ? secTask.label : ''">{{ $secFirst['label'] }}</span>
+            </a>
+        @endif
 
         {{-- The look of the admin for this user: opens the Customizer panel. Focus goes back to the
              user button first, so closing the panel returns it there (the menu item is hidden by then). --}}
