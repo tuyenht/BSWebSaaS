@@ -101,8 +101,16 @@ function ndAccountSecurity(): string
     return route('admin.account', ['tab' => 'security']);
 }
 
+/** Makes $user a member of website 1 (one role there), as everyone who may open its admin is. */
+function ndSiteMember(User $user): User
+{
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'nd-member', []));
+
+    return $user->fresh();
+}
+
 it('reminds a member who came in by the emailed code to turn on the authenticator app', function (): void {
-    $user = User::factory()->create(['email' => 'nd'.Str::lower(Str::random(8)).'@anvinh.vn']);
+    $user = ndSiteMember(User::factory()->create(['email' => 'nd'.Str::lower(Str::random(8)).'@anvinh.vn']));
 
     ndPassEmail($user)
         ->assertNoRedirect()
@@ -131,7 +139,7 @@ it('reminds a member with fewer than three recovery codes to make a new set, wit
         ->assertNoRedirect()
         ->assertSet('offerKind', 'rc')
         ->assertSet('offerCodesLeft', $left)
-        ->assertSee(__('auth.step2_nudge_rc_title', ['count' => $left]))
+        ->assertSee(trans_choice('auth.step2_nudge_rc_title', $left, ['count' => $left]))
         ->assertSee(__('auth.step2_nudge_rc_line'))
         ->assertSee(__('auth.step2_nudge_rc_btn'))
         ->assertSee(__('auth.step2_offer_later_hint', ['days' => 7]))
@@ -152,7 +160,7 @@ it('counts the recovery code just used to pass the step', function (): void {
         ->call('verify')
         ->assertHasNoErrors()
         ->assertSet('offerKind', 'rc')
-        ->assertSee(__('auth.step2_nudge_rc_title', ['count' => 2]));
+        ->assertSee(trans_choice('auth.step2_nudge_rc_title', 2, ['count' => 2]));
 });
 
 it('goes straight on when nothing is missing', function (?int $codes): void {
@@ -294,4 +302,70 @@ it('reminds no one in a support sign-in-as session', function (): void {
         ->assertSet('phase', 'done')
         ->assertSet('offerKind', '')
         ->assertRedirect(route('admin.dashboard'));
+});
+
+it('reminds no one on the way to another page: they land there, the passkey offer aside', function (string $page): void {
+    [$user, $secret] = ndAppMember(2);
+    $intended = $page === 'invitation' ? route('admin.invitations.accept', ['token' => str_repeat('a', 64)]) : route('admin.entries.index');
+    ndStage($user);
+    session(['url.intended' => $intended]);
+
+    Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret))->call('verify')
+        ->assertHasNoErrors()
+        ->assertSet('phase', 'done')
+        ->assertSet('offerKind', '')
+        ->assertDontSee(__('auth.step2_nudge_rc_btn'))
+        ->assertRedirect($intended);
+    $this->assertAuthenticatedAs($user);
+})->with(['an invitation link' => ['invitation'], 'another admin page' => ['entries']]);
+
+it('reminds no one the website would turn away from «Tài khoản của tôi › Bảo mật»', function (): void {
+    // signed in on website 1, holding no role there: its admin answers 403
+    $user = User::factory()->create(['email' => 'nd'.Str::lower(Str::random(8)).'@anvinh.vn']);
+
+    ndPassEmail($user)
+        ->assertSet('phase', 'done')
+        ->assertSet('offerKind', '')
+        ->assertDontSee(__('auth.step2_nudge_app_btn'))
+        ->assertRedirect(route('admin.dashboard'));
+    $this->assertAuthenticatedAs($user);
+});
+
+it('lands on the page the member came for after «Để sau» on the passkey offer', function (): void {
+    [$user, $secret] = ndAppMember(2);
+    $intended = route('admin.invitations.accept', ['token' => str_repeat('b', 64)]);
+    ndStage($user);
+    session(['url.intended' => $intended]);
+
+    // the passkey offer's buttons never leave this screen but for the page asked for
+    Livewire::test(TwoFactorChallenge::class)->set('pkSupported', true)->set('code', totpCode($secret))->call('verify')
+        ->assertSet('offerKind', 'pk')
+        ->call('offerLater')
+        ->assertRedirect($intended);
+    expect(session()->has('url.intended'))->toBeFalse();
+});
+
+it('takes the reminder to the first page that was asked for: «Để sau» on to it, the button to «Bảo mật»', function (string $button): void {
+    [$user, $secret] = ndAppMember(2);
+    ndStage($user);
+    // a guest who opened /admin was sent to sign in with it as the page to come back to
+    session(['url.intended' => route('admin.dashboard')]);
+
+    Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret))->call('verify')
+        ->assertSet('offerKind', 'rc')
+        ->call($button)
+        ->assertRedirect($button === 'offerLater' ? route('admin.dashboard') : ndAccountSecurity());
+    // the page asked for is used up either way: it does not wait for the next sign-in
+    expect(session()->has('url.intended'))->toBeFalse();
+})->with(['«Để sau»' => ['offerLater'], '«Tạo lại mã khôi phục»' => ['offerOpen']]);
+
+it('says one recovery code in the singular in English, the other languages having one form', function (): void {
+    app()->setLocale('en');
+    [$user, $secret] = ndAppMember(1);
+
+    ndPassApp($user, $secret)->assertSet('offerKind', 'rc')
+        ->assertSee('Only 1 recovery code left.')
+        ->assertDontSee('Only 1 recovery codes left.');
+    expect(trans_choice('auth.step2_nudge_rc_title', 2, ['count' => 2]))->toBe('Only 2 recovery codes left.')
+        ->and(trans_choice('auth.step2_nudge_rc_title', 0, ['count' => 0]))->toBe('Only 0 recovery codes left.');
 });

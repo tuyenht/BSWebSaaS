@@ -54,7 +54,7 @@
                 // the one reminder after a passed code (PasskeySecondStep::afterCodePassed): glyph, bold title, line, button
                 [$nudgeIcon, $nudgeTitle, $nudgeLine, $nudgeButton] = match ($offerKind) {
                     'app' => ['ri-smartphone', __('auth.step2_nudge_app_title'), __('auth.step2_nudge_app_line'), __('auth.step2_nudge_app_btn')],
-                    'rc' => ['ri-key-2', __('auth.step2_nudge_rc_title', ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
+                    'rc' => ['ri-key-2', trans_choice('auth.step2_nudge_rc_title', $offerCodesLeft, ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
                     default => ['ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
                 };
                 $nudgePasskey = $offerKind === 'pk';

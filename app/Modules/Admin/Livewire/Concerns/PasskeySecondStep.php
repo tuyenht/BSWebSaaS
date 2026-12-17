@@ -15,7 +15,9 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
+use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
@@ -395,7 +397,7 @@ trait PasskeySecondStep
             $left < self::FEW_RECOVERY_CODES => 'rc',
             default => '',
         };
-        if ($kind === '') {
+        if ($kind === '' || ! $this->accountReminderFits($user)) {
             return $this->continueSignedIn();
         }
 
@@ -406,6 +408,21 @@ trait PasskeySecondStep
         $this->phase = 'offer';
 
         return null;
+    }
+
+    /**
+     * The app and recovery-code reminders lead to «Tài khoản của tôi › Bảo mật»: not for someone on
+     * the way to another page (an invitation link, a bookmarked screen), and only for someone this
+     * website's admin lets in (EnsureTenantMember's own rule; the console has no website).
+     */
+    private function accountReminderFits(User $user): bool
+    {
+        $intended = session('url.intended');
+        if (is_string($intended) && $intended !== AdminErrorPages::home()) {
+            return false;
+        }
+
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     /** Whether the member's «Để sau» still keeps the reminders away. */
@@ -521,6 +538,8 @@ trait PasskeySecondStep
         }
 
         $this->endOffer();
+        // the first page asked for was used up here: it does not wait for the next sign-in
+        session()->forget('url.intended');
 
         return $this->redirect(AdminPlane::route('account', ['tab' => 'security']), navigate: false);
     }

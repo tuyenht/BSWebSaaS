@@ -464,9 +464,9 @@ it('sends a passkey holder the code when they ask, said in a toast, once within 
         $page->call('sendCode');
         Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
 
-        // signed in by the emailed code: the step then reminds them of the authenticator app (StepTwoNudgesTest)
+        // signed in by the emailed code, holding no role on this website: no reminder (StepTwoNudgesTest), straight on
         $page->set('pkSupported', false)->set('code', s2MailedCode($user))->call('verify')->assertHasNoErrors()
-            ->assertSet('phase', 'offer')->assertSet('offerKind', 'app');
+            ->assertRedirect(route('admin.dashboard'));
     });
     $this->assertAuthenticatedAs($user);
 });

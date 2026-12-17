@@ -897,7 +897,7 @@
     "auth.step2_nudge_app_title": "Protect your account better.",
     "auth.step2_nudge_app_line": "Step two uses a code sent by email: anyone who takes over your mailbox can get in. Turn on an authenticator app on your phone; it takes about 2 minutes.",
     "auth.step2_nudge_app_btn": "Turn on an authenticator app",
-    "auth.step2_nudge_rc_title": "Only :count recovery codes left.",
+    "auth.step2_nudge_rc_title": "{1} Only :count recovery code left.|[0,*] Only :count recovery codes left.",
     "auth.step2_nudge_rc_line": "Create a new set so you are not locked out if you lose your phone.",
     "auth.step2_nudge_rc_btn": "Create new recovery codes",
     "auth.step2_pk_use": "Use a passkey",

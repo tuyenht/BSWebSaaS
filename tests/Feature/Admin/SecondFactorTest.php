@@ -519,11 +519,11 @@ it('counts each emailed code before checking it, burns the code on the sixth try
         // one wrong code, then the right one: both looked at only after being counted
         $right = $code();
         $seen = [];
-        // a browser without passkeys: no offer to make one; signed in by the emailed code, the step
-        // reminds them of the authenticator app (StepTwoNudgesTest)
+        // a browser without passkeys: no offer to make one; holding no role on this website, no
+        // reminder either (StepTwoNudgesTest): straight on
         $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false);
         $page->set('code', '000000')->call('verify')->assertHasErrors('code');
-        $page->set('code', $right)->call('verify')->assertHasNoErrors()->assertSet('phase', 'offer')->assertSet('offerKind', 'app');
+        $page->set('code', $right)->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
         expect($seen)->toBe([1, 2])->and(RateLimiter::attempts($key))->toBe(0);
 
         // five wrong codes, then the sixth try is refused before the code is looked at, even a
