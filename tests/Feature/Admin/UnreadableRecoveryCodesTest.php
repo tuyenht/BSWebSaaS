@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Actions\ConfirmIdentity;
@@ -11,9 +12,12 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Encryption\Encrypter;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -37,6 +41,7 @@ beforeEach(function (): void {
     Notification::fake();
     app()->setLocale('vi');
 });
+afterEach(fn () => User::encryptUsing(null));
 
 /** A member of site 1 with the app on; returns the member (fresh), their secret and their recovery codes. */
 function unreadableMember(): array
@@ -279,4 +284,108 @@ it('moves the app with a recovery code while the old secret is unreadable, and r
     $page->set('mvNew', totpCode($new))->call('confirmMove')->assertHasNoErrors()->assertSet('mvStep', 4);
     expect($user->fresh()->authenticatorSecret())->toBe($new)
         ->and($user->fresh()->recoveryCodes())->toBe(array_slice($codes, 1));
+});
+
+/** A member whose secret and recovery codes were both stored under another app key. */
+function bothUnreadable(): array
+{
+    [$user, $secret, $codes] = unreadableMember();
+    storeRaw($user, 'two_factor_secret', underAnotherKey($secret));
+
+    return [storeRaw($user, 'two_factor_recovery_codes', underAnotherKey((string) json_encode($codes))), $secret, $codes];
+}
+
+function storedUser(User $user): object
+{
+    return DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->first();
+}
+
+it('leaves unreadable columns as they are when something else is saved', function (bool $previous): void {
+    [$user] = bothUnreadable();
+    $before = storedUser($user);
+    if ($previous) {
+        User::encryptUsing((new Encrypter(random_bytes(32), 'aes-256-cbc'))->previousKeys([random_bytes(32)]));
+    }
+    $user->forceFill(['job_title' => 'X', 'email_verified_at' => now()->addDay()]);
+    expect(array_keys($user->getDirty()))->toEqualCanonicalizing(['job_title', 'email_verified_at']);
+    $user->save();
+    $after = storedUser($user);
+    expect($after->two_factor_secret)->toBe($before->two_factor_secret)
+        ->and($after->two_factor_recovery_codes)->toBe($before->two_factor_recovery_codes)
+        ->and($after->job_title)->toBe('X');
+    $user->toArray();
+    $user->refresh()->touch();
+    expect(storedUser($user)->two_factor_secret)->toBe($before->two_factor_secret);
+})->with(['no previous key' => false, 'previous keys kept' => true]);
+
+it('asks for the second step when neither column can be read', function (): void {
+    [$user] = bothUnreadable();
+    Auth::logout();
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'old-password-123')->call('login');
+    expect(Auth::check())->toBeFalse()->and(session('2fa.user_id'))->toBe($user->id);
+});
+
+it('refuses a move when the secret turned readable or unreadable between its steps', function (): void {
+    [$user, $secret] = unreadableMember();
+    $s = app(TwoFactorService::class);
+    $good = storedUser($user)->two_factor_secret;
+    $fromReadable = $s->fingerprint($user);
+    $bad = storeRaw($user, 'two_factor_secret', underAnotherKey($secret));
+    $fromBad = $s->fingerprint($bad);
+    $n1 = $s->generateSecret();
+    expect($s->moveTo($user, $fromReadable, $n1, totpCode($n1), null))->toBe(TwoFactorService::MOVE_CHANGED);
+    $again = storeRaw($user, 'two_factor_secret', $good);
+    $n2 = $s->generateSecret();
+    expect($s->moveTo($bad, $fromBad, $n2, totpCode($n2), null))->toBe(TwoFactorService::MOVE_CHANGED);
+    // same plaintext stored again under the same key: still the same secret
+    storeRaw($user, 'two_factor_secret', Crypt::encryptString($secret));
+    $n3 = $s->generateSecret();
+    expect($s->moveTo($again, $fromReadable, $n3, totpCode($n3), null))->toBe(TwoFactorService::MOVED);
+});
+
+it('turns the app off with the password when neither column can be read', function (): void {
+    [$user] = bothUnreadable();
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        Livewire::actingAs($user)->test(Account::class)->set('tab', 'security')
+            ->call('openDialog', 'disable')->set('confirmPassword', 'nope')->call('disableTwoFactor')->assertHasErrors('confirmPassword');
+        expect(storedUser($user)->two_factor_confirmed_at)->not->toBeNull();
+        Livewire::actingAs($user->fresh())->test(Account::class)->set('tab', 'security')
+            ->call('openDialog', 'enable')->assertSet('dialogOpen', false)
+            ->call('openDialog', 'disable')->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')->assertHasNoErrors();
+    });
+    $r = storedUser($user);
+    expect([$r->two_factor_secret, $r->two_factor_recovery_codes, $r->two_factor_confirmed_at])->toBe([null, null, null]);
+});
+
+it('reads a value stored under a previous app key and replaces one it cannot read', function (): void {
+    [$user, $secret, $codes] = unreadableMember();
+    $old = random_bytes(32);
+    storeRaw($user, 'two_factor_secret', (new Encrypter($old, 'aes-256-cbc'))->encryptString($secret));
+    $user = storeRaw($user, 'two_factor_recovery_codes', underAnotherKey((string) json_encode($codes)));
+    User::encryptUsing((new Encrypter(random_bytes(32), 'aes-256-cbc'))->previousKeys([$old]));
+    $user = $user->fresh();
+    expect($user->authenticatorSecret())->toBe($secret)->and($user->recoveryCodes())->toBe([]);
+    $user->forceFill(['two_factor_recovery_codes' => ['AAAA-BBBB']])->save();
+    expect($user->fresh()->recoveryCodes())->toBe(['AAAA-BBBB']);
+});
+
+it('warns the operator once an hour per column, without any value', function (): void {
+    [$user, $secret] = bothUnreadable();
+    Cache::forget('users.unreadable:two_factor_secret');
+    Cache::forget('users.unreadable:two_factor_recovery_codes');
+    $lines = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$lines): void {
+        $lines[] = $log->level.': '.$log->message.json_encode($log->context);
+    });
+    foreach ([1, 2] as $ignored) {
+        $user->recoveryCodes();
+        $user->authenticatorSecret();
+    }
+    expect($lines)->toHaveCount(2)
+        ->and($lines[0])->toStartWith('warning: A stored two_factor_recovery_codes could not be decrypted')
+        ->and($lines[1])->toStartWith('warning: A stored two_factor_secret could not be decrypted')
+        ->and(implode('', $lines))->not->toContain($secret)->not->toContain($user->email);
+    $this->travel(61)->minutes();
+    $user->recoveryCodes();
+    expect($lines)->toHaveCount(3);
 });

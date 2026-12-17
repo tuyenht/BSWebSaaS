@@ -16,6 +16,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -105,6 +107,8 @@ class User extends Authenticatable implements MustVerifyEmail
         try {
             return Cast::strings($this->two_factor_recovery_codes);
         } catch (DecryptException) {
+            $this->reportUnreadable('two_factor_recovery_codes');
+
             return [];
         }
     }
@@ -118,7 +122,20 @@ class User extends Authenticatable implements MustVerifyEmail
         try {
             return Cast::string($this->two_factor_secret);
         } catch (DecryptException) {
+            $this->reportUnreadable('two_factor_secret');
+
             return null;
+        }
+    }
+
+    /**
+     * Tells the operator, at most once an hour per column, that stored values no longer decrypt: the
+     * members only see a wrong-code line, and a lost app key would otherwise go unnoticed.
+     */
+    private function reportUnreadable(string $column): void
+    {
+        if (Cache::add('users.unreadable:'.$column, true, now()->addHour())) {
+            Log::warning('A stored '.$column.' could not be decrypted; its codes are refused. Check APP_KEY and APP_PREVIOUS_KEYS.');
         }
     }
 
