@@ -398,6 +398,10 @@ const ROWS = [
     // The icon buttons (x-bs-admin::topbar-button, board 01 .tb-ib): the icon at rest, on hover and pressed.
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar sáng (thường, rê, nhấn)', fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar tối (thường, rê, nhấn)', state: { topbar: 'dark' }, fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar sáng', fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar sáng', fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
     { item: 'Topbar', role: 'Topbar sáng — chữ ô tìm', fg: '--color-topbar-search-fg', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
     { item: 'Topbar', role: 'Topbar sáng — chữ gợi ý ô tìm', fg: '--color-topbar-search-placeholder', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
 
