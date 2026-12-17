@@ -6,9 +6,13 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Shared\Ai\AiHold;
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use LogicException;
 use Throwable;
 
 /**
@@ -21,7 +25,12 @@ use Throwable;
  * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key, with
  * the tokens of every provider call (the prompt cache's read and written ones apart) and their cost at
  * the model's list prices (config bs-ai.prices, Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
- * tables. Holds no state.
+ * tables.
+ *
+ * A charge is settled against the month's allowance as it is when the part ends, read again from
+ * Entitlement (as AiWordQuota::state() reads it), never the limit the hold was taken with: a hold can
+ * live for minutes, and an allowance raised meanwhile must pay the part before any credit lot does.
+ * Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
 {
@@ -30,6 +39,9 @@ final readonly class AiQuotaBook implements AiUsageBook
 
     /** The channel id of a call through the `.env` provider (no ai_model_channels row). */
     public const int ENV_CHANNEL = 0;
+
+    /** The Entitlement feature that is each book's monthly allowance. */
+    private const array LIMIT_FEATURES = ['words' => AiWordQuota::FEATURE, 'images' => 'ai.images_monthly'];
 
     public function __construct(private AiUsageLedger $ledger) {}
 
@@ -76,7 +88,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 book: $hold->book(),
                 units: $units,
                 holdUlid: $hold->ulid,
-                limit: $hold->limit,
+                limit: $units > 0 ? $this->limit($hold->book()) : $hold->limit,
                 errorCode: $errorCode,
                 inputTokens: $inputTokens,
                 outputTokens: $outputTokens,
@@ -92,6 +104,20 @@ final readonly class AiQuotaBook implements AiUsageBook
 
             throw $e;
         }
+    }
+
+    /**
+     * The customer's monthly allowance of $book now (the current website's pool, never below 0), read
+     * in SQL as AiWordQuota::state() reads it, so no value cached earlier in the request is used.
+     */
+    private function limit(string $book): int
+    {
+        $feature = self::LIMIT_FEATURES[$book] ?? throw new LogicException("No AI allowance for the book {$book}.");
+        $entitlement = app(Entitlement::class);
+        [$sql, $bindings] = $entitlement->featureValueExpression($feature);
+        $row = (array) DB::selectOne("SELECT ({$sql}) AS lim", $bindings);
+
+        return max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, $feature)));
     }
 
     public function release(AiHold $hold): void

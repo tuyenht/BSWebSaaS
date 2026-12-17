@@ -29,7 +29,9 @@ use Illuminate\Support\Facades\DB;
  * row lock, and REPEATABLE READ would refuse instead (40001).
  *
  * New empty table, two columns with a constant default (metadata only in PostgreSQL 17) and a CHECK on
- * a small table (customers × months), in one transaction; run as pgsql_admin. down() drops them.
+ * a small table (customers × months), in one transaction; run as pgsql_admin. down() drops them, but
+ * only while no lot exists: it refuses (55000) once a customer has been given one, never dropping paid
+ * credit.
  */
 return new class extends Migration
 {
@@ -111,6 +113,19 @@ return new class extends Migration
 
         DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::unprepared(<<<'SQL'
+            -- a lot is credit a customer paid for: never dropped with the table. Taken under the table's
+            -- lock, so no lot can be given between the check and the drop.
+            DO $do$
+            BEGIN
+                IF to_regclass('public.ai_credit_lots') IS NOT NULL THEN
+                    LOCK TABLE public.ai_credit_lots IN ACCESS EXCLUSIVE MODE;
+                    IF EXISTS (SELECT 1 FROM public.ai_credit_lots) THEN
+                        RAISE EXCEPTION 'ai_credit_lots holds paid AI credit: this migration is not undone while a lot exists'
+                            USING ERRCODE = '55000';
+                    END IF;
+                END IF;
+            END
+            $do$;
             ALTER TABLE public.ai_usage_monthly DROP CONSTRAINT IF EXISTS ai_usage_monthly_from_lots_check;
             ALTER TABLE public.ai_usage_monthly DROP COLUMN IF EXISTS words_from_lots, DROP COLUMN IF EXISTS images_from_lots;
             DROP TABLE IF EXISTS public.ai_credit_lots;

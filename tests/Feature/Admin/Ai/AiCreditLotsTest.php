@@ -2,6 +2,10 @@
 
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
+use App\Modules\Admin\Support\Ai\AiUsageRefused;
+use App\Modules\Shared\Ai\AiHold;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -149,6 +153,27 @@ function aclSettle(int $site, int $units, int $limit, ?string $hold = null, stri
 function aclHold(int $site, int $units, int $limit, int $seconds = 300, ?string $ulid = null, string $book = 'words'): ?int
 {
     return app(Tenancy::class)->enter($site, fn (): ?int => app(AiUsageLedger::class)->hold($ulid ?? (string) Str::ulid(), aclPeriod(), $book, $units, $limit, $seconds));
+}
+
+/** A hold of $units words through the app's book (AiQuotaBook), taken with the limit $limit, by site $site. */
+function aclBookHold(int $site, int $units, int $limit): AiHold
+{
+    $hold = new AiHold((string) Str::ulid(), AiTask::Translate, $units, $limit, aclPeriod(), 300, $site);
+    expect(app(Tenancy::class)->enter($site, fn (): ?int => app(AiUsageBook::class)->hold($hold)))->not->toBeNull();
+
+    return $hold;
+}
+
+/** The charge of $units through the app's book (AiQuotaBook) inside the hold's website: the month's used units after. */
+function aclBookSettle(AiHold $hold, int $units, string $attempt): ?int
+{
+    return app(Tenancy::class)->enter((int) $hold->siteId, fn (): ?int => app(AiUsageBook::class)->settle($hold, $attempt, 'ok', $units));
+}
+
+/** @return array<string, mixed> the units charged and the error code of attempt $ulid */
+function aclEvent(string $ulid): array
+{
+    return (array) DB::connection('pgsql_admin')->table('ai_usage_events')->where('ulid', $ulid)->first(['units_charged', 'error_code']);
 }
 
 /** @return array<string, int> */
@@ -470,4 +495,96 @@ it('counts exactly as before when the customer has no lot', function (): void {
         ->and(aclSettle(1, 55, 100, $hold))->toBe(['outcome' => 'settled', 'used' => 55, 'held' => 0, 'from_lots' => 0, 'lots_left' => 0])
         ->and(aclSettle(2, 50, 100))->toBe(['outcome' => 'clamped', 'used' => 100, 'held' => 0, 'from_lots' => 0, 'lots_left' => 0])
         ->and(aclPool(1))->toBe(['used' => 100, 'held' => 0, 'from_lots' => 0, 'lots_left' => 0]);
+});
+
+it('settles a hold against the allowance valid when it ends, so a raised allowance pays before any lot', function (): void {
+    aiWordsPlan(100);
+    $lot = aclLot(50, now()->addMonths(6));
+    $hold = aclBookHold(1, 100, 100);                 // room at 100: 100 + the lot's 50
+
+    // the plan rises to 1000 while the part runs, and another part of the customer charges 80
+    aiWordsPlan(1000);
+    expect(aclSettle(2, 80, 1000))->toMatchArray(['outcome' => 'settled', 'used' => 80, 'from_lots' => 0]);
+
+    // 180 of 1000: the allowance pays the whole part (with the hold's 100 the lot would have paid 80)
+    $attempt = (string) Str::ulid();
+    expect(aclBookSettle($hold, 100, $attempt))->toBe(180)
+        ->and(aclLeft($lot))->toBe(50)
+        ->and(aclMonth())->toMatchArray(['words_used' => 180, 'words_from_lots' => 0])
+        ->and(aclEvent($attempt))->toBe(['units_charged' => 100, 'error_code' => null]);
+});
+
+it('charges a hold in full from a raised allowance when the customer has no lot', function (): void {
+    aiWordsPlan(100);
+    $hold = aclBookHold(1, 100, 100);
+
+    aiWordsPlan(1000);
+    expect(aclSettle(2, 80, 1000))->toMatchArray(['outcome' => 'settled', 'used' => 80]);
+
+    // with the hold's 100 only 20 would be charged, flagged over_limit
+    $attempt = (string) Str::ulid();
+    expect(aclBookSettle($hold, 100, $attempt))->toBe(180)
+        ->and(aclMonth())->toMatchArray(['words_used' => 180, 'words_from_lots' => 0])
+        ->and(aclEvent($attempt))->toBe(['units_charged' => 100, 'error_code' => null]);
+});
+
+it('charges a hold only up to the allowance once it dropped while the part ran and no lot pays, flagged over_limit', function (): void {
+    aiWordsPlan(100);
+    $hold = aclBookHold(1, 60, 100);
+
+    // the plan drops to 50: the provider billed the call, the customer is charged what the month allows
+    aiWordsPlan(50);
+    $attempt = (string) Str::ulid();
+    expect(aclBookSettle($hold, 60, $attempt))->toBe(50)
+        ->and(aclMonth())->toMatchArray(['words_used' => 50, 'words_from_lots' => 0])
+        ->and(aclEvent($attempt))->toBe(['units_charged' => 50, 'error_code' => 'over_limit'])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+
+    // the ledger answers `clamped` for it
+    $hold = (string) Str::ulid();
+    expect(aclHold(1, 10, 100, 300, $hold))->toBe(40)
+        ->and(aclSettle(1, 10, 50, $hold))->toBe(['outcome' => 'clamped', 'used' => 50, 'held' => 0, 'from_lots' => 0, 'lots_left' => 0]);
+});
+
+it('gives back the lot already there on a replay after it expired, and refuses a first grant that comes too late', function (): void {
+    $applied = now('UTC')->subMonthsNoOverflow(13);
+
+    // granted in time, a year ago: the lot ran out a month ago
+    $granted = aclCheckout([[aclItem('words', 1000, 12), 1]], appliedAt: $applied);
+    DB::connection('pgsql_admin')->table('ai_credit_lots')->insert([
+        'ulid' => $granted['ulid'], 'tenant_id' => 1, 'checkout_id' => $granted['id'], 'book' => 'words',
+        'units_total' => 1000, 'units_left' => 400, 'expires_at' => $applied->copy()->addMonthsNoOverflow(12)->format('Y-m-d H:i:s.uP'),
+        'created_at' => $applied->format('Y-m-d H:i:s.uP'),
+    ]);
+    expect(aclGrant($granted['ulid']))->toBe($granted['ulid'])
+        ->and(DB::connection('pgsql_admin')->table('ai_credit_lots')->count())->toBe(1);
+
+    // never granted while it was valid: refused with the function's own error, nothing written
+    $late = aclCheckout([[aclItem('words', 1000, 12), 1]], appliedAt: $applied);
+    $message = null;
+    try {
+        DB::scalar('select public.ai_credit_grant(?)', [$late['ulid']]);
+    } catch (QueryException $e) {
+        $message = $e->getMessage();
+    }
+    expect(aclGrant($late['ulid']))->toBe('SQLSTATE 22023')
+        ->and($message)->toContain('ran out on')
+        ->and(DB::connection('pgsql_admin')->table('ai_credit_lots')->count())->toBe(1);
+});
+
+it('refuses a limit past 2^62 with the ledger\'s own error before any sum can overflow, and counts one at it', function (): void {
+    $lot = aclLot(50, now()->addMonth());
+    $max = 4_611_686_018_427_387_904;
+
+    $refused = null;
+    try {
+        aclHold(1, 10, PHP_INT_MAX);
+    } catch (AiUsageRefused $e) {
+        $refused = $e->reason;
+    }
+    expect($refused)->toBe('input')
+        ->and(aclSettle(1, 10, PHP_INT_MAX))->toBe('SQLSTATE 22023')
+        ->and(aclHold(1, 10, $max))->toBe($max + 40)
+        ->and(aclSettle(2, 10, $max))->toMatchArray(['outcome' => 'settled', 'used' => 10, 'from_lots' => 0, 'lots_left' => 50])
+        ->and(aclLeft($lot))->toBe(50);
 });

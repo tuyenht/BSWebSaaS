@@ -11,8 +11,10 @@ use Illuminate\Support\Facades\DB;
  * hold counts exactly as before.
  *
  * Per customer (tenant), month and book: U = used (+ the legacy held counter, 0), F = from_lots, L =
- * p_limit (the month's allowance, from Entitlement; lots never enter it), H = live holds, Lots(t) = Σ
- * units_left of the customer's lots of the book with expires_at > t.
+ * p_limit (the month's allowance, from Entitlement, read by the caller when it calls: the settle of a
+ * hold too must pass the limit valid then, not the one its hold was taken with; lots never enter it;
+ * at most 2^62, so no sum overflows), H = live holds, Lots(t) = Σ units_left of the customer's lots of
+ * the book with expires_at > t.
  *   room             = max(0, L − (U − F)) + Lots − H
  *   lot take of x    = min(Lots, max(0, U + x − L − F), x), soonest expiry first, then lowest id
  *
@@ -20,26 +22,33 @@ use Illuminate\Support\Facades\DB;
  *    requires status 'paid' and purpose 'topup', exactly one line, of a one-off AI pack; the customer,
  *    book, units × quantity and expiry (applied_at, the time the payment was confirmed, + valid_months,
  *    in UTC) come from the checkout and the item (whose identity the catalog freezes), so no caller
- *    chooses them. ON CONFLICT (checkout_id) DO NOTHING: a second call (a replayed confirmation) gives
- *    the same lot. Needs no website context.
+ *    chooses them. A second call (a replayed confirmation, however late) gives the lot already there;
+ *    two at once give one lot (ON CONFLICT (checkout_id) DO NOTHING). A first call after the pack's
+ *    validity ended (applied_at + valid_months ≤ now) is refused (22023): the lot would be born
+ *    expired. Needs no website context.
  *  - ai_usage_hold: counts only lots that outlive the hold (expires_at > clock + p_seconds), so a lot
  *    a hold counted is still there when its settle runs (the settle needs the hold alive for 60 s more).
- *  - ai_usage_settle: every charge of a customer's month locks the month's row first (the no-hold path
- *    after the pool's advisory lock), so two charges of one month never read the same U and F; then the
- *    lots that would pay, FOR UPDATE in spending order. Lots are shared across months: a charge of
+ *  - ai_usage_settle: every charge of a customer's month, and every settle of a hold, locks the month's
+ *    row first (the no-hold charge after the pool's advisory lock), so two charges of one month never
+ *    read the same U and F; then the lots that would pay, FOR UPDATE in spending order, each compared
+ *    with one instant (read once the month's row is locked). Lots are shared across months: a charge of
  *    another month (at the month boundary) waits on the lot's row and, at READ COMMITTED, re-reads it
  *    and skips it once spent; the atomic `units_left − d` and CHECK ≥ 0 are the last wall (D15). A lot
  *    that no longer pays what was planned (spent by another month, or expired) is never an error: the
  *    charge takes what the lots still pay, the rest is flagged over_limit and answered `clamped` (the
  *    provider billed the call, so its event and cost are always written). The same holds when a hold
- *    path's charge passes the allowance with no lot to pay for it (reachable only when the limit drops
- *    while a part runs: before, it was charged past the limit). The month's UPDATE has no limit
+ *    path's charge passes the allowance with no lot to pay for it: given the limit valid at the settle,
+ *    reachable only when the allowance dropped while the part ran (before, the part was charged in full
+ *    past the limit). A stale p_limit lower than the real one would wrongly send units to the lots (or,
+ *    with none, charge less): callers re-read it for each settle. The month's UPDATE has no limit
  *    predicate any more (the numbers were computed under its row lock): AIQTA is gone.
  *    Returns (outcome, used, held, from_lots, lots_left); callers that read outcome, used, held by
  *    name are unchanged.
  *  - ai_usage_pool(period, book) → (used, held, from_lots, lots_left).
- * Lock order everywhere: pool advisory lock (holds and no-hold charges) → month row → lots by
- * (expires_at, id) → hold row. A hold never locks the month's row or a lot.
+ * Lock order of every call (hold, release, settle, grant): pool advisory lock (holds and no-hold
+ * charges) → month row → lots by (expires_at, id) → hold row, each step only where the call needs it. A
+ * hold never locks the month's row or a lot. One transaction that settles in two months takes two month
+ * rows; this order does not cover that.
  * Accepted: a hold of the old month and one of the new month may both count the same lot units for
  * up to an hour; their settles clamp, never overspend.
  *
@@ -64,6 +73,7 @@ return new class extends Migration
             c record;
             x record;
             v_lines bigint;
+            v_expires timestamptz;
         BEGIN
             IF p_checkout_ulid IS NULL THEN
                 RAISE EXCEPTION 'AI credit grant: no checkout' USING ERRCODE = '22023';
@@ -72,6 +82,11 @@ return new class extends Migration
             FROM public.billing_checkouts k WHERE k.ulid = p_checkout_ulid::bpchar;
             IF NOT FOUND OR c.status <> 'paid' OR c.purpose <> 'topup' OR c.applied_at IS NULL THEN
                 RAISE EXCEPTION 'AI credit grant: % is not a paid AI top-up', p_checkout_ulid USING ERRCODE = '22023';
+            END IF;
+
+            -- a replayed confirmation gets the lot already given, whenever it comes (even after expiry)
+            IF EXISTS (SELECT 1 FROM public.ai_credit_lots l WHERE l.checkout_id = c.id) THEN
+                RETURN c.ulid::text;
             END IF;
 
             SELECT count(*) INTO v_lines FROM public.billing_checkout_lines l WHERE l.checkout_id = c.id;
@@ -83,10 +98,17 @@ return new class extends Migration
                OR x.units::bigint * x.quantity > 2147483647 THEN
                 RAISE EXCEPTION 'AI credit grant: checkout % is not one line of a one-off AI pack', p_checkout_ulid USING ERRCODE = '22023';
             END IF;
+            -- a first grant that comes after the pack's validity ended gives nothing: the lot would be
+            -- born expired (and the table's CHECK expires_at > created_at would refuse it)
+            v_expires := c.applied_at + make_interval(months => x.valid_months);
+            IF v_expires <= now() THEN
+                RAISE EXCEPTION 'AI credit grant: the pack of checkout % (valid % months from its payment) ran out on %; no lot is given',
+                    p_checkout_ulid, x.valid_months, v_expires USING ERRCODE = '22023';
+            END IF;
 
+            -- ON CONFLICT: a grant of the same checkout committing meanwhile gives the same lot
             INSERT INTO public.ai_credit_lots (ulid, tenant_id, checkout_id, book, units_total, units_left, expires_at)
-            VALUES (c.ulid, c.tenant_id, c.id, x.book, x.units * x.quantity, x.units * x.quantity,
-                    c.applied_at + make_interval(months => x.valid_months))
+            VALUES (c.ulid, c.tenant_id, c.id, x.book, x.units * x.quantity, x.units * x.quantity, v_expires)
             ON CONFLICT (checkout_id) DO NOTHING;
 
             RETURN c.ulid::text;
@@ -152,7 +174,8 @@ return new class extends Migration
             PERFORM public.ai_usage_check_period(p_period);
             IF p_hold_ulid IS NULL OR p_hold_ulid !~ '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
                OR p_book IS NULL OR p_book NOT IN ('words', 'images')
-               OR p_units IS NULL OR p_units <= 0 OR p_units > 2147483647 OR p_limit IS NULL OR p_limit < 0
+               OR p_units IS NULL OR p_units <= 0 OR p_units > 2147483647
+               OR p_limit IS NULL OR p_limit < 0 OR p_limit > 4611686018427387904
                OR p_seconds IS NULL OR p_seconds < 1 OR p_seconds > 3600 THEN
                 RAISE EXCEPTION 'AI usage hold: bad hold, book, units, limit or seconds' USING ERRCODE = '22023';
             END IF;
@@ -243,6 +266,7 @@ return new class extends Migration
             v_lot_parts integer[] := '{}';
             v_lot record;
             v_clamped boolean := false;
+            v_now timestamptz := clock_timestamp();
         BEGIN
             ctx := public.ai_usage_context();
             PERFORM public.ai_usage_check_period(p_period);
@@ -253,16 +277,19 @@ return new class extends Migration
             IF p_units IS NULL OR p_units < 0 OR p_cost_micro_usd IS NULL
                OR (p_book IS NULL AND (p_units > 0 OR p_hold_ulid IS NOT NULL))
                OR (p_book IS NOT NULL AND p_book NOT IN ('words', 'images'))
-               OR (p_units > 0 AND (p_limit IS NULL OR p_limit < 0)) THEN
+               OR (p_units > 0 AND (p_limit IS NULL OR p_limit < 0 OR p_limit > 4611686018427387904)) THEN
                 RAISE EXCEPTION 'AI usage settle: bad book, units, hold, limit or cost' USING ERRCODE = '22023';
             END IF;
 
-            IF p_units > 0 THEN
-                -- A charge without a hold queues with the holds of the subscription.
-                IF p_hold_ulid IS NULL THEN
-                    PERFORM public.ai_usage_pool_lock(ctx.tenant_id, p_period, p_book);
-                END IF;
-                -- Every charge of the month queues on its row, so none reads U and F another is changing.
+            -- A charge without a hold queues with the holds of the subscription.
+            IF p_units > 0 AND p_hold_ulid IS NULL THEN
+                PERFORM public.ai_usage_pool_lock(ctx.tenant_id, p_period, p_book);
+            END IF;
+            -- Every charge of the month queues on its row, so none reads U and F another is changing; a
+            -- settle of a hold takes the row before the hold's row even when it charges nothing, so every
+            -- settle locks in the same order. v_now: the one instant every lot's expiry is compared with,
+            -- read once the row is ours.
+            IF p_units > 0 OR p_hold_ulid IS NOT NULL THEN
                 INSERT INTO public.ai_usage_monthly (tenant_id, period) VALUES (ctx.tenant_id, p_period)
                 ON CONFLICT (tenant_id, period) DO NOTHING;
                 SELECT CASE WHEN p_book = 'words' THEN m.words_used + m.words_held ELSE m.images_used + m.images_held END,
@@ -270,14 +297,17 @@ return new class extends Migration
                 INTO v_u, v_f
                 FROM public.ai_usage_monthly m WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period
                 FOR UPDATE;
+                v_now := clock_timestamp();
+            END IF;
 
+            IF p_units > 0 THEN
                 -- Without a hold, past the room it is charged only what is left (never below 0) and
                 -- flagged over_limit: the provider billed the call already, so its cost and tokens are
                 -- always recorded and the customer never passes the room.
                 IF p_hold_ulid IS NULL THEN
                     v_live := public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL);
                     v_room := GREATEST(p_limit - (v_u - v_f), 0)
-                        + public.ai_credit_lots_left(ctx.tenant_id, p_book, clock_timestamp()) - v_live;
+                        + public.ai_credit_lots_left(ctx.tenant_id, p_book, v_now) - v_live;
                     IF v_room < p_units THEN
                         v_units := GREATEST(v_room, 0)::integer;
                         v_clamped := true;
@@ -291,7 +321,7 @@ return new class extends Migration
                     FOR v_lot IN
                         SELECT l.id, l.units_left FROM public.ai_credit_lots l
                         WHERE l.tenant_id = ctx.tenant_id AND l.book = p_book AND l.units_left > 0
-                          AND l.expires_at > clock_timestamp()
+                          AND l.expires_at > v_now
                         ORDER BY l.expires_at, l.id
                         FOR UPDATE
                     LOOP
@@ -330,7 +360,7 @@ return new class extends Migration
                 FROM public.ai_usage_monthly m WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period;
                 RETURN QUERY SELECT 'duplicate'::text, COALESCE(v_used, 0),
                     COALESCE(v_held, 0) + public.ai_usage_live_held(ctx.tenant_id, p_period, COALESCE(p_book, 'words'), NULL),
-                    COALESCE(v_from, 0), public.ai_credit_lots_left(ctx.tenant_id, COALESCE(p_book, 'words'), clock_timestamp());
+                    COALESCE(v_from, 0), public.ai_credit_lots_left(ctx.tenant_id, COALESCE(p_book, 'words'), v_now);
                 RETURN;
             END IF;
 
@@ -395,7 +425,7 @@ return new class extends Migration
 
             RETURN QUERY SELECT (CASE WHEN v_clamped THEN 'clamped' ELSE 'settled' END)::text, v_used,
                 v_held + public.ai_usage_live_held(ctx.tenant_id, p_period, COALESCE(p_book, 'words'), NULL),
-                v_from, public.ai_credit_lots_left(ctx.tenant_id, COALESCE(p_book, 'words'), clock_timestamp());
+                v_from, public.ai_credit_lots_left(ctx.tenant_id, COALESCE(p_book, 'words'), v_now);
         END
         $fn$;
         SQL;
