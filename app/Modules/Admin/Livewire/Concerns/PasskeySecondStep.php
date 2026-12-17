@@ -26,9 +26,12 @@ use Livewire\Attributes\Locked;
  * through the step, and the offer to make a passkey after a code passed (the owner's board
  * «Bước 2 khi đăng nhập»).
  *
- * The passkey button shows only when the member waiting here holds a passkey for this host
- * (PasskeySignIn::options()) and the browser can use one: admin-passkey.js (lazy part
- * bsPasskeyStep) clears $pkSupported when it cannot, which only changes what is drawn. The browser's
+ * One way through the step shows at a time, the safest this account has here: the passkey (only
+ * when the member waiting here holds one for this host, PasskeySignIn::options(), and the browser
+ * can use it), then the code (the app's, or the emailed one), then a recovery code. Every screen
+ * opens on the safest way; nothing remembers a weaker way used last time. «Dùng cách khác» lists
+ * the other ways, safest first, the recovery code last. admin-passkey.js (lazy part bsPasskeyStep)
+ * clears $pkSupported when the browser cannot use passkeys, which only changes what is drawn. The browser's
  * prompt never opens by itself: the button's click runs it, with options made beforehand so the
  * click itself opens it (Safari opens a passkey prompt only straight from a click). Every answer is
  * checked by PasskeySignIn::attempt(), which counts it in the budget the app's codes share.
@@ -84,6 +87,105 @@ trait PasskeySecondStep
     /** «Không hỏi lại trên máy này», read when «Để sau» is pressed. */
     public bool $offerNoAsk = false;
 
+    /** The way picked from «Dùng cách khác»: '' (the safest this account has), 'pk', 'code' or 'recovery'. */
+    #[Locked]
+    public string $method = '';
+
+    /** Whether «Dùng cách khác» is open: its list takes the place of the way's body. */
+    #[Locked]
+    public bool $methodsOpen = false;
+
+    /** Whether the code shows under the passkey button: after a prompt was cancelled or refused the key. */
+    #[Locked]
+    public bool $pkFallback = false;
+
+    /** Whether the code of this screen comes by email (no recovery codes then); the app's screen says no. */
+    protected function codeByEmail(): bool
+    {
+        return false;
+    }
+
+    /**
+     * The ways through the step this account has here, safest first.
+     *
+     * @return list<'pk'|'code'|'recovery'>
+     */
+    protected function stepTwoMethods(): array
+    {
+        $ways = $this->passkeyReady() ? ['pk', 'code'] : ['code'];
+        if (! $this->codeByEmail()) {
+            $ways[] = 'recovery';
+        }
+
+        return $ways;
+    }
+
+    /** The way on screen now: the one picked, else the safest (a way no longer open falls back to the safest). */
+    protected function currentMethod(): string
+    {
+        $ways = $this->stepTwoMethods();
+
+        return in_array($this->method, $ways, true) ? $this->method : $ways[0];
+    }
+
+    /** «Dùng cách khác»: the list of the other ways, the cursor on its title. */
+    public function openMethods(): void
+    {
+        if ($this->phase !== 'code' || count($this->stepTwoMethods()) < 2) {
+            return;
+        }
+
+        $this->methodsOpen = true;
+        $this->focusField('step2-list-title');
+    }
+
+    /** «Quay lại …»: back to the way on screen, the cursor on «Dùng cách khác». */
+    public function closeMethods(): void
+    {
+        if ($this->phase !== 'code') {
+            return;
+        }
+
+        $this->methodsOpen = false;
+        $this->focusField('step2-other');
+    }
+
+    /**
+     * A way picked from the list: it shows on its own, empty, with the cursor on its button or field.
+     * A spent budget covers every way (also when the app's codes spent it), so the lock line shows
+     * with the way's button or field closed, and the cursor goes to that line when the way has a field.
+     */
+    public function useMethod(string $method): void
+    {
+        if ($this->phase !== 'code' || ! in_array($method, $this->stepTwoMethods(), true)) {
+            return;
+        }
+
+        if ($this->pkState === 'wait') {
+            // the passkey prompt still open closes with its way
+            $this->pkState = '';
+            $this->dispatch('step2-passkey-abort');
+        }
+        $this->method = $method;
+        $this->methodsOpen = false;
+        $this->pkFallback = false;
+        $this->pkMsg = '';
+        $this->reset('code');
+        $this->resetErrorBag();
+        $this->passkeyLocked();
+        $this->focusField(match (true) {
+            $method === 'pk' => 'step2-pk',
+            $this->lockedNow() => 'step2-msg',
+            default => $this->codeFocusId(),
+        });
+    }
+
+    /** Where the cursor goes for the code way: its field (the emailed step may first ask to send). */
+    protected function codeFocusId(): string
+    {
+        return 'code';
+    }
+
     /** Reads the passkey options for the member waiting here (none: no passkey on this host, or not staff on the console). */
     protected function preparePasskey(): void
     {
@@ -108,6 +210,10 @@ trait PasskeySecondStep
     {
         if (! $this->pkSupported) {
             $this->pkState = '';
+            $this->pkFallback = false;
+            if ($this->method === 'pk') {
+                $this->method = '';
+            }
             $this->passkeyGone();
         }
     }
@@ -126,6 +232,7 @@ trait PasskeySecondStep
 
         $this->pkState = 'wait';
         $this->pkMsg = '';
+        $this->pkFallback = false;
     }
 
     /** The button's click without fresh options (they ran out): new ones, then the prompt. */
@@ -145,6 +252,7 @@ trait PasskeySecondStep
 
         $this->pkState = 'wait';
         $this->pkMsg = '';
+        $this->pkFallback = false;
         $this->dispatch('step2-passkey-get', options: $this->pkOptions);
 
         return null;
@@ -176,7 +284,10 @@ trait PasskeySecondStep
             return null;
         }
 
+        // the next way shows right under the line, nothing to look for (a list opened meanwhile closes)
         $this->pkMsg = 'refused';
+        $this->pkFallback = true;
+        $this->methodsOpen = false;
         if ($result === PasskeySignInResult::Unknown) {
             $id = $signIn->unknownCredentialId($response);
             if ($id !== null) {
@@ -205,9 +316,10 @@ trait PasskeySecondStep
         }
 
         $this->pkMsg = 'cancel';
+        $this->pkFallback = true;
     }
 
-    /** «Hủy, nhập mã thay thế»: the prompt is closed and the code field takes the cursor. */
+    /** «Hủy, dùng mã thay thế»: the prompt is closed and the code shows under the button, with the cursor. */
     public function passkeyCancel(): void
     {
         if ($this->phase !== 'code') {
@@ -216,8 +328,9 @@ trait PasskeySecondStep
 
         $this->pkState = '';
         $this->pkMsg = '';
+        $this->pkFallback = true;
         $this->dispatch('step2-passkey-abort');
-        $this->focusField('code');
+        $this->focusField($this->codeFocusId());
     }
 
     /**
@@ -339,6 +452,7 @@ trait PasskeySecondStep
         }
         $this->pkState = '';
         $this->pkMsg = '';
+        $this->pkFallback = false;
         $this->passkeyGone();
 
         return null;
@@ -362,6 +476,9 @@ trait PasskeySecondStep
         $seconds = SecondFactorGuesses::retryIn($user);
         $this->pkState = '';
         $this->pkMsg = 'locked';
+        $this->pkFallback = false;
+        // the lock line shows in the way's place, not behind a list opened while the prompt was open
+        $this->methodsOpen = false;
         $this->pkLockedUntil = now()->getTimestamp() + $seconds;
         // the page clears the lock itself once the wait is over
         $this->dispatch('step2-passkey-locked', seconds: $seconds);
@@ -384,7 +501,7 @@ trait PasskeySecondStep
     /**
      * What the shared parts of both screens draw.
      *
-     * @return array{planeName: string, host: string, locked: bool, pkReady: bool, pkUnsupported: bool, pkBusy: bool, maskedEmail: string}
+     * @return array{planeName: string, host: string, locked: bool, pkReady: bool, pkUnsupported: bool, pkBusy: bool, maskedEmail: string, way: string, wayName: string, ways: list<array{key: string, icon: string, name: string, desc: string, best: bool}>, hasOther: bool, methodsOpen: bool, pkFallback: bool}
      */
     protected function stepTwoView(?User $user): array
     {
@@ -392,8 +509,23 @@ trait PasskeySecondStep
             $this->pkMsg = '';
         }
         $host = request()->getHost();
+        $masked = $user instanceof User ? EmailChange::mask($user->email, '•••') : '';
+        $all = $this->stepTwoMethods();
+        $way = $this->currentMethod();
+        $others = [];
+        foreach ($all as $key) {
+            if ($key !== $way) {
+                $others[] = ['key' => $key, 'best' => $key === $all[0], ...$this->wayLabels($key, $masked)];
+            }
+        }
 
         return [
+            'way' => $way,
+            'wayName' => __($this->wayNameKey($way)),
+            'ways' => $others,
+            'hasOther' => count($all) > 1,
+            'methodsOpen' => $this->methodsOpen && count($all) > 1,
+            'pkFallback' => $this->pkFallback,
             'planeName' => AdminPlane::isPlatform()
                 ? __('auth.step2_plane_platform')
                 : (app(SiteDirectory::class)->nameForHost($host) ?? Cast::string(config('admin.brand.name'))),
@@ -402,7 +534,33 @@ trait PasskeySecondStep
             'pkReady' => $this->passkeyReady(),
             'pkUnsupported' => $this->hasPasskey() && ! $this->pkSupported,
             'pkBusy' => $this->pkState === 'wait',
-            'maskedEmail' => $user instanceof User ? EmailChange::mask($user->email, '•••') : '',
+            'maskedEmail' => $masked,
         ];
+    }
+
+    /** The way's name inside a sentence («Bạn đang dùng …», «Quay lại …»). */
+    private function wayNameKey(string $way): string
+    {
+        return match ($way) {
+            'pk' => 'auth.step2_way_pk',
+            'recovery' => 'auth.step2_way_recovery',
+            default => $this->codeByEmail() ? 'auth.step2_way_email' : 'auth.step2_way_app',
+        };
+    }
+
+    /**
+     * A row of «Dùng cách khác»: its glyph, name and line.
+     *
+     * @return array{icon: string, name: string, desc: string}
+     */
+    private function wayLabels(string $way, string $masked): array
+    {
+        return match ($way) {
+            'pk' => ['icon' => 'ri-fingerprint', 'name' => __('auth.step2_opt_pk'), 'desc' => __('auth.step2_opt_pk_desc')],
+            'recovery' => ['icon' => 'ri-key-2', 'name' => __('auth.recovery_label'), 'desc' => __('auth.step2_opt_recovery_desc')],
+            default => $this->codeByEmail()
+                ? ['icon' => 'ri-mail', 'name' => __('auth.step2_opt_email'), 'desc' => __('auth.step2_opt_email_desc', ['email' => $masked])]
+                : ['icon' => 'ri-smartphone', 'name' => __('auth.step2_opt_app'), 'desc' => __('auth.step2_opt_app_desc')],
+        };
     }
 }
