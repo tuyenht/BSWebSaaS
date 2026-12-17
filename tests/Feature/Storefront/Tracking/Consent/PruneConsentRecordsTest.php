@@ -143,3 +143,21 @@ it('removes the daily choice tallies older than 90 website days on every website
     expect($admin->table('consent_choice_daily')->orderBy('site_id')->orderBy('day')->get(['site_id', 'accepted'])->map(fn (object $r): string => "{$r->site_id}:{$r->accepted}")->all())
         ->toBe(['1:89', '1:0', '2:89', '2:0']);
 });
+
+it('counts the 90 days of the tallies in each website’s own time zone', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // a zone whose date differs from Hồ Chí Minh City's right now (each of the two does for part of the day, together always)
+    $zone = (bool) $admin->scalar("select (now() at time zone 'Pacific/Pago_Pago')::date <> (now() at time zone 'Asia/Ho_Chi_Minh')::date")
+        ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+    $admin->table('site_settings')->insert(['site_id' => 2, 'group_name' => 'general', 'key' => 'timezone', 'value' => json_encode(['tz' => $zone]), 'created_at' => now(), 'updated_at' => now()]);
+    $day = fn (int $ago): string => (string) $admin->scalar('select ((now() at time zone ?)::date - ?::int)::text', [$zone, $ago]);
+    foreach ([91, 90, 89, 0] as $ago) {
+        $admin->table('consent_choice_daily')->insert(['site_id' => 2, 'day' => $day($ago), 'accepted' => $ago]);
+    }
+
+    $this->artisan('consent:prune')
+        ->expectsOutputToContain('Removed 2 daily choice tally row(s) older than 90 days.')
+        ->assertSuccessful();
+
+    expect($admin->table('consent_choice_daily')->orderBy('day')->pluck('accepted')->all())->toBe([89, 0]);
+});

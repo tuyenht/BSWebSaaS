@@ -248,6 +248,43 @@ it('rebuilds from the records exactly what the live count wrote', function (): v
         ->and(count($live))->toBe(7);
 });
 
+it('rebuilds a website on another time zone by its own days, from the first instant of its window', function (): void {
+    // New York, not Hồ Chí Minh City: 23:30 and 00:30 there are one Hồ Chí Minh City day (11:30 and 12:30)
+    $zone = 'America/New_York';
+    DB::connection('pgsql_admin')->table('site_settings')->insert(['site_id' => 2, 'group_name' => 'general', 'key' => 'timezone', 'value' => json_encode(['tz' => $zone]), 'created_at' => now(), 'updated_at' => now()]);
+    $at = fn (int $daysAgo, string $time): string => (string) DB::connection('pgsql_admin')->scalar(
+        'select ((((now() at time zone ?)::date - ?::int)::timestamp + ?::interval) at time zone ?)::text',
+        [$zone, $daysAgo, $time, $zone],
+    );
+    $notice = cctNotice(2, 'v1', []);
+    $yes = ['analytics' => true, 'ads' => true, 'functional' => true];
+    $no = ['analytics' => false, 'ads' => false, 'functional' => false];
+    foreach ([
+        [$yes, $at(3, '23:30'), 'before-window-key-00000'],   // the evening before a 3-day window starts
+        [$no, $at(2, '00:30'), 'window-start-key-000000'],    // half an hour into the window
+        [$yes, $at(2, '23:30'), 'evening-key-00000000000'],
+        [$no, $at(1, '00:30'), 'morning-key-00000000000'],
+    ] as [$choices, $createdAt, $key]) {
+        cctCount(2, cctRecord(2, $notice, $choices, createdAt: $createdAt, key: $key));
+    }
+    $live = cctRows();
+
+    $this->artisan('consent:reconcile-choices', ['--site' => ['2'], '--days' => 3, '--dry-run' => true])
+        ->expectsOutputToContain('Checked 1 site(s): 0 day(s) differed, 0 failed; nothing changed (dry run).')
+        ->assertSuccessful();
+
+    DB::connection('pgsql_admin')->table('consent_choice_daily')->delete();
+    $this->artisan('consent:reconcile-choices', ['--site' => ['2'], '--days' => 3])->assertSuccessful();
+
+    expect($live)->toBe([
+        '2 '.cctToday($zone, 3).' 1/0/0/0',
+        '2 '.cctToday($zone, 2).' 1/1/0/0',
+        '2 '.cctToday($zone, 1).' 0/1/0/0',
+    ])
+        // the day before the window is not rebuilt
+        ->and(cctRows())->toBe(array_slice($live, 1));
+});
+
 it('previews without locking the tally, so a choice being counted meanwhile never waits for it; the real run still locks', function (): void {
     $notice = cctNotice(1, 'v1', []);
     cctCount(1, cctRecord(1, $notice, ['analytics' => true, 'ads' => true, 'functional' => true]));
