@@ -91,3 +91,13 @@ Không port lại. Đối chiếu /dang-ky với bảng project/c-dang-ky-tao-we
 Canvas bản 1797396263-e8c4, project/07-trinh-sua-trang.dc.html, ghi chú 16/12: chỉ gộp các khối chữ thành «Soạn thảo» khi mọi khối cùng kiểu trình bày (nền, khoảng cách, độ rộng, neo…); khác nhau thì giữ là bố cục; kiểu trình bày chung đi theo bài và được trả lại cho khối khi mở Trình dựng.
 #1577 (đã merge) đã khoá «Trình dựng» khi các khối khác kiểu (StyleProps::RESERVED). Kiểm phần còn lại: khi gộp, kiểu chung có được lưu cùng bài không, và khi mở Trình dựng khối có nhận lại đúng kiểu đó không (lưu → mở lại → mở Trình dựng → so khoá kiểu). Thiếu thì sửa kèm test hồi quy trong PageProseTextOnlyTest. Không sửa canvas.
 ```
+
+## Việc 9. Chân trang các màn đăng nhập không đạt tương phản AA (audit 17/12/2026)
+
+- **Issue:** mở issue mới «Chân trang màn đăng nhập: tương phản 2,1:1» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** PR merge (tầng session: sửa lỗi giao diện, không chạm §2); có số đo tương phản trước/sau.
+
+```
+public/assets/css/auth.css `.auth-footer { color: rgba(255,255,255,.4) }` trên nền xanh (#2359ce) đo được 2,1:1 (ảnh owner chụp /two-factor/challenge 17/12) — dưới mức AA 4,5:1. Áp cho mọi trang dùng layouts/auth và platform-intro. Sửa: màu chữ đạt ≥ 4,5:1 trên điểm sáng nhất của nền gradient (đo cả hai đầu gradient), liên kết tên công ty có gạch chân để phân biệt với chữ thường, giữ cỡ 12px. Không đổi bố cục. Thêm cặp màu này vào scripts/contrast-check.mjs để CI bắt lần sau (axe trong jsdom không tính được màu trên nền gradient nên đã lọt).
+```
