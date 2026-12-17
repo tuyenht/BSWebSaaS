@@ -9,6 +9,7 @@ use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\TurnstileVerifier;
@@ -71,6 +72,8 @@ final readonly class SubmitForm
             'status' => $isSpam ? 'spam' : 'new',
             'is_spam' => $isSpam,
         ]);
+        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day
+        app(LeadCounts::class)->received($submission);
 
         $submission->setRelation('files', new Collection($isSpam ? [] : $this->keepFiles($form, $submission, $files)));
 

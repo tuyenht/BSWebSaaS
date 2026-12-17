@@ -15,6 +15,7 @@ use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
@@ -261,6 +262,7 @@ final class Inbox extends Component
             return;
         }
         $before = $lead->status;
+        app(LeadCounts::class)->idsChanging([(int) $lead->id], $status);
         $lead->forceFill(['status' => $status])->save();
         $message = match (true) {
             $status === 'spam' => __('leads.toast_spam'),
@@ -593,6 +595,7 @@ final class Inbox extends Component
         foreach ($byStatus as $status => $ulids) {
             $asked += count($ulids);
             // only a lead still in the status the action gave it: one a colleague changed since stays
+            app(LeadCounts::class)->statusChanging(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set']), $status);
             $back += LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
                 ->update(['status' => $status, 'updated_at' => now()]);
         }
@@ -758,6 +761,7 @@ final class Inbox extends Component
         foreach ($targets as $lead) {
             $undo[$lead->ulid] = $lead->status;
         }
+        app(LeadCounts::class)->idsChanging(array_values($targets->map(fn (FormSubmission $lead): int => (int) $lead->id)->all()), $to);
         FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())->update(['status' => $to, 'updated_at' => now()]);
         $this->selected = [];
         $this->say(__($doneKey, ['count' => count($undo)]), 'success', ['items' => $undo, 'set' => $to]);
