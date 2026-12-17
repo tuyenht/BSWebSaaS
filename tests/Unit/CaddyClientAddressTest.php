@@ -41,7 +41,7 @@ it('forwards the TCP peer, not CF-Connecting-Ip, on the DNS-only console host', 
 it('trusts CF-Connecting-Ip on the tenant block only for the platform zone', function (): void {
     $body = implode("\n", array_filter(caddySiteBlock(':443'), fn (string $l): bool => ! str_starts_with(ltrim($l), '#')));
 
-    expect($body)->toContain('@platform_zone host *.baoson.net')
+    expect(preg_match('/@platform_zone \{\s*host \*\.baoson\.net\s*expression `\{http\.request\.tls\.server_name\}\.endsWith\(\'\.baoson\.net\'\)`\s*\}/', $body))->toBe(1, 'the platform branch must check both Host and SNI')
         ->and(preg_match('/handle @platform_zone \{\s*reverse_proxy app:80 \{\s*header_up X-Forwarded-For \{client_ip\}/', $body))->toBe(1)
         ->and(preg_match('/handle \{\s*reverse_proxy app:80 \{\s*header_up X-Forwarded-For \{remote_host\}/', $body))->toBe(1)
         ->and(substr_count($body, '{client_ip}'))->toBe(1);
