@@ -101,3 +101,30 @@ Canvas bản 1797396263-e8c4, project/07-trinh-sua-trang.dc.html, ghi chú 16/12
 ```
 public/assets/css/auth.css `.auth-footer { color: rgba(255,255,255,.4) }` trên nền xanh (#2359ce) đo được 2,1:1 (ảnh owner chụp /two-factor/challenge 17/12) — dưới mức AA 4,5:1. Áp cho mọi trang dùng layouts/auth và platform-intro. Sửa: màu chữ đạt ≥ 4,5:1 trên điểm sáng nhất của nền gradient (đo cả hai đầu gradient), liên kết tên công ty có gạch chân để phân biệt với chữ thường, giữ cỡ 12px. Không đổi bố cục. Thêm cặp màu này vào scripts/contrast-check.mjs để CI bắt lần sau (axe trong jsdom không tính được màu trên nền gradient nên đã lọt).
 ```
+
+## Việc 10. Bước 2 khi đăng nhập: mỗi lúc một cách, an toàn nhất trước (owner 17/12/2026 08:48)
+
+- **Issue:** mở issue mới «Bước 2 đăng nhập: một cách mỗi lúc, xếp theo độ an toàn» nếu chưa có; báo cáo vào đó.
+- **Điều kiện bắt đầu:** ngay (độc lập với Việc 9).
+- **Xong khi:** PR merge theo **tầng owner** (§2 đăng nhập: review Opus + Fable 5.2 trên đúng head); ảnh so với bảng ở đủ trạng thái dưới đây; admin preview + axe + contrast đạt.
+
+```
+Owner: «ưu tiên những phương án đã có, tốt nhất, bảo mật nhất trước rồi mới đến các phương án kém hơn».
+Bảng: canvas bản 1797475042-d1c2 trở lên, project/c-buoc-2-dang-nhap.dc.html (ghi chú 17/12 trong data-dc-script). Port 1:1 vào app/Modules/Admin/resources/views/partials/step-two.blade.php + Livewire\Concerns\PasskeySecondStep / TwoFactorChallenge / EmailOtpChallenge.
+Quy tắc:
+ - Mỗi lúc chỉ hiện MỘT cách. Mặc định là cách an toàn nhất tài khoản đang có: khóa truy cập (có khóa cho đúng địa chỉ + trình duyệt hỗ trợ) › mã trên ứng dụng xác thực hoặc mã qua email › mã khôi phục. Không nhớ cách yếu hơn đã dùng lần trước, không thêm cookie.
+ - «Dùng cách khác» mở danh sách các cách còn lại, xếp từ an toàn nhất xuống; khóa truy cập có nhãn «An toàn nhất»; mã khôi phục luôn cuối; «Quay lại <cách đang dùng>» đóng danh sách. Danh sách là các nút thật (≥ 44px), đọc được bằng bàn phím.
+ - Khóa truy cập bị hủy hoặc khóa không khớp: thông báo + tự mở cách kế tiếp ngay dưới (đường «hoặc nhập mã…»), không bắt tìm. Trình duyệt không hỗ trợ: vào thẳng cách mã kèm thông báo. Tạm khóa: giữ thông báo, không cho thử.
+ - Tài khoản mã qua email: có khóa truy cập thì thư chỉ gửi khi bấm «Gửi mã 6 số tới …» (như cũ); không có khóa thì thư gửi ngay khi vào bước 2 (như cũ).
+ - Câu chữ theo bảng: dòng đầu thẻ = tên nơi đăng nhập, tên miền dòng riêng (chữ mono nhỏ); câu phụ khóa truy cập «Dùng vân tay, khuôn mặt, mã PIN của máy hoặc điện thoại.» (bỏ «trên máy này»); gợi ý dưới nút «Cách nhanh và an toàn nhất».
+ - Không đổi: bộ đếm 5 lần sai dùng chung mọi cách, lời mời tạo khóa sau khi qua bằng mã, route, schema.
+ - Owner 17/12 09:06 «khi load các form này, tự động auto focus vào ô nhập luôn»: vào màn (và sau mỗi lần đổi cách, hủy khóa truy cập) con trỏ ở sẵn ô nhập mã; màn không có ô nhập thì ở nút chính («Dùng khóa truy cập» / «Gửi mã…»). Không dùng autofocus khi đang tạm khóa. Áp dụng cho cả email-otp-challenge và two-factor-challenge (cùng partial step-two) và trang đặt lại mật khẩu (reset-password: ô đầu tiên; hiện chưa có autofocus).
+ - Owner 17/12 09:06 «tài khoản chưa bật dịch vụ nào thì không đưa ra khuyến nghị đăng nhập bằng dịch vụ đó»: chỉ liệt kê cách tài khoản ĐÃ có — khóa truy cập chỉ khi có khóa cho đúng địa chỉ; mã khôi phục chỉ khi two_factor_recovery_codes còn mã chưa dùng; chỉ còn một cách thì ẩn «Dùng cách khác». Thông báo «trình duyệt chưa dùng được khóa truy cập» chỉ hiện khi tài khoản có khóa.
+ - Kiểu dáng (owner 17/12 09:25 «chưa bám sát style của chúng ta»): bảng nay dùng đúng public/assets/css/auth.css của app (bản sao project/auth.css trên canvas) và khung layouts/auth (nền gradient, logo, auth-glass, auth-title, auth-input, auth-submit, auth-step-*) — giữ nguyên các lớp đang có trong step-two.blade.php. Thêm vào auth.css các lớp mới của bảng: .auth-step-where/.auth-step-host (tên nơi đăng nhập + tên miền dòng riêng), .auth-method-head/.auth-method-list/.auth-method/.auth-method-tag (danh sách «Dùng cách khác»), và vòng focus .auth-submit:focus-visible/.auth-step-link:focus-visible. Không đổi giá trị «Golden Standard» sẵn có của auth.css. Sửa chân trang làm theo Việc 9 (bảng vẽ chữ trắng 85% + gạch chân liên kết, đo lại cho đạt AA).
+ - Mọi thiết bị/trình duyệt (owner 17/12 09:33): sửa trong auth.css cho MỌI trang đăng nhập — điện thoại (< 768px) lề ngang .auth-bg 16px (thẻ 288px ở màn 320, 358px ở 390); .auth-input 16px trên điện thoại để Safari iPhone không tự phóng to khi con trỏ vào ô (đang 15px, càng quan trọng khi tự đặt con trỏ lúc vào màn); min-height:100vh trước 100dvh làm dự phòng; vùng bấm logo ≥ 44px. Kiểm: Chrome + Firefox + Safari (WebKit, Playwright) ở 320/360/390/768/1366/1920, không cuộn ngang, nút ≥ 44px, chụp ảnh từng cỡ vào PR; thử thật trên một iPhone (Safari) và một Android (Chrome) nếu có.
+ - Con trỏ lúc vào màn: chỉ tự đặt khi có ô nhập; màn khóa truy cập không tự đặt vào nút (tránh vòng focus hiện sẵn khi chưa thao tác).
+ - Mở/đóng danh sách «Dùng cách khác» làm ở trình duyệt (Alpine, không gọi máy chủ); chọn một cách mới gọi Livewire (switchMode / sendCode như hiện có).
+ - Focus: mở danh sách → tiêu đề «Chọn cách xác minh» (tabindex=-1); đóng → nút «Dùng cách khác»; chọn cách → nút chính hoặc ô nhập của cách đó. Không dùng aria-expanded (danh sách thay chỗ phần thân).
+ - Trình duyệt không hỗ trợ khóa truy cập chỉ biết được ở trình duyệt (admin-passkey.js): trang vẫn vẽ cách khóa truy cập trước, rồi đổi ngay sang cách mã kèm thông báo khi bsPasskeyStep báo không hỗ trợ; không để người dùng bấm vào nút khóa vô dụng.
+Test (Pest + admin-builder kiểu JS test cho phần Alpine): mặc định đúng cách mạnh nhất theo từng tổ hợp (có/không khóa × ứng dụng/email × trình duyệt hỗ trợ/không); thứ tự danh sách; hủy khóa → hiện mã; mã khôi phục chỉ đến từ danh sách; bộ đếm chung không đổi; quyền và Query Budget như cũ; focus đúng ba trường hợp trên (kiểm bằng tay bằng bàn phím, dán ghi chú vào PR).
+```
