@@ -27,7 +27,7 @@ use Livewire\Component;
  * Tenant admin login (session). Authenticates the global user against the peppered
  * Argon2id hasher; per-site authority is enforced downstream by EntryPolicy. Failed
  * attempts are rate-limited per email+IP to blunt brute-force / credential stuffing.
- * Tenant 2FA is optional (platform 2FA is mandatory — P0.2).
+ * The second step is mandatory for every account (see the 2FA branch below).
  */
 #[Layout('admin::layouts.auth')]
 final class Login extends Component
@@ -71,14 +71,15 @@ final class Login extends Component
 
         $ip = (string) request()->ip();
 
-        // Bot challenge first: a missing/failed Turnstile never reaches the credential check. Enforced
-        // ONLY when fully configured (both keys) — the widget renders on the same signal, so login is
-        // never gated by a challenge the user cannot see. See TurnstileVerifier::isConfigured().
-        // Bot challenge, active only when the CF keys are configured AND the operator's system-wide
-        // toggle is on (LoginTurnstile::active). fail-open on a Cloudflare OUTAGE (not a bad token) so a
-        // CF blip can't lock out every admin — password + 2FA + the per-IP throttle still gate.
+        // Bot challenge first: a missing/failed Turnstile never reaches the credential check. Active
+        // only when the CF keys are configured, the operator's system-wide toggle is on, and this host
+        // is one the platform's widget serves (LoginTurnstile::active) — the widget renders on the same
+        // signal, so login is never gated by a challenge the user cannot see. The token must have been
+        // solved on this very host. Fail-open on a Cloudflare OUTAGE (not a bad token) so a CF blip
+        // can't lock out every admin — password + 2FA + the per-IP throttle still gate.
         $turnstile = app(TurnstileVerifier::class);
-        if (LoginTurnstile::active() && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true)) {
+        if (LoginTurnstile::active()
+            && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true, hostname: LoginTurnstile::host())) {
             // An empty token means the page sent before the check answered; a refused one, Cloudflare said
             // no. Read it before refreshChallenge() clears it.
             $token = $this->turnstileToken === '' ? 'missing' : 'refused';

@@ -18,7 +18,8 @@ use Throwable;
 
 /**
  * Public storefront lead capture: POST /forms/{key}. CSRF-exempt (see bootstrap/app.php) — a
- * session-less public endpoint defended by Turnstile + honeypot + rate-limit (§23/R20). The form
+ * session-less public endpoint defended by Turnstile (on hosts the platform's widget serves) + honeypot +
+ * rate-limit (§23/R20). The form
  * is resolved by key within the host's site context (RLS, fail-closed) once, by the request that
  * validated it, the lead is captured via
  * SubmitForm, and the visitor is redirected back to the page with a localized confirmation — or,
@@ -64,6 +65,7 @@ final readonly class FormSubmissionController
                 'source_url' => $request->headers->get('referer'),
             ],
             files: $files,
+            host: $request->getHost(),
         );
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the

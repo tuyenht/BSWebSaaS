@@ -11,6 +11,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Collection;
@@ -23,10 +24,11 @@ use Throwable;
  * Lead-capture pipeline (design.md §16/§23/§27). Anti-spam runs BEFORE the lead is trusted:
  * a filled honeypot OR a failed Turnstile check marks the submission as spam — it is still
  * stored (status='spam', is_spam=true) so the operator can review false positives, but the
- * notify_emails recipients are NOT emailed. A clean lead is stored 'new', its typed columns
- * (name/email/phone) are graduated for the inbox, and recipients are notified best-effort
- * (a mail failure must never lose the captured lead). site_id is stamped by BelongsToSite
- * from the current tenant context (RLS).
+ * notify_emails recipients are NOT emailed. Turnstile is asked only on a host the platform's
+ * widget serves (TurnstileHosts), with the token bound to that host; a customer's own domain asks
+ * for none. A clean lead is stored 'new', its typed columns (name/email/phone) are graduated for
+ * the inbox, and recipients are notified best-effort (a mail failure must never lose the captured
+ * lead). site_id is stamped by BelongsToSite from the current tenant context (RLS).
  *
  * Files sent with a clean lead («Tệp đính kèm») are kept once the lead row exists, field by field:
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
@@ -43,6 +45,7 @@ final readonly class SubmitForm
      * @param  array<string, mixed>  $data  validated field values (no honeypot / token, no files)
      * @param  array{ip?: string|null, user_agent?: string|null, source_url?: string|null}  $meta
      * @param  array<string, list<UploadedFile>>  $files  the files sent, by file field key
+     * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
      */
     public function handle(
         Form $form,
@@ -51,10 +54,11 @@ final readonly class SubmitForm
         ?string $turnstileToken = null,
         array $meta = [],
         array $files = [],
+        ?string $host = null,
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
-        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip);
+        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -161,15 +165,20 @@ final readonly class SubmitForm
         return mb_substr($value, 0, $limit);
     }
 
-    private function isSpam(?string $honeypot, ?string $token, ?string $ip): bool
+    private function isSpam(?string $honeypot, ?string $token, ?string $ip, ?string $host): bool
     {
         // A bot filled the hidden honeypot field — a human never sees it.
         if ($honeypot !== null && trim($honeypot) !== '') {
             return true;
         }
 
+        // A host the platform's widget does not serve shows no widget, so no token is asked there.
+        if ($host !== null && ! TurnstileHosts::covers($host)) {
+            return false;
+        }
+
         // Turnstile fails closed when a secret IS configured; skipped (passes) in dev.
-        return ! $this->turnstile->verify($token, $ip);
+        return ! $this->turnstile->verify($token, $ip, hostname: $host !== null ? rtrim($host, '.') : null);
     }
 
     private function notify(Form $form, FormSubmission $submission): void
