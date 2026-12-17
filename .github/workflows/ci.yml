@@ -508,6 +508,9 @@ jobs:
       AUTH_PASSWORD_PEPPER: test-only-pepper-not-a-secret
       SETTINGS_ENCRYPTION_KEY: test-only-settings-key-32bytes!!
       CWV_HOST: cwv-ci.platform.test
+      # A second measurement site, the same pages plus one tool that waits for consent: its home shows
+      # the consent bar to a first-time visitor (each Lighthouse run, the axe scan and the tap check).
+      CWV_CONSENT_HOST: cwv-consent.platform.test
       # site:provision only starts a site on a platform subdomain; same neutral base as phpunit.xml.
       BASE_DOMAINS: platform.test
       PRIMARY_BASE: platform.test
@@ -562,6 +565,12 @@ jobs:
             --host="${CWV_HOST}" \
             --owner-email="cwv-ci@example.test" \
             --no-interaction
+          php artisan site:provision \
+            --name="CWV CI consent" \
+            --new-tenant="CWV CI consent" \
+            --host="${CWV_CONSENT_HOST}" \
+            --owner-email="cwv-consent@example.test" \
+            --no-interaction
 
       # The richer storefront looks on real pages: /do-kiem (slider, card grids, contact cards)
       # and /ban-tin, a news card grid with child-category chips. The photos are the licensed
@@ -579,11 +588,17 @@ jobs:
           mkdir -p "public/cwv-media/${folder}w320"
           cp tests/Fixtures/cwv/*.webp "public/cwv-media/${folder}"
           cp tests/Fixtures/cwv/w320/*.webp "public/cwv-media/${folder}w320/"
+          php artisan site:seed-measurement --host="${CWV_CONSENT_HOST}" --consent-bar
+          folder=$(php artisan site:seed-measurement --host="${CWV_CONSENT_HOST}" --photo-folder)
+          [[ "$folder" =~ ^[0-9a-hjkmnp-tv-z]{6}/$ ]] || { echo "unexpected photo folder: '${folder}'"; exit 1; }
+          mkdir -p "public/cwv-media/${folder}w320"
+          cp tests/Fixtures/cwv/*.webp "public/cwv-media/${folder}"
+          cp tests/Fixtures/cwv/w320/*.webp "public/cwv-media/${folder}w320/"
 
       # Chrome (via Lighthouse/axe) resolves this by real hostname, same as production —
       # no Host-header spoofing needed, and the multi-tenant domain resolver sees a real domain.
       - name: Map the CI hostname to localhost
-        run: echo "127.0.0.1 ${CWV_HOST}" | sudo tee -a /etc/hosts
+        run: echo "127.0.0.1 ${CWV_HOST} ${CWV_CONSENT_HOST}" | sudo tee -a /etc/hosts
 
       # One authoritative source for BOTH binaries, matched to each other by construction.
       # The alternative — trusting the runner's preinstalled Chrome to line up with whatever
@@ -610,7 +625,7 @@ jobs:
           MEDIA_CF_BASE: https://${{ env.CWV_HOST }}/cwv-media
         run: |
           php -S "127.0.0.1:${CWV_PORT}" -t public scripts/cwv-serve.php > storage/logs/cwv-serve.log 2>&1 &
-          docker run -d --name cwv-caddy --network host -e CWV_HOST -e CWV_PORT \
+          docker run -d --name cwv-caddy --network host -e CWV_HOST -e CWV_CONSENT_HOST -e CWV_PORT \
             -v "${PWD}/scripts/cwv-Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2.11.9@sha256:e40b94d0a43b5ff69cb20568d73f10c70703df7b0ffc2298eb3d723cdc9d0bd1
           for _ in $(seq 1 30); do
@@ -618,6 +633,7 @@ jobs:
             sleep 1
           done
           curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
+          curl -skf --max-time 5 -o /dev/null "https://${CWV_CONSENT_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
 
       # Proof the pages are measured over HTTP/2, not a silent fall back to HTTP/1.1.
       - name: Check the storefront answers over HTTP/2
@@ -719,7 +735,7 @@ jobs:
       # every block (the sf-anchored switch), so axe checks the colours readers get.
       - name: axe accessibility scan
         run: >-
-          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung"
+          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung" "https://${CWV_CONSENT_HOST}/#noi-dung"
           --tags wcag2a,wcag2aa
           --chrome-path="${{ steps.chrome.outputs.chrome-path }}"
           --chromedriver-path="${{ steps.chrome.outputs.chromedriver-path }}"
@@ -745,7 +761,7 @@ jobs:
         run: >-
           node scripts/storefront/tap-check.mjs --chrome="${{ steps.chrome.outputs.chrome-path }}" --widths=320,390 --expect-arrows=/do-kiem
           --ignore-certificate-errors
-          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo"
+          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo" "https://${CWV_CONSENT_HOST}/"
 
   # A job of its own, beside `cwv`: it needs neither Chrome nor the measurement site, and after the steps
   # of `cwv` it made the longest job of a run two minutes longer. Same condition, same gate (a red job is a
