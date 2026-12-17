@@ -1195,6 +1195,11 @@
         margin-inline-start: -1.625rem;
     }
 
+    /* icons only: the label is gone and its room with it, so the count stays beside the icon */
+    .list-tools-row:is([data-fit='2'], [data-fit='3']) .list-filters[data-fmore='1'] [data-lf] [data-lf-n] {
+        margin-inline-start: 0;
+    }
+
     /* The filters take the room left on the line and ask for none of their own, but for «Lọc thêm» when it shows
        (--list-more-w, set by the script); a tools row around them is never narrower than what it must hold. */
     .list-filters[data-fmore='1'] {
