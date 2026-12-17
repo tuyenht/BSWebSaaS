@@ -62,7 +62,8 @@ final readonly class WorkflowTrail
 
         $rows = [];
         foreach ($logs as $log) {
-            $at = $log->created_at instanceof CarbonInterface ? $log->created_at : CarbonImmutable::now();
+            $created = $log->getAttribute('created_at');
+            $at = $created instanceof CarbonInterface ? $created : CarbonImmutable::now();
             $labels = $log->labels;
 
             $rows[] = [
@@ -111,12 +112,13 @@ final readonly class WorkflowTrail
 
         $moves = [];
         foreach ($logs as $log) {
+            $created = $log->getAttribute('created_at');
             $moves[(int) $log->entry_id] = [
                 'actor_id' => $log->actor_id,
                 'from' => $log->from_state,
                 'to' => $log->to_state,
                 'note' => $log->note,
-                'at' => $log->created_at instanceof CarbonInterface ? $log->created_at : null,
+                'at' => $created instanceof CarbonInterface ? $created : null,
             ];
         }
 
