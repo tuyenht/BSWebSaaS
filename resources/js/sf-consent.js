@@ -7,7 +7,10 @@
 //    rules; this module is still the judge: it shows the bar when it finds no choice and hides it when it
 //    finds one, whatever that script did (a script blocked or out of step costs a misplaced bar, never a
 //    choice the visitor did not make). A tap on one of the bar's buttons before this module attached,
-//    which that script kept (data-sf-consent-wait), is carried out once the bar stays: it is not lost.
+//    which that script kept (data-sf-consent-wait), is carried out once the bar stays: it is not lost
+//    (a «Từ chối» even when the bar goes, as it grants nothing). This module marks the page
+//    (data-sf-consent-ready on <html>) when it takes the bar over; one that never ran (blocked, no
+//    network, an old browser) leaves no mark, and that script hides its bar again once the page loaded.
 //    A choice counts only for the notice it answered, per language: the
 //    `__Host-bs_consent` cookie names, beside the choice, the version of each language's notice it answers
 //    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
@@ -453,17 +456,25 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     if (!plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
+    // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
+    // for a module that never ran is hidden again, so no button that does nothing stays)
+    root.setAttribute('data-sf-consent-ready', '');
     // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
     const early = bar?.getAttribute('data-sf-consent-wait');
     bar?.removeAttribute('data-sf-consent-wait');
+    const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
     const choice = valid();
     if (choice) {
         signal(choice);
+        // a kept «Từ chối» is carried out all the same: it grants nothing, and withdrawing is never harder
+        // than granting (a grant or «Tùy chọn» goes with the bar the visitor should not have seen)
+        if (button && early === 'reject') {
+            act({ target: button });
+        }
         hideBar();
     } else if (bar) {
         showBar();
-        // carried out only on the bar the visitor still sees, as if it came now
-        const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
+        // carried out on the bar the visitor still sees, as if it came now
         if (button) {
             act({ target: button });
         }

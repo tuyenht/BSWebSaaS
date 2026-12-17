@@ -920,7 +920,7 @@ test('an early «Tùy chọn» opens the dialog once the island attached; the li
     assert.equal(p.posts.length, 0);
 });
 
-test('the island is the judge: a bar the early script showed goes when a choice for this notice is found, and an early tap on it is dropped', async () => {
+test('the island is the judge: a bar the early script showed goes when a choice for this notice is found, and an early grant on it is dropped', async () => {
     const p = page({ run: false });
     assert.equal(p.bar.hidden, false);
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
@@ -935,6 +935,49 @@ test('the island is the judge: a bar the early script showed goes when a choice 
     assert.equal(p.posts.length, 0, 'nothing granted from a bar the visitor should not have seen');
     assert.deepEqual(p.updates(), [NO]);
     assert.equal(p.consentCookie(), V('000'));
+});
+
+test('an early «Từ chối» is carried out even when a choice found meanwhile hides the bar: a refusal grants nothing', async () => {
+    const p = page({ run: false });
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    // another tab granted everything meanwhile
+    p.d.cookie = `__Host-bs_consent=${V('110')}; Path=/; Secure`;
+
+    p.go();
+    await settle();
+    assert.equal(p.posts.length, 1, 'the refusal is sent');
+    assert.deepEqual(p.posts[0].body.choices, { analytics: false, ads: false, functional: false });
+    assert.equal(p.posts[0].body.source, 'withdraw');
+    assert.equal(p.consentCookie(), V('000'));
+    assert.deepEqual(p.updates().at(-1), NO);
+    assert.equal(p.bar.hidden, true);
+    assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
+});
+
+/** Resolves once the page's load event has fired (module scripts have run by then in a browser). */
+const loaded = (p) => new Promise((resolve) => (p.d.readyState === 'complete' ? resolve() : p.win.addEventListener('load', () => resolve())));
+
+test('the island never ran (blocked, no network, an old browser): the early script hides its bar again once the page loaded', async () => {
+    const p = page({ run: false });
+    assert.equal(p.bar.hidden, false, 'shown before the first paint');
+    assert.equal(p.d.documentElement.hasAttribute('data-sf-consent-ready'), false);
+
+    await loaded(p);
+    assert.equal(p.bar.hidden, true, 'no bar whose buttons do nothing');
+    assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '');
+    assert.equal(p.posts.length, 0);
+    assert.deepEqual(p.updates(), []);
+});
+
+test('the island ran: the early script leaves the bar as the island set it once the page loaded', async () => {
+    const shown = page();
+    const answered = page({ cookie: V('110') });
+    assert.equal(shown.d.documentElement.hasAttribute('data-sf-consent-ready'), true);
+
+    await Promise.all([loaded(shown), loaded(answered)]);
+    assert.equal(shown.bar.hidden, false);
+    assert.match(shown.d.documentElement.style.getPropertyValue('--sf-consent-h'), /^\d+px$/);
+    assert.equal(answered.bar.hidden, true);
 });
 
 test('the island is the judge: a bar the early script kept hidden shows when no choice for this notice is found', () => {
