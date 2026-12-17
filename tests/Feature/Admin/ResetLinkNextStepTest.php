@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
@@ -225,9 +226,13 @@ it('sends one new link to the link\'s own address, then shows the wait', functio
     $again = rnOpen($query)
         ->assertSet('resendWait', 10)
         ->assertSee('Gửi lại sau 10 phút')
-        ->assertDontSeeHtml('wire:click="resend"');
+        ->assertSeeHtml('wire:click="resend"');
+    // pressing it while the address waits spends nothing of the shared «Quên mật khẩu» per-minute budget
+    $fast = ForgotPassword::fastKey('admin-forgot-ip-minute:');
+    $spent = RateLimiter::attempts($fast);
     app(Tenancy::class)->enter(1, fn () => $again->call('resend'));
     $again->assertSet('sent', false)->assertSee('Gửi lại sau 10 phút');
+    expect(RateLimiter::attempts($fast))->toBe($spent);
     Notification::assertSentToTimes($member, ResetPasswordLinkNotification::class, 1);
 
     // the wait runs down, then a new ask goes through

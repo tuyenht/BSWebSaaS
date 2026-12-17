@@ -89,7 +89,8 @@
         <div class="rp-acts">
             @if ($offerResend)
                 @if ($resendWait > 0)
-                    <button type="button" class="auth-submit" aria-busy="false">
+                    {{-- Pressing again asks once more: the wait shown updates, or the link goes out once it is over. --}}
+                    <button type="button" class="auth-submit" aria-busy="false" wire:click="resend" wire:target="resend" wire:loading.attr="aria-busy">
                         <x-bs-admin::icon name="ri-time" />
                         <span>{{ __('auth.reset_resend_wait', ['minutes' => $resendWait]) }}</span>
                     </button>

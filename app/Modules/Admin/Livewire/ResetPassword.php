@@ -276,16 +276,17 @@ final class ResetPassword extends Component
             return;
         }
 
-        // The same per-minute guard as «Quên mật khẩu»: the floor below holds a worker.
-        if (ForgotPassword::tooFast('admin-forgot-ip-minute:')) {
-            $this->resendWait = self::waitMinutes(ForgotPassword::fastKey('admin-forgot-ip-minute:'), ForgotPassword::FLOORS_PER_IP_MINUTE);
+        // This address's own wait first: a press while it waits must not spend the shared budget below.
+        $key = self::resendKey($this->email);
+        if (RateLimiter::tooManyAttempts($key, 1)) {
+            $this->resendWait = self::waitMinutes($key, 1);
 
             return;
         }
 
-        $key = self::resendKey($this->email);
-        if (RateLimiter::tooManyAttempts($key, 1)) {
-            $this->resendWait = self::waitMinutes($key, 1);
+        // The same per-minute guard as «Quên mật khẩu»: the floor below holds a worker.
+        if (ForgotPassword::tooFast('admin-forgot-ip-minute:')) {
+            $this->resendWait = self::waitMinutes(ForgotPassword::fastKey('admin-forgot-ip-minute:'), ForgotPassword::FLOORS_PER_IP_MINUTE);
 
             return;
         }
