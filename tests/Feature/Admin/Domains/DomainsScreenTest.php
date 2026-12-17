@@ -312,7 +312,8 @@ it('counts a stopped name against the plan, and says how to free a place', funct
 
 it('shows the ownership proof right away for a name another site serves', function (): void {
     dsLive(2, 'tranh-chap.vn', primary: true);
-    $screen = dsScreen(dsMember(1, 'owner'));
+    $owner = dsMember(1, 'owner');
+    $screen = dsScreen($owner);
 
     dsIn(1, fn () => $screen->call('openAdd')->set('addName', 'tranh-chap.vn')->call('submitAdd'))
         ->assertSee('Đã thêm tranh-chap.vn — cần chứng minh bạn là chủ tên miền.')
@@ -320,6 +321,10 @@ it('shows the ownership proof right away for a name another site serves', functi
         ->assertSee(app(OwnershipProof::class)->recordValue(1, 'tranh-chap.vn'))
         ->assertDontSee('cua-site-b')
         ->assertDontSee('SITEB');
+
+    dsScreen($owner)
+        ->assertSee('Thêm dòng xác minh ở nơi quản lý tên miền')
+        ->assertDontSee('Thêm một dòng xác minh');
 });
 
 // ── Checking, HTTPS, primary, spelling, removal ─────────────────────────────
@@ -405,6 +410,7 @@ it('says the certificate was not issued this time, never that a name just verifi
 
     dsScreen(dsMember(1, 'owner'))
         ->assertSee('Nơi cấp chứng chỉ chưa cấp chứng chỉ ở lần này. Nguyên nhân thường gặp: dòng trỏ đang bật đám mây cam (proxy) của Cloudflare, hoặc bản ghi CAA chặn. Hệ thống sẽ tự thử lại khi dòng trỏ đã tắt proxy và trỏ đúng. Sửa xong, bạn cũng có thể bấm Thử lại.')
+        ->assertSee('Nếu dùng Cloudflare: chuyển dòng này sang “DNS only” (đám mây xám) và giữ nguyên như vậy.')
         ->assertDontSee('Tên miền chưa trỏ về hệ thống nên chưa bật được');
 });
 
