@@ -807,7 +807,7 @@ it('says the translation becomes a change waiting for approval as soon as a work
     app(Tenancy::class)->enter(1, function () use ($approver): void {
         artEnglish();
         $post = artGoverned($approver);
-        $post->forceFill(['status' => 'pending', 'published_at' => null])->save();
+        $post->forceFill(['status' => 'pending', 'workflow_state' => 'pending', 'published_at' => null])->save();
         $post->translations()->update(['status' => 'draft']);
 
         $c = artOpen($approver, $post->fresh() ?? $post);
