@@ -210,6 +210,7 @@ function bsTopSearch() {
                 return;
             }
             this.open = false;
+            this.drop = false;
             this.$nextTick(() => document.getElementById('admin-search-trigger')?.focus());
         },
     };

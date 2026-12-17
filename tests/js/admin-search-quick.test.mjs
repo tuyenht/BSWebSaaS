@@ -579,6 +579,9 @@ test('a countdown that ends with fewer than two characters left in the field sho
     h.calls[0].resolve(h.json({}, 429, 'application/json', '1'));
     await h.flush();
     h.view.q = '';
+    // a first 429 waits at least 2 s, whatever shorter wait the server asked for
+    h.advance(1000);
+    assert.equal(h.view.status, 'limit');
     h.advance(1000);
     assert.equal(h.view.status, 'hint');
     assert.equal(h.calls.length, 1);
@@ -589,4 +592,58 @@ test('a countdown that ends with fewer than two characters left in the field sho
     h.ctl.destroy();
     h.advance(10000);
     assert.equal(h.view.wait, 5);
+});
+
+/** Runs the countdown one second at a time, as the page's timers do. */
+const seconds = (h, n) => {
+    for (let i = 0; i < n; i += 1) {
+        h.advance(1000);
+    }
+};
+
+test('429s in a row wait twice as long each time, so a short Retry-After is never asked every second; an answer resets it', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 2);
+    seconds(h, 2);
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 4);
+    seconds(h, 4);
+    h.advance(WAIT);
+    h.calls[2].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 8);
+    seconds(h, 8);
+    h.advance(WAIT);
+    h.calls[3].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    h.type('gia cong inox');
+    h.advance(WAIT);
+    h.calls[4].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 2, 'back to the first step after an answer');
+});
+
+test('a countdown that ends after the list was closed asks nothing and reopens nothing; the next typing asks', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '3'));
+    await h.flush();
+    // Esc, a click outside or the phone search shut: the list closes
+    h.view.drop = false;
+    seconds(h, 3);
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.view.drop, false);
+    assert.equal(h.view.status, 'idle');
+    h.type('gia cong');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
 });

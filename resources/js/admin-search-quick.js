@@ -110,6 +110,9 @@ export function attach(view, env = {}) {
     let asked = '';
     let wanted = '';
     let ticker = null;
+    // 429s in a row: each one waits at least twice as long as the one before (a server that keeps
+    // answering a short Retry-After is never asked every second)
+    let strikes = 0;
 
     const drop = () => {
         turn++;
@@ -140,6 +143,7 @@ export function attach(view, env = {}) {
                     return;
                 }
                 request = null;
+                strikes = 0;
                 asked = words;
                 view.rows = quickRows(answer, view.text, view.lang);
                 view.active = -1;
@@ -172,6 +176,13 @@ export function attach(view, env = {}) {
                 return;
             }
             view.wait = 0;
+            if (!view.drop) {
+                // the list was closed meanwhile (Esc, a click outside, the phone search shut): nothing is
+                // asked behind the user's back; the next typing or focus asks again
+                view.status = 'idle';
+
+                return;
+            }
             ctl.input();
         }, 1000);
     };
@@ -179,7 +190,8 @@ export function attach(view, env = {}) {
     const wait = (seconds) => {
         cancel(ticker);
         wanted = '';
-        view.wait = seconds;
+        strikes += 1;
+        view.wait = Math.min(120, Math.max(seconds, 2 ** strikes));
         view.status = 'limit';
         view.drop = true;
         tick();
