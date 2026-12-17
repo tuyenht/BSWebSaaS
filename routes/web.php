@@ -129,7 +129,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 // ── Platform plane (Bảo Sơn operator) — dedicated host (PLATFORM_HOST), NO tenant context ──
 // Guest: login + 2-step challenges (reused tenant components, plane-aware via AdminPlane).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware(['web', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', SetLocale::class])
     ->group(function (): void {
         Route::get('/login', Login::class)->name('platform.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('platform.password.request');
@@ -188,7 +188,7 @@ Route::domain((string) config('tenancy.platform_host'))
 // fallback below: back to the console with a notice for a signed-in member who opened it, "not
 // found" otherwise). Registered here, ahead of the tenant admin routes, which would otherwise take it.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware(['web', 'auth.session', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', 'auth.session', SetLocale::class])
     ->group(function (): void {
         Route::get('/'.config('admin.prefix', 'admin').'/{any}', [SessionController::class, 'unknownOnPlatform'])
             ->where('any', '.*')->name('platform.admin-unknown');
@@ -304,7 +304,7 @@ if (($signupHost = SignupHost::host()) !== null) {
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
 //    The invitation and support links stay closed on it (their own site.active). ──────────────
 Route::prefix(config('admin.prefix', 'admin'))
-    ->middleware(['web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
+    ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'site.active:paused', SetLocale::class])
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');

@@ -8,7 +8,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Route;
 
 /*
- * Admin and console pages name their own, empty speculation rules, so Cloudflare Speed Brain (which never
+ * Admin and console pages (sign-in and error pages included) name their own, empty speculation rules, so Cloudflare Speed Brain (which never
  * replaces an origin's Speculation-Rules header) stops prefetching their links: the edge answered each
  * such prefetch 503, as admin pages are never in its cache. The website's pages keep Speed Brain.
  */
@@ -23,11 +23,23 @@ it('names the empty rules on an admin page and on a console page', function (): 
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
     $this->withoutVite()->actingAs($user->fresh())->get('http://a.test/admin/content')
         ->assertOk()->assertHeader('Speculation-Rules', '"/_speculation.json"');
+    // the in-shell «no permission» page is drawn for an exception, before Laravel gives it its type
+    $this->get('http://a.test/admin/menus')
+        ->assertForbidden()->assertHeader('Speculation-Rules', '"/_speculation.json"');
 
     $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->actingAs($operator->fresh())->get('http://'.config('tenancy.platform_host').'/sites')
+        ->assertOk()->assertHeader('Speculation-Rules', '"/_speculation.json"');
+});
+
+it('names them on the sign-in pages too', function (): void {
+    seedTenancy();
+
+    $this->withoutVite()->get('http://a.test/admin/login')
+        ->assertOk()->assertHeader('Speculation-Rules', '"/_speculation.json"');
+    $this->get('http://'.config('tenancy.platform_host').'/login')
         ->assertOk()->assertHeader('Speculation-Rules', '"/_speculation.json"');
 });
 
