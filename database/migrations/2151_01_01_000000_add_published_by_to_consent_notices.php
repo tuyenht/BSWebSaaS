@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\DB;
  *
  * A column is added: PgBouncer must be restarted after this file (cached `select *` plans).
  *
- * down() drops the column with its key and grant: only the authors' names go.
+ * down() drops the column with its key and grant: only the authors' names go. Running 2112's
+ * up() again (its tests rebuild the tables) re-grants the old column list without published_by:
+ * run this file after it, as ConsentSchemaTest does.
  */
 return new class extends Migration
 {

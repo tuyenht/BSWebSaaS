@@ -21,6 +21,11 @@ use Throwable;
  * Not scheduled: the only writer is POST /_consent, in the record's own transaction, so a tally
  * drifts only through a bug. Run once to fill the tally for the choices stored before it existed
  * (preview with --dry-run; after the real run the preview reports 0 days), and after an incident.
+ *
+ * A real run holds each website's window rows locked while it reads that website's records, so the
+ * website's consent saves wait for it: run it at a quiet hour. A website's first save of the day
+ * that lands while its rebuild runs can be set back by one; the preview after the run shows that
+ * day, and a second run puts it right.
  */
 final class ReconcileConsentChoices extends Command
 {

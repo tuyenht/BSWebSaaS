@@ -391,3 +391,15 @@ it('gives the shares of the last 30 website days in whole percents that add up t
     // 28.57 / 14.29 / 57.14 → 29 / 14 / 57
     expect($shares(1))->toBe(['total' => 7, 'accepted' => 29, 'rejected' => 14, 'customized' => 57]);
 });
+
+it('can bucket a day in every time zone a website may choose, so no zone makes a consent save fail', function (): void {
+    // A website's zone is any PHP identifier (SiteTime::zoneFrom); the tally buckets the day in
+    // PostgreSQL (AT TIME ZONE). A zone PHP knows and the database's tzdata does not would make the
+    // count, and with it the stored choice, fail.
+    $known = array_map(
+        fn (object $r): string => (string) $r->name,
+        DB::connection('pgsql_admin')->select('select name from pg_timezone_names'),
+    );
+
+    expect(array_values(array_diff(DateTimeZone::listIdentifiers(), $known)))->toBe([]);
+});
