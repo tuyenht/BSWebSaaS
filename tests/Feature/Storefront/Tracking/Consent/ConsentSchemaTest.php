@@ -42,7 +42,7 @@ function cnsRecord(int $siteId, int $noticeId, ?string $createdAt = null, string
 /** The later migrations that change consent_notices, run again after the table was rebuilt. */
 function cnsLaterMigrations(): void
 {
-    foreach (['2151_01_01_000000_add_published_by_to_consent_notices', '2151_01_01_000100_index_consent_notices_published_by'] as $name) {
+    foreach (['2151_01_01_000000_add_published_by_to_consent_notices'] as $name) {
         (require base_path("database/migrations/{$name}.php"))->up();
     }
 }
@@ -93,7 +93,6 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
                 'CREATE INDEX consent_records_site_visitor_latest_idx ON public.consent_records USING btree (site_id, visitor_key, created_at DESC, id DESC)',
                 'CREATE INDEX consent_records_site_notice_created_idx ON public.consent_records USING btree (site_id, notice_id, created_at)',
                 'CREATE UNIQUE INDEX consent_notices_site_locale_version_unique ON public.consent_notices USING btree (site_id, locale, version)',
-                'CREATE INDEX consent_notices_published_by_idx ON public.consent_notices USING btree (published_by) WHERE (published_by IS NOT NULL)',
             );
 
         $migration->down();

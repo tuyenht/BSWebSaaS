@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  *    it must hold no staff data.
  *  - The app's role gains INSERT on the column only (the table has column-level INSERT grants: it
  *    may still not write id or created_at, and has no UPDATE at all).
- *  - The lookup index for the key's SET NULL comes in 2151_01_01_000100 (CONCURRENTLY, outside a
- *    transaction).
+ *  - No index on the key: accounts are never hard-deleted, so its SET NULL lookup never runs. The
+ *    key is listed with the other staff keys in ForeignKeyIndexCoverageTest; an account-erasure
+ *    flow must index it first.
  *
  * Locks: the column add (nullable, no default: metadata only on PG17, no rewrite) and its key take
  * consent_notices' ACCESS EXCLUSIVE lock and a SHARE ROW EXCLUSIVE lock on users, in this
@@ -29,7 +30,7 @@ use Illuminate\Support\Facades\DB;
  *
  * A column is added: PgBouncer must be restarted after this file (cached `select *` plans).
  *
- * down() drops the column with its key, index and grant: only the authors' names go.
+ * down() drops the column with its key and grant: only the authors' names go.
  */
 return new class extends Migration
 {
