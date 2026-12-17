@@ -19,6 +19,7 @@ use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
 use Closure;
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Contracts\Validation\Validator as ValidatorContract;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -69,7 +70,17 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $token = $session->get(SignupController::VERIFIED);
-        if (! is_string($token)) {
+        // a proof that expired is no proof: nothing is checked or made for it, as show() draws no
+        // step 3 for it
+        if (! is_string($token) || $this->signups->find($token) === null) {
+            // unless a press of the same session made the account and then forgot the sign-up, after this
+            // press read the session: the account made is this one's answer too
+            $made = is_string($token) ? $this->complete->made($token) : null;
+            if ($made !== null) {
+                return $this->keepMade($session, $made);
+            }
+            $session->forget(SignupController::VERIFIED);
+
             return SignupMade::read($session) !== null
                 ? redirect()->route('signup.progress', status: 303)
                 : redirect()->route('signup.start', status: 303)->withErrors(['form' => __('signup.page.error.gone')]);
@@ -83,10 +94,7 @@ final readonly class SignupWebsiteController
         $result = $this->complete->handle($token, self::website($request), (string) $request->ip());
 
         if ($result->ok()) {
-            $session->forget(SignupController::VERIFIED);
-            $session->put(self::MADE, ['customer' => $result->customer, 'user' => $result->user, 'at' => now()->getTimestamp()]);
-
-            return redirect()->route('signup.progress', status: 303);
+            return $this->keepMade($session, $result);
         }
 
         $back = redirect()->route('signup.start', status: 303);
@@ -100,6 +108,15 @@ final readonly class SignupWebsiteController
             SignupCompletion::IP_LIMIT => $back->withErrors(['form' => __('signup.page.error.ip_limit')]),
             default => tap($back, fn () => $session->forget(SignupController::VERIFIED))->withErrors(['form' => __('signup.page.error.gone')]),
         };
+    }
+
+    /** The account is made: the session holds it (and no longer the proof), and step 4 follows. */
+    private function keepMade(Session $session, SignupCompletion $result): RedirectResponse
+    {
+        $session->forget(SignupController::VERIFIED);
+        $session->put(self::MADE, ['customer' => $result->customer, 'user' => $result->user, 'at' => now()->getTimestamp()]);
+
+        return redirect()->route('signup.progress', status: 303);
     }
 
     /**
@@ -149,7 +166,8 @@ final readonly class SignupWebsiteController
         $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
 
-        return response()->view('signup::progress', [
+        // the page shows the account's email and its website's address: never kept by a browser or a cache
+        $page = response()->view('signup::progress', [
             'state' => $ready || in_array($state, [SignupProgress::QUEUED, SignupProgress::RUNNING, SignupProgress::FAILED], true) ? $state : 'unknown',
             'reason' => $reason,
             'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
@@ -172,6 +190,9 @@ final readonly class SignupWebsiteController
             'signInUrl' => null,
             'turnstileKey' => null,
         ])->setVary('Accept', false);
+        $page->headers->set('Cache-Control', 'no-store, private');
+
+        return $page;
     }
 
     /**
