@@ -118,12 +118,12 @@ final readonly class AiQuotaBook implements AiUsageBook
         $feature = self::LIMIT_FEATURES[$book] ?? throw new LogicException("No AI allowance for the book {$book}.");
         $entitlement = app(Entitlement::class);
         [$sql, $bindings] = $entitlement->featureValueExpression($feature);
-        $row = (array) DB::selectOne("SELECT ({$sql}) AS lim", $bindings);
-        if (($row['lim'] ?? null) === null) {
+        $lim = ((array) DB::selectOne("SELECT ({$sql}) AS lim", $bindings))['lim'] ?? null;
+        if ($lim === null) {
             return null;
         }
 
-        return max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, $feature)));
+        return max(0, Cast::int($entitlement->valueFrom($lim, $feature)));
     }
 
     public function release(AiHold $hold): void
