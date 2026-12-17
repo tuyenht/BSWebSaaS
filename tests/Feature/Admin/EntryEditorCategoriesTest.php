@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\Entry;
@@ -359,7 +361,8 @@ it('refuses to file a post under another section\'s category on the server, by e
 
     app(Tenancy::class)->enter(1, function () use ($editor, $post, $events, $it, $loose): void {
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
-        $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast')->assertSet('categoryIds', [$events->id])
+        // the toast is the board's refusal: «Không chọn được: …» with the other section and this one named
+        $form->call('toggleCategory', $it->ulid)->assertDispatched('bs-toast', text: 'Không chọn được: chuyên mục này thuộc mục Tuyển dụng. Bài của Tin tức chỉ chọn được chuyên mục của Tin tức.', stay: true, close: 'Đóng')->assertSet('categoryIds', [$events->id])
             ->call('toggleCategory', $loose->ulid)->assertSet('categoryIds', [$events->id])
             ->call('restoreKept', ['categoryIds' => [$events->id, $it->id]])->assertSet('categoryIds', [$events->id]);
 
@@ -368,7 +371,7 @@ it('refuses to file a post under another section\'s category on the server, by e
             ->set('categoryId', $it->id)->call('save');
         expect($other->errors()->first('categoryId'))->toBe('Chưa lưu được chuyên mục: «Kỹ thuật» thuộc mục Tuyển dụng. Bài của Tin tức chỉ chọn được chuyên mục của Tin tức — bỏ tích dòng đó rồi lưu lại.');
         // the refusal is drawn inside the card
-        $other->assertSeeHtml('id="entry-category-e"')->assertSee('Chưa lưu được chuyên mục: «Kỹ thuật»', false);
+        $other->assertSeeHtml('id="entry-category-e"')->assertSeeHtml('role="alert"')->assertSee('Chưa lưu được chuyên mục: «Kỹ thuật»', false);
     });
 
     expect(eccCategoriesOf($post))->toBe([$events->id]);
@@ -791,4 +794,18 @@ it('judges a category the categories read never reached by its own section', fun
             ->and($own->invoke($component, $choices, $mine->id))->toBeTrue()
             ->and($own->invoke($component, $choices, 987654321))->toBeFalse();
     });
+});
+
+it('names the section from the editor\'s own label when the section is not among the built ones, never a blank', function (): void {
+    $news = eccSection('tin-tuc', 'Tin tức');
+    $events = eccCategory('Sự kiện', $news);
+
+    $why = app(Tenancy::class)->enter(1, function () use ($events): string {
+        $choices = PostCategoryChoices::read(1, 'vi', 'vi', app(CategorySections::class));
+        $rows = $choices->rows('khong-co', [$events->id], null, true, 'tin tức', false, 'Tin tức');
+
+        return (string) collect($rows)->firstWhere('ulid', $events->ulid)['why'];
+    });
+
+    expect($why)->toContain('Tin tức')->not->toContain('của  ')->not->toContain('của —');
 });

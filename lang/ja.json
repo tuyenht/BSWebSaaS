@@ -72,7 +72,7 @@
     "entries.ed.cat_other_section": "このカテゴリは :other のものです。:section の記事は :section のカテゴリだけを選べます。",
     "entries.ed.cat_other_refused": "カテゴリを保存できませんでした：「:name」は :other のカテゴリです。:section の記事は :section のカテゴリだけを選べます。その行のチェックを外して、もう一度保存してください。",
     "entries.ed.cat_other_unknown": "別のセクション",
-    "entries.ed.cat_moves": "メインカテゴリにすると記事は :section に移ります。",
+    "entries.ed.cat_other_toast": "選択できません：このカテゴリは :other のものです。:section の記事は :section のカテゴリだけを選べます。",
     "entries.ed.cat_main": "メインカテゴリ",
     "entries.ed.cat_main_hint": "記事はメインカテゴリのページに表示されます。メインカテゴリは記事の「カテゴリ」行とパンくずリストに使われます。",
     "entries.ed.cat_main_set": "メインカテゴリを設定しました。",

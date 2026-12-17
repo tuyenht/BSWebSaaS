@@ -957,7 +957,7 @@ final class Editor extends Component
         abort_unless(app(CategoryScopes::class)->coversId($this->user(), $id), 403);
         // a category of another section is never newly filed under; one the post already has can be taken out
         if (! $this->ownCategory($choices, $id) && ! in_array($id, $this->categoryIds, true)) {
-            $this->dispatch('bs-toast', text: $this->otherSectionWords($choices, $id), stay: true, close: Cast::string(__('admin.close')));
+            $this->dispatch('bs-toast', text: $this->otherSectionToast($choices, $id), stay: true, close: Cast::string(__('admin.close')));
 
             return true;
         }
@@ -1052,6 +1052,15 @@ final class Editor extends Component
     private function otherSectionWords(PostCategoryChoices $choices, int $id): string
     {
         return Cast::string(__('entries.ed.cat_other_section', [
+            'other' => $this->otherSectionLabel($choices, $id),
+            'section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel,
+        ]));
+    }
+
+    /** The toast for ticking a row of another section: the refusal, then the same reason as under the row. */
+    private function otherSectionToast(PostCategoryChoices $choices, int $id): string
+    {
+        return Cast::string(__('entries.ed.cat_other_toast', [
             'other' => $this->otherSectionLabel($choices, $id),
             'section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel,
         ]));
@@ -1346,7 +1355,7 @@ final class Editor extends Component
         $limited = $scopes->isLimited($user);
         // the same answer the save gives (CategoryScopes::coversId), category by category
         $inside = $limited ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
-        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit(), $this->looseHome);
+        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit(), $this->looseHome, $this->listLabel);
         // «Chuyên mục chính» offers the ticked rows in the post's order, the main one first
         $byUlid = array_column($rows, null, 'ulid');
         $primary = [];

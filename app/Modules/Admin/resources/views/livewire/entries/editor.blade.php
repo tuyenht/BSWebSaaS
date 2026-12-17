@@ -460,8 +460,6 @@
                                             @endif
                                             @if ($category['why'] !== null)
                                                 <span class="entry-cat-why" id="entry-cat-why-{{ $i }}">{{ $category['why'] }}</span>
-                                            @elseif ($category['moves'])
-                                                <span class="entry-cat-why">{{ __('entries.ed.cat_moves', ['section' => $category['section']]) }}</span>
                                             @endif
                                         </div>
                                     @endforeach
@@ -478,7 +476,6 @@
                                 <x-bs-admin::icon name="ri-arrow-down" class="mt-0.5 size-3.5 shrink-0" />
                                 <span class="min-w-0 [overflow-wrap:anywhere]" x-text="{{ Js::from(__('entries.ed.cat_more')) }}.replace(':n', below)"></span>
                             </p>
-                            @error('categoryId') <p id="entry-category-e" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @error('categoryIds') <p id="entry-categories-e" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @error('categoryIds.*') <p id="entry-categories-ie" class="{{ $error }} mt-0">{{ $message }}</p> @enderror
                             @if ($categoryCard['primary'] !== [])
@@ -546,6 +543,11 @@
                                     </div>
                                 @endif
                             @endif
+                            @error('categoryId')
+                                <p id="entry-category-e" role="alert" class="m-0 flex items-start gap-1.5 text-small text-danger-text [overflow-wrap:anywhere]">
+                                    <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-3.5 shrink-0" /><span>{{ $message }}</span>
+                                </p>
+                            @enderror
                             <p class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ $categoryCard['note'] }}</p>
                         </div>
                     </section>

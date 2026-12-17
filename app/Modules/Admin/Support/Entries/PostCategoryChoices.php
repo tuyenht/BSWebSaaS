@@ -221,9 +221,10 @@ final class PostCategoryChoices
      * @param  (callable(int): bool)|null  $inside
      * @param  string  $unit  what the post is called in the sentences ("tin tức")
      * @param  bool  $looseHome  the post is under a category no section is built on: those categories are offered too
-     * @return list<array{ulid: string, label: string, depth: int, path: string, on: bool, main: bool, section: string|null, locked: bool, why: string|null, moves: bool}>
+     * @param  string  $homeLabel  what the home section is called when it has no label of its own, so no sentence reads with a blank name
+     * @return list<array{ulid: string, label: string, depth: int, path: string, on: bool, main: bool, section: string|null, locked: bool, why: string|null}>
      */
-    public function rows(?string $homeKey, array $categoryIds, ?callable $inside, bool $governed, string $unit, bool $looseHome = false): array
+    public function rows(?string $homeKey, array $categoryIds, ?callable $inside, bool $governed, string $unit, bool $looseHome = false, string $homeLabel = ''): array
     {
         $on = array_flip($categoryIds);
         $main = $categoryIds[0] ?? null;
@@ -251,13 +252,11 @@ final class PostCategoryChoices
                 'locked' => $locked,
                 'why' => match (true) {
                     $outside => Cast::string(__('entries.ed.cat_why_scope')),
-                    $locked => Cast::string(__('entries.ed.cat_why_workflow', ['section' => $this->sectionLabel($homeKey) ?? '', 'unit' => $unit])),
+                    $locked => Cast::string(__('entries.ed.cat_why_workflow', ['section' => $this->sectionLabel($homeKey) ?? $homeLabel, 'unit' => $unit])),
                     // a row of another section the post is still filed under: said beside its chip, as the board does
-                    $other && $section !== null => Cast::string(__('entries.ed.cat_other_section', ['other' => $this->sectionLabel($section) ?? '', 'section' => $this->sectionLabel($homeKey) ?? ''])),
+                    $other && $section !== null => Cast::string(__('entries.ed.cat_other_section', ['other' => $this->sectionLabel($section) ?? '', 'section' => $this->sectionLabel($homeKey) ?? $homeLabel])),
                     default => null,
                 },
-                // the main category in another section: saving moves the post there
-                'moves' => $other && ! $locked && $id === $main,
             ];
         }
 
