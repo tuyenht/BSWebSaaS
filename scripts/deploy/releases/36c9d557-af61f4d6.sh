@@ -81,7 +81,8 @@
 #   - «chưa kiểm» lines for what needs a signed-in member or a browser.
 # Rollback: code only. The release writes no row (a guest request writes only its session and throttle counter). After
 #   the reload the scheduler's sweeps may request certificates and make a website's only own name its primary; a code
-#   rollback keeps what they wrote (rows a member could have written by hand, on the same constraints).
+#   rollback keeps what they wrote (rows a member could have written by hand, on the same constraints). The
+#   NOINDEX_PLATFORM_SUBDOMAINS line stays on after a code rollback: the old code reads the same key (config/tenancy.php:119).
 # shellcheck shell=bash disable=SC2034
 OLD=36c9d55707aa88aef5a9cb4dd75fe6a862d6f91c
 TARGET=af61f4d65b00080774acc52c63ef9d4bfc344819
@@ -204,7 +205,7 @@ REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' els
 # av1's platform subdomain, which answers 301 to ${HOST} (ServeOnPrimaryDomain.php:54-59)
 REL_OLD_HOST=av1.baoson.net
 # the own names UnsecuredDomains looks at (verified, not failing, the website served: UnsecuredDomains.php:207-213), by
-# HTTPS state: null and failed are what the new sweep may ask HTTPS for, printed only
+# HTTPS state: null, failed and stale pending are what the new sweep may ask HTTPS for, printed only
 REL_HTTPS_STATES_SQL="select coalesce(string_agg(st || '=' || n, ',' order by st), 'none') from (select coalesce(d.ssl_status, 'null') as st, count(*) as n from domains d join sites s on s.id = d.site_id where d.kind = 'custom' and d.verified_at is not null and d.failing_since is null and s.status = 'active' group by 1) a"
 REL_PENDING_SQL="select count(*) from domains where ssl_status = 'pending'"
 # the zone above ${HOST}: its name servers are asked over UDP and over TCP
@@ -231,6 +232,8 @@ REL_NOINDEX_KEY=NOINDEX_PLATFORM_SUBDOMAINS
 # a platform subdomain that serves its own website (no redirect: primary, or its website has no verified, working
 # primary; SiteResolver.php:73, :219-224), of a served website; none = the header check is «chưa kiểm»
 REL_SELF_SUBDOMAIN_SQL="select d.hostname from domains d join sites s on s.id = d.site_id where d.kind = 'subdomain' and d.verified_at is not null and not d.is_redirect and s.status = 'active' and s.deleted_at is null and (d.is_primary or not exists (select 1 from domains p where p.site_id = d.site_id and p.is_primary and p.verified_at is not null and p.failing_since is null)) order by d.id limit 1"
+# how many live websites a platform subdomain still serves: NOINDEX_PLATFORM_SUBDOMAINS hides each of them, printed at step 0
+REL_SELF_SUBDOMAIN_COUNT_SQL="select count(*) from (${REL_SELF_SUBDOMAIN_SQL% limit 1}) x"
 
 # #1604: the website's verified hosts, and how many <a href>/<img src> name one of them with an absolute http(s)
 # address (what OwnHostLinks prints as a site path: OwnHostLinks.php:11)
@@ -246,7 +249,7 @@ rel_own_links() { # rel_own_links <hosts ERE>: the sum over the storefront PAGES
     for p in "${PAGES[@]}"; do
         case "$p" in /admin*) continue ;; esac
         s=$(page "$p") || { echo "lỗi $p"; return 0; }
-        n=$(( n + $({ grep -oiE "<(a|img)[[:space:]][^>]*[[:space:]](href|src)=[\"']https?://(${1})[/?#\"']" <<<"$s" || true; } | grep -c . || true) ))
+        n=$(( n + $({ grep -oiE "<(a|img)([[:space:]][^>]*)?[[:space:]](href|src|srcset)=[\"']https?://(${1})[/?#\"' ]" <<<"$s" || true; } | grep -c . || true) ))
     done
     echo "$n"
 }
@@ -328,6 +331,7 @@ release_before() { # read-only, step 0, old code serving
         envs="${envs} ${c}=${s}"
     done
     note "${REL_NOINDEX_KEY} trong tiến trình (unset = bước 7 đọc từ .env):${envs}"
+    note "website đang chạy trên tên miền phụ của nền tảng (sẽ bị ẩn khỏi công cụ tìm kiếm): $(q "$REL_SELF_SUBDOMAIN_COUNT_SQL")"
     s=$(art config:show tenancy.noindex_platform_subdomains 2>&1) || die "config:show lỗi: ${s}"
     note "tenancy.noindex_platform_subdomains trong cấu hình lưu sẵn lúc này: $(grep -oE '(true|false) *$' <<<"$s" | tr -d ' ' || true) (bước 8 cần true)"
     # #1605: ${HOST} is the primary with HTTPS on, and av1's subdomain sends visitors to it; the smoke checks both again
