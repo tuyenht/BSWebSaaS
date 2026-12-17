@@ -568,13 +568,14 @@ it('switches only the session\'s language for support staff, never the member\'s
 it('changes the look on the staff member\'s screen, never the member\'s saved one', function (): void {
     $this->withoutMiddleware(PreventRequestForgery::class);
     $owner = supportMember(1, 'owner');
-    UserPreferences::set($owner, ['theme', 'scheme'], 'light');
+    UserPreferences::set($owner, ['theme', 'contrast'], 'high');
     $stored = $owner->fresh()->preferences;
     enterSupport($this, supportToken(platformStaff('support'), $owner));
 
     $this->postJson('http://a.test/admin/theme-preference', ['scheme' => 'dark'])
         ->assertOk()->assertJsonPath('attributes.data-bs-theme', 'dark');
-    $this->deleteJson('http://a.test/admin/theme-preference')->assertOk();
+    $this->deleteJson('http://a.test/admin/theme-preference')
+        ->assertOk()->assertJsonPath('attributes.data-contrast-auto', fn (mixed $auto): bool => $auto !== null);
     $this->postJson('http://a.test/admin/hint-preference', ['key' => FirstHints::KEYS[0]])->assertOk();
 
     expect(app(SupportSession::class)->active())->toBeTrue()
