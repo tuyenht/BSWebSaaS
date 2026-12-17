@@ -637,6 +637,26 @@ it('refuses the delete when a post goes on the website while it runs', function 
     });
 })->with(['a document that would lose its type' => true, 'a post that would become a document without facts' => false]);
 
+it('refuses the delete when a document is filed and published there after its posts were re-filed', function (): void {
+    $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
+    app(Tenancy::class)->enter(1, function (): void {
+        $type = ldpCategory(ldpSection());
+        $filed = false;
+        // the other person's save lands once the delete has read which posts to re-file: only its rows' own
+        // removal takes the type off this one
+        DB::listen(function (QueryExecuted $query) use ($type, &$filed): void {
+            if (! $filed && str_starts_with($query->sql, 'select distinct "entry_id" from "entry_taxonomies"')) {
+                $filed = true;
+                ldpLive([$type], '72/2026');
+            }
+        });
+
+        expect(ldpRefusal(ldpDetach($type)))->toBe('documents_incomplete')
+            ->and($filed)->toBeTrue()
+            ->and($type->fresh())->not->toBeNull();
+    });
+});
+
 it('lets a post that was already unfinished stand in nobody\'s way, and counts only the ones a change spoils', function (): void {
     $this->actingAs(app(Tenancy::class)->enter(1, fn (): User => ldpPublisher()));
     app(Tenancy::class)->enter(1, function (): void {
