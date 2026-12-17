@@ -23,7 +23,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     $html = (string) $this->withSession(['locale' => 'vi'])->get('http://platform.bswebsaas.test'.$path)->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<button type="button" class="auth-fs-btn" aria-haspopup="true" aria-expanded="false" aria-controls="auth-fs-pop"><b aria-hidden="true">Aa</b><span>Cỡ chữ</span></button>')
+        ->toContain('<button type="button" class="auth-fs-btn" aria-expanded="false" aria-controls="auth-fs-pop"><b aria-hidden="true">Aa</b><span>Cỡ chữ</span></button>')
         ->toContain('<div class="auth-fs-pop" id="auth-fs-pop" role="radiogroup" aria-label="Cỡ chữ" hidden>')
         ->toContain('<p>Nhớ trên trình duyệt này</p>');
 
@@ -40,7 +40,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     expect($head)->toContain("localStorage.getItem('bs-ui')")
         ->toContain("html.style.setProperty('--auth-zoom'")
         ->toContain("var ZOOM = { md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };")
-        ->toContain('auth.css?v=15');
+        ->toContain('auth.css?v=16');
 })->with([
     'sign-in' => '/login',
     'forgot password' => '/forgot-password',

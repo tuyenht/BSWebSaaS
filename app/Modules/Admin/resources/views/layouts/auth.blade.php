@@ -12,7 +12,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <meta name="description" content="{{ $metaDescription ?? config('admin.brand.name').' — '.config('admin.brand.tagline') }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=15">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=16">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
     <style>html{font-size:14px}</style>
     {{-- Text size before sign-in («Cỡ chữ», top right). The level lives in this browser under
@@ -32,7 +32,8 @@
             }
             function level() {
                 var v = prefs().fontSize;
-                return Object.prototype.hasOwnProperty.call(ZOOM, v) ? v : 'md';
+                // A string own key only: an array such as ["lg"] would pass hasOwnProperty as "lg".
+                return typeof v === 'string' && Object.prototype.hasOwnProperty.call(ZOOM, v) ? v : 'md';
             }
             function apply(v) { html.style.setProperty('--auth-zoom', ZOOM[v]); }
             function save(v) {
@@ -72,7 +73,7 @@
                 if (focusBtn) { p.btn.focus(); }
             }
             function pick(v) {
-                if (!Object.prototype.hasOwnProperty.call(ZOOM, v)) { return; }
+                if (typeof v !== 'string' || !Object.prototype.hasOwnProperty.call(ZOOM, v)) { return; }
                 current = v;
                 apply(v);
                 save(v);
@@ -153,10 +154,12 @@
                 @endforeach
             </div>
 
-            {{-- Text size («Cỡ chữ»): the head script opens the list and moves through it
-                 (arrow keys pick, Esc closes and gives focus back) and marks the stored level. --}}
+            {{-- Text size («Cỡ chữ»): a disclosure button (aria-expanded + aria-controls; no aria-haspopup,
+                 whose values name a menu, listbox, tree, grid or dialog, and this list is a radiogroup).
+                 The head script opens the list and moves through it (arrow keys pick, Esc closes and
+                 gives focus back) and marks the stored level. --}}
             <div class="auth-fs">
-                <button type="button" class="auth-fs-btn" aria-haspopup="true" aria-expanded="false" aria-controls="auth-fs-pop"><b aria-hidden="true">Aa</b><span>{{ __('auth.text_size') }}</span></button>
+                <button type="button" class="auth-fs-btn" aria-expanded="false" aria-controls="auth-fs-pop"><b aria-hidden="true">Aa</b><span>{{ __('auth.text_size') }}</span></button>
                 <div class="auth-fs-pop" id="auth-fs-pop" role="radiogroup" aria-label="{{ __('auth.text_size') }}" hidden>
                     <p>{{ __('auth.text_size_hint') }}</p>
                     @foreach (\App\Modules\Admin\Theme\AdminChromeResolver::FIELDS['text_size'] as $size)
