@@ -8,8 +8,10 @@ use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
 use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Support\PlainTextMarkdown;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -39,6 +41,14 @@ final class SharedServiceProvider extends ServiceProvider
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
         $this->app->scoped(CurrentWritingGuide::class);
+
+        // The mail renderer whose plain-text part carries no Markdown marks (the HTML part is the
+        // framework's own). Replaces the framework's instance with the same options.
+        $this->app->extend(Markdown::class, static fn (Markdown $markdown, $app): Markdown => new PlainTextMarkdown($app->make('view'), [
+            'theme' => $app->make('config')->get('mail.markdown.theme', 'default'),
+            'paths' => $app->make('config')->get('mail.markdown.paths', []),
+            'extensions' => $app->make('config')->get('mail.markdown.extensions', []),
+        ]));
     }
 
     public function boot(): void
