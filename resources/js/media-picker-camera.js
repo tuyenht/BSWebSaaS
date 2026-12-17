@@ -1,16 +1,17 @@
-// Picker «Chụp ảnh» pane (board 13). Opens the camera with getUserMedia inside the board's
-// viewfinder; the shutter draws the current frame to a canvas and turns it into a JPEG file, which
-// is handed to the «Ảnh trong máy» uploader (the same presign → R2 → register pipeline and the same
-// server-side checks as any picked file). Where no camera can be opened — permission refused, no
-// camera, not a secure page — the viewfinder line says so and the shutter falls back to the
-// device's own camera through `<input type="file" accept="image/*" capture>`.
+// Picker «Chụp ảnh» pane (board 13). One of four states is shown at a time ([data-cam-state]):
+//   live    the viewfinder, opened with getUserMedia; the shutter draws the current frame to a JPEG file
+//   shot    the photo just taken: «Chụp lại» drops it, «Dùng ảnh này» hands it to the «Ảnh trong máy»
+//           uploader (the same presign → R2 → register pipeline and the same server-side checks)
+//   denied  the browser keeps the camera from this page (refused, not a secure page, held by another app)
+//   none    the device has no camera
 //
-// The camera is never left on: destroy() stops every track, and the island calls it when the picker
-// closes, when the pane is left and before a wire:navigate. Each start() is numbered, so a stream
-// that arrives after a newer start (or after destroy) is stopped at once instead of kept.
+// The camera is never left on: it goes off as soon as a photo is taken («Chụp lại» opens it again) and
+// destroy() stops every track; the island calls that when the picker closes, when the pane is left and
+// before a wire:navigate. Each start() is numbered, so a stream that arrives after a newer start (or
+// after destroy) is stopped at once instead of kept.
 //
-// The pane leaves on each shot (the upload list lives in the device pane), so the «Ảnh đã chụp» row
-// keeps this page's shots in a module-level list and shows them again when the pane is reopened.
+// The pane leaves when a photo is used (the upload list lives in the device pane), so the «Ảnh đã chụp»
+// row keeps this page's used photos in a module-level list and shows them again when the pane is reopened.
 
 const MAX_SHOTS = 8;
 const shots = [];
@@ -21,7 +22,14 @@ function stamp(d) {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+function forget() {
+    shots.splice(0).forEach((url) => URL.revokeObjectURL(url));
+}
+
 function remember(file) {
+    if (shots.length === 0) {
+        document.addEventListener('livewire:navigating', forget, { once: true }); // another page starts with none
+    }
     shots.push(URL.createObjectURL(file));
     while (shots.length > MAX_SHOTS) {
         URL.revokeObjectURL(shots.shift());
@@ -30,60 +38,70 @@ function remember(file) {
 
 /**
  * @param {HTMLElement} el the pane's island
- * @param {(files: File[]) => void} handOff stages the files and opens the device pane's uploader
+ * @param {(files: File[]) => Promise<boolean>} handOff stages the files and opens the device pane's
+ *   uploader; false when that did not work (the photo then stays here, to be used again)
  */
 export function createPickerCamera(el, handOff) {
-    const video = el.querySelector('[data-cam-video]');
-    const wait = el.querySelector('[data-cam-wait]');
-    const msg = el.querySelector('[data-cam-msg]');
-    const live = el.querySelector('[data-cam-live]');
-    const switchBtn = el.querySelector('[data-cam-switch]');
-    const shootBtn = el.querySelector('[data-cam-shoot]');
-    const addBtn = el.querySelector('[data-cam-add]');
-    const shotsEl = el.querySelector('[data-cam-shots]');
-    const row = el.querySelector('[data-cam-row]');
-    const input = el.querySelector('[data-cam-input]');
+    const find = (name) => el.querySelector(`[data-cam-${name}]`);
+    const video = find('video');
+    const wait = find('wait');
+    const live = find('live');
+    const switchBtn = find('switch');
+    const shootBtn = find('shoot');
+    const addBtn = find('add');
+    const shotsEl = find('shots');
+    const row = find('row');
+    const photo = find('photo');
+    const retakeBtn = find('retake');
+    const useBtn = find('use');
+    const retryBtn = find('retry');
+    const panes = [...el.querySelectorAll('[data-cam-state]')];
+    // where the keyboard goes on when the button it was on leaves with its state
+    const main = { live: shootBtn, shot: useBtn, denied: retryBtn, none: find('device') };
 
     let stream = null;
     let facing = 'environment';
-    let failed = false;
     let gone = false;
     let request = 0; // numbers each start(); only the newest may keep its stream
-    let count = 0; // numbers the shots in their file names
+    let file = null; // the photo just taken, not used yet
+    let fileUrl = null;
 
-    function drawShots() {
-        row.querySelectorAll('img').forEach((img) => img.remove());
-        for (const url of shots) {
-            const img = document.createElement('img');
-            img.src = url;
-            img.alt = '';
-            row.insertBefore(img, addBtn);
+    function show(state) {
+        const focused = panes.some((p) => p.dataset.camState !== state && p.contains(document.activeElement));
+        panes.forEach((p) => {
+            p.hidden = p.dataset.camState !== state;
+        });
+        if (focused) {
+            main[state].focus();
         }
-        shotsEl.hidden = shots.length === 0;
     }
 
     function stop() {
         stream?.getTracks().forEach((t) => t.stop());
         stream = null;
+        video.srcObject = null;
+        video.hidden = true;
         live.hidden = true;
+        wait.hidden = false;
+        switchBtn.disabled = true;
     }
 
-    function showFailure() {
-        failed = true;
-        stop();
-        video.hidden = true;
-        wait.hidden = false;
-        msg.textContent = el.dataset.msgError || msg.textContent;
-        switchBtn.disabled = true;
+    function dropPhoto() {
+        if (fileUrl) {
+            URL.revokeObjectURL(fileUrl);
+        }
+        file = null;
+        fileUrl = null;
+        photo.removeAttribute('src');
     }
 
     async function start() {
         const mine = ++request;
         const stale = () => gone || mine !== request;
-        stop();
-        switchBtn.disabled = true; // until this camera is on: a second press cannot open a second stream
+        stop(); // «Đổi camera» stays off until this camera is on: a second press cannot open a second stream
+        show('live');
         if (!navigator.mediaDevices?.getUserMedia) {
-            showFailure();
+            show('denied'); // not a secure page: the browser gives it no camera at all
 
             return;
         }
@@ -101,9 +119,8 @@ export function createPickerCamera(el, handOff) {
             video.srcObject = s;
             await video.play().catch(() => {});
             if (stale()) {
-                return; // a newer start() or destroy() has already stopped this stream
+                return; // a newer start(), a shot or destroy() has already stopped this stream
             }
-            failed = false;
             video.hidden = false;
             wait.hidden = true;
             live.hidden = false;
@@ -111,53 +128,64 @@ export function createPickerCamera(el, handOff) {
             if (!stale()) {
                 switchBtn.disabled = cams.length < 2;
             }
-        } catch {
+        } catch (e) {
             if (!stale()) {
-                showFailure();
+                stop();
+                show(e?.name === 'NotFoundError' ? 'none' : 'denied');
             }
         }
     }
 
-    // A shot is encoded and staged in the same click (toDataURL, not the async toBlob), so every shot
-    // taken before the pane is swapped for the uploader is already in the staged list the uploader
-    // collects: quick shots in a row are all kept, none can land after the uploader has started.
     function jpeg(canvas) {
         const data = atob(canvas.toDataURL('image/jpeg', 0.9).split(',')[1]);
         const bytes = new Uint8Array(data.length);
         for (let i = 0; i < data.length; i++) {
             bytes[i] = data.charCodeAt(i);
         }
-        count++;
 
-        return new File([bytes], `chup-anh-${stamp(new Date())}-${count}.jpg`, { type: 'image/jpeg' });
-    }
-
-    function keep(file) {
-        remember(file);
-        handOff([file]);
+        return new File([bytes], `chup-anh-${stamp(new Date())}.jpg`, { type: 'image/jpeg' });
     }
 
     function shoot() {
-        if (gone) {
-            return;
-        }
-        if (failed) {
-            input.click(); // no camera here: the device's own camera through the file input
-
-            return;
-        }
-        if (!stream || !video.videoWidth) {
-            return; // still opening
+        if (gone || !stream || !video.videoWidth) {
+            return; // closed, or still opening
         }
         const canvas = document.createElement('canvas');
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
         canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-        keep(jpeg(canvas));
+        file = jpeg(canvas);
+        fileUrl = URL.createObjectURL(file);
+        photo.src = fileUrl;
+        request++; // a start() still finishing must not touch the pane any more
+        stop();
+        show('shot');
+    }
+
+    function retake() {
+        if (gone || !file) {
+            return;
+        }
+        dropPhoto();
+        start();
+    }
+
+    async function use() {
+        if (gone || !file || useBtn.disabled) {
+            return;
+        }
+        const used = file;
+        useBtn.disabled = retakeBtn.disabled = true; // one photo is handed over once
+        if (await handOff([used])) {
+            remember(used);
+        } else if (!gone) {
+            useBtn.disabled = retakeBtn.disabled = false;
+            useBtn.focus();
+        }
     }
 
     switchBtn.addEventListener('click', () => {
-        if (switchBtn.disabled) {
+        if (gone || switchBtn.disabled) {
             return;
         }
         facing = facing === 'environment' ? 'user' : 'environment';
@@ -165,15 +193,21 @@ export function createPickerCamera(el, handOff) {
     });
     shootBtn.addEventListener('click', shoot);
     addBtn.addEventListener('click', shoot);
-    input.addEventListener('change', () => {
-        const file = input.files?.[0];
-        input.value = '';
-        if (file && !gone) {
-            keep(file);
+    retakeBtn.addEventListener('click', retake);
+    useBtn.addEventListener('click', use);
+    retryBtn.addEventListener('click', () => {
+        if (!gone) {
+            start();
         }
     });
 
-    drawShots();
+    for (const url of shots) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        row.insertBefore(img, addBtn);
+    }
+    shotsEl.hidden = shots.length === 0;
     start();
 
     return {
@@ -181,7 +215,7 @@ export function createPickerCamera(el, handOff) {
             gone = true;
             request++;
             stop();
-            video.srcObject = null;
+            dropPhoto();
         },
     };
 }

@@ -1332,13 +1332,12 @@ it('opens the «Chụp ảnh» pane with the board\'s viewfinder, buttons and sc
 
         expect($pane?->getAttribute('x-data'))->toBe('pickerCamera')
             ->and($pane?->hasAttribute('wire:ignore'))->toBeTrue()
-            ->and(trim((string) $doc->querySelector('[data-cam-msg]')?->textContent))->toBe('Đang xem trước máy ảnh…')
+            ->and(trim((string) $doc->querySelector('[data-cam-wait] > span')?->textContent))->toBe('Đang xem trước máy ảnh…')
             ->and($doc->querySelector('[data-cam-switch]')?->getAttribute('aria-label'))->toBe('Đổi camera')
             ->and($doc->querySelector('[data-cam-shoot]')?->getAttribute('aria-label'))->toBe('Chụp')
             ->and($doc->querySelector('[data-cam-shoot]')?->getAttribute('class'))->toContain('mp-cam-shoot')
             ->and($doc->querySelector('button[aria-label="Bộ đếm giờ"]')?->hasAttribute('disabled'))->toBeTrue()
             ->and(trim((string) $doc->querySelector('.mp-cam-shots-h')?->textContent))->toBe('Ảnh đã chụp')
-            ->and($pane?->getAttribute('data-msg-error'))->toContain('Chưa mở được máy ảnh')
             // the hooks resources/js/media-picker-camera.js reads; until the camera is on, the live
             // badge and the video stay hidden and «Đổi camera» is off (it turns on with 2+ cameras)
             ->and($doc->querySelector('[data-picker-camera] video[data-cam-video][playsinline][muted]')?->hasAttribute('hidden'))->toBeTrue()
@@ -1350,9 +1349,24 @@ it('opens the «Chụp ảnh» pane with the board\'s viewfinder, buttons and sc
             // the pane sits inside the picker root whose `shut` the island watches to turn the camera off
             ->and($doc->querySelector('[data-picker-root] [data-picker-camera]'))->not->toBeNull();
 
-        $input = $doc->querySelector('input[data-cam-input]');
-        expect($input?->getAttribute('accept'))->toBe('image/*')
-            ->and($input?->getAttribute('capture'))->toBe('environment');
+        // one state at a time, the live one first; each with the board's words and buttons
+        $text = fn (string $selector): string => trim((string) preg_replace('/\s+/u', ' ', (string) $doc->querySelector($selector)?->textContent));
+        $hidden = [];
+        foreach ($doc->querySelectorAll('[data-picker-camera] > [data-cam-state]') as $state) {
+            $hidden[$state->getAttribute('data-cam-state')] = $state->hasAttribute('hidden');
+        }
+        expect($hidden)->toBe(['live' => false, 'shot' => true, 'denied' => true, 'none' => true])
+            ->and($doc->querySelector('[data-cam-add]')?->getAttribute('aria-label'))->toBe('Chụp thêm ảnh')
+            ->and($text('[data-cam-state="shot"]'))->toBe('Ảnh vừa chụp Ảnh sẽ tải lên Thư viện như ảnh chọn từ máy (cùng giới hạn 10 MB và cùng bước kiểm tra). Chụp lại Dùng ảnh này')
+            ->and($text('[data-cam-state="shot"] button[data-cam-retake]'))->toBe('Chụp lại')
+            ->and($text('[data-cam-state="shot"] button[data-cam-use]'))->toBe('Dùng ảnh này')
+            ->and($doc->querySelector('[data-cam-state="shot"] img[data-cam-photo]'))->not->toBeNull()
+            ->and($text('[data-cam-state="denied"] > [role="alert"]'))->toBe('Chưa được dùng máy ảnh Trình duyệt đang chặn máy ảnh cho trang này. Bấm biểu tượng ổ khóa cạnh địa chỉ trang, chọn cho phép Máy ảnh rồi bấm Thử lại. Hoặc chọn ảnh có sẵn trong máy. Thử lại Ảnh trong máy')
+            ->and($text('[data-cam-state="denied"] button[data-cam-retry]'))->toBe('Thử lại')
+            ->and($text('[data-cam-state="none"] > [role="status"]'))->toBe('Máy này không có máy ảnh Không tìm thấy máy ảnh trên thiết bị. Chụp bằng điện thoại rồi chọn «Ảnh trong máy», hoặc lấy ảnh từ nguồn khác. Ảnh trong máy');
+        foreach (['denied', 'none'] as $state) {
+            expect($text('[data-cam-state="'.$state.'"] button[wire\\:click="openPickerSource(\'device\')"]'))->toBe('Ảnh trong máy');
+        }
 
         // the island hands the shot to the device pane's uploader, which reports the batch as usual
         $page->call('openPickerSource', 'device')

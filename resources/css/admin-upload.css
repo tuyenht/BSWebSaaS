@@ -158,7 +158,8 @@
     .mp-srcstrip .mp-srclbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
 
-/* Board 13, «Chụp ảnh» pane: the viewfinder, the three round buttons and «Ảnh đã chụp». */
+/* Board 13, «Chụp ảnh» pane: one state at a time (live viewfinder, photo just taken, camera blocked, no camera). */
+.mp-cam-state { display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .mp-cam-vf {
     position: relative;
     display: flex;
@@ -212,9 +213,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 42px;
-    height: 42px;
-    border: 1px solid var(--color-border-strong);
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--color-border-input);
     border-radius: 50%;
     background: var(--color-surface);
     color: var(--color-text);
@@ -240,10 +241,45 @@
     justify-content: center;
     width: 64px;
     height: 64px;
-    border: 1.5px dashed var(--color-border-strong);
+    border: 1.5px dashed var(--color-border-input);
     border-radius: 9px;
     background: transparent;
-    color: var(--color-text-faint, var(--color-text-muted));
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 .mp-cam-add > svg { width: calc(1.25rem + var(--user-text-boost, 0px)); height: calc(1.25rem + var(--user-text-boost, 0px)); }
+/* the whole photo, uncropped: what is seen here is what goes up */
+.mp-cam-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mp-cam-tag {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: calc(0.75rem + var(--user-text-boost, 0px));
+    font-weight: 600;
+    color: var(--color-white, #fff);
+    background: color-mix(in srgb, #000 55%, transparent);
+}
+.mp-cam-note { margin: 0; max-width: 520px; text-align: center; font-size: calc(0.8125rem + var(--user-text-boost, 0px)); color: var(--color-text-muted); }
+.mp-cam-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.mp-cam-act { gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 6px; font-weight: 600; }
+.mp-cam-act > svg { width: 1em; height: 1em; flex: none; }
+.mp-cam-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 520px;
+    padding: 28px 20px;
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    background: var(--color-bg);
+    text-align: center;
+    font-size: calc(0.875rem + var(--user-text-boost, 0px));
+    color: var(--color-text);
+}
+.mp-cam-card > b { font-size: calc(1rem + var(--user-text-boost, 0px)); color: var(--color-text-strong); }
+.mp-cam-card > .mp-cam-acts { margin-top: 4px; }
+.mp-cam-off { width: 2.25rem; height: 2.25rem; color: var(--color-text-muted); }
