@@ -2760,7 +2760,7 @@
     "admin.domains_https_err_notpointed": "The domain does not point to the system yet, so it could not be turned on. Check the pointing table: once the domain points correctly, the system tries again by itself. Once fixed, you can also press Try again.",
     "admin.domains_https_err_notpointed_adv": "The certificate authority found no DNS record pointing to the target address.",
     "admin.domains_https_err_notissued": "The certificate authority did not issue a certificate this time. Common causes: the record is behind Cloudflare's orange cloud (proxy), or a CAA record blocks it. The system tries again by itself once the record is not proxied and points correctly. Once fixed, you can also press Try again.",
-    "admin.domains_https_err_notissued_adv": "If you use Cloudflare: switch this record to “DNS only” (grey cloud). If there is a CAA record: add letsencrypt.org or delete the CAA record.",
+    "admin.domains_https_err_notissued_adv": "If you use Cloudflare: switch this record to “DNS only” (grey cloud) and leave it that way. If there is a CAA record: add letsencrypt.org or delete the CAA record.",
     "admin.domains_https_err_elsewhere": "The domain points somewhere else. Delete the old record at your registrar: once the domain points correctly, the system tries again by itself. Once fixed, you can also press Try again.",
     "admin.domains_https_err_elsewhere_adv": "An old A or AAAA record still points to another server — delete those records.",
     "admin.domains_https_err_proxy": "The domain goes through an intermediary layer, so it could not be turned on. Once the domain points straight to the system, the system tries again by itself. Once fixed, you can also press Try again.",
