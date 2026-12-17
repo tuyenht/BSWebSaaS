@@ -788,7 +788,7 @@ final class Editor extends Component
         }
         $this->address = $this->previewAddress($entry, $category);
         $this->placeInList($this->type === 'post' ? $this->sectionOf($category) : null);
-        $this->looseHome = $this->type === 'post' && $liveCategories !== [] && $this->choices()->sectionOf($liveCategories[0]) === null;
+        $this->looseHome = $this->type === 'post' && $liveCategories !== [] && $this->sectionKeyOf($this->choices(), $liveCategories[0]) === null;
         // A save that changes no shared field leaves the entry row alone: this language's own row
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
@@ -973,13 +973,32 @@ final class Editor extends Component
     /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
     private function ownCategory(PostCategoryChoices $choices, int $id): bool
     {
-        // one the read never reached (a very large website) is not judged: it keeps the way it was filed
-        if (! $choices->has($id)) {
-            return true;
+        $section = $this->sectionKeyOf($choices, $id);
+        if ($section === false) {
+            return false;
         }
-        $section = $choices->sectionOf($id);
 
         return $section === $this->sectionKey || ($section === null && $this->looseHome);
+    }
+
+    /**
+     * The section key a post category files under: from the card's read, or, for one the read never
+     * reached (a very large website), from that one category itself. False when the id is no post
+     * category of this website.
+     */
+    private function sectionKeyOf(PostCategoryChoices $choices, int $id): string|false|null
+    {
+        if ($choices->has($id)) {
+            return $choices->sectionOf($id);
+        }
+        if (! array_key_exists($id, $this->unreadSections)) {
+            $category = Taxonomy::query()->whereKey($id)->where('vocabulary', 'post_cat')->first();
+            $this->unreadSections[$id] = $category instanceof Taxonomy
+                ? (app(SectionResolver::class)->forCategory($category)['key'] ?? null)
+                : false;
+        }
+
+        return $this->unreadSections[$id];
     }
 
     private function otherSectionWords(PostCategoryChoices $choices): string
@@ -1185,6 +1204,9 @@ final class Editor extends Component
     }
 
     /** The post categories of this website, read once per request. */
+    /** @var array<int, string|false|null> section keys of categories the card's read never reached, by id */
+    private array $unreadSections = [];
+
     private function choices(): PostCategoryChoices
     {
         return $this->choicesMemo ??= PostCategoryChoices::read(app(CurrentSite::class)->id(), $this->locale, app(SiteLocale::class)->default(), app(CategorySections::class));

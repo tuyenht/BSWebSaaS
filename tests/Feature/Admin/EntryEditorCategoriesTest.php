@@ -724,16 +724,27 @@ it('refuses to make an old filing in another section the main category, and a sa
     expect(eccCategoriesOf($post))->toBe([$events->id, $it->id]);
 });
 
-it('does not judge a main category the categories read never reached', function (): void {
+it('judges a category the categories read never reached by its own section', function (): void {
     $news = eccSection('tin-tuc', 'Tin tức');
+    $jobs = eccSection('tuyen-dung', 'Tuyển dụng', 2);
     $events = eccCategory('Sự kiện', $news);
     $editor = eccMember('editor');
     $post = eccPost($editor, $events);
 
-    app(Tenancy::class)->enter(1, function () use ($editor, $post): void {
-        $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
-        $component = $form->instance();
-        $choices = (new ReflectionMethod($component, 'choices'))->invoke($component);
-        expect((new ReflectionMethod($component, 'ownCategory'))->invoke($component, $choices, 987654321))->toBeTrue();
+    // the card's read is taken first, so the two categories made after it are ones it never reached
+    [$component, $choices] = app(Tenancy::class)->enter(1, function () use ($editor, $post): array {
+        $component = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])->instance();
+
+        return [$component, (new ReflectionMethod($component, 'choices'))->invoke($component)];
+    });
+    $other = eccCategory('Kỹ thuật', $jobs);
+    $mine = eccCategory('Hội thảo', $news);
+
+    app(Tenancy::class)->enter(1, function () use ($component, $choices, $other, $mine): void {
+        $own = new ReflectionMethod($component, 'ownCategory');
+        expect($choices->has($other->id))->toBeFalse()
+            ->and($own->invoke($component, $choices, $other->id))->toBeFalse()
+            ->and($own->invoke($component, $choices, $mine->id))->toBeTrue()
+            ->and($own->invoke($component, $choices, 987654321))->toBeFalse();
     });
 });
