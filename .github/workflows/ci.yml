@@ -635,8 +635,8 @@ jobs:
             curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" && break
             sleep 1
           done
-          curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
-          curl -skf --max-time 5 -o /dev/null "https://${CWV_CONSENT_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; exit 1; }
+          curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; sudo ss -ltnp 'sport = :443'; exit 1; }
+          curl -skf --max-time 5 -o /dev/null "https://${CWV_CONSENT_HOST}/" || { cat storage/logs/cwv-serve.log; docker logs cwv-caddy; sudo ss -ltnp 'sport = :443'; exit 1; }
 
       # Proof the pages are measured over HTTP/2, not a silent fall back to HTTP/1.1.
       - name: Check the storefront answers over HTTP/2

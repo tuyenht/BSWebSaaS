@@ -107,10 +107,12 @@ use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
@@ -1686,7 +1688,7 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar);
+        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
     }
 
     /**
@@ -2334,6 +2336,7 @@ final class Editor extends Component
         $this->assignTo = null;
         $this->loadTrail($entry->id);
         $folded = $this->changeFolded($entry);
+        $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
 
         $stepLabel = $workflow->states()->where('key', $destination)->value('label');
 
@@ -5939,12 +5942,12 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** «Dịch bằng AI»: the stored entry, read once per request. */
+    /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
     private function aiItem(): AiTranslatable
     {
         $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
 
-        return app(EntryAiTranslation::class)->item($this->aiEntry);
+        return app(EntryAiTranslation::class)->item($this->aiEntry, $this->user());
     }
 
     /** «Dịch bằng AI»: the blocks are counted apart from the fields the browser tracks. */
@@ -5970,6 +5973,31 @@ final class Editor extends Component
     private function aiLockable(): bool
     {
         return false;
+    }
+
+    /**
+     * What the write does for this member, by the very decision the write makes (SaveEntryDraft::holdsBack):
+     * a version translated again becomes a change waiting for approval on a live post that has a workflow,
+     * an open change, or a member without the publish right; on a post not on the website it is written directly.
+     */
+    private function aiAgainNote(bool $done, ?Model $item = null): string
+    {
+        $entry = $item ?? Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
+        if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+            return '';
+        }
+        if ($done) {
+            return ' '.Cast::string(__('entries.ai.done_pending'));
+        }
+
+        // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
+        return Cast::string(__($this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending'));
+    }
+
+    /** The icon drawn beside the line of a confirmation that says the translation waits for approval (board 07). */
+    private function aiAgainNoteIcon(): string
+    {
+        return Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
     }
 
     private function user(): User

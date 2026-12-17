@@ -174,3 +174,22 @@ test('a second press on the button, a click outside or Tab out of the list close
     p.$('#email').focus();
     assert.equal(p.$('#auth-fs-pop').hidden, true);
 });
+
+test('only a pick leaves the one-time mark the admin reads; loading the page never does', () => {
+    const p = page(JSON.stringify({ fontSize: 'xl' }));
+    assert.equal(p.w.localStorage.getItem('bs-text-size-picked'), null);
+    p.open();
+    p.click(p.$('.auth-fs-opt[data-size="lg"]'));
+    assert.equal(p.w.localStorage.getItem('bs-text-size-picked'), 'lg');
+    p.open();
+    p.key('ArrowDown');
+    assert.equal(p.w.localStorage.getItem('bs-text-size-picked'), 'xl');
+});
+
+test('storage that refuses writes never breaks a pick', () => {
+    const p = page();
+    p.w.Storage.prototype.setItem = () => { throw new Error('blocked'); };
+    p.open();
+    p.click(p.$('.auth-fs-opt[data-size="xxl"]'));
+    assert.equal(p.zoom(), '1.45');
+});
