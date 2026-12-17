@@ -4,10 +4,16 @@
         {{ __('auth.email_label') }}: <strong>{{ $email }}</strong>
     </p>
 
+    {{-- A link that no longer holds says so as the page opens, with no form to fill in. --}}
     @error('email')
         <div class="auth-alert auth-alert--error" style="margin-bottom:14px">{{ $message }}</div>
+    @else
+        @if (! $linkValid)
+            <div class="auth-alert auth-alert--error" style="margin-bottom:14px">{{ __('auth.reset_failed') }}</div>
+        @endif
     @enderror
 
+    @if ($linkValid)
     <form wire:submit="resetPassword" class="auth-form">
         {{-- New password --}}
         <div x-data="{ show: false }">
@@ -65,6 +71,7 @@
             <span wire:loading wire:target="resetPassword">{{ __('auth.processing') }}</span>
         </button>
     </form>
+    @endif
 
     <div style="text-align:center;margin-top:18px">
         <a href="{{ route('admin.login') }}" style="color:#3b82f6;font-size:13px;text-decoration:none">← {{ __('auth.back_to_login') }}</a>
