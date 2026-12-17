@@ -1,8 +1,14 @@
 // The consent banner (theme::partials.consent, board c-dong-y-cookie), loaded after the content only by a
 // page that prints it. The edge keeps one copy of the page for every visitor, so everything about this
 // visitor is decided here:
-//  - a visitor without a choice for this page's notice sees the bar (moved right after the skip link, so it
-//    is the next stop for Tab). A choice counts only for the notice it answered, per language: the
+//  - a visitor without a choice for this page's notice sees the bar (printed hidden right after the skip
+//    link, so it is the next stop for Tab: theme::partials.consent-bar). A fixed script right after it
+//    (StorefrontChrome::CONSENT_BAR_BOOT) already shows it before the first paint by the same cookie
+//    rules; this module is still the judge: it shows the bar when it finds no choice and hides it when it
+//    finds one, whatever that script did (a script blocked or out of step costs a misplaced bar, never a
+//    choice the visitor did not make). A tap on one of the bar's buttons before this module attached,
+//    which that script kept (data-sf-consent-wait), is carried out once the bar stays: it is not lost.
+//    A choice counts only for the notice it answered, per language: the
 //    `__Host-bs_consent` cookie names, beside the choice, the version of each language's notice it answers
 //    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
 //    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
@@ -207,12 +213,6 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
 
     const measure = () => root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
     const showBar = () => {
-        const skip = d.querySelector('.sf-skip');
-        if (skip) {
-            skip.after(bar);
-        } else {
-            d.body.prepend(bar);
-        }
         bar.hidden = false;
         if (room) {
             room.hidden = false;
@@ -453,11 +453,20 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     if (!plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
+    // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
+    const early = bar?.getAttribute('data-sf-consent-wait');
+    bar?.removeAttribute('data-sf-consent-wait');
     const choice = valid();
     if (choice) {
         signal(choice);
+        hideBar();
     } else if (bar) {
         showBar();
+        // carried out only on the bar the visitor still sees, as if it came now
+        const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
+        if (button) {
+            act({ target: button });
+        }
     }
     if (take(SAID) === '1') {
         say();

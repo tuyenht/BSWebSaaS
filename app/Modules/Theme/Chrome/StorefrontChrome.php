@@ -802,6 +802,28 @@ final class StorefrontChrome
     }
 
     /**
+     * Shows the consent bar before the first paint (theme::partials.consent-bar prints it right after
+     * the hidden bar): unhides the bar when the visitor's consent cookie holds no answer for this page's
+     * notice, by the rules resources/js/sf-consent.js reads it with, measures it into --sf-consent-h
+     * and keeps a tap on one of its buttons that lands before that module attaches
+     * (data-sf-consent-wait, which the module takes and replays). It decides nothing else: the module
+     * stays the judge of consent and hides or shows the bar again when it disagrees.
+     *
+     * Fixed bytes, so the storefront CSP allows it by one hash (consentBarBootHash()) on every website
+     * and the edge keeps one copy of the page: what differs per page rides attributes of the script
+     * (data-sf-consent-boot = `<locale>:<version>` of the notice shown; data-s on a platform subdomain,
+     * where only the `__Host-` cookie counts, even over plain HTTP). Double quotes only inside, so this
+     * PHP literal holds the script byte for byte (tests/js/sf-consent-boot.test.mjs reads it from here).
+     */
+    public const string CONSENT_BAR_BOOT = 'try{var s=document.currentScript,b=s.previousElementSibling,h=s.getAttribute("data-sf-consent-boot"),n=(location.protocol==="http:"&&!s.hasAttribute("data-s")?"bs_consent":"__Host-bs_consent")+"=",c=document.cookie.split(";").map(function(x){return x.trim()}).filter(function(x){return x.indexOf(n)===0}),m=c.length===1&&/^v2\.[01]{3}\.([^;\s]+)$/.exec(c[0].slice(n.length));if(!(m&&m[1].split("~").indexOf(h)>=0)){b.hidden=false;document.documentElement.style.setProperty("--sf-consent-h",b.offsetHeight+"px");b.setAttribute("data-sf-consent-wait","");b.addEventListener("click",function(e){var t=b.hasAttribute("data-sf-consent-wait")&&e.target.closest("[data-sf-consent-do]");if(t){b.setAttribute("data-sf-consent-wait",t.getAttribute("data-sf-consent-do"))}},true)}}catch(e){}';
+
+    /** The CSP source that allows CONSENT_BAR_BOOT and nothing else. */
+    public static function consentBarBootHash(): string
+    {
+        return "'sha256-".base64_encode(hash('sha256', self::CONSENT_BAR_BOOT, true))."'";
+    }
+
+    /**
      * A text in the page's language: a plain string, or a {locale: text} map read in the page
      * language and then the site's default one. Trimmed; capped at $max characters; blank = null.
      */

@@ -1,6 +1,7 @@
 // The consent banner's island (resources/js/sf-consent.js) on a page that also runs the Google tag's init
-// script (GoogleTag::INIT, read from the PHP constant): `node --test tests/js/sf-consent.test.mjs`. The
-// markup mirrors theme::partials.consent; jsdom has no native <dialog>, so the island's own fallback opens
+// script (GoogleTag::INIT, read from the PHP constant) and the bar's early script
+// (StorefrontChrome::CONSENT_BAR_BOOT, read the same way): `node --test tests/js/sf-consent.test.mjs`. The
+// markup mirrors theme::partials.consent-bar and consent; jsdom has no native <dialog>, so the island's own fallback opens
 // and closes it (Esc and the focus ring of the real one are checked in a browser). The website's answer
 // to a choice is the fetch stub's `status` ('hold' keeps the request waiting until the test answers it
 // through `held`); a reload is counted, not done.
@@ -31,6 +32,18 @@ function initScript() {
 }
 
 const INIT = initScript();
+
+/** StorefrontChrome::CONSENT_BAR_BOOT: one single-quoted PHP literal holding the script byte for byte. */
+function bootScript() {
+    const php = readFileSync(new URL('../../app/Modules/Theme/Chrome/StorefrontChrome.php', import.meta.url), 'utf8');
+    const m = /public const string CONSENT_BAR_BOOT = '([^']*)';/.exec(php);
+    assert.ok(m, 'StorefrontChrome::CONSENT_BAR_BOOT not found');
+    // no `\\` or `\'` in it, so the PHP literal is the script's bytes (the CSP hash covers exactly these)
+    assert.doesNotMatch(m[1], /\\[\\']/);
+    return m[1];
+}
+
+const BOOT = bootScript();
 const ADS = 'AW-123456789';
 
 const groupHtml = (group) => `<div class="sf-cookie-dlg__group"><p id="sf-cookie-g-${group}">${group}</p>
@@ -51,22 +64,25 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * A page with the banner for $groups (and the Google tag for Ads), for a visitor with $cookie / $memo /
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
- * long a grant waits for its answer.
+ * long a grant waits for its answer; $boot false leaves out the bar's early script (a browser that blocked
+ * it), and $run false never starts the island (what the early script alone did).
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, boot = true, run = true } = {}) {
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head><script data-sf-gtag="${tag}">${INIT}</script></head><body>
-<a class="sf-skip" href="#main">Bỏ qua</a><header>h</header><main id="main">m</main>
-<footer><button type="button" data-sf-consent-open>Cài đặt cookie</button></footer>
+<a class="sf-skip" href="#main">Bỏ qua</a>
 ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" data-sf-consent-bar hidden>
-  <p>Website dùng cookie</p>
+  <p>Website dùng cookie <a href="/chinh-sach">Chính sách</a></p>
   <button type="button" data-sf-consent-do="reject">Từ chối</button>
   <button type="button" data-sf-consent-do="options">Tùy chọn</button>
   <button type="button" data-sf-consent-do="accept">Đồng ý tất cả</button>
 </div>
-<div class="sf-cookie-room" hidden></div>` : ''}
+${boot ? `<script data-sf-consent-boot="${lang}:${version}"${platform ? ' data-s' : ''}>${BOOT}</script>` : ''}` : ''}
+<header>h</header><main id="main">m</main>
+<footer><button type="button" data-sf-consent-open>Cài đặt cookie</button></footer>
+${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" data-sf-consent="${cfg}">
   <button type="button" data-sf-consent-do="close" aria-label="Đóng">×</button>
   ${groups.includes('ads') ? '<p data-sf-consent-gpc hidden>GPC</p>' : ''}
@@ -108,7 +124,10 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
         return Promise.resolve({ ok: answer.status < 300, status: answer.status });
     };
     const reloads = [];
-    start(win, { reload: () => reloads.push(win.document.cookie), ...(wait === undefined ? {} : { wait }) });
+    const go = () => start(win, { reload: () => reloads.push(win.document.cookie), ...(wait === undefined ? {} : { wait }) });
+    if (run) {
+        go();
+    }
     const d = win.document;
     const $ = (selector) => d.querySelector(selector);
     const click = async (selector) => {
@@ -120,7 +139,7 @@ ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" da
     const consentCookie = () => new RegExp(`(?:^|; )${ownName(url)}=([^;]*)`).exec(d.cookie)?.[1] ?? null;
     const memoNow = () => JSON.parse(win.localStorage.getItem('bs_consent'));
 
-    return { win, d, jar: dom.cookieJar, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
+    return { win, d, go, jar: dom.cookieJar, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
 }
 
 test('no choice yet: the bar shows right after the skip link, and the Ads tag stays held', () => {
@@ -819,4 +838,120 @@ test('no storage and no cookie kept: a grant recorded on this page counts on it,
     assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' });
     assert.equal(p.dialog.hasAttribute('open'), false);
     assert.equal(p.reloads.length, 1, 'the loaded Ads tag goes with the reload');
+});
+
+// The bar's early script (StorefrontChrome::CONSENT_BAR_BOOT) copies only the island's show-or-hide
+// decision; one table of cookie cases runs against both, alone and together.
+const BOOT_CASES = [
+    { name: 'no cookie', shown: true },
+    { name: 'answered this notice', cookie: V('110'), shown: false },
+    { name: 'answered this notice among other languages’', cookie: V('000', ['en:en-1', `vi:${VERSION}`]), shown: false },
+    { name: 'answered another language only', cookie: V('110', [`en:${VERSION}`]), shown: true },
+    { name: 'answered an older version of this notice', cookie: V('110', ['vi:default-bbbbbbbbbbbb']), shown: true },
+    { name: 'a notice that only starts like this one', cookie: V('110', [`vi:${VERSION}x`]), shown: true },
+    { name: 'expired (the browser no longer sends it)', others: [`__Host-bs_consent=${V('110')}; Path=/; Secure; Expires=Thu, 01 Jan 1970 00:00:00 GMT`], shown: true },
+    { name: 'malformed: two digits', cookie: `v2.11.vi:${VERSION}`, shown: true },
+    { name: 'malformed: a digit other than 0 or 1', cookie: `v2.120.vi:${VERSION}`, shown: true },
+    { name: 'malformed: an older format', cookie: `v1.110.vi:${VERSION}`, shown: true },
+    { name: 'malformed: no notice named', cookie: 'v2.110.', shown: true },
+    { name: 'malformed: anything else', cookie: 'yes', shown: true },
+    { name: 'two cookies of the name', view: `__Host-bs_consent=${V('110')}; __Host-bs_consent=${V('110')}`, shown: true },
+    { name: 'plain HTTP: the plain name answered', url: 'http://www.khach.vn/', cookie: V('110'), shown: false },
+    { name: 'plain HTTP: only the `__Host-` name answered', url: 'http://www.khach.vn/', view: `__Host-bs_consent=${V('110')}`, shown: true },
+    { name: 'HTTPS: only the plain name answered', others: [`bs_consent=${V('110')}; Path=/`], shown: true },
+    { name: 'platform subdomain over plain HTTP: only the plain name answered', url: 'http://b.baoson.net/', platform: true, others: [`bs_consent=${V('110')}; Path=/`], shown: true },
+    { name: 'platform subdomain over plain HTTP: the `__Host-` name answered', url: 'http://b.baoson.net/', platform: true, view: `__Host-bs_consent=${V('110')}`, shown: false },
+];
+
+for (const { name, shown, ...setup } of BOOT_CASES) {
+    test(`the early script and the island agree on the bar: ${name}`, () => {
+        const early = page({ ...setup, run: false });
+        const island = page({ ...setup, boot: false });
+        const both = page(setup);
+
+        assert.equal(early.bar.hidden, !shown, 'the early script alone');
+        assert.equal(island.bar.hidden, !shown, 'the island alone');
+        assert.equal(both.bar.hidden, !shown, 'both');
+        // the early script measures the bar it shows (the floating buttons move above it in the same frame)
+        assert.equal(/^\d+px$/.test(early.d.documentElement.style.getPropertyValue('--sf-consent-h')), shown);
+        assert.equal(early.bar.hasAttribute('data-sf-consent-wait'), shown, 'it keeps taps only on a bar it shows');
+        assert.equal(both.bar.hasAttribute('data-sf-consent-wait'), false, 'the island takes over');
+    });
+}
+
+test('a tap on «Từ chối» before the island attached is kept and carried out once it does', async () => {
+    const p = page({ run: false });
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(p.bar.getAttribute('data-sf-consent-wait'), 'reject');
+    assert.equal(p.consentCookie(), null);
+
+    p.go();
+    await settle();
+    assert.equal(p.consentCookie(), V('000'));
+    assert.equal(p.posts.length, 1);
+    assert.equal(p.posts[0].body.source, 'banner');
+    assert.equal(p.bar.hidden, true);
+    assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
+});
+
+test('an early «Đồng ý tất cả» counts only once the website records it, like a tap after the island attached', async () => {
+    const p = page({ run: false });
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    // a later tap replaces the one kept: the newest decides
+    assert.equal(p.bar.getAttribute('data-sf-consent-wait'), 'accept');
+
+    p.go();
+    await settle();
+    assert.equal(p.posts.length, 1);
+    assert.deepEqual(p.posts[0].body.choices, { analytics: true, ads: true, functional: false });
+    assert.equal(p.consentCookie(), V('110'));
+    assert.deepEqual(p.configs(), [ADS]);
+});
+
+test('an early «Tùy chọn» opens the dialog once the island attached; the link in the bar is never kept', async () => {
+    const p = page({ run: false });
+    await p.click('.sf-cookie a');
+    assert.equal(p.bar.getAttribute('data-sf-consent-wait'), '');
+    await p.click('.sf-cookie [data-sf-consent-do="options"]');
+
+    p.go();
+    assert.equal(p.dialog.hasAttribute('open'), true);
+    assert.equal(p.posts.length, 0);
+});
+
+test('the island is the judge: a bar the early script showed goes when a choice for this notice is found, and an early tap on it is dropped', async () => {
+    const p = page({ run: false });
+    assert.equal(p.bar.hidden, false);
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    // a choice the early script did not see (made in another tab meanwhile)
+    p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`;
+
+    p.go();
+    await settle();
+    assert.equal(p.bar.hidden, true);
+    assert.equal(p.$('.sf-cookie-room').hidden, true);
+    assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '');
+    assert.equal(p.posts.length, 0, 'nothing granted from a bar the visitor should not have seen');
+    assert.deepEqual(p.updates(), [NO]);
+    assert.equal(p.consentCookie(), V('000'));
+});
+
+test('the island is the judge: a bar the early script kept hidden shows when no choice for this notice is found', () => {
+    const p = page({ run: false, cookie: V('110') });
+    assert.equal(p.bar.hidden, true);
+    p.d.cookie = '__Host-bs_consent=; Max-Age=0; Path=/; Secure';
+
+    p.go();
+    assert.equal(p.bar.hidden, false);
+    assert.equal(p.$('.sf-cookie-room').hidden, false);
+    assert.match(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), /^\d+px$/);
+    assert.deepEqual(p.configs(), []);
+});
+
+test('once the island attached, a tap is carried out once and kept for nobody', async () => {
+    const p = page({ status: 'hold' });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.posts.length, 1);
+    assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
 });
