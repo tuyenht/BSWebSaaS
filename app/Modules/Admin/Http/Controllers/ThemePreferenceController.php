@@ -5,10 +5,12 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -26,7 +28,7 @@ use Illuminate\Validation\ValidationException;
  */
 final class ThemePreferenceController
 {
-    public function store(Request $request, AdminChromeResolver $resolver): JsonResponse
+    public function store(Request $request, AdminChromeResolver $resolver, SupportSession $support): JsonResponse
     {
         $user = $this->user();
 
@@ -41,6 +43,13 @@ final class ThemePreferenceController
         }
         UserPreferences::reload($user);
 
+        // A support session saves nothing (UserPreferences), so the stored look would undo the click:
+        // answer with the look that was asked for, on this copy of the member only. destroy() does the same.
+        if ($support->active()) {
+            $preferences = Cast::arr($user->preferences);
+            $user->preferences = [...$preferences, 'theme' => [...Cast::arr($preferences['theme'] ?? null), ...Cast::arr($validated)]];
+        }
+
         return response()->json(['attributes' => $resolver->attributes($user)]);
     }
 
@@ -51,12 +60,18 @@ final class ThemePreferenceController
      * position pins for tenant admins survive a console reset (the sidebar size too: the
      * console's menu button shares that one preference with the tenant admin).
      */
-    public function destroy(AdminChromeResolver $resolver): JsonResponse
+    public function destroy(AdminChromeResolver $resolver, SupportSession $support): JsonResponse
     {
         $user = $this->user();
 
         UserPreferences::forget($user, AdminPlane::isPlatform() ? ['theme', 'scheme'] : ['theme']);
         UserPreferences::reload($user);
+
+        if ($support->active()) {
+            $preferences = Cast::arr($user->preferences);
+            $kept = AdminPlane::isPlatform() ? Arr::except(Cast::arr($preferences['theme'] ?? null), 'scheme') : [];
+            $user->preferences = [...$preferences, 'theme' => $kept];
+        }
 
         return response()->json(['attributes' => $resolver->attributes($user)]);
     }
