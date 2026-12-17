@@ -173,7 +173,7 @@ trait TranslatesWithAi
             $result['message'] = Cast::string(__($this->aiLockable() ? 'catalog.ai.done_again' : 'entries.ai.done_again', [
                 'lang' => LangBar::name($code),
                 'words' => number_format($result['words'], 0, ',', '.'),
-                'left' => number_format($result['left'], 0, ',', '.'),
+                'left' => number_format(Cast::int($result['left']), 0, ',', '.'),   // null only in a refused result
             ])).$this->aiAgainNote(true);
         }
         $this->dispatch('bs-toast', text: $result['message']);

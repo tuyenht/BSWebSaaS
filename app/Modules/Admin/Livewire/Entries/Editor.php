@@ -2196,6 +2196,7 @@ final class Editor extends Component
         $this->assignTo = null;
         $this->loadTrail($entry->id);
         $folded = $this->changeFolded($entry);
+        $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
 
         $stepLabel = $workflow->states()->where('key', $destination)->value('label');
 

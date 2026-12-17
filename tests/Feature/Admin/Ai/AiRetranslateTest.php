@@ -801,6 +801,22 @@ it('tells a publisher on a live post under a workflow that the translation becom
     });
 });
 
+it('says the translation becomes a change waiting for approval as soon as a workflow step puts the post on the website', function (): void {
+    $approver = artMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.review', 'entries.approve']);
+
+    app(Tenancy::class)->enter(1, function () use ($approver): void {
+        artEnglish();
+        $post = artGoverned($approver);
+        $post->forceFill(['status' => 'pending', 'published_at' => null])->save();
+        $post->translations()->update(['status' => 'draft']);
+
+        $c = artOpen($approver, $post->fresh() ?? $post);
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        $c->call('applyTransition', 'approve')->assertHasNoErrors()->assertSet('status', 'published');
+        expect($c->get('aiBar')['ask']['note'])->toBe(__('entries.ai.done_pending'));
+    });
+});
+
 it('replaces nothing and charges nothing when the AI leaves a text untranslated and the write would go into a pending change', function (): void {
     $publisher = artMember();
     $writer = artMember(['entries.view', 'entries.create', 'entries.edit.any']);
