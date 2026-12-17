@@ -134,8 +134,8 @@ final readonly class SiteDirectory
 
     /**
      * The website's own domain that is its primary one, by the rule it is served on
-     * (SiteResolver::primaryOf: verified and not failing), or null while it goes by its platform
-     * subdomain. Read from the database.
+     * (SiteResolver::primaryOf: verified and not failing); null when there is none, or when the
+     * primary is the platform subdomain. Read from the database.
      */
     public function ownPrimaryOf(int $siteId): ?string
     {
