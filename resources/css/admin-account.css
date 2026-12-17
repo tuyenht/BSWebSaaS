@@ -143,6 +143,11 @@
     color: var(--color-warning-text);
 }
 
+.ac-chip[data-t='info'] {
+    background: color-mix(in srgb, var(--color-info-base) 12%, var(--color-surface));
+    color: var(--color-info-text);
+}
+
 .ac-al {
     display: flex;
     align-items: flex-start;
@@ -837,6 +842,79 @@
 .ac-dic[data-k='danger'] {
     background: color-mix(in srgb, var(--color-danger-base) 12%, var(--color-surface));
     color: var(--color-danger-text);
+}
+
+/* «Kiểm tra bảo mật» (board 23): the security tasks, safest first; amber = important, blue = a tip,
+   green = done, the devices row neutral. */
+.ac-chk {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ac-chki {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+}
+
+.ac-chki[data-t='warn'] {
+    border-color: color-mix(in srgb, var(--color-warning-base) 55%, transparent);
+    background: color-mix(in srgb, var(--color-warning-base) 7%, var(--color-surface));
+}
+
+.ac-chki[data-t='info'] {
+    border-color: color-mix(in srgb, var(--color-secondary-base) 40%, transparent);
+}
+
+.ac-chkic {
+    flex: none;
+    width: calc(1.25rem + var(--user-text-boost));
+    height: calc(1.25rem + var(--user-text-boost));
+    color: var(--color-info-text);
+}
+
+.ac-chki[data-t='warn'] .ac-chkic {
+    color: var(--color-warning-text);
+}
+
+.ac-chki[data-t='ok'] .ac-chkic {
+    color: var(--color-success-text);
+}
+
+.ac-chkt {
+    display: flex;
+    flex: 1 1 220px;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ac-chkt b {
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.ac-chkt span {
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+}
+
+.ac-chkok {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: var(--spacing-hit);
+    font-weight: 600;
+    color: var(--color-success-text);
 }
 
 /* Controls take the shared control height with a mouse (40px, 44px from the next text size up)

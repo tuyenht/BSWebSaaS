@@ -39,7 +39,9 @@ def run_timings(run_id: str) -> dict[str, float]:
     jobs = json.loads(gh('run', 'view', run_id, '--json', 'jobs,conclusion'))
     if jobs['conclusion'] != 'success':
         sys.exit(f'run {run_id} is {jobs["conclusion"]}: use a green run')
-    shards = [j for j in jobs['jobs'] if re.match(r'Pest shard \d+/\d+$', j['name'])]
+    # One job per shard ("Pest shard 3/11") until the lanes, then one job per group of lanes ("Pest job 5"),
+    # whose log holds one group per lane; the class headers and times read the same either way.
+    shards = [j for j in jobs['jobs'] if re.match(r'Pest (?:shard \d+/\d+|job \d+)$', j['name'])]
     if not shards:
         sys.exit(f'run {run_id} has no Pest shard jobs')
     timings: dict[str, float] = {}
