@@ -54,7 +54,8 @@ final readonly class StatCards
     /**
      * A number written short, as the board's fmtCompact: under a thousand in full; above, one
      * decimal and the unit of the language (vi K / Tr / Tỷ, en K / M / B, ja 万 / 億, zh 万 / 亿;
-     * ja and zh count in ten-thousands, so they shorten from 万).
+     * ja and zh count in ten-thousands, so they shorten from 万). A number that rounds up to the next
+     * unit is said in it: 999 950 is «1Tr», not «1.000K».
      */
     public static function compact(int $n, string $locale): string
     {
@@ -64,10 +65,19 @@ final readonly class StatCards
             'zh' => [100_000_000 => '亿', 10_000 => '万'],
             default => [1_000_000_000 => 'Tỷ', 1_000_000 => 'Tr', 1_000 => 'K'],
         };
+        $bigger = null;
         foreach ($units as $div => $unit) {
             if (abs($n) >= $div) {
-                return (string) Number::format(round($n / $div, 1), maxPrecision: 1, locale: $locale).$unit;
+                $short = round($n / $div, 1);
+                // rounded up to the next unit (999 950 → 1.000K): said in that unit (1Tr)
+                if ($bigger !== null && abs($short) * $div >= $bigger[0]) {
+                    [$div, $unit] = $bigger;
+                    $short = round($n / $div, 1);
+                }
+
+                return (string) Number::format($short, maxPrecision: 1, locale: $locale).$unit;
             }
+            $bigger = [$div, $unit];
         }
 
         return self::full($n, $locale);

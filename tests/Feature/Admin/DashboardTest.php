@@ -853,4 +853,9 @@ it('writes a number short as the board does, in every language', function (int $
     [1284, 'ja', '1,284'],
     [12480, 'ja', '1.2万'],
     [12480, 'zh', '1.2万'],
+    // rounded up into the next unit: said in that unit
+    [999_950, 'vi', '1Tr'],
+    [999_949, 'vi', '999,9K'],
+    [999_950, 'en', '1M'],
+    [99_999_500, 'ja', '1億'],
 ]);
