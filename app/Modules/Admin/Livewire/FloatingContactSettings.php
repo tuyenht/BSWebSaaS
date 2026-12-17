@@ -363,6 +363,13 @@ final class FloatingContactSettings extends Component
         }
     }
 
+    /** Whether a tap is announced to the site's measuring tools (the storefront prints no tap data when it is off). */
+    #[Authorize('settings.manage')]
+    public function toggleTrack(): void
+    {
+        $this->track = ! $this->track;
+    }
+
     public function toggleBuy(): void
     {
         $this->buyOn = ! $this->buyOn;

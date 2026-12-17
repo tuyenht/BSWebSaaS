@@ -721,6 +721,32 @@
                         @if ($stats['total'] === 0)
                             <p class="text-caption leading-normal text-text-muted">{{ __('admin.fc.kpi_empty') }}</p>
                         @endif
+                        @php
+                            $code = 'rounded-[5px] border border-border bg-surface-muted px-[7px] py-0.5 font-mono text-[calc(0.75rem+var(--user-text-boost))] text-text-strong';
+                        @endphp
+                        <details class="group border-t border-border-soft pt-2" wire:ignore.self>
+                            <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
+                                <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tech_title') }} <span class="text-caption font-normal leading-normal text-text-muted">{{ __('admin.fc.tech_for') }}</span>
+                            </summary>
+                            <div class="flex flex-col gap-[9px] pt-1.5">
+                                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                                    <span class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ __('admin.fc.tech_event') }}</span>
+                                    <code class="{{ $code }}">contact_click</code><span class="text-caption leading-normal text-text-muted">{{ __('admin.fc.tech_ga') }}</span>
+                                    <code class="{{ $code }}">Contact</code><span class="text-caption leading-normal text-text-muted">{{ __('admin.fc.tech_std') }}</span>
+                                </div>
+                                <p class="text-caption leading-normal text-text-muted">{!! __('admin.fc.tech_fields', [
+                                    'fields' => collect(['channel', 'placement', 'device', 'page_path'])->map(fn (string $f): string => '<code class="'.$code.'">'.$f.'</code>')->implode(' · '),
+                                    'event' => '<code class="'.$code.'">contact_click</code>',
+                                ]) !!}</p>
+                                <p class="flex items-start gap-1.5 text-caption leading-normal text-text-muted">
+                                    <x-bs-admin::icon name="ri-shield-check" class="mt-px size-ic-sm shrink-0 text-success-text" />{{ __('admin.fc.tech_privacy') }}
+                                </p>
+                                <div class="flex items-center justify-between gap-3 border-t border-border-soft pt-2.5">
+                                    <span id="fc-trk-l" class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ __('admin.fc.track_label') }}</span>
+                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $track ? 'true' : 'false' }}" aria-labelledby="fc-trk-l" wire:click="toggleTrack"></button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 </div>
 
