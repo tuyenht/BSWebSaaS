@@ -77,6 +77,12 @@ final readonly class SignupController
     /** The field on step 2's forms naming the sign-up they were drawn for (formKey()). */
     public const string FORM_KEY = 'pending';
 
+    /**
+     * How long «Xác minh» holds its session's lock at most, and how long a second press of it waits for
+     * the first (the route blocks on the session: routes/web.php, signup.verify).
+     */
+    public const int VERIFY_LOCK_SECONDS = 10;
+
     private const int MAX_NAME = 100;
 
     private const int MIN_PASSWORD = 10;
@@ -259,7 +265,9 @@ final readonly class SignupController
 
         // The mailbox is proved: a new session id from here on, and the old one is destroyed, so a
         // session that started on this page with someone else's id cannot carry the proved sign-up on,
-        // even while the reads below fail (a proved code is finished by any six digits).
+        // even while the reads below fail (a proved code is finished by any six digits). The route
+        // holds the session's lock until this answer is saved, so a request sent with the old id at the
+        // same moment reads the destroyed session, never the one holding the sign-up.
         $session->regenerate(true);
 
         // Where the proved sign-up goes is read next. When a read fails (the database, or the
@@ -555,8 +563,6 @@ final readonly class SignupController
      */
     public static function url(string $key): ?string
     {
-        $url = SafeLink::href(config($key));
-
-        return $url === null || str_starts_with($url, '/') ? null : $url;
+        return SafeLink::web(config($key));
     }
 }

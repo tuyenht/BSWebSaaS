@@ -496,3 +496,43 @@ it('keeps steps 3 and 4 within their query budgets', function (): void {
     app(SignupProgress::class)->failed($customer, 'error');
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(1);
 });
+
+it('never lets a browser or a cache keep the progress page, which shows the account’s email and website address', function (): void {
+    $customer = wpMade();
+    expect(wpPage()->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+
+    app()->call([spJob($customer), 'handle']);
+    $ready = wpPage();
+    expect($ready->getContent())->toContain(e(User::query()->sole()->email))
+        ->and($ready->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+});
+
+it('checks and makes nothing at step 3 for a proof that expired, and starts the sign-up again', function (): void {
+    Queue::fake();
+    wpProved();
+    $this->travel(PendingSignups::PENDING_MINUTES + 1)->minutes();
+
+    // fields that would fail their checks: the expired proof is what is answered, not the fields
+    wpComplete(['slug' => '', 'type' => 'khong-co'])
+        ->assertStatus(303)->assertRedirect(route('signup.start'))
+        ->assertSessionHasErrors(['form' => __('signup.page.error.gone')])
+        ->assertSessionDoesntHaveErrors(['slug', 'type']);
+    expect(app('session')->driver()->has(SignupController::VERIFIED))->toBeFalse()
+        ->and(User::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('sends a post over the limit to step 1, not step 4, when the session’s account no longer owns its customer', function (): void {
+    $customer = wpMade();
+    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => User::factory()->create()->id, 'at' => now()->getTimestamp()]);
+    config(['signup.posts_per_ip_per_minute' => 1]);
+    $limiter = SignupStore::limiter();
+    $key = 'signup:posts:'.app(PendingSignups::class)->network(SP_IP);
+    $limiter->clear($key);
+    $limiter->hit($key, 60);
+
+    wpSend('POST', '/dang-ky/thu-lai', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'])
+        ->assertStatus(303)->assertRedirect(route('signup.start'))
+        ->assertSessionHasErrors(['form' => __('signup.page.error.too_fast')]);
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
+});

@@ -69,7 +69,11 @@ final readonly class SignupWebsiteController
     {
         $session = $request->session();
         $token = $session->get(SignupController::VERIFIED);
-        if (! is_string($token)) {
+        // a proof that expired is no proof: nothing is checked or made for it, as show() draws no
+        // step 3 for it
+        if (! is_string($token) || $this->signups->find($token) === null) {
+            $session->forget(SignupController::VERIFIED);
+
             return SignupMade::read($session) !== null
                 ? redirect()->route('signup.progress', status: 303)
                 : redirect()->route('signup.start', status: 303)->withErrors(['form' => __('signup.page.error.gone')]);
@@ -149,7 +153,8 @@ final readonly class SignupWebsiteController
         $fresh = $made['at'] !== null && $made['at'] > now()->subMinutes(SignupHandoff::ISSUE_MINUTES)->getTimestamp();
         $prefix = trim(Cast::string(config('admin.prefix', 'admin')), '/');
 
-        return response()->view('signup::progress', [
+        // the page shows the account's email and its website's address: never kept by a browser or a cache
+        $page = response()->view('signup::progress', [
             'state' => $ready || in_array($state, [SignupProgress::QUEUED, SignupProgress::RUNNING, SignupProgress::FAILED], true) ? $state : 'unknown',
             'reason' => $reason,
             'retryable' => $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true) && $input !== null,
@@ -172,6 +177,9 @@ final readonly class SignupWebsiteController
             'signInUrl' => null,
             'turnstileKey' => null,
         ])->setVary('Accept', false);
+        $page->headers->set('Cache-Control', 'no-store, private');
+
+        return $page;
     }
 
     /**

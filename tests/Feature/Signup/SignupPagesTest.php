@@ -10,12 +10,15 @@ use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
@@ -668,6 +671,31 @@ it('keeps a proved sign-up when step 2 is sent again: Back and resubmit, or a se
     expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
         ->and($GLOBALS['suSession'])->not->toBe($old)
         ->and($handler->read($old))->toBe('');
+});
+
+it('runs one «Xác minh» at a time per session: a press sent while another holds the session proves nothing until it may read it', function (): void {
+    expect(Route::getRoutes()->getByName('signup.verify')?->locksFor())->toBe(SignupController::VERIFY_LOCK_SECONDS);
+
+    suStart(suEmail());
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+    Sleep::fake(syncWithCarbon: true);
+
+    // another press of the same session holds it past the wait: this one gives up, the code unproved
+    $other = Cache::lock('session:'.$old, SignupController::VERIFY_LOCK_SECONDS * 6);
+    expect($other->get())->toBeTrue();
+    $this->withoutExceptionHandling();
+    expect(fn () => suVerify($code, $key))->toThrow(LockTimeoutException::class)
+        ->and(app(PendingSignups::class)->proved($token))->toBeNull();
+    $this->withExceptionHandling();
+
+    // the other press answered: this one runs, and the session it proved has a new id
+    $other->release();
+    suVerify($code, $key)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token)
+        ->and($GLOBALS['suSession'])->not->toBe($old);
 });
 
 it('keeps the browser on its proved session when a second press of «Xác minh» arrives after the first one renewed it', function (): void {

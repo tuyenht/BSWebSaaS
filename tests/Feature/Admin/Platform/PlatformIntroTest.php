@@ -108,3 +108,19 @@ it('leaves a website\'s own front page to the storefront', function (): void {
         ->assertSee('A home')
         ->assertDontSee(__('intro.signin_heading'));
 });
+
+it('prints the privacy and terms links only when they are web addresses', function (): void {
+    $host = 'http://'.config('tenancy.platform_host').'/';
+
+    config(['oauth.legal.privacy_url' => 'javascript:alert(1)', 'oauth.legal.terms_url' => '/dieu-khoan']);
+    $this->get($host)->assertOk()
+        ->assertDontSee('javascript:', false)
+        ->assertDontSee('href="/dieu-khoan"', false)
+        ->assertDontSee('aria-label="'.e(__('intro.legal')).'"', false);
+
+    config(['oauth.legal.privacy_url' => 'data:text/html,hi', 'oauth.legal.terms_url' => 'https://baoson.example/dieu-khoan']);
+    $this->get($host)->assertOk()
+        ->assertDontSee('data:text/html', false)
+        ->assertDontSee('>'.e(__('intro.privacy')).'</a>', false)
+        ->assertSee('<a href="https://baoson.example/dieu-khoan">'.e(__('intro.terms')).'</a>', false);
+});
