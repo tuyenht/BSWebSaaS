@@ -36,16 +36,18 @@
             <div class="text-[15px] font-semibold text-heading">{{ __('media.picker_drop_title') }}</div>
             <div class="text-[12.5px] text-body-muted">{{ __('media.picker_drop_sub') }}</div>
         </div>
-        <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3">
+        <div class="mp-srcstrip mx-auto grid w-full max-w-[640px] grid-cols-3 gap-3" role="list" aria-label="{{ __('media.picker_sources_label') }}">
             @foreach ($sources as $source)
-                <button type="button" wire:key="mp-src-{{ $source['key'] }}" disabled title="{{ __('media.picker_source_soon') }}"
-                        class="relative flex min-w-0 cursor-not-allowed flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] opacity-60">
+                <div role="listitem" wire:key="mp-src-{{ $source['key'] }}" class="flex min-w-0">
+                <button type="button" disabled title="{{ __('media.picker_source_soon') }}"
+                        class="relative flex min-w-0 flex-1 cursor-not-allowed flex-col items-center gap-2 rounded-[13px] border border-border bg-surface px-2 py-[13px] opacity-60">
                     <span class="flex size-11 items-center justify-center rounded-xl"
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
                     <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-body-text">{{ $source['label'] }}</span>
                 </button>
+                </div>
             @endforeach
         </div>
 

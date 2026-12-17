@@ -1293,8 +1293,16 @@ it('draws board 13\'s source screen: two big buttons, the narrow-box line and on
             ->and($html)->not->toContain('quickInput')
             ->and($html)->not->toContain('chọn tệp');
 
-        $tiles = array_map(fn ($b): string => (string) $b->getAttribute('wire:key'), iterator_to_array($doc->querySelectorAll('.mp-srcstrip > button')));
-        expect($tiles)->toBe(['mp-src-dropbox', 'mp-src-gdrive', 'mp-src-gphotos', 'mp-src-onedrive', 'mp-src-unsplash', 'mp-src-box']);
+        // the grid is announced as the list «Nguồn ảnh»: one list item per cloud, each an inert button
+        $grid = $doc->querySelector('.mp-srcstrip');
+        $items = iterator_to_array($doc->querySelectorAll('.mp-srcstrip > [role="listitem"]'));
+        expect($grid?->getAttribute('role'))->toBe('list')
+            ->and($grid?->getAttribute('aria-label'))->toBe('Nguồn ảnh')
+            ->and($grid?->children->length)->toBe(count($items))
+            ->and(array_map(fn ($i): string => (string) $i->getAttribute('wire:key'), $items))
+            ->toBe(['mp-src-dropbox', 'mp-src-gdrive', 'mp-src-gphotos', 'mp-src-onedrive', 'mp-src-unsplash', 'mp-src-box'])
+            ->and(array_map(fn ($i): bool => (bool) $i->firstElementChild?->matches('button[disabled]'), $items))
+            ->toBe(array_fill(0, 6, true));
     });
 });
 
@@ -1309,7 +1317,7 @@ it('refuses the «Chụp ảnh» pane to a view-only actor (a shot writes real m
     });
 });
 
-it('opens the «Chụp ảnh» pane with the board\'s viewfinder and buttons, and a shot lands on the library like a device upload', function (): void {
+it('opens the «Chụp ảnh» pane with the board\'s viewfinder, buttons and script hooks, and the uploader it hands shots to still reports to the library', function (): void {
     $user = pickerManager(['media.upload']);
     app()->setLocale('vi');
 
@@ -1330,7 +1338,17 @@ it('opens the «Chụp ảnh» pane with the board\'s viewfinder and buttons, an
             ->and($doc->querySelector('[data-cam-shoot]')?->getAttribute('class'))->toContain('mp-cam-shoot')
             ->and($doc->querySelector('button[aria-label="Bộ đếm giờ"]')?->hasAttribute('disabled'))->toBeTrue()
             ->and(trim((string) $doc->querySelector('.mp-cam-shots-h')?->textContent))->toBe('Ảnh đã chụp')
-            ->and($pane?->getAttribute('data-msg-error'))->toContain('Chưa mở được máy ảnh');
+            ->and($pane?->getAttribute('data-msg-error'))->toContain('Chưa mở được máy ảnh')
+            // the hooks resources/js/media-picker-camera.js reads; until the camera is on, the live
+            // badge and the video stay hidden and «Đổi camera» is off (it turns on with 2+ cameras)
+            ->and($doc->querySelector('[data-picker-camera] video[data-cam-video][playsinline][muted]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-live]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-wait][role="status"]'))->not->toBeNull()
+            ->and($doc->querySelector('[data-picker-camera] button[data-cam-switch]')?->hasAttribute('disabled'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-shots]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-row] > button[data-cam-add]'))->not->toBeNull()
+            // the pane sits inside the picker root whose `shut` the island watches to turn the camera off
+            ->and($doc->querySelector('[data-picker-root] [data-picker-camera]'))->not->toBeNull();
 
         $input = $doc->querySelector('input[data-cam-input]');
         expect($input?->getAttribute('accept'))->toBe('image/*')

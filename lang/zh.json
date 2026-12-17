@@ -3196,6 +3196,7 @@
     "media.picker_source_soon": "此来源将在后续阶段开放。",
     "media.picker_source_device": "本机图片",
     "media.picker_source_camera": "拍照",
+    "media.picker_sources_label": "图片来源",
     "media.picker_or_other_sources": "或从下方其他来源选择",
     "media.picker_drop_sub": "或从下方其他来源选择",
     "media.picker_cam_wait": "正在打开相机预览…",

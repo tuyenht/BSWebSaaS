@@ -147,10 +147,14 @@ document.addEventListener('bs-rich-editors-remount', mountRichEditors);
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
 // window.bsStagePickerFiles does the staging for any other drop that opens the picker on its device
-// pane (the post editor's empty cover box: pictures only, `type` 'image/').
-window.bsStagePickerFiles = (files, type = '') => {
+// pane (the post editor's empty cover box: pictures only, `type` 'image/'). `append` adds to files
+// staged but not yet collected (quick shots in the «Chụp ảnh» pane before it gives way to the uploader)
+// instead of replacing them.
+window.bsStagePickerFiles = (files, type = '', append = false) => {
     const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
-    window.__pendingPickerFiles = list.length ? list : null;
+    const kept = append && Array.isArray(window.__pendingPickerFiles) ? window.__pendingPickerFiles : [];
+    const all = [...kept, ...list];
+    window.__pendingPickerFiles = all.length ? all : null;
 
     return list.length;
 };
@@ -191,21 +195,38 @@ document.addEventListener('alpine:init', () => {
     }));
 });
 
-// Picker «Chụp ảnh» pane: loaded only when the pane renders; a shot is staged like a dropped file
-// and handed to the «Ảnh trong máy» uploader, so it goes up through the same pipeline.
+// Picker «Chụp ảnh» pane: loaded only when the pane renders; shots are staged like dropped files
+// and handed to the «Ảnh trong máy» uploader, so they go up through the same pipeline.
+// The camera goes off whenever the pane stops being seen: the picker's ✕, «Hủy», Escape and backdrop
+// only hide it (`shut` on the picker root, no redraw), so that is watched here; leaving the pane
+// (another source, «Nguồn») removes it and runs destroy(); a wire:navigate stops it before the swap.
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerCamera', () => ({
         _camera: null,
+        _off: null,
         async init() {
+            this._off = () => this.destroy();
+            document.addEventListener('livewire:navigating', this._off);
+            this.$watch('shut', (shut) => {
+                if (shut) {
+                    this.destroy();
+                }
+            });
             const { createPickerCamera } = await import('./media-picker-camera.js');
-            if (this.$el.isConnected) {
-                this._camera = createPickerCamera(this.$el, (file) => {
-                    window.bsStagePickerFiles([file], 'image/');
+            // the pane may have been removed, or the picker closed, during the import
+            if (this.$el.isConnected && !this.shut && this._off) {
+                this._camera = createPickerCamera(this.$el, (files) => {
+                    // added to shots staged earlier but not yet collected by the uploader
+                    window.bsStagePickerFiles(files, 'image/', true);
                     this.$wire.openPickerSource('device');
                 });
             }
         },
         destroy() {
+            if (this._off) {
+                document.removeEventListener('livewire:navigating', this._off);
+                this._off = null;
+            }
             this._camera?.destroy();
             this._camera = null;
         },

@@ -3196,6 +3196,7 @@
     "media.picker_source_soon": "Nguồn này sẽ được kích hoạt ở giai đoạn tiếp theo.",
     "media.picker_source_device": "Ảnh trong máy",
     "media.picker_source_camera": "Chụp ảnh",
+    "media.picker_sources_label": "Nguồn ảnh",
     "media.picker_or_other_sources": "Hoặc lấy từ nguồn khác bên dưới",
     "media.picker_drop_sub": "hoặc lấy từ nguồn khác bên dưới",
     "media.picker_cam_wait": "Đang xem trước máy ảnh…",

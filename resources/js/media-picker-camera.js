@@ -5,6 +5,10 @@
 // camera, not a secure page — the viewfinder line says so and the shutter falls back to the
 // device's own camera through `<input type="file" accept="image/*" capture>`.
 //
+// The camera is never left on: destroy() stops every track, and the island calls it when the picker
+// closes, when the pane is left and before a wire:navigate. Each start() is numbered, so a stream
+// that arrives after a newer start (or after destroy) is stopped at once instead of kept.
+//
 // The pane leaves on each shot (the upload list lives in the device pane), so the «Ảnh đã chụp» row
 // keeps this page's shots in a module-level list and shows them again when the pane is reopened.
 
@@ -26,7 +30,7 @@ function remember(file) {
 
 /**
  * @param {HTMLElement} el the pane's island
- * @param {(file: File) => void} handOff stages the file and opens the device pane's uploader
+ * @param {(files: File[]) => void} handOff stages the files and opens the device pane's uploader
  */
 export function createPickerCamera(el, handOff) {
     const video = el.querySelector('[data-cam-video]');
@@ -44,6 +48,8 @@ export function createPickerCamera(el, handOff) {
     let facing = 'environment';
     let failed = false;
     let gone = false;
+    let request = 0; // numbers each start(); only the newest may keep its stream
+    let count = 0; // numbers the shots in their file names
 
     function drawShots() {
         row.querySelectorAll('img').forEach((img) => img.remove());
@@ -72,7 +78,10 @@ export function createPickerCamera(el, handOff) {
     }
 
     async function start() {
+        const mine = ++request;
+        const stale = () => gone || mine !== request;
         stop();
+        switchBtn.disabled = true; // until this camera is on: a second press cannot open a second stream
         if (!navigator.mediaDevices?.getUserMedia) {
             showFailure();
 
@@ -83,7 +92,7 @@ export function createPickerCamera(el, handOff) {
                 video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
                 audio: false,
             });
-            if (gone) {
+            if (stale()) {
                 s.getTracks().forEach((t) => t.stop());
 
                 return;
@@ -91,40 +100,66 @@ export function createPickerCamera(el, handOff) {
             stream = s;
             video.srcObject = s;
             await video.play().catch(() => {});
+            if (stale()) {
+                return; // a newer start() or destroy() has already stopped this stream
+            }
             failed = false;
             video.hidden = false;
             wait.hidden = true;
             live.hidden = false;
             const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-            switchBtn.disabled = cams.length < 2;
+            if (!stale()) {
+                switchBtn.disabled = cams.length < 2;
+            }
         } catch {
-            if (!gone) {
+            if (!stale()) {
                 showFailure();
             }
         }
     }
 
+    // A shot is encoded and staged in the same click (toDataURL, not the async toBlob), so every shot
+    // taken before the pane is swapped for the uploader is already in the staged list the uploader
+    // collects: quick shots in a row are all kept, none can land after the uploader has started.
+    function jpeg(canvas) {
+        const data = atob(canvas.toDataURL('image/jpeg', 0.9).split(',')[1]);
+        const bytes = new Uint8Array(data.length);
+        for (let i = 0; i < data.length; i++) {
+            bytes[i] = data.charCodeAt(i);
+        }
+        count++;
+
+        return new File([bytes], `chup-anh-${stamp(new Date())}-${count}.jpg`, { type: 'image/jpeg' });
+    }
+
+    function keep(file) {
+        remember(file);
+        handOff([file]);
+    }
+
     function shoot() {
-        if (failed || !stream || !video.videoWidth) {
-            input.click();
+        if (gone) {
+            return;
+        }
+        if (failed) {
+            input.click(); // no camera here: the device's own camera through the file input
 
             return;
+        }
+        if (!stream || !video.videoWidth) {
+            return; // still opening
         }
         const canvas = document.createElement('canvas');
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
         canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => {
-            if (!blob) {
-                return;
-            }
-            const file = new File([blob], `chup-anh-${stamp(new Date())}.jpg`, { type: 'image/jpeg' });
-            remember(file);
-            handOff(file);
-        }, 'image/jpeg', 0.9);
+        keep(jpeg(canvas));
     }
 
     switchBtn.addEventListener('click', () => {
+        if (switchBtn.disabled) {
+            return;
+        }
         facing = facing === 'environment' ? 'user' : 'environment';
         start();
     });
@@ -133,9 +168,8 @@ export function createPickerCamera(el, handOff) {
     input.addEventListener('change', () => {
         const file = input.files?.[0];
         input.value = '';
-        if (file) {
-            remember(file);
-            handOff(file);
+        if (file && !gone) {
+            keep(file);
         }
     });
 
@@ -145,7 +179,9 @@ export function createPickerCamera(el, handOff) {
     return {
         destroy() {
             gone = true;
+            request++;
             stop();
+            video.srcObject = null;
         },
     };
 }

@@ -154,7 +154,7 @@
     .mp-srcbox { padding: 14px 12px !important; justify-content: flex-start !important; }
     /* six sources, at most three columns (min 30%): 1, 2 or 3 columns all divide six, no empty cell */
     .mp-srcstrip { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(calc(7.5rem + var(--user-text-boost, 0px) * 7), 30%)), 1fr)) !important; }
-    .mp-srcstrip > button { min-height: 2.75rem; }
+    .mp-srcstrip button { min-height: 2.75rem; }
     .mp-srcstrip .mp-srclbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
 
