@@ -63,6 +63,8 @@ it('draws an on/off filter as a pressed button on the row and a checkbox in the 
     $box = $dom->querySelector('[data-fsheet="support"] input[type="checkbox"]');
 
     expect($button?->getAttribute('aria-pressed'))->toBe('true')
+        // a guide step finds the button by the section's key
+        ->and($dom->querySelector('[data-lf-sec]')?->getAttribute('data-guide'))->toBe('support')
         ->and($button?->getAttribute('wire:click'))->toBe("\$toggle('support')")
         ->and($box?->hasAttribute('wire:click'))->toBeFalse()
         ->and($box?->getAttribute('wire:model.live'))->toBe('support')
