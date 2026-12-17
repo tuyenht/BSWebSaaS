@@ -178,6 +178,8 @@
     --color-topbar-user: color-mix(in oklab, var(--color-primary-text) 10%, transparent); /* user chip (initials) bg */
     --color-topbar-user-block: #f3f3f9;           /* user slab — same fill family as the search */
     --color-topbar-user-fg: var(--color-primary-text); /* user chip initial letter */
+    --color-topbar-warn: #b45309;                 /* security dot on the bar, >=3 as a graphic (board 01 .tb-secdot) · 5.0 */
+    --color-topbar-note: #3577f1;                 /* the same dot when only a passkey is left · 4.1 */
     --color-footer-fg: var(--color-text-muted);   /* secondary text on the page bg — follows the scheme's muted ink */
 
     /* ---- Shadow, layout, layers, motion ----------------------------------------------------- */
