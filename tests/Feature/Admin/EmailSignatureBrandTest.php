@@ -174,6 +174,35 @@ it('warns when the colour has too little contrast for small text', function (): 
     });
 });
 
+it('judges the colour hints by the fill the mail button really gets, whatever the hex case', function (): void {
+    $admin = esbAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        expect(MailBrand::buttonFill('#facc15'))->not->toBe('#facc15')
+            ->and(MailBrand::buttonFill('#2050a0'))->toBe('#2050a0');
+
+        Livewire::actingAs($admin)->test(EmailSettings::class)->set('brandColor', '#facc15')
+            ->assertSee(__('admin.em_brand_low'));
+
+        Livewire::actingAs($admin)->test(EmailSettings::class)->set('brandColor', '#2050a0')
+            ->assertDontSee(__('admin.em_brand_low'))
+            ->assertSee(__('admin.em_sw_note_ok', ['name' => __('admin.em_sw_navy')]));
+
+        Livewire::actingAs($admin)->test(EmailSettings::class)->set('brandColor', '#2050A0')
+            ->assertDontSee(__('admin.em_brand_low'));
+    });
+});
+
+it('words the note of a swatch by whether its button fill stays as picked', function (): void {
+    $admin = esbAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $same = MailBrand::buttonFill('#2f6fd0') === '#2f6fd0';
+        Livewire::actingAs($admin)->test(EmailSettings::class)
+            ->assertSee(__($same ? 'admin.em_sw_note_ok' : 'admin.em_sw_note_low', ['name' => __('admin.em_sw_blue')]));
+    });
+});
+
 it('refuses a logo that left the library and opens the tab that says so', function (): void {
     $admin = esbAdmin();
 
