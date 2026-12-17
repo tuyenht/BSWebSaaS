@@ -3,8 +3,10 @@
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
+use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
+use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -21,6 +23,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\Livewire;
 
@@ -31,11 +34,14 @@ use Livewire\Livewire;
  * "Thử lại" while the others stay right.
  *
  * Read-only apart from one choice the member keeps: putting away the "Bắt đầu" list on this
- * website (users.preferences, this member only), which "Hiện lại danh sách Bắt đầu" brings back.
+ * website (users.preferences, this member only), which "Hiện lại danh sách Bắt đầu" brings back;
+ * and «Đưa website lên Google» (ManagesGoogleSteps), whose marks are the website's.
  */
 #[Layout('admin::layouts.app')]
 final class Dashboard extends Component
 {
+    use ManagesGoogleSteps;
+
     /**
      * The cards that read the database, each retried on its own, with the id the focus goes to once
      * it reads: its heading, or the card itself for a figure card (it has no heading).
@@ -47,6 +53,10 @@ final class Dashboard extends Component
     public int $toastSeq = 0;
 
     public bool $toastUndo = false;
+
+    /** What «Hoàn tác» in the toast calls: the list just put away comes back. */
+    #[Locked]
+    public string $toastUndoAction = '';
 
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
@@ -72,7 +82,7 @@ final class Dashboard extends Component
         $user = $this->actor();
         UserPreferences::set($user, $this->startPath($this->siteUlid()), true);
         UserPreferences::reload($user);
-        $this->say(__('dash.start_hidden_toast'), true);
+        $this->say(__('dash.start_hidden_toast'), 'showStart');
     }
 
     /** "Hiện lại danh sách Bắt đầu" (or "Hoàn tác" right after hiding it). */
@@ -82,9 +92,7 @@ final class Dashboard extends Component
         $user = $this->actor();
         UserPreferences::forget($user, $this->startPath($this->siteUlid()));
         UserPreferences::reload($user);
-        $this->toastMsg = '';
-        $this->toastUndo = false;
-        $this->toastTone = 'success';
+        $this->clearToast();
     }
 
     public function closeToast(int $seq): void
@@ -123,6 +131,9 @@ final class Dashboard extends Component
             ? $this->read(fn (): array => $reader->startSteps($user, $canDomains ? ($groups ?? $reader->domainGroups()) : null))
             : null;
 
+        // Đưa website lên Google — for whoever runs the website's settings (two reads).
+        $google = $user->can('settings.manage') ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
+
         // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
         // A link to the library only for those who may open it.
@@ -146,6 +157,7 @@ final class Dashboard extends Component
             'start' => $start,
             'startHidden' => $site instanceof Site && $this->startHidden($user, $site->ulid),
             'storage' => $storage,
+            'google' => $google,
             'review' => $review,
             'mine' => $mine,
             'workflowOn' => $workflowOn,
@@ -295,12 +307,37 @@ final class Dashboard extends Component
         return Cast::string(Site::query()->whereKey(app(CurrentSite::class)->id())->value('ulid'));
     }
 
-    private function say(string $message, bool $undo = false, string $tone = 'success'): void
+    /** @param  string|null  $undo  the action «Hoàn tác» calls (none: no «Hoàn tác») */
+    private function say(string $message, ?string $undo = null, string $tone = 'success'): void
     {
         $this->toastMsg = $message;
-        $this->toastUndo = $undo;
+        $this->toastUndo = $undo !== null;
+        $this->toastUndoAction = $undo ?? '';
         $this->toastTone = $tone;
         $this->toastSeq++;
+    }
+
+    private function clearToast(): void
+    {
+        $this->toastMsg = '';
+        $this->toastUndo = false;
+        $this->toastUndoAction = '';
+        $this->toastTone = 'success';
+    }
+
+    protected function googleStepsSay(string $message, string $tone): void
+    {
+        $this->say($message, tone: $tone);
+    }
+
+    protected function googleStepsHidden(): void
+    {
+        $this->say(__('admin.gsteps.hidden_toast'), 'showGoogleSteps');
+    }
+
+    protected function googleStepsShown(): void
+    {
+        $this->clearToast();
     }
 
     private function actor(): User
