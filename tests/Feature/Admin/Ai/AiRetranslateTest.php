@@ -338,6 +338,18 @@ it('says visitors see the new text at once when the version translated again is 
     });
 });
 
+it('says the new text goes live at once right after «Đăng» put that version on the website', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $c = artOpen($member, artPage($member));
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        $c->call('publish')->assertHasNoErrors()->assertSet('status', 'published');
+        expect($c->get('aiBar')['ask']['note'])->toBe(__('entries.ai.again_live', ['lang' => 'Tiếng Anh']));
+    });
+});
+
 it('says the new text goes live at once when «Hủy hẹn giờ» finds the post already on the website', function (): void {
     $member = artMember();
 

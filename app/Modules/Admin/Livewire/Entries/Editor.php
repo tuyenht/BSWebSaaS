@@ -2225,6 +2225,7 @@ final class Editor extends Component
             $this->autoSaved = false;
             $this->forgetChoice();
             $this->liveAddress = $this->routedAddress($entry->id);
+            $this->readLangBar($entry->refresh());   // the version is live now: what «Dịch lại» writes to follows it
             $unit = $this->unit();
             $this->dispatch('bs-toast', text: match (true) {
                 $this->status === 'published' && $was !== 'published' => __('entries.ed.toast_published', ['unit' => $unit]),
@@ -2907,6 +2908,19 @@ final class Editor extends Component
         }
     }
 
+    /** Whether the form's cover is the one the kept copy names (by its row, or an older copy's key); true when it names none. */
+    private function keptCoverStands(mixed $ulid, mixed $key): bool
+    {
+        if (is_string($ulid)) {
+            return strcasecmp($ulid, $this->coverUlid) === 0;
+        }
+        if (! is_string($key)) {
+            return true;
+        }
+
+        return $key === '' ? $this->coverUlid === '' : $this->libraryImage(null, $key)?->ulid === $this->coverUlid;
+    }
+
     /**
      * «Thêm ảnh chia sẻ» / «Đổi ảnh» on the Google card (designs 07 and 05): the shared «Chọn ảnh» dialog, one
      * picture, shown only when the link is shared on social networks (the cover stays). It is every
@@ -3325,12 +3339,16 @@ final class Editor extends Component
     public function restoreKept(array $kept): void
     {
         $this->authorizeEditing();
-        foreach (['title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverAlt'] as $field) {
+        foreach (['title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword'] as $field) {
             if (is_string($kept[$field] ?? null)) {
                 $this->{$field} = $kept[$field];
             }
         }
         $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null, $kept['coverTouched'] ?? null);
+        // «Mô tả ảnh» describes the kept form's picture: never put on another one
+        if (is_string($kept['coverAlt'] ?? null) && $this->keptCoverStands($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null)) {
+            $this->coverAlt = $kept['coverAlt'];
+        }
         $this->restoreKeptShare($kept['shareUlid'] ?? null, $kept['shareTouched'] ?? null);
         // a post's own look and shown day, in the website's default language (they are every language's)
         if ($this->type === 'post' && ! $this->sharedLocked()) {
