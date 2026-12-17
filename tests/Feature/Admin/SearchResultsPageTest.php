@@ -148,7 +148,9 @@ it('opens at «Gõ từ khóa để tìm» with nothing (or one letter) typed, a
     expect(trim((string) $dom->querySelector('main h1')?->textContent))->toBe(__('admin.search_page.title'))
         ->and($dom->querySelector('[data-ks-state="start"] h2')?->textContent)->toBe(__('admin.search_page.start_title'))
         ->and($dom->querySelector('#ks-q')?->getAttribute('aria-label'))->toBe(__('admin.search_page.label'))
-        ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe(__('admin.search_placeholder'))
+        // the board's neutral example for the website face, never a sample website's own words
+        ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe('Ví dụ: tên bài, mã sản phẩm, giờ làm việc')
+        ->and($dom->querySelector('[data-ks-state="limit"]'))->toBeNull()
         ->and($dom->querySelector('[data-ks] [role="group"]'))->toBeNull()
         // the board's keys line, the lazy keys part, the loading block and the error block are all there
         ->and($html)->toContain(e(__('admin.search_page.keys')), 'data-bs-lazy="bsSearchPage"', 'data-ks-state="loading"', e(__('admin.search_page.error_title')));
@@ -377,16 +379,76 @@ it('shows «100+» where the search stopped counting', function (): void {
     ksPageTest($admin, ['q' => 'lo hoi'])->assertSeeText('100+ kết quả cho “lo hoi”')->assertSeeText('Xem thêm 95+ kết quả trang');
 });
 
-it('answers 429 past 60 searches a minute for one member', function (): void {
+it('stops searching past 60 searches a minute for one member, and only for that member', function (): void {
     expect(SearchResults::PER_MINUTE)->toBe(60);
     $member = ksPageMember(1, ['entries.view']);
     $other = ksPageMember(1, ['entries.view']);
     $page = ksPageTest($member, ['q' => 'ab']);   // the first search
     for ($i = 2; $i <= SearchResults::PER_MINUTE; $i++) {
-        ksPageOn(fn () => $page->set('q', 'ab'.$i))->assertOk();   // the 60th still passes
+        ksPageOn(fn () => $page->set('q', 'ab'.$i))->assertOk()->assertSet('limited', false);   // the 60th still passes
     }
-    ksPageOn(fn () => $page->set('q', 'abc'))->assertStatus(429);
-    ksPageTest($other, ['q' => 'ab'])->assertOk();
+    ksPageOn(fn () => $page->set('q', 'abc'))->assertOk()->assertSet('limited', true)->assertSeeHtml('data-ks-state="limit"');
+    ksPageTest($other, ['q' => 'ab'])->assertOk()->assertSet('limited', false);
+});
+
+it('shows «Tìm hơi nhanh» past the limit with the real limit and the limiter\'s seconds, searching nothing and keeping the words', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        ksPageEntry('Khuôn mẫu chính xác', 'draft', $admin);
+    });
+    $key = QuickSearchController::limiterKey($admin->id);
+    RateLimiter::clear($key);
+    $this->freezeTime();
+    for ($i = 0; $i < QuickSearchController::PER_MINUTE; $i++) {
+        RateLimiter::hit($key, 60);
+    }
+    $this->travel(20)->seconds();
+    expect(RateLimiter::availableIn($key))->toBe(40);
+
+    $page = ksPageTest($admin, ['q' => 'khuon mau']);
+    $html = $page->html();
+    $dom = HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
+    $card = $dom->querySelector('[data-ks-state="limit"]');
+    expect($card)->not->toBeNull()
+        ->and($card?->getAttribute('role'))->toBe('status')
+        ->and(trim((string) $card?->querySelector('h2')?->textContent))->toBe('Tìm hơi nhanh — đợi một chút')
+        // the limit and the wait are the limiter's own, not the board's sample «30 lần» / «40 giây» text
+        ->and(trim((string) $card?->querySelector('p')?->textContent))->toBe('Mỗi phút chỉ tìm được 60 lần. Bạn tìm lại được sau 40 giây; từ khóa vẫn giữ nguyên.')
+        ->and($card?->querySelector('[data-ks-wait]')?->getAttribute('aria-disabled'))->toBe('true')
+        ->and(trim((string) $card?->querySelector('[data-ks-wait]')?->textContent))->toBe('Tìm lại sau 40 giây')
+        ->and($html)->toContain('x-data="bsSearchWait(40)"', 'data-bs-lazy="bsSearchWait"')
+        // nothing was searched: no group, no filter, no total line; the words stay in the field
+        ->and($page->get('groups'))->toBe([])
+        ->and($dom->querySelector('[data-ks] [role="group"]'))->toBeNull()
+        ->and($dom->querySelector('[data-ks-row]'))->toBeNull()
+        ->and($html)->not->toContain('kết quả cho “khuon mau”');
+    $page->assertSet('q', 'khuon mau')->assertSet('limited', true);
+
+    // the wait is over: «searchAgain» (the countdown's end) searches the same words
+    $this->travel(41)->seconds();
+    ksPageOn(fn () => $page->call('searchAgain'))->assertSet('limited', false)->assertSeeHtml('data-ks-row')->assertDontSeeHtml('data-ks-state="limit"');
+    expect(ksPageShown($page))->toHaveKey('type:pages');
+});
+
+it('keeps the rows already found when a later search is refused, and shows them again once allowed', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        ksPageSections();
+        ksPageEntry('Khuôn mẫu chính xác', 'draft', $admin);
+    });
+    $key = QuickSearchController::limiterKey($admin->id);
+    RateLimiter::clear($key);
+    $page = ksPageTest($admin, ['q' => 'khuon mau']);
+    expect(ksPageShown($page))->toHaveKey('type:pages');
+    for ($i = 1; $i < QuickSearchController::PER_MINUTE; $i++) {
+        RateLimiter::hit($key, 60);
+    }
+    ksPageOn(fn () => $page->set('q', 'khuon'))->assertSet('limited', true)->assertSet('q', 'khuon')->assertSeeHtml('data-ks-state="limit"');
+    expect($page->get('groups'))->not->toBe([]);
+    RateLimiter::clear($key);
+    ksPageOn(fn () => $page->set('q', 'khuon mau'))->assertSet('limited', false);
+    expect(ksPageShown($page))->toHaveKey('type:pages');
 });
 
 it('opens the page on a flat query budget whatever the number of matches', function (int $per): void {
@@ -511,7 +573,7 @@ it('shares one limit between the page and the top bar drop-down', function (): v
     ksPageTest($member, ['q' => 'ab'])->assertOk();   // the 60th, on the page
     // the 60 are used up between the two
     $this->actingAs($member)->getJson('http://a.test/admin/search/quick?q=ab')->assertStatus(429);
-    ksPageTest($member, ['q' => 'ab'])->assertStatus(429);
+    ksPageTest($member, ['q' => 'ab'])->assertOk()->assertSet('limited', true)->assertSeeHtml('data-ks-state="limit"');
 });
 
 it('keeps a space between a chip\'s name and its count', function (): void {
@@ -553,4 +615,19 @@ it('gives every group its own id and keeps a section key outside letters and dig
     // a key with a control character or a markup is still refused
     ksPageOn(fn () => $page->call('showMore', "type:a\x00b"))->assertHasErrors('key');
     expect(ksPageTest($admin, ['q' => 'khuon mau', 'type' => 'type:Dịch vụ'])->get('type'))->toBe('type:Dịch vụ');
+});
+
+it('tells the top bar drop-down which content groups hold posts, so a post row reads «Bài viết · Tin tức · …»', function (): void {
+    $admin = ksPageMember(1, KS_PAGE_RIGHTS);
+    ksPageOn(function () use ($admin): void {
+        $news = ksPageSections();
+        ksPageEntry('Gia công CNC trang', 'published', $admin);
+        ksPageEntry('Gia công CNC lưu ý', 'published', $admin, $news);
+    });
+
+    $groups = collect($this->actingAs($admin)->getJson('http://a.test/admin/search/quick?q=gia cong')->assertOk()->json('groups'))->keyBy('key');
+    expect($groups['type:pages']['type'])->toBe('page')
+        ->and($groups['type:tin-tuc']['type'])->toBe('post')
+        ->and($groups['type:tin-tuc']['label'])->toBe('Tin tức');
+    $groups->except(['type:pages', 'type:tin-tuc'])->each(fn (array $group) => expect($group['type'])->toBeNull());
 });

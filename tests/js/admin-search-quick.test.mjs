@@ -79,13 +79,28 @@ test('rows follow the board: screens first, content as «Trang · đã đăng»,
         ['page', 'primary', 'Trang chủ', 'Trang · đã đăng'],
         ['product', 'success', 'Máy lọc nước An Vinh Pro', 'Sản phẩm'],
         ['member', 'info', 'Thu Hà', 'Thành viên · ha@anvinh.vn'],
-        ['settings', 'primary', 'Tên miền', 'Cài đặt · Địa chỉ website'],
+        ['settings', 'info', 'Tên miền', 'Cài đặt · Địa chỉ website'],
     ]);
     assert.equal(rows[1].url, '/admin/content/01JA/edit');
     // a status the page has no word for shows the section alone; a row without an address is dropped
     const odd = quickRows({ groups: [{ key: 'type:news', label: 'Tin tức', hits: [{ title: 'A', url: '/a', status: 'weird' }, { title: 'B', url: '' }] }] }, TEXT, 'vi');
     assert.deepEqual(odd.map((r) => r.kind), ['Tin tức']);
     assert.deepEqual(quickRows(null), []);
+});
+
+test('a post row reads as board 01: the post tile and «Bài viết · Tin tức · đã đăng»', () => {
+    const text = { ...TEXT, post: 'Bài viết' };
+    const rows = quickRows({ groups: [
+        { key: 'type:tin-tuc', label: 'Tin tức', type: 'post', hits: [{ title: '5 lưu ý khi chọn xưởng gia công CNC', url: '/p', status: 'published' }] },
+        { key: 'type:pages', label: 'Trang', type: 'page', hits: [{ title: 'Trang chủ', url: '/t', status: 'published' }] },
+        // a post section already named «Bài viết» is not said twice
+        { key: 'type:bai-viet', label: 'Bài viết', type: 'post', hits: [{ title: 'B', url: '/b', status: 'draft' }] },
+    ] }, text, 'vi');
+    assert.deepEqual(rows.map((r) => [r.icon, r.tone, r.kind]), [
+        ['post', 'primary', 'Bài viết · Tin tức · đã đăng'],
+        ['page', 'primary', 'Trang · đã đăng'],
+        ['post', 'primary', 'Bài viết · bản nháp'],
+    ]);
 });
 
 test('↑ ↓ go round the rows; with no row nothing is chosen', () => {
@@ -151,16 +166,20 @@ test('where a request cannot be aborted, the counter still keeps the older answe
     assert.deepEqual(h.view.rows.map((r) => r.url), ['/new']);
 });
 
-test('fewer than two characters ask nothing and close the list', async () => {
+test('fewer than two characters ask nothing and show the board\'s hints instead of rows', async () => {
     const h = harness();
+    h.view.q = '';
+    h.ctl.input(true);   // the field takes the focus with nothing typed
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.view.drop, true);
     h.type('ab');
     h.advance(WAIT);
     h.type('a');
     h.advance(WAIT);
     assert.equal(h.calls.length, 1);
     assert.equal(h.calls[0].aborted, true);
-    assert.equal(h.view.status, 'idle');
-    assert.equal(h.view.drop, false);
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.view.drop, true);
     assert.deepEqual(h.view.rows, []);
     h.type('   ');
     h.advance(WAIT);
@@ -255,7 +274,41 @@ test('↑ ↓ do nothing while the field holds fewer than two characters', () =>
     const down = key('ArrowDown');
     assert.equal(h.ctl.key(down), false);
     assert.equal(down.prevented, false);
-    assert.equal(h.view.drop, false);
+    assert.equal(h.view.active, -1);
+});
+
+test('the answer awaited shows «Đang tìm…» (status loading) until it comes in', async () => {
+    const h = harness();
+    h.type('gia cong');
+    assert.equal(h.view.status, 'loading');
+    h.advance(WAIT);
+    assert.equal(h.view.status, 'loading');
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+});
+
+test('«Thử lại» asks again for the same words at once, and a lost answer again shows the error', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].reject(new TypeError('Failed to fetch'));
+    await h.flush();
+    assert.equal(h.view.status, 'error');
+    h.ctl.retry();
+    assert.equal(h.calls.length, 2, 'no pause before the new request');
+    assert.equal(h.calls[1].url, '/admin/search/quick?q=gia%20cong');
+    assert.equal(h.view.status, 'loading');
+    assert.equal(h.view.drop, true);
+    // a refocus right after (the cursor going back to the field) neither resends nor drops it
+    h.ctl.input(true);
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[1].aborted, false);
+    h.calls[1].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.equal(h.view.rows.length, 5);
 });
 
 test('leaving the page stops the timer and the request on its way', async () => {
@@ -361,6 +414,27 @@ test('Tab out of the field closes the list', async () => {
     const { part } = await bar();
     part.drop = true;
     part.key({ key: 'Tab' });
+    assert.equal(part.drop, false);
+    part.destroy();
+});
+
+test('on the lost-connection line Tab goes on to «Thử lại», which gives the cursor back to the field and asks again', async () => {
+    const { d, part } = await bar();
+    let retried = 0;
+    part.ctl = { retry: () => { retried++; }, destroy() {} };
+    part.status = 'error';
+    part.drop = true;
+    part.key({ key: 'Tab', shiftKey: false });
+    assert.equal(part.drop, true, 'the list stays open for «Thử lại»');
+    part.retry();
+    assert.equal(d.activeElement, d.getElementById('input'));
+    assert.equal(retried, 1);
+    // Tab on past «Thử lại» leaves the box: the list closes; Shift+Tab back to the field keeps it
+    part.retryTab({ shiftKey: true });
+    assert.equal(part.drop, true);
+    part.retryTab({ shiftKey: false });
+    assert.equal(part.drop, true, 'still open while the focus moves on');
+    await new Promise((r) => setTimeout(r, 5));
     assert.equal(part.drop, false);
     part.destroy();
 });

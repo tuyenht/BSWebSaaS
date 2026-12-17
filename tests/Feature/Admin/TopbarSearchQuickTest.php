@@ -76,9 +76,46 @@ it('draws the board\'s heading, empty line and «Enter» foot, and a line when t
     expect($html)->toContain('Kết quả nhanh')
         ->toContain('Không thấy mục nào khớp. Bấm Enter để tìm trong mọi nội dung.')
         ->toContain('Nhấn Enter để xem tất cả kết quả')
-        ->toContain('Chưa tìm được: không kết nối được máy chủ, không phải lỗi của bạn. Từ khóa vẫn giữ nguyên.')
-        ->toContain('x-show="status === \'error\'"')
         ->toContain('x-show="status === \'done\' && rows.length === 0"');
+});
+
+it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» and the lost connection with «Thử lại»', function (): void {
+    $html = quickSearchPage($this);
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $drop = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"] [x-show="drop"]');
+
+    // with nothing typed: the board's hints, in the drop-down only (the phone list stays closed for them)
+    $hint = $drop->querySelector('[x-show="status === \'hint\'"]');
+    expect(trim((string) $hint?->textContent))->toBe('Gõ tên trang, bài viết, sản phẩm, khách hoặc cài đặt. Ví dụ: «giờ làm việc», «logo», «đơn mới».')
+        ->and(substr_count($html, 'Gõ tên trang, bài viết, sản phẩm, khách hoặc cài đặt.'))->toBe(1)
+        ->and($html)->toContain('x-show="status !== \'idle\' && status !== \'hint\'"');
+
+    // searching: a spinner (hidden from readers) and «Đang tìm…», as a polite status
+    $busy = $drop->querySelector('[x-show="status === \'loading\'"]');
+    expect($busy?->getAttribute('role'))->toBe('status')
+        ->and($busy?->getAttribute('aria-live'))->toBe('polite')
+        ->and(trim((string) $busy?->textContent))->toBe('Đang tìm…')
+        ->and($busy?->querySelector('svg')?->getAttribute('class'))->toContain('animate-spin')->toContain('motion-reduce:animate-none');
+
+    // lost connection: an alert in the danger ink with its icon (never colour alone) and a «Thử lại» button
+    $error = $drop->querySelector('[x-show="status === \'error\'"]');
+    $retry = $error?->querySelector('button');
+    expect($error?->getAttribute('role'))->toBe('alert')
+        ->and($error?->getAttribute('class'))->toContain('text-danger-text')
+        ->and($error?->querySelector('svg'))->not->toBeNull()
+        ->and(trim((string) $error?->querySelector('span')?->textContent))->toBe('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.')
+        ->and(trim((string) $retry?->textContent))->toBe('Thử lại')
+        ->and($retry?->getAttribute('type'))->toBe('button')
+        ->and($retry?->getAttribute('x-on:click'))->toBe('retry()')
+        // reachable by Tab from the field (not tabindex -1), at the shared control size (40, 44 by touch)
+        ->and($retry?->hasAttribute('tabindex'))->toBeFalse()
+        ->and($retry?->getAttribute('class'))->toContain('min-h-control')->toContain('hit-area');
+
+    // the rows show only with an answer in (not while the next one is awaited)
+    expect(quickSearchOne($dom, 'header.admin-topbar #admin-search-list')->getAttribute('x-show'))->toBe("status === 'done' && rows.length > 0");
+
+    $words = json_decode((string) quickSearchOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
+    expect($words['post'])->toBe('Bài viết');
 });
 
 it('opens the board\'s full-screen search from the phone magnifier, with ← to close it', function (): void {
@@ -119,7 +156,7 @@ it('draws the foot\'s ↵ glyph from the shared icon set', function (): void {
 it('draws each row kind\'s tile glyph once as a symbol, so no list row is left with a blank tile', function (): void {
     $html = quickSearchPage($this);
 
-    foreach (['screen', 'page', 'product', 'member', 'settings'] as $kind) {
+    foreach (['screen', 'page', 'post', 'product', 'member', 'settings'] as $kind) {
         preg_match_all('#<symbol id="admin-search-ic-'.$kind.'"[^>]*>(.*?)</symbol>#s', $html, $found);
         expect($found[1])->toHaveCount(1, "one symbol for {$kind}")
             ->and($found[1][0])->toContain('<path')
