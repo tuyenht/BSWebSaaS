@@ -148,7 +148,8 @@ it('says so when a list is empty, with a way back to all', function (): void {
         ->toContain('<a class="sf-empty-box__link" href="/san-pham">Tất cả</a>');
 
     app(Tenancy::class)->enter(1, fn () => StorefrontCards::category('Tin trống', 'tin-trong', StorefrontCards::news(), 'grid-news', 4));
-    expect(cardPage('/tin-trong'))->toContain('Chưa có bài viết nào.')->toContain('href="/tin-tuc">Tất cả</a>');
+    // a news category says so as the board draws it, its button to the parent list's newest news
+    expect(cardPage('/tin-trong'))->toContain('Chuyên mục này chưa có bài viết')->toContain('<a class="sf-empty-state__button" href="/tin-tuc">Xem tin mới nhất');
 });
 
 it('never shows another site’s categories or products', function (): void {

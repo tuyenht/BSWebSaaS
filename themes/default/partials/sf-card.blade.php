@@ -11,6 +11,7 @@
     `list` (a list page's card): a project gets its category tag on the photo and "view project",
     a product its "details" footer, and news and project cards turn into a compact row on a phone
     (photo left, title right; the excerpt of news, the tag and the footers are hidden there).
+    A card without a photo keeps its frame: the soft brand tint with a picture glyph in it.
     `featured` (news only): the wide first card of a news list, with its "featured" mark.
     `short` (news only, a block with the display group): the short card, its date, the title and "read more", with
     no category chip and no excerpt, as the design draws it; the chip and the excerpt are a list page's.
@@ -30,6 +31,9 @@
     $sfClass = 'sf-card sf-card--'.$sfKind
         .($sfList ? ' sf-card--list' : '')
         .($sfFeatured ? ' sf-card--featured' : ($sfList && in_array($sfKind, ['news', 'project'], true) ? ' sf-card--row' : ''));
+    // No photo: the frame keeps its ratio and turns into the soft brand tint with a picture glyph (decorative; the title says what it is).
+    $sfNoPhoto = \App\Modules\Shared\Support\SafeLink::href($card['image'] ?? null) === null;
+    $sfFrameClass = 'sf-card__frame sf-card__frame--'.$sfFrame.($sfNoPhoto ? ' sf-card__frame--empty' : '');
     $sfSizes = $sizes ?? '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:768px) calc((100vw - 5rem)/2), calc(100vw - 2rem)';
     // The compact row of a phone (.sf-card--row, under 640px) draws the photo in a 7.5rem frame; a taller row
     // crops it to fit, so it is asked for at 10rem. A wider screen keeps the grid's own sizes.
@@ -72,7 +76,10 @@
 @endif
     </div>
 @elseif ($sfKind === 'product-overlay')
-    <div class="sf-card__frame sf-card__frame--{{ $sfFrame }}">
+    <div class="{{ $sfFrameClass }}">
+@if ($sfNoPhoto)
+        <span class="sf-card__nophoto" aria-hidden="true">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</span>
+@endif
         @include('theme::partials.sf-img', ['src' => $card['image'] ?? null, 'srcset' => $card['srcset'] ?? null, 'sizes' => $sfSizes, 'w' => 960, 'h' => 720, 'priority' => $priority ?? 'lazy', 'class' => 'sf-card__img'])
         <span class="sf-card__shade" aria-hidden="true"></span>
         <span class="sf-card__hover" aria-hidden="true"><span class="sf-card__eye">@include('theme::partials.icon', ['name' => 'eye', 'stroke' => 2])</span></span>
@@ -84,7 +91,10 @@
         </div>
     </div>
 @else
-    <div class="sf-card__frame sf-card__frame--{{ $sfFrame }}">
+    <div class="{{ $sfFrameClass }}">
+@if ($sfNoPhoto)
+        <span class="sf-card__nophoto" aria-hidden="true">@include('theme::partials.sf-icon', ['name' => 'image', 'size' => 32, 'stroke' => 1.5])</span>
+@endif
         @include('theme::partials.sf-img', ['src' => $card['image'] ?? null, 'srcset' => $card['srcset'] ?? null, 'sizes' => $sfSizes, 'w' => 960, 'h' => $sfFrame === '4x3' ? 720 : 600, 'priority' => $priority ?? 'lazy', 'class' => 'sf-card__img'])
 @if ($sfKind === 'project')
         <span class="sf-card__shade" aria-hidden="true"></span>

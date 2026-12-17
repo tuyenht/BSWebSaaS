@@ -30,7 +30,7 @@ final class BlockStyles
         'resources/css/sf-cta.css' => ['cta'],
         'resources/css/sf-decor.css' => ['sf-decor'],
         'resources/css/sf-cards.css' => ['sf-card', 'sf-cards', 'sf-grid', 'sf-view-all', 'entry-grid', 'latest-posts'],
-        'resources/css/sf-lists.css' => ['category', 'pagination', 'sf-chips', 'sf-list', 'sf-empty', 'sf-empty-box', 'sf-cap', 'sf-caps', 'sf-jobs', 'sf-jobs-head', 'sf-zigzag', 'sf-tabs', 'sf-feature', 'sf-features', 'sf-hcard', 'sf-fcard'],
+        'resources/css/sf-lists.css' => ['category', 'pagination', 'sf-chips', 'sf-list', 'sf-empty', 'sf-empty-box', 'sf-empty-state', 'sf-cap', 'sf-caps', 'sf-jobs', 'sf-jobs-head', 'sf-zigzag', 'sf-tabs', 'sf-feature', 'sf-features', 'sf-hcard', 'sf-fcard'],
         'resources/css/sf-blocks.css' => ['sf-branch', 'sf-branches', 'sf-faq', 'sf-qlinks', 'sf-quote', 'sf-quotes', 'sf-team', 'sf-member', 'sf-step', 'sf-steps', 'sf-plan', 'sf-plans'],
         'resources/css/sf-rail.css' => ['partners', 'sf-rail'],
         'resources/css/sf-prose.css' => ['sf-prose', 'sf-table', 'richtext', 'sf-doc'],
