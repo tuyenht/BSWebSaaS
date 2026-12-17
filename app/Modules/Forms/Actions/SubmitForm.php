@@ -12,6 +12,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -210,12 +211,10 @@ final readonly class SubmitForm
             return;
         }
         try {
-            $key = 'lead-site:'.Cast::int($form->site_id);
-            // The hour may have ended between the count and this give-back: never start the new
-            // hour below zero.
-            if (RateLimiter::decrement($key, self::CEILING_SECONDS, $files) < 0) {
-                RateLimiter::clear($key);
-            }
+            // One atomic step: the hour may have ended between the count and this give-back (an expired
+            // counter stays expired), and another lead may be counting at this moment (its count stays);
+            // the counter never goes below zero.
+            LimiterGiveBack::apply('lead-site:'.Cast::int($form->site_id), $files);
         } catch (Throwable $e) {
             report($e);
         }

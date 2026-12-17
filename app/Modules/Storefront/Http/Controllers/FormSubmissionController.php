@@ -85,22 +85,23 @@ final readonly class FormSubmissionController
             $site = Cast::int($form->site_id);
             RateLimiter::hit('lead-address-unknown:'.$site.':'.now()->format('Ymd'), self::UNKNOWN_COUNT_SECONDS);
             $sends = 'lead-unknown-sends:'.$site.'|'.$form->id;
-            $limits = [$sends => Cast::int(config('forms.lead_ceilings.address_unknown_per_form_per_minute'))];
+            $maxSends = Cast::int(config('forms.lead_ceilings.address_unknown_per_form_per_minute'));
         } else {
             $bucket = $form->id.'|'.ClientAddress::bucket($address);
             $failures = 'lead-submit:'.$bucket;
             $sends = 'lead-sends:'.$bucket;
-            $limits = [$failures => self::MAX_FAILURES, $sends => self::MAX_SENDS];
+            $maxSends = self::MAX_SENDS;
         }
 
-        foreach ($limits as $throttle => $max) {
-            if (RateLimiter::tooManyAttempts($throttle, $max)) {
-                return back()->withInput()->withErrors([
-                    'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
-                ]);
-            }
+        if ($failures !== null && RateLimiter::tooManyAttempts($failures, self::MAX_FAILURES)) {
+            return $this->rateLimited($failures);
         }
-        RateLimiter::hit($sends, self::DECAY_SECONDS);
+        // Counted before it is compared: one atomic increment, so two posts landing at once cannot both
+        // take the last place. A refused post stays counted, which changes nothing: the count is past the
+        // bound until the minute ends either way.
+        if (RateLimiter::hit($sends, self::DECAY_SECONDS) > $maxSends) {
+            return $this->rateLimited($sends);
+        }
 
         [$data, $files] = $request->answersAndFiles();
 
@@ -155,6 +156,14 @@ final readonly class FormSubmissionController
      * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
      * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
      */
+    /** Back to the form, keeping what was typed, with the wait the bound $throttle has left. */
+    private function rateLimited(string $throttle): RedirectResponse
+    {
+        return back()->withInput()->withErrors([
+            'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
+        ]);
+    }
+
     private function fromAnotherSite(StoreLeadRequest $request, int $siteId): bool
     {
         $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site'));
