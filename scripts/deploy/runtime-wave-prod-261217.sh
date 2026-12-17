@@ -123,9 +123,9 @@ export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONF
 
 rollback_lines() { # the exact lines, for a stop where the script itself cannot run
     printf '!!!!! Lùi bằng script: bash %s rollback\n' "$SELF"
-    printf '!!!!! Lùi tay nếu script không chạy được (theo thứ tự; dòng 2 chỉ khi prod còn ở %s):\n' "${TARGET:-<TARGET>}"
+    printf '!!!!! Lùi tay nếu script không chạy được (theo thứ tự; bỏ dòng 2 nếu prod đã lên bản mới hơn %s):\n' "${TARGET:-<TARGET>}"
     printf '!!!!!   docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n' "$OLD_IMAGE" "$IMAGE" "$PROD"
-    printf '!!!!!   cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n' "$PROD" "${OLD:-<OLD>}"
+    printf '!!!!!   cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey scheduler\n' "$PROD" "${OLD:-<OLD>}"
     printf '!!!!!   khi cả hai dòng trên đã xong: rm -f %s   (bỏ chặn bộ khung deploy)\n' "$HOLD"
 }
 die() {
@@ -667,7 +667,7 @@ log_ok() { # both groups of errors are counted and shown before any stop; what i
     MIXED=
     printf '%s\n' "$t2|$n" > "$STATE/log-seen"
     x="log app có $during lỗi trong lúc đổi (cho phép 10) và $since lỗi mới từ khi app chạy lại (cho phép 0)"
-    [ -z "$LOG_READ" ] || [ -z "$seen" ] || x="$x; lần dừng trước là ${seen#*|} lỗi, có lỗi mới cần xem"
+    [ -z "$LOG_READ" ] || [ -z "$seen" ] || x="$x; lần dừng trước là ${seen#*|} lỗi: xem lại log"
     refuse "$x; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi. Khi AI đã xem log và bảo chạy tiếp: bash $SELF 4 log-da-xem"
 }
 s4() {
@@ -777,7 +777,7 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
         sleep 20   # horizon:status would read the stopped master's records in Valkey for about 15 s
     fi
     live old
-    hold_off; NOHOLD=   # nothing of the wave is left half changed; a page that fails below must not keep the engine held
+    hold_off; NOHOLD= MIXED=   # nothing of the wave is left half changed; a page that fails below must not keep the engine held
     pages_ok
     horizon_ok
     no_admin_password
@@ -825,5 +825,5 @@ trap - ERR INT TERM HUP
 printf '\n===== XONG: prod ở %s, Valkey %s, FrankenPHP 1.14.1, scheduler có init. Nhắn AI: "xong đợt runtime, xem log %s" =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$VK_NEW_VER" "$LOG"
 printf 'Giữ %s và ảnh Valkey %s ít nhất một ngày (để lùi); bản sao dữ liệu Valkey: %s\n' "$KEEP" "$VK_OLD_VER" "$(cat "$STATE/copy" 2>/dev/null || true)"
 printf 'Lùi: bash %s rollback\n' "$SELF"
-printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
+printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey scheduler\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
 printf 'Bộ khung deploy lần sau dùng OLD = %s.\n' "$(git -C "$PROD" rev-parse HEAD)"
