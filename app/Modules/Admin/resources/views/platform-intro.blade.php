@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     @php
         $brandName = config('admin.brand.name');
-        $privacyUrl = config('oauth.legal.privacy_url');
-        $termsUrl = config('oauth.legal.terms_url');
+        // only a web address (http or https) is printed as a link; anything else is left out
+        $privacyUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.privacy_url'));
+        $termsUrl = \App\Modules\Shared\Support\SafeLink::web(config('oauth.legal.terms_url'));
     @endphp
     {{-- The console host's public front page: what this app is, for a visitor and for the Google /
          Facebook app reviews (an OAuth app's home page must explain the app without a sign-in).
@@ -16,7 +17,7 @@
     <link rel="canonical" href="{{ route('platform.dashboard') }}">
     <link rel="icon" href="/favicon.ico" sizes="any">
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=14">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=16">
     {{-- auth.css sizes the sign-in pages against a 14px root; this page is read, not filled in, so 16px --}}
     <style>html{font-size:16px}</style>
 </head>

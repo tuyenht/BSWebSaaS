@@ -8,7 +8,7 @@
 # - h1 + h2 only: the measurement stays on HTTP/2 (no switch to h3 between runs).
 # - No `encode`: cwv-serve.php already gzips the way production's Caddy compresses; Caddy passes
 #   the body through as it is, so nothing is compressed twice.
-# CWV_HOST and CWV_PORT come from the job's env (the same values .lighthouserc.cjs reads).
+# CWV_HOST, CWV_CONSENT_HOST (the second site, with the consent bar) and CWV_PORT come from the job's env (the same values .lighthouserc.cjs reads).
 {
 	admin off
 	auto_https disable_redirects
@@ -18,7 +18,7 @@
 	}
 }
 
-https://{$CWV_HOST} {
+https://{$CWV_HOST}, https://{$CWV_CONSENT_HOST} {
 	tls internal
 	reverse_proxy 127.0.0.1:{$CWV_PORT}
 }
