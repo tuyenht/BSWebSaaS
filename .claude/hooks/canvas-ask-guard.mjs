@@ -3,23 +3,28 @@
 // canvas board; it opens a `canvas-request` issue instead (docs/handoff/chung.md, /bs:phong step 5a).
 // Reads only this session's last assistant text of the current turn; never runs anything from it.
 // Fails open (any error → exit 0, no output); stop_hook_active prevents a second block in a row.
-// Matching is per sentence: one sentence must address the owner, ask to draw/change, name a board/screen,
-// and be a request. Fixtures: canvas-ask-guard.test.mjs (`node --test .claude/hooks/canvas-ask-guard.test.mjs`).
+// Matching is per sentence: one sentence must address the owner, be a request, and ask to draw
+// (or to change the canvas itself). Fixtures: canvas-ask-guard.test.mjs (`node --test .claude/hooks/canvas-ask-guard.test.mjs`).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const L = '\\p{L}\\p{N}_';
 const word = (w) => `(?<![${L}])(?:${w})(?![${L}])`;
-const ADDRESS = new RegExp(word('anh|owner|you|bạn|please|nhờ anh|could you|can you'), 'iu');
-const VERB = new RegExp(word('vẽ|vẽ lại|draw|redraw|design|thiết kế|thêm|sửa|bổ sung|add|change|update'), 'iu');
-const TARGET = new RegExp(word('bảng|board|màn|màn hình|trạng thái|state|canvas|screen|mockup'), 'iu');
-const REQUEST = new RegExp(`\\?\\s*$|${word('nhé|giúp|giùm|nhờ|please|có muốn|có cần|could you|can you|would you')}`, 'iu');
-const EXEMPT = /⏸|chờ owner thiết kế|awaiting the owner'?s design|canvas-request\s*#\d+/iu;
+const ADDRESS = new RegExp(`(?<!tiếng\\s)${word('anh|owner|you|bạn|please|could you|can you|would you')}`, 'iu');
+// A drawing ask needs a drawing verb, or a generic verb aimed at the canvas itself. Plain coding verbs
+// (thêm/sửa/add…) on a table, status or screen are ordinary work, not a drawing ask.
+const DRAW = new RegExp(`${word('vẽ|vẽ lại|vẽ thêm|draw|redraw|mock up|mockup')}|${word('thiết kế|design')}\\s+(?:lại|thêm|giúp|màn|bảng|trạng thái|the|a|an|new)(?![${L}])`, 'iu');
+const GENERIC = new RegExp(word('thêm|sửa|bổ sung|add|change|update'), 'iu');
+const CANVAS = new RegExp(`${word('canvas|board|artboard|bảng thiết kế')}|\\.dc\\.html`, 'iu');
+const REQUEST = new RegExp(`\\?\\s*$|${word('nhé|giúp|giùm|nhờ|please|có muốn|có cần|cần|could you|can you|would you')}`, 'iu');
+// Not a drawing ask: the repo's waiting markers, an already-opened request, done work, review/merge requests.
+const EXEMPT = new RegExp(`⏸|chờ owner thiết kế|awaiting the owner'?s design|canvas-request\\s*#\\d+|${word('đã|vừa|xong|done|PR|merge|duyệt|review')}`, 'iu');
 
 export function shouldBlock(text) {
   if (!text) return false;
   const sentences = text.replace(/https?:\/\/\S+/g, ' ').split(/(?<=[.!?…])\s+|\n+/u);
-  return sentences.some((s) => !EXEMPT.test(s) && ADDRESS.test(s) && VERB.test(s) && TARGET.test(s) && REQUEST.test(s.trim()));
+  return sentences.some((s) => !EXEMPT.test(s) && ADDRESS.test(s) && REQUEST.test(s.trim())
+    && (DRAW.test(s) || (GENERIC.test(s) && CANVAS.test(s))));
 }
 
 const isUserPrompt = (e) => {

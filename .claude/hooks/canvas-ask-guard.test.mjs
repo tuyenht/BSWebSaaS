@@ -9,6 +9,9 @@ const block = [
   'Màn này chưa có thiết kế, anh vẽ giúp em trạng thái rỗng nhé.',
   'Please add the empty state on the canvas.',
   'Opened canvas-request #9. Anh có muốn vẽ thêm board 04 không?',
+  'Owner cần vẽ thêm trạng thái lỗi cho bảng 04.',
+  'Anh sửa giúp board 21 trên canvas nhé.',
+  'Could you design a new screen for Orders?',
 ];
 const pass = [
   'Đã mở issue canvas-request #1700, chờ phía Artifact vẽ.',
@@ -20,6 +23,16 @@ const pass = [
   'Done. See https://x/y?a=1 — canvas mirror synced.',
   'Withdraw flow fixed. Ready?',
   'Màn Đơn hàng: ⏸ chờ owner thiết kế. Anh có muốn em làm backend trước không?',
+  'Anh có muốn em thêm cột sort_order vào bảng menus không?',
+  'Anh có cần em sửa trạng thái đơn hàng sang "đã giao" không?',
+  'Do you want me to add the state machine to the workflow engine?',
+  'Em đã sửa bản dịch tiếng Anh trên màn đăng nhập nhé.',
+  'Em đã thêm migration cho bảng orders, anh xem giúp PR #41 nhé.',
+  'Anh duyệt giúp em PR #40 (sửa màn Đơn hàng theo board 05) nhé.',
+  'Đã thêm test cho màn hình Sản phẩm; anh merge giúp nhé.',
+  'Anh muốn em sửa lỗi N+1 trên màn Danh sách đơn không?',
+  'Màn này port đúng theo thiết kế của anh, anh xem giúp nhé?',
+  'Phía Artifact đã vẽ xong bảng 21, anh xem giúp nhé.',
   'UI marked ⏸ awaiting the owner\'s design — can you confirm the screen list?',
 ];
 for (const s of block) test(`block: ${s}`, () => assert.equal(shouldBlock(s), true));
