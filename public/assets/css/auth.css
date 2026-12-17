@@ -1181,8 +1181,139 @@ label.text-base {
   accent-color: #2563eb;
 }
 
+/* the sign-in place on its own line, the host under it in small mono */
+.auth-step-where {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.auth-step-where > span:first-child {
+  color: #1e293b;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.auth-step-host {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* «Dùng cách khác»: the other ways, safest first, in the body's place */
+.auth-step-lh {
+  margin: 0;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.auth-step-list-hint {
+  margin-top: -8px;
+}
+
+.auth-step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-step-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 12px;
+  /* the board's row edge (3.62:1 on white) */
+  border: 1px solid #80869a;
+  border-radius: 10px;
+  background: #ffffff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.auth-step-opt:hover {
+  border-color: #2563eb;
+}
+
+.auth-step-opt:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.auth-step-opt-ic {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+}
+
+.auth-step-opt-ic svg {
+  width: 20px;
+  height: 20px;
+}
+
+.auth-step-opt-text {
+  min-width: 0;
+}
+
+.auth-step-opt b {
+  display: block;
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.auth-step-opt small {
+  display: block;
+  color: #475569;
+  font-size: 13px;
+}
+
+.auth-step-opt svg.auth-step-go {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  color: #475569;
+}
+
+.auth-step-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 1px;
+  background: #e6f4ef;
+  color: #047767;
+}
+
 .auth-submit--big {
   min-height: 48px;
+}
+
+/* «Gửi mã 6 số tới …» on step two: the board's button text, 14px, regular weight beside the passkey */
+.auth-submit.auth-step-send {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.auth-submit--secondary.auth-step-send {
+  font-weight: 500;
+  /* the board's edge (3.62:1 on white) and text, here only: the shared secondary keeps its own */
+  border-color: #80869a;
+  color: #3c4765;
 }
 
 .auth-submit svg.auth-spinner {
