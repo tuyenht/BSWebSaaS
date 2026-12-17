@@ -3611,6 +3611,8 @@
     "catalog.video_loop": "循环播放",
     "catalog.video_controls": "显示控制栏",
     "catalog.video_ratio": "画面比例",
+    "catalog.video_ratio_invalid": "请从提供的选项中选择画面比例（16:9、4:3 或 1:1）。",
+    "catalog.video_option_invalid": "无法读取这些开关。请关闭此窗口，重新打开后再设置一次。",
     "catalog.video_recognised": "已识别：:name",
     "catalog.trash_tab": "回收站",
     "catalog.back_to_list": "← 产品列表",

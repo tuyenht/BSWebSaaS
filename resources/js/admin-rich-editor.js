@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { countWords, linkVerdict, moveInlineStyles, readMinutes } from './admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, readMinutes, showBarOnAutoplay } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -251,6 +251,9 @@ function mountFrame(wrap) {
     // into it never touches the editor's DOM, so IME composition stays intact.
     const syncEl = wrap.closest('[wire\\:id]')?.querySelector(`[data-rich-sync="${target}"]`);
 
+    // Frames saved with autoplay and a hidden bar show the bar, as the storefront builds them; set on the
+    // field before the editor reads it, so the stored text stays as it is until the writer changes it.
+    el.value = showBarOnAutoplay(el.value);
     const editor = Jodit.make(el, editorOptions(el.dataset.richPlaceholder));
     const body = editor.editor;
     // The writing area is what a screen reader lands on: give it the field's name.
@@ -290,7 +293,7 @@ function mountFrame(wrap) {
     frame.setHtml = (html) => {
         quiet = true;
         try {
-            editor.value = html;
+            editor.value = showBarOnAutoplay(html);
         } finally {
             quiet = false;
         }
