@@ -45,6 +45,7 @@ test('the kept values carry the share image, and whether each picture was change
     const back = kept.valuesOf({ ...form, coverTouched: true, saved: { coverUlid: 'C1', shareUlid: '' } });
     assert.equal(back.coverTouched, false);
     assert.equal(back.shareTouched, true);
+    assert.equal(kept.valuesOf({ ...form, saved: { coverUlid: 'C1', shareUlid: 'S1' } }).shareTouched, false);
     // a form that does not say changed nothing
     assert.equal(kept.valuesOf({ blocks: [] }).coverTouched, false);
 });
