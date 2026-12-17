@@ -47,6 +47,18 @@ final class SafeLink
     }
 
     /**
+     * A web address and nothing else (http or https, with a host), for a link taken from the settings
+     * that leads off the page it is printed on; null for anything else: blank, `javascript:`, no
+     * scheme, a path.
+     */
+    public static function web(mixed $url): ?string
+    {
+        $href = self::href($url);
+
+        return $href === null || str_starts_with($href, '/') ? null : $href;
+    }
+
+    /**
      * A path on this site and nothing else: one leading `/` not followed by `/` or `\`, no `://`
      * inside, no backslash, whitespace or control character anywhere — so a browser can never read
      * it as another host. Unlike href() it trims nothing: the value must already be exact.
