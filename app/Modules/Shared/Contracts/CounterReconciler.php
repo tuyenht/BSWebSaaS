@@ -16,7 +16,8 @@ interface CounterReconciler
     public const string TAG = 'site-counter-reconcilers';
 
     /**
-     * The metrics this reconciler recounts (`media.bytes`…), for subject 0 (the whole website).
+     * The metrics this reconciler recounts (`media.bytes`…), for subject 0 (the whole website), or
+     * for each of subjects() when it is a SubjectCounterReconciler.
      *
      * @return list<string>
      */
@@ -29,7 +30,7 @@ interface CounterReconciler
      *
      * @return array<string, int>
      */
-    public function count(int $chunk): array;
+    public function count(int $chunk, int $subject = 0): array;
 
     /**
      * The same recount as one SELECT returning one row, with a column per metric named m0, m1, … in
@@ -38,5 +39,5 @@ interface CounterReconciler
      *
      * @return array{0: string, 1: list<int|string>} the SQL and its bindings
      */
-    public function recount(): array;
+    public function recount(int $subject = 0): array;
 }

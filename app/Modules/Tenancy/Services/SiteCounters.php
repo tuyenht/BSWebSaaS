@@ -177,6 +177,24 @@ final readonly class SiteCounters
     }
 
     /**
+     * Remove the current website's rows of these metrics whose subject is below $below (day buckets
+     * that left the window they are read in); how many rows went.
+     *
+     * @param  list<string>  $metrics
+     */
+    public function prune(array $metrics, int $below): int
+    {
+        if ($metrics === []) {
+            return 0;
+        }
+
+        return DB::delete(
+            'DELETE FROM site_counters WHERE site_id = ? AND metric IN ('.implode(', ', array_fill(0, count($metrics), '?')).') AND subject_id < ?',
+            [$this->current->id(), ...$metrics, $below],
+        );
+    }
+
+    /**
      * Runs $write with lock_timeout at LOCK_WAIT when the transaction has no bound of its own, and
      * puts the setting back afterwards (a failed write ends the transaction, and the setting with it).
      * The old value is read in the statement that changes it, behind OFFSET 0, so it is read first.

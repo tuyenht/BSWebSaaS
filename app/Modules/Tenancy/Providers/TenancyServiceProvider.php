@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Domains\NetDnsTransport;
 use App\Modules\Tenancy\Domains\SystemDnsLookup;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -49,6 +50,8 @@ final class TenancyServiceProvider extends ServiceProvider
         $this->app->scoped(CurrentSite::class);
         // Reads the site's host list at most once per request, so one request never shares it with the next.
         $this->app->scoped(OwnHosts::class);
+        // Holds a bulk action's running-total changes until it ends: scoped, never kept past the operation.
+        $this->app->scoped(SiteCounterBatch::class);
 
         // SiteLocale memoizes the per-site default for the request; scoped so the memo is
         // flushed between operations and never leaks a stale default across requests.
