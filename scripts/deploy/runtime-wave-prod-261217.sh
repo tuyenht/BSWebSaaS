@@ -307,7 +307,7 @@ tree_clean() {
 }
 added_left() { # files OLD..TARGET adds that sit in the tree while HEAD is OLD: an interrupted merge wrote them, untracked
     local p
-    while IFS= read -r -d '' p; do [ ! -e "$PROD/$p" ] && [ ! -L "$PROD/$p" ] || printf '%s\n' "$p"; done \
+    while IFS= read -r -d '' p; do [ "$p" != '?git-diff-failed' ] && [ ! -e "$PROD/$p" ] && [ ! -L "$PROD/$p" ] || printf '%s\n' "$p"; done \
         < <(git -C "$PROD" diff -z --no-renames --diff-filter=A --name-only "$OLD" "$TARGET" || printf '%s\0' '?git-diff-failed')
 }
 GITWHY=
@@ -672,6 +672,9 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
     if [ "$head" = "$OLD" ] && [ "$(tag_id "$IMAGE")" = "$OLD_IMAGE" ] && [ -z "$(on_image "$OLD_IMAGE")" ] && [ "$(ctr_img "$VK")" = "$VK_OLD" ] && [ -z "$d" ] && [ -z "$u" ]; then
         UNCHANGED=1; echo "Prod chưa đổi gì (commit ${OLD:0:8}, hộp app cũ, Valkey $VK_OLD_VER): chỉ kiểm tra lại."
     else
+        # a strange app tag stops the rollback before anything changes (and before MIXED prints a manual retag line)
+        x=$(tag_id "$IMAGE")
+        [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x (không phải hộp cũ hay hộp của đợt này): chưa lùi gì. Nhắn AI"
         MIXED=1
         HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
         rm -f "$STATE/done" "$STATE/s3-ok" "$STATE/s4-ok" || true
@@ -682,8 +685,6 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
             git_back || { gitbad=1; echo "LƯU Ý chưa đưa được cây code về ${OLD:0:8}: $GITWHY. Vẫn lùi hộp app"; }
         fi
         if [ "$(tag_id "$IMAGE")" != "$OLD_IMAGE" ] || [ -n "$(on_image "$OLD_IMAGE")" ]; then
-            x=$(tag_id "$IMAGE")
-            [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x (không phải hộp cũ hay hộp của đợt này): không lùi hộp app. Nhắn AI"
             docker tag "$OLD_IMAGE" "$IMAGE"
             expect "tag $IMAGE là hộp cũ" "$(tag_id "$IMAGE")" "$OLD_IMAGE"
             x=$(date +%s%N)
