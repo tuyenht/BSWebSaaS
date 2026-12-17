@@ -90,8 +90,8 @@ test('an image key is served with the type of its extension, not the stored meta
 });
 
 test('an html or unknown extension is never served, even when the object exists', async () => {
-  const e = env({ 'a/library/page.html': '<script>', 'a/library/noext': 'x', 'a/library/x.svg': '<svg>' });
-  for (const p of ['/a/library/page.html', '/a/library/noext', '/a/library/x.svg']) {
+  const e = env({ 'a/library/page.html': '<script>', 'a/library/noext': 'x', 'a/library/x.svgz': '<svg>' });
+  for (const p of ['/a/library/page.html', '/a/library/noext', '/a/library/x.svgz']) {
     assert.equal((await get(p, e)).status, 404, p);
   }
 });
@@ -153,6 +153,28 @@ test('the ranged answer for a pdf carries the same file name', async () => {
 
 test('a malformed escape is a 404, not a crash', async () => {
   assert.equal((await get('/a/%zz.jpg', env({}))).status, 404);
+});
+
+test('an svg is served as itself under the sandbox, with or without a width, and never sent to a transform', async () => {
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked++;
+    return new Response('img', { headers: { 'Content-Type': 'image/webp' } });
+  };
+  try {
+    const e = env({ 'a/library/zalo-1a2b.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    for (const p of ['/a/library/zalo-1a2b.svg', '/a/library/zalo-1a2b.svg?w=320']) {
+      const res = await get(p, e, { Accept: 'image/avif,image/webp' });
+      assert.equal(res.status, 200, p);
+      assert.equal(res.headers.get('Content-Type'), 'image/svg+xml', p);
+      assert.equal(res.headers.get('Content-Disposition'), null, p);
+      assertSafe(res, p);
+    }
+    assert.equal(asked, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('a width on a pdf serves the file itself instead of asking for a transform', async () => {

@@ -80,8 +80,10 @@ export default {
     const moved = await movedTo(env, ctx, url.origin, key);
     if (moved !== null) return redirect(moved, url.search);
 
-    // (b) No width, or not a raster image → the raw master (canonical / L2 fallback).
-    if (width === null || !type.startsWith('image/')) return serveRaw(request, env, key, type);
+    // (b) No width, not an image, or a vector picture (sharp at any size, nothing to resize) → the raw
+    // master (canonical / L2 fallback). An svg is sent under the safety headers like every answer, so
+    // opened on its own it can run no script.
+    if (width === null || !type.startsWith('image/') || type === 'image/svg+xml') return serveRaw(request, env, key, type);
 
     // (c) Width → transform via cf.image to the client's best format, sourced from the internal raw
     // path. Format is an explicit transform param (not 'auto'), so Cloudflare's image cache splits
