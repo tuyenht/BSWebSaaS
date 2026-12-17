@@ -30,7 +30,7 @@
 # does not hold the image back), then the app image, then Valkey back to 8.1.12. After a later engine release moved prod
 # past TARGET it puts back the app image only, and leaves the checkout and Valkey.
 # A stop after step 2 moved the checkout does not block the deploy engine, so a release may move prod past TARGET while the
-# wave is half done. Steps 2-4 then still finish it, as long as that release left the compose file and the Dockerfile alone.
+# wave is half done. Steps 2-4 then still finish it, as long as that release left the compose file and the app image's build folder alone.
 # No secret is printed; no .env value is read (one check counts a line in .env, it never prints it).
 set -Eeuo pipefail
 
@@ -126,7 +126,7 @@ die() {
         rollback_lines >&2
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
-    case "$CUR" in 2|3|4|rollback) printf '!!!!! ĐỪNG phát hành bản khác bằng bộ khung cho tới khi script này báo XONG (chạy tiếp hoặc lùi).\n' >&2 ;; esac
+    [ -n "$FIN" ] || case "$CUR" in 2|3|4|rollback) printf '!!!!! ĐỪNG phát hành bản khác bằng bộ khung cho tới khi script này báo XONG (chạy tiếp hoặc lùi).\n' >&2 ;; esac
     case "$CUR" in -|check|rollback) ;; *) printf '!!!!! Khi AI bảo chạy tiếp: bash %s %s   (hoặc: rollback)\n' "$SELF" "$CUR" >&2 ;; esac
     exit 1
 }
@@ -415,13 +415,13 @@ moved() { # MIXED=1 when part of the wave is on prod; FIN=1 when all of it is an
     if [ -s "$STATE/done" ] && [ "$n" = 4 ] && { [ "$h" = "$TARGET" ] || after_target "$h"; }; then MIXED=; FIN=1; fi
     return 0
 }
-same_server_files() { git -C "$PROD" diff --quiet "$TARGET" "$1" -- "$CF" "$DF"; }   # a later release left them as the wave set them
+same_server_files() { git -C "$PROD" diff --quiet "$TARGET" "$1" -- "$CF" "$CTX"; }   # a later release left them as the wave set them
 no_later() { # steps 2 and 3: not after the wave finished; past TARGET only when a later release left the server files alone
     local h
     h=$(git -C "$PROD" rev-parse HEAD)
     if after_target "$h" && [ -z "$FIN" ]; then
         [ "$CUR" != 1 ] || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}: bước 1 đã xong từ trước. Chạy tiếp: bash $SELF 2"
-        same_server_files "$h" || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $DF: không chạy tiếp bước $CUR. Nhắn AI"
+        same_server_files "$h" || die "prod đã ở ${h:0:8}, sau đích ${TARGET:0:8}, và bản đó đổi $CF hoặc $CTX: không chạy tiếp bước $CUR. Nhắn AI"
         if [ "$CUR" = "$START" ]; then   # that release's own restarts and errors are not the wave's: measure from this resume
             backends > "$STATE/backends-before"
             date -u +%FT%TZ > "$STATE/t2"
@@ -596,7 +596,7 @@ s3() { # the app: the tested candidate, app + horizon + scheduler recreated (thi
     moved; load; no_later
     need_state s2-ok 2
     t=$(git -C "$PROD" rev-parse HEAD)
-    on_wave "$t" || die "prod ở commit $t, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $DF)"
+    on_wave "$t" || die "prod ở commit $t, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $CTX)"
     echo "OK   commit prod = $t"
     tree_clean
     expect "Valkey chạy ảnh mới" "$(ctr_img "$VK")" "$VK_NEW"
@@ -622,7 +622,7 @@ s4() {
     x=$(git -C "$PROD" rev-parse HEAD)
     if after_target "$x" && [ -n "$FIN" ]; then die "đợt này đã XONG lúc $(cat "$STATE/done") và prod đã ở ${x:0:8}, sau đích: không còn gì để kiểm ở đây"; fi
     need_state s3-ok 3; need_state t2 2; need_state t3-up 3
-    on_wave "$x" || die "prod ở commit $x, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $DF)"
+    on_wave "$x" || die "prod ở commit $x, không phải đích $TARGET (hay bản sau nó giữ nguyên $CF và $CTX)"
     echo "OK   commit prod = $x"
     expect "tag $IMAGE" "$(tag_id "$IMAGE")" "$CANDIDATE"
     expect "tag lùi $KEEP" "$(tag_id "$KEEP")" "$OLD_IMAGE"
