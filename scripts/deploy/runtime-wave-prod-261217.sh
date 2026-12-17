@@ -95,6 +95,7 @@ FIN=
 IMGONLY=
 HINT=
 NORESUME=
+NOHOLD=
 LOG_READ=
 CUR=-
 LOCKED=
@@ -137,6 +138,7 @@ die() {
     fi
     [ -z "$HINT" ] || printf '!!!!! %s\n' "$HINT" >&2
     [ ! -e "$HOLD" ] || ! hold_ours || printf '!!!!! Bộ khung deploy đang bị chặn (tệp %s) cho tới khi script này báo XONG: chạy tiếp hoặc lùi.\n' "$HOLD" >&2
+    [ -z "$NOHOLD" ] || printf '!!!!! KHÔNG ghi được tệp chặn %s (đĩa đầy?): bộ khung deploy đang chạy được trong lúc prod đổi dở. ĐỪNG phát hành bản nào cho tới khi lùi XONG.\n' "$HOLD" >&2
     [ -n "$NORESUME" ] || case "$CUR" in
         -|check|rollback) ;;
         0) printf '!!!!! Khi AI bảo chạy lại: bash %s run %s %s\n' "$SELF" "${WANT_OLD:-<OLD>}" "${WANT_TARGET:-<TARGET>}" >&2 ;;
@@ -662,7 +664,7 @@ log_ok() { # both groups of errors are counted and shown before any stop; what i
     MIXED=
     printf '%s\n' "$t2|$n" > "$STATE/log-seen"
     x="log app có $during lỗi trong lúc đổi (cho phép 10) và $since lỗi mới từ khi app chạy lại (cho phép 0)"
-    [ -z "$LOG_READ" ] || x="$x; số lỗi đã khác lần dừng trước nên chưa ai xem hết"
+    [ -z "$LOG_READ" ] || x="$x; số lỗi đã khác lần dừng trước: xem các lỗi mới rồi chạy lại ngay lệnh dưới đây"
     refuse "$x; các kiểm tra trên đều đạt. Nhắn AI, đừng tự lùi. Khi AI đã xem log và bảo chạy tiếp: bash $SELF 4 log-da-xem"
 }
 s4() {
@@ -733,7 +735,9 @@ rollback() { # the checkout first, then the app image, then Valkey; after a late
         [ -z "$x" ] || [ "$x" = "$OLD_IMAGE" ] || [ "$x" = "$CANDIDATE" ] || die "tag $IMAGE là hộp lạ $x (không phải hộp cũ hay hộp của đợt này): chưa lùi gì. Nhắn AI"
         MIXED=1
         HINT="Lùi chưa xong; website có thể đang lỗi. Chạy lại ngay: bash $SELF rollback ; dừng lần nữa thì nhắn AI ngay"
-        hold_on || echo "LƯU Ý chưa ghi được tệp chặn bộ khung $HOLD (đĩa đầy?): vẫn lùi; đừng phát hành bản khác cho tới khi lùi XONG"
+        # a full disk may still take an empty file, which the engine obeys too
+        hold_on || : > "$HOLD" || NOHOLD=1
+        [ -z "$NOHOLD" ] || echo "LƯU Ý chưa ghi được tệp chặn bộ khung $HOLD (đĩa đầy?): vẫn lùi; đừng phát hành bản khác cho tới khi lùi XONG"
         rm -f "$STATE/done" "$STATE/s3-ok" || true
         # the checkout first, so compose recreates app, horizon and scheduler from OLD's compose file (the scheduler without
         # init) and no later `up` recreates them again. Safe while the new image still serves: OLD..TARGET holds nothing
@@ -818,5 +822,5 @@ trap - ERR INT TERM HUP
 printf '\n===== XONG: prod ở %s, Valkey %s, FrankenPHP 1.14.1, scheduler có init. Nhắn AI: "xong đợt runtime, xem log %s" =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$VK_NEW_VER" "$LOG"
 printf 'Giữ %s và ảnh Valkey %s ít nhất một ngày (để lùi); bản sao dữ liệu Valkey: %s\n' "$KEEP" "$VK_OLD_VER" "$(cat "$STATE/copy" 2>/dev/null || true)"
 printf 'Lùi: bash %s rollback\n' "$SELF"
-printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n  rm -f %s\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD" "$HOLD"
+printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
 printf 'Bộ khung deploy lần sau dùng OLD = %s.\n' "$(git -C "$PROD" rev-parse HEAD)"
