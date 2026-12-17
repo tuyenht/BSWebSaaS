@@ -103,7 +103,7 @@ it('renders contact cards with tel and mailto links and a hidden h2 when there i
         ->and($html)->toContain('href="mailto:lienhe@mau.test"')
         ->and($html)->toContain('<h3 class="sf-contact-card__title">Trụ sở &amp; Nhà máy</h3>')
         ->and($html)->toContain('<h3 class="sf-contact-card__title">Điện thoại</h3>')
-        ->and($html)->toContain('<iframe class="sf-map" src="https://www.google.com/maps/embed?pb=1"');
+        ->and($html)->toContain('<div class="sf-map sf-map__box" data-sf-map data-src="https://www.google.com/maps/embed?pb=1"');
 });
 
 it('lays four contact cards two by two below 1280px and in one row from 1280px', function (): void {
@@ -133,7 +133,7 @@ it('puts the form beside an allowed map, and ignores a map on another host', fun
 
     expect($html)->toContain('<section class="lead-form lead-form--map" id="lf-contact">')
         ->and($html)->toContain('<p class="lead-form__description">Chúng tôi trả lời trong ngày.</p>')
-        ->and($html)->toContain('<iframe class="lead-form__map" src="https://www.google.com/maps/embed?pb=2" title="Bản đồ"');
+        ->and($html)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="https://www.google.com/maps/embed?pb=2" data-title="Bản đồ"');
 
     StorefrontCards::reset();
     $foreign = variantPage([['type' => 'form', 'props' => ['form_key' => 'contact', 'map_embed' => 'https://evil.example/embed']]]);

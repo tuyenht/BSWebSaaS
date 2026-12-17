@@ -6,7 +6,8 @@
     (data-appearance="interaction-only"): a check that passes on its own leaves no empty box above
     the button. Anti-spam: hidden honeypot (off-screen, a11y-hidden) + Turnstile + server-side rate-limit. POSTs same-origin to /forms/{key} (form-action 'self').
     Optional: a `description` line under the heading, and a `map_embed` (host-checked against
-    cms.map_hosts like the contact block) that puts the form in a card beside the map, or `map_source: branches`,
+    cms.map_hosts like the contact block) that puts the form in a card beside the map (loaded when the
+    visitor presses its button, partials.sf-map-load), or `map_source: branches`,
     which puts the site's branches there instead (partials.branch-map; one map per page is enough).
 
     One script of its own (sf-lead-form.js, a few hundred bytes): a send made while the device is offline stays on
@@ -308,7 +309,7 @@
 @if ($sfBranches !== [])
         @include('theme::partials.branch-map', ['places' => $sfBranches, 'callLink' => $callLink ?? null, 'uid' => $sfFormId.'-map'])
 @else
-        <iframe class="lead-form__map" src="{{ $sfMap }}" title="{{ __('storefront.map') }}" width="600" height="340" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+        @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => __('storefront.map'), 'box' => 'lead-form__map', 'open' => \App\Modules\Theme\Components\MapLink::open((string) $sfMap)])
 @endif
 @endif
     </section>

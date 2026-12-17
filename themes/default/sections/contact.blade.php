@@ -51,7 +51,7 @@
 @endif
     </ul>
 @if ($sfMap !== null)
-    <iframe class="sf-map" src="{{ $sfMap }}" title="{{ ($props['heading'] ?? '') ?: __('storefront.map') }}" width="600" height="340" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+    @include('theme::partials.sf-map-load', ['src' => $sfMap, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'sf-map', 'open' => \App\Modules\Theme\Components\MapLink::open($sfMap, is_string($props['address'] ?? null) ? $props['address'] : null)])
 @endif
 </section>
 @else
@@ -73,10 +73,10 @@
     @if (! empty($props['email']))
         <a class="contact__email" href="{{ 'mailto:'.$props['email'] }}">{{ $props['email'] }}</a>
     @endif
-    @if (\App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts')) !== null)
+    @if (($sfMapPlain = \App\Modules\Shared\Support\SafeLink::href($props['map_embed'] ?? null, config('cms.map_hosts'))) !== null)
         {{-- Tenant's own map embed URL (scheme-checked at save, host-checked here against cms.map_hosts);
-             lazy + fixed box reserves space (no CLS). --}}
-        <iframe class="contact__map" src="{{ \App\Modules\Shared\Support\SafeLink::href($props['map_embed'], config('cms.map_hosts')) }}" title="{{ ($props['heading'] ?? '') ?: __('storefront.map') }}" width="600" height="450" loading="lazy" referrerpolicy="no-referrer-when-downgrade" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+             it loads only when the visitor presses the placeholder's button, in the same fixed box (no CLS). --}}
+        @include('theme::partials.sf-map-load', ['src' => $sfMapPlain, 'title' => ($props['heading'] ?? '') ?: __('storefront.map'), 'box' => 'contact__map', 'open' => \App\Modules\Theme\Components\MapLink::open($sfMapPlain, is_string($props['address'] ?? null) ? $props['address'] : null)])
     @endif
 </section>
 @endif

@@ -135,7 +135,7 @@ it('loads the chooser script only on a page whose form draws the branches', func
 it('keeps a form without map_source exactly as it was, and loads no chooser script', function (): void {
     $html = branchesPage([['type' => 'form', 'props' => ['form_key' => 'contact', 'map_embed' => 'https://www.google.com/maps/embed?pb=2']]]);
 
-    expect($html)->toContain('<iframe class="lead-form__map" src="https://www.google.com/maps/embed?pb=2"')
+    expect($html)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="https://www.google.com/maps/embed?pb=2"')
         ->and($html)->not->toContain('sf-bmap')
         ->and($html)->not->toContain('sf-branch-map');
 
@@ -205,7 +205,7 @@ it('falls back to the map address when the site has no branch to show', function
     });
     $html = $this->get('http://mau.platform.test/khoi')->assertOk()->getContent();
 
-    expect($html)->toContain('<iframe class="lead-form__map" src="https://www.google.com/maps/embed?pb=3"')->and($html)->not->toContain('sf-bmap');
+    expect($html)->toContain('<div class="lead-form__map sf-map__box" data-sf-map data-src="https://www.google.com/maps/embed?pb=3"')->and($html)->not->toContain('sf-bmap');
 });
 
 it('draws the branches block as cards with their photos', function (): void {
