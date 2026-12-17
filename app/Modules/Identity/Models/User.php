@@ -18,6 +18,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -182,6 +183,20 @@ class User extends Authenticatable implements MustVerifyEmail
         $query->where(static fn (Builder $holder): Builder => $holder
             ->whereHas('permissions', $named)
             ->orWhereHas('roles', static fn (Builder $role): Builder => $role->whereHas('permissions', $named)));
+    }
+
+    /**
+     * The account an email-verification link names. A link carries the account's ulid, never the
+     * raw id; a link signed before that carried the numeric id and still opens until it expires.
+     * Anything else names no account (and never reaches the database as a bad bigint).
+     */
+    public static function fromVerifyLink(string $key): ?self
+    {
+        if (Str::isUlid($key)) {
+            return static::query()->where('ulid', $key)->first();
+        }
+
+        return preg_match('/\A[1-9][0-9]{0,17}\z/', $key) === 1 ? static::query()->find((int) $key) : null;
     }
 
     /**
