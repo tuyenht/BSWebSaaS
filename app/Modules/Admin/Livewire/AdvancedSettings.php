@@ -991,7 +991,8 @@ final class AdvancedSettings extends Component
         $code = SiteEmbedCode::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SiteEmbedCode::GROUP && $row->key === SiteEmbedCode::KEY)?->value);
         $this->codeOn = $code['on'];
         $this->code = $code['code'];
-        $this->codeRunning = $code['on'] && SiteEmbedCode::hasCode($code['code']);
+        // the storefront prints the code only where the tools' key allows it (the free trial keeps it unprinted)
+        $this->codeRunning = $code['on'] && SiteEmbedCode::hasCode($code['code']) && SiteIntegrations::allowed();
         $this->codeAcknowledged = $code['acknowledged_at'] !== null;
 
         $ip = AdminAddressLimit::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === AdminAddressLimit::GROUP && $row->key === AdminAddressLimit::KEY)?->value);

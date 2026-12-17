@@ -980,6 +980,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/advanced-visitor.html', $html);
     // «Mã nhúng thêm»: the question before the first save that turns code on, then the code saved and
     // running (the four boxes, the chip «Đang chạy trên website»), which the admin then sees «Chỉ xem».
+    enableTrackingIntegrations(1); // the embed code needs the tools' key, as a paid plan gives
     $asking = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
         ->call('toggleCode')->set('code.foot', '<script async src="https://chat.example.vn/widget.js"></script>')
         ->call('save')->assertSet('askCode', true));

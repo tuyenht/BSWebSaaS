@@ -331,7 +331,8 @@ it('refuses switching on, adding or changing the embed code on the free trial, k
     expect(iplEmbedPrinted('a.test'))->toBeFalse();
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
-        $page = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('codeOn', true);
+        // switched on but not printed, so the screen does not say it is running
+        $page = Livewire::actingAs($owner)->test(AdvancedSettings::class)->assertSet('codeOn', true)->assertSet('codeRunning', false);
         // a change to the code switched on is refused, before the confirm dialog
         $page->set('code.foot', '<script src="https://www.googletagmanager.com/gtm.js?id=GTM-IPL"></script>')
             ->call('save', true)->assertReturned(false)->assertSet('askCode', false)->assertSet('toastTone', 'error')
