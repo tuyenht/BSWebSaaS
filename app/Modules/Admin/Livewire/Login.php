@@ -160,6 +160,23 @@ final class Login extends Component
             return null;
         }
 
+        // The other way round: a platform operator signs in on the console only. Off the console (a
+        // website's own host, where a customer domain may ask no bot check) an operator's right password
+        // is answered exactly like a wrong one — the same line, the same audit action, both counters kept
+        // — so a website's sign-in page can neither be used to guess an operator's password nor
+        // confirm one, and the console's check cannot be side-stepped.
+        if (! AdminPlane::isPlatform() && app(PlatformAccess::class)->isOperator($user)) {
+            Audit::record('auth.login.failed', [
+                'actor_label' => $this->email,
+                'meta' => ['reason' => 'invalid_credentials'],
+            ]);
+            $this->refreshChallenge();
+            $this->addError('email', __('auth.invalid_credentials'));
+            $this->focusField('password');
+
+            return null;
+        }
+
         // Clear the per-email counter only now — AFTER the operator gate — so a valid credential that
         // is refused on the platform plane still accumulates the counter and locks out at MAX_ATTEMPTS
         // identically to a wrong password (no throttle-timing oracle distinguishing a valid non-operator
