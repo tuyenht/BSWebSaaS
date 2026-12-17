@@ -124,3 +124,22 @@ it('is scheduled daily', function (): void {
     expect($events)->toHaveCount(1)
         ->and($events->first()->expression)->toBe('45 3 * * *');
 });
+
+it('removes the daily choice tallies older than 90 website days on every website, in the same sweep', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $day = fn (int $ago): string => (string) $admin->scalar("select ((now() at time zone 'Asia/Ho_Chi_Minh')::date - ?::int)::text", [$ago]);
+    foreach ([1, 2] as $site) {
+        foreach ([91, 90, 89, 0] as $ago) {
+            $admin->table('consent_choice_daily')->insert(['site_id' => $site, 'day' => $day($ago), 'accepted' => $ago]);
+        }
+    }
+
+    $this->artisan('consent:prune')
+        ->expectsOutputToContain('Removed 0 consent record(s) and 0 unused notice(s) older than 36 months on 2 site(s), 0 failed.')
+        ->expectsOutputToContain('Removed 4 daily choice tally row(s) older than 90 days.')
+        ->assertSuccessful();
+
+    // the last 90 website days, today included, stay
+    expect($admin->table('consent_choice_daily')->orderBy('site_id')->orderBy('day')->get(['site_id', 'accepted'])->map(fn (object $r): string => "{$r->site_id}:{$r->accepted}")->all())
+        ->toBe(['1:89', '1:0', '2:89', '2:0']);
+});
