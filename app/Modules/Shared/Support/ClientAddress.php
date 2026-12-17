@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Support;
 
+use Symfony\Component\HttpFoundation\IpUtils;
+
 /**
  * The source address a limiter counts tries against (the sign-in pages, the storefront lead form).
  * An IPv6 address counts by its /64 network (one line holds a whole /64 and can pick any address in
@@ -29,5 +31,16 @@ final class ClientAddress
     public static function current(): string
     {
         return self::bucket((string) request()->ip());
+    }
+
+    /**
+     * Whether $ip is one of Cloudflare's edge addresses (`services.cloudflare.edge_ranges`). On a host
+     * that does not pass through the platform's Cloudflare, such a peer is the customer's own
+     * Cloudflare in front of their domain: the visitor's real address is unknown, and a bucket by the
+     * edge address would put every visitor of that domain in one.
+     */
+    public static function isCloudflareEdge(string $ip): bool
+    {
+        return $ip !== '' && IpUtils::checkIp($ip, Cast::strings(config('services.cloudflare.edge_ranges')));
     }
 }

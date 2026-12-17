@@ -11,6 +11,7 @@ use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use Illuminate\Http\RedirectResponse;
@@ -30,7 +31,8 @@ use Throwable;
  * thank-you card. A clean lead is also queued as one conversion for the website's tracking tools,
  * as far as the visitor's consent allows (Tracking\Leads\LeadConversions). Too many attempts from one IP
  * (an IPv6 line counted by its /64) are throttled with a plain-language message (no 429 dead end) and
- * never leave the page; so are tries past the website's hourly ceiling
+ * never leave the page (on a customer domain behind the customer's own Cloudflare the address is
+ * unknown: no per-address bucket, only counted); so are tries past the website's hourly ceiling
  * (`forms.lead_ceilings.submissions_per_site_per_hour`, counted per site_id).
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
@@ -47,6 +49,8 @@ final readonly class FormSubmissionController
 
     private const int SITE_DECAY_SECONDS = 3600;
 
+    private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
+
     public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions) {}
 
     public function __invoke(StoreLeadRequest $request, string $key): RedirectResponse
@@ -58,14 +62,22 @@ final readonly class FormSubmissionController
             return redirect()->to($this->ownPage($request))->withInput()->withErrors(['form' => __('forms.cross_site')]);
         }
 
-        $throttle = 'lead-submit:'.$form->id.'|'.ClientAddress::bucket((string) $request->ip());
+        $address = (string) $request->ip();
+        if (! TurnstileHosts::covers($request->getHost()) && ClientAddress::isCloudflareEdge($address)) {
+            // A customer domain behind the customer's own Cloudflare: the visitor's address is unknown, so
+            // there is no per-address bucket (it would hold every visitor of the domain); the website's
+            // ceiling below still applies. Counted per website and day, to see how often it happens.
+            RateLimiter::hit('lead-address-unknown:'.Cast::int($form->site_id).':'.now()->format('Ymd'), self::UNKNOWN_COUNT_SECONDS);
+        } else {
+            $throttle = 'lead-submit:'.$form->id.'|'.ClientAddress::bucket($address);
 
-        if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
-            return back()->withInput()->withErrors([
-                'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
-            ]);
+            if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
+                return back()->withInput()->withErrors([
+                    'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
+                ]);
+            }
+            RateLimiter::hit($throttle, self::DECAY_SECONDS);
         }
-        RateLimiter::hit($throttle, self::DECAY_SECONDS);
 
         $siteCeiling = 'lead-site:'.Cast::int($form->site_id);
         if (RateLimiter::hit($siteCeiling, self::SITE_DECAY_SECONDS) > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'))) {

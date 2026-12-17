@@ -198,7 +198,7 @@ it('holds back the owner\'s email past the website\'s hourly mail ceiling, keepi
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 3);
 });
 
-/** The limiter's counter store fails for the counters whose key starts with $prefix. */
+/** The limiter's store fails for the keys that start with $prefix (counters, used tokens). */
 function breakCounters(string $prefix): void
 {
     Cache::extend('broken-counters', fn () => Cache::repository(new class($prefix) extends ArrayStore
@@ -249,4 +249,56 @@ it('keeps the lead but holds back the owner\'s email when the mail counter fails
     expect(botLeads()->all())->toBe([['status' => 'new', 'is_spam' => false]]);
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 0);
     Exceptions::assertReported(RuntimeException::class);
+});
+
+// --- One token, one lead ------------------------------------------------------------------------------
+
+it('takes a Turnstile token for one lead only, even from another address', function (): void {
+    onWidgetHosts();
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'a.test'])]);
+
+    botSend(extra: ['cf-turnstile-response' => 'one-token'], ip: '203.0.113.1');
+    botSend(extra: ['cf-turnstile-response' => 'one-token'], ip: '203.0.113.2');
+
+    expect(botLeads()->pluck('status')->all())->toBe(['new', 'spam']);
+    Http::assertSentCount(1);
+});
+
+it('files the lead as spam, never unchecked, when the store of used tokens fails', function (): void {
+    Exceptions::fake();
+    onWidgetHosts();
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'a.test'])]);
+    breakCounters('turnstile-used:');
+
+    botSend(extra: ['cf-turnstile-response' => 'a-token']);
+
+    expect(botLeads()->pluck('status')->all())->toBe(['spam']);
+    Http::assertNothingSent();
+});
+
+// --- A customer domain behind the customer's own Cloudflare -------------------------------------------
+
+it('keeps no per-address bucket when a customer domain is reached through Cloudflare, but counts it and keeps the website ceiling', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 7]);
+
+    foreach (range(1, 7) as $i) {
+        botSend(ip: '104.16.0.10')->assertSessionHasNoErrors(); // a Cloudflare edge: every visitor looks alike
+    }
+    botSend(ip: '2606:4700::1')->assertSessionHasErrors('form'); // the website's ceiling still holds
+
+    expect(botLeads())->toHaveCount(7)
+        ->and(RateLimiter::attempts('lead-address-unknown:1:'.now()->format('Ymd')))->toBe(8);
+});
+
+it('keeps the per-address bucket for a Cloudflare edge address on a host the platform serves', function (): void {
+    onWidgetHosts();
+    Http::fake(['*siteverify*' => Http::response(['success' => true, 'hostname' => 'a.test'])]);
+
+    foreach (range(1, 5) as $i) {
+        botSend(extra: ['cf-turnstile-response' => 'token-'.$i], ip: '104.16.0.10')->assertSessionHasNoErrors();
+    }
+
+    botSend(extra: ['cf-turnstile-response' => 'token-6'], ip: '104.16.0.10')->assertSessionHasErrors('form');
+    expect(RateLimiter::attempts('lead-address-unknown:1:'.now()->format('Ymd')))->toBe(0);
 });
