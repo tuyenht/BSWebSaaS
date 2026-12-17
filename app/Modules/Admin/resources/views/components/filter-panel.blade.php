@@ -38,7 +38,8 @@
     //            `min-[900px]:hidden`; the media library's «Thư mục» while its folder column is hidden).
     //            rank: the section's place on the row (lowest first; the sheet keeps the order given).
     //            toggle: array{call: string, on: bool, label: string} — an on/off filter in place of options: a pressed
-    //            button on the row and a checkbox row in the sheet, both running the host's public method `call`.
+    //            button on the row and a checkbox row in the sheet, the first running the host's
+    //            public method `call`, the second bound to its property `model`.
     //            keep_empty: also offer the options with nothing in them (a place to go to, such as a folder). Otherwise
     //            an option whose count is 0 is left out unless it is chosen (Support\FilterChoices); the status groups
     //            (sheet) always show in full.
@@ -164,7 +165,7 @@
      x-init="$nextTick(() => { watch(); fit(); }); try { stopMorph = $wire.interceptMessage(({ onSuccess }) => onSuccess(({ onMorphed }) => onMorphed(() => { watch(); fit(); }))); } catch (e) {}">
     @foreach ($onRow as $section)
         @if ($section['toggle'] ?? null)
-            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec>
+            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec x-data="{ open: false }">
                 <button type="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}" aria-pressed="{{ $section['on'] ? 'true' : 'false' }}"
                         wire:click="{{ $section['toggle']['call'] }}" class="{{ $secPill }} {{ $secState($section['on']) }}">
                     @if ($section['icon'] ?? null)
@@ -181,7 +182,12 @@
                  open: false,
                  tally(on) { {{ $tallyJs }} },
                  show() { this.open = true; this.tally(true); this.whenShown(() => { this.place(); (this.$refs.panel.querySelector('input:checked') || this.$refs.panel.querySelector('input'))?.focus(); }); },
-                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); this.$nextTick(() => window.bsListTools?.fit(this.$root.closest('.list-filters'))); },
+                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); this.$nextTick(() => {
+                     const row = this.$root.closest('.list-filters');
+                     window.bsListTools?.fit(row);
+                     // the row may have moved this button into «Lọc thêm»: the focus goes there, never to the page
+                     if (back && ! this.$refs.button.getClientRects().length) row?.querySelector('[data-lf]')?.focus();
+                 }); },
                  // x-show reveals the panel a moment after open turns true, so wait until it is on screen
                  whenShown(fn, tries = 20) { this.$refs.panel.getClientRects().length || ! tries ? fn() : setTimeout(() => this.whenShown(fn, tries - 1), 16); },
                  place() { window.bsListTools?.place(this.$refs.panel); },

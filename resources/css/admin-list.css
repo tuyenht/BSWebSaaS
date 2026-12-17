@@ -1185,8 +1185,8 @@
     }
 
     /* «Lọc thêm» keeps the room of the count a first choice puts on it (the badge's own width and the gap before it), so
-       choosing never widens it under the member's hand. */
-    .list-filters[data-fmore='1'] [data-lf]:not(:has([data-lf-n])) [data-lf-t='more'] {
+       choosing never widens it under the member's hand. The phone count is in the page but hidden here, so it is no count. */
+    .list-filters[data-fmore='1'] [data-lf]:not(:has([data-lf-n]:not([data-lf-count-narrow]))) [data-lf-t='more'] {
         margin-inline-end: 1.625rem;
     }
 

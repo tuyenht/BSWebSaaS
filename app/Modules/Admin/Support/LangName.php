@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Lang;
 
 /**
  * The short name of a content language in the admin's own language ("Việt", "Anh"), the one every editor chip
- * and language row shows. A language with no short name reads as its upper-case code. Accessible names stay full.
+ * and language row shows (the menu editor keeps the code, as its board draws it). A language with no short name reads as its upper-case code. Accessible names stay full.
  */
 final class LangName
 {
