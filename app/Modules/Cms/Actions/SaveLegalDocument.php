@@ -115,8 +115,9 @@ final readonly class SaveLegalDocument
 
     /**
      * The spelling the website already stores for $issuer on another post, case ignored, or $issuer when
-     * none does, so one issuer is shown and suggested under one spelling. One lookup on the index
-     * (site_id, issuer_key, …).
+     * none does, so one issuer is shown and suggested under one spelling. When two spellings are
+     * stored (two first saves at once), the newest document's wins, the one the suggestions show.
+     * One lookup on the index (site_id, issuer_key, issued_on DESC, entry_id), read in its order.
      */
     private function spellingOf(string $issuer, int $entryId): string
     {
@@ -124,6 +125,8 @@ final readonly class SaveLegalDocument
             ->whereRaw('issuer_key = lower(?)', [$issuer])
             ->where('entry_id', '<>', $entryId)
             ->selectRaw('issuer::text as spelling')
+            ->orderByDesc('issued_on')
+            ->orderBy('entry_id')
             ->limit(1)
             ->toBase()
             ->value('spelling');
