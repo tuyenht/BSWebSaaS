@@ -54,14 +54,16 @@ function ldSwitch(int $siteId, bool $on): void
     );
 }
 
-/** The «Văn bản» section of the current website, with its category; returns the category. */
+/** The «Văn bản» section of the current website, with its own category and a type under it; returns the type. */
 function ldSection(): Taxonomy
 {
     $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
     $category->translations()->create(['locale' => 'vi', 'name' => 'Văn bản', 'slug' => 'van-ban']);
     ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+    $type = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $category->id]);
+    $type->translations()->create(['locale' => 'vi', 'name' => 'Loại', 'slug' => 'loai']);
 
-    return $category;
+    return $type->fresh();
 }
 
 /** A published post of the current website under $category. */
@@ -85,9 +87,9 @@ function ldEditor(): User
     return $user->fresh();
 }
 
-function ldData(string $number, string $issued = '2026-03-01', string $issuer = 'Chính phủ', ?string $effective = null, LegalDocumentValidity $validity = LegalDocumentValidity::InForce): LegalDocumentData
+function ldData(?string $number, ?string $issued = '2026-03-01', ?string $issuer = 'Chính phủ', ?string $effective = null, LegalDocumentValidity $validity = LegalDocumentValidity::InForce): LegalDocumentData
 {
-    return new LegalDocumentData($number, CarbonImmutable::parse($issued), $issuer, $effective === null ? null : CarbonImmutable::parse($effective), $validity);
+    return new LegalDocumentData($number, $issued === null ? null : CarbonImmutable::parse($issued), $issuer, $effective === null ? null : CarbonImmutable::parse($effective), $validity);
 }
 
 function ldSave(Entry $entry, LegalDocumentData $data, User $actor, ?Closure $withEntry = null): LegalDocumentDetail
@@ -489,4 +491,124 @@ it('opens the section\'s list from an address only while the plan includes it', 
     ldSwitch(1, true);
     $open()->assertSet('entryType', 'post')->assertSet('viewKey', 'entries.post.'.LegalDocumentSection::KEY)->assertSee('Nghị định riêng');
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY)))->toBeFalse();
+});
+
+it('keeps an unfinished draft, an empty text as nothing, and a partly expired document', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $draft = ldPost(ldSection(), 'Văn bản đang soạn');
+        $draft->update(['status' => 'draft']);
+
+        $row = ldSave($draft, ldData('  ', null, ''), $editor)->refresh();
+        expect([$row->doc_number, $row->issued_on, $row->issuer, $row->year(), $row->inForceFrom()])->toBe([null, null, null, null, null])
+            ->and($row->notYetInForce())->toBeFalse();
+
+        // two drafts with the same number and no day issued do not clash; runs of spaces become one
+        $twin = ldPost(Taxonomy::query()->firstOrFail(), 'Văn bản thứ hai');
+        $twin->update(['status' => 'draft']);
+        ldSave($twin, ldData('QĐ   15/2026', null, null), $editor);
+        $row = ldSave($draft, ldData(" QĐ \t 15/2026 ", null, null), $editor)->refresh();
+        expect($row->doc_number)->toBe('QĐ 15/2026')
+            ->and(LegalDocumentDetail::query()->count())->toBe(2);
+
+        $row = ldSave($draft, ldData('QĐ 15/2026', '2026-03-01', 'Bộ  Tài chính', '2026-01-01', LegalDocumentValidity::Partial), $editor)->refresh();
+        expect($row->validity)->toBe(LegalDocumentValidity::Partial)
+            ->and($row->issuer)->toBe('Bộ Tài chính')
+            ->and($row->inForceFrom()?->toDateString())->toBe('2026-01-01');   // retroactive
+    });
+});
+
+it('refuses a day issued after today and reads "not yet in force" from the day in force, both in the website\'s time zone', function (): void {
+    ldSwitch(1, true);
+    // 18:00 UTC is already the next day in Vietnam
+    $this->travelTo(CarbonImmutable::parse('2026-03-01 18:00:00', 'UTC'));
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Văn bản mới');
+
+        expect(ldRejection(fn () => ldSave($post, ldData('1/2026', '2026-03-03'), $editor)))->toBe('issued_in_future')
+            ->and(LegalDocumentDetail::query()->count())->toBe(0)
+            ->and(ldRejection(fn () => ldSave($post, ldData('1/2026', '2026-03-02', effective: '2026-03-03'), $editor)))->toBeNull();
+        $row = LegalDocumentDetail::query()->firstOrFail();
+        expect($row->notYetInForce())->toBeTrue();
+
+        $this->travelTo(CarbonImmutable::parse('2026-03-02 17:00:00', 'UTC'));   // midnight there
+        expect($row->notYetInForce())->toBeFalse();
+    });
+});
+
+it('checks for a duplicate on a draft too, and says when the other document is in the Trash', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $category = ldSection();
+        $first = ldPost($category, 'Văn bản đầu');
+        ldSave($first, ldData('15/2026/NĐ-CP'), $editor);
+        $draft = ldPost($category, 'Bản nháp');
+        $draft->update(['status' => 'draft']);
+
+        $clash = ldDuplicate(fn () => ldSave($draft, ldData('15/2026/nđ-cp'), $editor));
+        app()->setLocale('vi');
+        expect($clash?->otherEntryUlid)->toBe($first->ulid)
+            ->and($clash?->otherInTrash)->toBeFalse()
+            ->and($clash?->userMessage())->toContain('15/2026/nđ-cp')->toContain('Chính phủ')->toContain('2026')->not->toContain('Thùng rác');
+
+        $first->delete();
+        $clash = ldDuplicate(fn () => ldSave($draft, ldData('15/2026/NĐ-CP'), $editor));
+        expect($clash?->otherEntryUlid)->toBe($first->ulid)
+            ->and($clash?->otherInTrash)->toBeTrue()
+            ->and($clash?->userMessage())->toContain('đang ở Thùng rác');
+    });
+});
+
+it('pages across the drafts with no day issued, each document once', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $category = ldSection();
+        foreach ([['1', '2026-03-01'], ['2', null], ['3', '2026-05-01'], ['4', null], ['5', null], ['6', '2026-03-01']] as [$number, $issued]) {
+            $post = ldPost($category, "Văn bản {$number}");
+            $post->update(['status' => 'draft']);
+            ldSave($post, ldData($number, $issued, $number === '5' ? null : 'Chính phủ'), $editor);
+        }
+        $list = app(LegalDocumentList::class);
+        $walk = function (int $limit, ?string $issuer = null) use ($list): array {
+            $seen = [];
+            $after = null;
+            do {
+                $page = $list->page('vi', issuer: $issuer, after: $after, limit: $limit);
+                $seen = [...$seen, ...$page['rows']->pluck('doc_number')->all()];
+                $after = $page['cursor'];
+            } while ($after !== null && count($seen) < 20);
+
+            return $seen;
+        };
+
+        foreach ([1, 2, 3, 4, 10] as $limit) {
+            expect($walk($limit))->toBe(['2', '4', '5', '3', '1', '6'])
+                ->and($walk($limit, 'chính phủ'))->toBe(['2', '4', '3', '1', '6']);
+        }
+        expect($list->page('vi', year: 2026)['rows'])->toHaveCount(3)
+            ->and($list->issuers())->toBe(['Chính phủ']);
+    });
+});
+
+it('finds a document by any part of its number, with or without the type word', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $category = ldSection();
+        $decision = ldPost($category, 'Quy chế làm việc');
+        $circular = ldPost($category, 'Hướng dẫn thủ tục');
+        ldSave($decision, ldData('15/2026/QĐ-UBND', '2026-03-01', 'UBND tỉnh'), $editor);
+        ldSave($circular, ldData('08/2026/TT-BTC', '2026-03-02', 'Bộ Tài chính'), $editor);
+
+        foreach (['15/2026', 'QĐ 15/2026', 'qd 15/2026', '15/2026/QĐ-UBND', 'qđ-ubnd', 'ubnd 15'] as $typed) {
+            expect(ldFound($typed))->toBe([$decision->id], $typed);
+        }
+        expect(ldFound('08/2026'))->toBe([$circular->id])
+            ->and(ldFound('TT-BTC'))->toBe([$circular->id])
+            ->and(ldFound('15/2027'))->toBe([]);
+    });
 });

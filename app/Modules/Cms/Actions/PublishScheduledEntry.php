@@ -3,12 +3,14 @@
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,6 +37,7 @@ final readonly class PublishScheduledEntry
         private EntryWorkflowResolver $workflows,
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -43,6 +46,7 @@ final readonly class PublishScheduledEntry
      *              nothing was written
      *
      * @throws WorkflowGovernedException an active workflow governs this entry — only a transition may publish it
+     * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website (nothing was written)
      */
     public function handle(Entry $entry): bool
     {
@@ -87,6 +91,8 @@ final readonly class PublishScheduledEntry
         if ($this->workflows->forEntry($entry) !== null) {
             throw new WorkflowGovernedException;
         }
+        // every language goes live below, so each one's title is asked for
+        $this->documents->guard($entry);
 
         $entry->update(['status' => 'published']);
 

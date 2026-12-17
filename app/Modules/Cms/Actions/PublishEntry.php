@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -11,6 +12,7 @@ use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +41,7 @@ final readonly class PublishEntry
         private EntryNotifier $notifier,
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -51,6 +54,7 @@ final readonly class PublishEntry
      *
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
+     * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
      */
     public function handle(Entry $entry, string $locale, User $actor): string
     {
@@ -67,6 +71,7 @@ final readonly class PublishEntry
      *
      * @throws AuthorizationException the actor may neither publish nor send this entry
      * @throws WorkflowGovernedException a workflow governs this entry — move it via a transition
+     * @throws IncompleteLegalDocumentException an official document that lacks something it needs on the website
      */
     public function attempt(Entry $entry, string $locale, User $actor): array
     {
@@ -103,6 +108,8 @@ final readonly class PublishEntry
         if ($gate->allows('publish', $entry)) {
             // past its end time it would be taken down again at once: the end time is moved or cleared first
             ExpiredContentException::guard($entry->expires_at);
+            // an official document goes up with its number, day, issuer and the rest, or not at all
+            $this->documents->guard($entry, $locale);
             $moved = $from !== 'published' || $translation->status !== 'published';
 
             // Atomic: a RouteConflictException from sync must roll back the status flip, or the

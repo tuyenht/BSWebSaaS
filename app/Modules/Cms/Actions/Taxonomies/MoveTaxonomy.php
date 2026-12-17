@@ -15,6 +15,8 @@ use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
@@ -61,6 +63,7 @@ final readonly class MoveTaxonomy
         private CurrentSite $site,
         private CategoryLimitGuard $limits,
         private CategoryPublicCounts $publicCounts,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -104,6 +107,10 @@ final readonly class MoveTaxonomy
             }
             if ($leaving && ! $evenIfSectionChanges) {
                 throw new TaxonomyChangeRejectedException('section_changed');
+            }
+
+            if ($reparented && $this->bringsUnfinishedDocuments($taxonomy, $parent, array_keys($branch))) {
+                throw new TaxonomyChangeRejectedException('documents_incomplete');
             }
 
             $siblings = $this->siblings($taxonomy->vocabulary, $newParent, except: $taxonomy->id);
@@ -173,10 +180,41 @@ final readonly class MoveTaxonomy
             return false;
         }
 
-        $following = Taxonomy::query()->whereKey($branch)->get()
-            ->filter(fn (Taxonomy $category): bool => $this->sections->forCategory($category) === $before)
+        return $this->relinker->hasPrimaryPosts($this->following($branch, $before));
+    }
+
+    /**
+     * Whether the move brings a live post with no complete document's facts into the «Văn bản» section:
+     * a post is there only with them (LegalDocumentPublication).
+     *
+     * @param  list<int>  $branch
+     */
+    private function bringsUnfinishedDocuments(Taxonomy $taxonomy, ?Taxonomy $parent, array $branch): bool
+    {
+        if ($parent === null || ($this->sections->forCategory($parent)['key'] ?? null) !== LegalDocumentSection::KEY
+            || $this->sections->boundAmong([$taxonomy->id]) !== []) {
+            return false;
+        }
+        $before = $this->sections->forCategory($taxonomy);
+
+        return ($before['key'] ?? null) !== LegalDocumentSection::KEY
+            && $this->documents->strandsPublicPosts($this->following($branch, $before));
+    }
+
+    /**
+     * The categories of the branch that take their section from the moved one (those now in $section): a
+     * section root inside the branch, and what is below it, keeps its own.
+     *
+     * @param  list<int>  $branch
+     * @param  array{key: string, type: string}|null  $section
+     * @return list<int>
+     */
+    private function following(array $branch, ?array $section): array
+    {
+        $ids = Taxonomy::query()->whereKey($branch)->get()
+            ->filter(fn (Taxonomy $category): bool => $this->sections->forCategory($category) === $section)
             ->modelKeys();
 
-        return $this->relinker->hasPrimaryPosts(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $following)));
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $ids));
     }
 }

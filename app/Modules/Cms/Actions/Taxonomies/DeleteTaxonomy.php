@@ -23,6 +23,8 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -84,6 +86,7 @@ final readonly class DeleteTaxonomy
         private CategoryScopes $scopes,
         private CategoryLimitGuard $limits,
         private BlockMediaUsage $usage,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -133,6 +136,10 @@ final readonly class DeleteTaxonomy
             }
             if (! $evenIfSectionChanges && $this->relinker->hasPrimaryPosts($this->ids($leaving))) {
                 throw new TaxonomyChangeRejectedException('section_changed');
+            }
+
+            if ($this->leavesUnfinishedDocuments($deleted, $targetId)) {
+                throw new TaxonomyChangeRejectedException('documents_incomplete');
             }
 
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
@@ -394,6 +401,30 @@ final readonly class DeleteTaxonomy
             SQL, [$targetId, $site, ...$deleted]);
 
         return Cast::int(MemberCategoryScope::query()->where('site_id', $site)->whereIn('taxonomy_id', $deleted)->delete());
+    }
+
+    /**
+     * Whether the delete would leave a live post in the «Văn bản» section without what a document there
+     * must have (LegalDocumentPublication): brought in without complete facts, or without a type, when
+     * the posts go to the section's own category or the type is deleted with no other category chosen.
+     *
+     * @param  list<int>  $deleted
+     */
+    private function leavesUnfinishedDocuments(array $deleted, ?int $targetId): bool
+    {
+        $there = fn (Taxonomy $category): bool => ($this->sections->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY;
+        $categories = Taxonomy::query()->whereKey($deleted)->get();
+        if ($targetId === null) {
+            return $this->documents->strandsPublicPosts($this->ids(array_values($categories->filter($there)->all())), losesType: true);
+        }
+        $target = Taxonomy::query()->whereKey($targetId)->first();
+        if (! $target instanceof Taxonomy || ! $there($target)) {
+            return false;
+        }
+
+        return $this->documents->isSectionItself($targetId)
+            ? $this->documents->strandsPublicPosts($deleted, losesType: true)
+            : $this->documents->strandsPublicPosts($this->ids(array_values($categories->reject($there)->all())));
     }
 
     /**

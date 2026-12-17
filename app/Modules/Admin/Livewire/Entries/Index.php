@@ -34,6 +34,7 @@ use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
@@ -720,6 +721,10 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the move, the action refuses it
 
             return;
+        } catch (IncompleteLegalDocumentException $refused) {
+            $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
+
+            return;
         } catch (ExpiredContentException $refused) {
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
@@ -775,6 +780,10 @@ final class Index extends Component
             $this->move($entry, $key, $note);
         } catch (InvalidTransitionException) {
             $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
+
+            return;
+        } catch (IncompleteLegalDocumentException $refused) {
+            $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
         } catch (ExpiredContentException $refused) {
@@ -2093,7 +2102,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2145,7 +2154,7 @@ final class Index extends Component
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
@@ -2337,6 +2346,8 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
+        } catch (IncompleteLegalDocumentException) {
+            return 'entries.bulk_document_incomplete'; // an official document without all its facts
         } catch (EntryCapReachedException) {
             return 'entries.err_cap_full';    // the plan holds no more pages and posts: said once, in the plan's words
         } catch (AuthorizationException) {
@@ -2430,7 +2441,7 @@ final class Index extends Component
      * default when it has that text, otherwise its first translation (a post written only in another
      * language would otherwise fail on the missing default text).
      *
-     * @throws InvalidTransitionException|AuthorizationException|RouteConflictException|EntryNotGovernedException
+     * @throws InvalidTransitionException|AuthorizationException|RouteConflictException|EntryNotGovernedException|IncompleteLegalDocumentException
      */
     private function move(Entry $entry, string $key, string $note): void
     {
