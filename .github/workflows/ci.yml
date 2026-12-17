@@ -32,7 +32,7 @@ jobs:
   # Pull requests only: says which of the jobs below this change needs. Plain git on the checked-out
   # merge commit — no third-party action.
   #   code  = 'false' → only documents changed: nothing below runs, and this job is the green result.
-  #   pages = 'false' → nothing that can change a rendered page: the `cwv` job is skipped.
+  #   pages = 'false' → nothing that can change a rendered page: the `cwv` and `admin-a11y` jobs are skipped.
   # Fail closed: the jobs below skip only on a literal 'false'. If this job fails, or does not run
   # (nightly, manual), its outputs are empty and everything runs. A path this list does not name
   # counts as code that can change a page.
@@ -74,12 +74,12 @@ jobs:
               # (.claude/settings.json is config, so it is not on this line.)
               docs/*|plans/*.md|.claude/*.md|CLAUDE.md|README.md|LICENSE)
                 ;;
-              # The local wrapper around the admin a11y scan lives with the files `cwv` runs.
+              # The local wrapper around the admin a11y scan lives with the files `admin-a11y` runs.
               scripts/admin-preview/*)
                 code=true
                 pages=true
                 ;;
-              # Code no page is rendered from: the four Pest suites (`cwv` runs tests/Tools only),
+              # Code no page is rendered from: the four Pest suites (`admin-a11y` runs tests/Tools only),
               # the shard times they are split by, and the host-side Python and shell tools.
               tests/Unit/*|tests/Feature/*|tests/Arch/*|tests/Concurrency/*|tests/.pest/*|scripts/*.py|scripts/*.sh)
                 code=true
@@ -755,6 +755,101 @@ jobs:
           node scripts/storefront/tap-check.mjs --chrome="${{ steps.chrome.outputs.chrome-path }}" --widths=320,390 --expect-arrows=/do-kiem
           --ignore-certificate-errors
           "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo"
+
+  # A job of its own, beside `cwv`: it needs neither Chrome nor the measurement site, and after the steps
+  # of `cwv` it made the longest job of a run two minutes longer. Same condition, same gate (a red job is a
+  # red run).
+  admin-a11y:
+    name: Admin a11y (axe · rendered screens)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.pages != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: bswebsaas
+          POSTGRES_USER: bsweb
+          POSTGRES_PASSWORD: secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bsweb -d bswebsaas"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: bswebsaas
+      DB_USERNAME: app_user
+      DB_PASSWORD: app_secret
+      DB_ADMIN_HOST: 127.0.0.1
+      DB_ADMIN_PORT: 5432
+      DB_ADMIN_USERNAME: bsweb
+      DB_ADMIN_PASSWORD: secret
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+      # phpunit.xml sets these for the Pest run in `pest`; this job calls `artisan`
+      # commands directly (no Pest), so the fail-closed guards (PepperedArgon2IdHasher,
+      # SecretCipher) need their own values here. Same test-only strings phpunit.xml uses,
+      # not secrets.
+      AUTH_PASSWORD_PEPPER: test-only-pepper-not-a-secret
+      SETTINGS_ENCRYPTION_KEY: test-only-settings-key-32bytes!!
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, pgsql, redis, intl, zip, bcmath, gd, pcntl, sodium
+          coverage: none
+          tools: composer:v2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Install JS dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build assets (Vite + Tailwind 4)
+        run: pnpm run build
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Migrate (PostgreSQL + extensions + restricted app role)
+        run: php artisan migrate --database=pgsql_admin --force
 
       # Admin a11y: render the admin screens as a seeded owner (no login, no 2FA, no real env —
       # tests/Tools/RenderAdminPreviewTest.php) and gate them on STRUCTURAL WCAG 2A/2AA with axe in
