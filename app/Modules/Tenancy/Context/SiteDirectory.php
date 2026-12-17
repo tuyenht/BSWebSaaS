@@ -120,6 +120,27 @@ final readonly class SiteDirectory
     }
 
     /**
+     * The customer's own domain a running website is read at right now: its primary, verified, still
+     * pointing here, with HTTPS on. Null for a website that goes by its platform subdomain, is not
+     * open, or is gone. Read from the database, for a caller outside any tenant context.
+     */
+    public function ownDomainInService(int $siteId): ?string
+    {
+        $host = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('kind', 'custom')
+            ->where('is_primary', true)
+            ->where('is_redirect', false)
+            ->where('ssl_status', 'active')
+            ->whereNotNull('verified_at')
+            ->whereNull('failing_since')
+            ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
+            ->value('hostname');
+
+        return is_string($host) && $host !== '' ? strtolower($host) : null;
+    }
+
+    /**
      * Every host name of the site that $host resolves to (SiteResolver: a live name, also one that
      * only redirects), or [] when it resolves to none.
      *

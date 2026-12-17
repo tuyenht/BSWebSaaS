@@ -60,6 +60,14 @@ return [
         'purge_token' => env('CLOUDFLARE_PURGE_TOKEN'),
     ],
 
+    // IndexNow: tells Bing, Yandex and others which public pages of a website on its own domain
+    // changed (Storefront\IndexNow). On in production only, so a test or a local copy never announces a
+    // page; INDEXNOW_ENABLED overrides. The protocol takes at most 10,000 addresses a call.
+    'indexnow' => [
+        'enabled' => (bool) env('INDEXNOW_ENABLED', env('APP_ENV', 'production') === 'production'),
+        'urls_per_call' => 10000,
+    ],
+
     // Meta's Graph API, for a website's leads sent to the Conversions API (Storefront Tracking\Leads).
     // A version works for about two years: developers.facebook.com/docs/graph-api/changelog/versions
     // (read 09/12/2026) gives v25.0 «available until» 29/07/2028. Fixed here, not in .env, so the

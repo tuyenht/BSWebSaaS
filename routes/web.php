@@ -106,6 +106,7 @@ use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Storefront\IndexNow\IndexNowKey;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
@@ -674,6 +675,17 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
     return response($seo->robotsTxt($sitemap), 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+
+// The website's IndexNow key, read by the search engines to check that an announcement of its pages
+// (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
+// is an ordinary address (a stored redirect, else the 404), as it is without this route.
+Route::get('/{key}.txt', function (Request $request, CurrentSite $site, string $key) {
+    if (! hash_equals(IndexNowKey::of($site->id()), $key)) {
+        return app(StorefrontController::class)($request);
+    }
+
+    return response($key, 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
+})->where('key', IndexNowKey::PATTERN)->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // ── Addresses that are no admin screen (design board 25: "địa chỉ lạ về Tổng quan + thông báo").
 //    Fallback routes: every other route (a package's too) is tried first, so an existing screen
