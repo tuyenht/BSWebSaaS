@@ -546,10 +546,14 @@ s2() { # Valkey: commit and Valkey together; app, horizon, scheduler are not tou
     # before the merge: a compose error stops here with prod untouched (at OLD it shows Valkey as it runs; the real
     # `up` below is --no-deps on valkey alone)
     [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
+    # files left by an interrupted earlier merge would make `merge --ff-only` refuse: stop while nothing has changed
+    [ "$head" = "$TARGET" ] || [ -z "$(added_left)" ] || die "cây prod còn tệp của lần chạy trước bị ngắt: $(added_left | tr '\n' ' '). Chưa đổi gì; nhắn AI"
     MIXED=1
     HINT="Website có thể đang lỗi. Lùi ngay, không cần chờ AI: bash $SELF rollback ; rồi nhắn AI"
     [ "$head" = "$TARGET" ] || git -C "$PROD" merge -q --ff-only "$TARGET"
     expect "commit prod" "$(git -C "$PROD" rev-parse HEAD)" "$TARGET"
+    # the compose file Valkey is about to be recreated from is TARGET's: preview it too (code-only state, nothing restarted)
+    [ "$(ctr_img "$VK")" = "$VK_NEW" ] || dry_up valkey
     if [ "$(ctr_img "$VK")" != "$VK_NEW" ]; then
         [ -s "$STATE/keys" ] || { dbsize > "$STATE/keys"; [ "$(cat "$STATE/keys")" -gt 0 ] || die "không đọc được số khóa của Valkey"; }
         echo "     số khóa ngay trước khi đổi: $(cat "$STATE/keys")"
