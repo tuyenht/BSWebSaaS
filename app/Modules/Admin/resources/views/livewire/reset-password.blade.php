@@ -18,11 +18,25 @@
         @enderror
 
         <form wire:submit="resetPassword" class="auth-form" novalidate>
-            <div class="auth-input-group">
+            {{-- The field icons and show-password buttons stay from the page before the board (not drawn on it). --}}
+            <div class="auth-input-group" x-data="{ show: false }">
                 <label class="auth-label" for="password">{{ __('auth.new_password') }}</label>
                 <div class="auth-input-wrap">
-                    <input id="password" class="auth-input auth-input--no-icon-left auth-input--no-action-right" type="password"
+                    <div class="auth-input-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect stroke-linecap="round" stroke-linejoin="round" x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                    </div>
+                    <input id="password" class="auth-input" :type="show ? 'text' : 'password'" type="password"
                            wire:model="password" autocomplete="new-password" autofocus aria-describedby="password-hint">
+                    <div class="auth-input-action">
+                        <button type="button" class="auth-eye-btn" @click="show = !show" aria-controls="password"
+                                aria-label="{{ __('admin.account.pw_show') }}" :aria-label="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))">
+                            <svg x-show="!show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
+                            <svg x-show="show" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
+                        </button>
+                    </div>
                 </div>
                 <p class="rp-hint" id="password-hint">{{ __('auth.reset_password_hint', ['min' => $minLength]) }}</p>
                 @error('password')
@@ -30,11 +44,24 @@
                 @enderror
             </div>
 
-            <div class="auth-input-group">
+            <div class="auth-input-group" x-data="{ show: false }">
                 <label class="auth-label" for="password_confirmation">{{ __('auth.reset_confirm_label') }}</label>
                 <div class="auth-input-wrap">
-                    <input id="password_confirmation" class="auth-input auth-input--no-icon-left auth-input--no-action-right" type="password"
+                    <div class="auth-input-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect stroke-linecap="round" stroke-linejoin="round" x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                    </div>
+                    <input id="password_confirmation" class="auth-input" :type="show ? 'text' : 'password'" type="password"
                            wire:model="password_confirmation" autocomplete="new-password">
+                    <div class="auth-input-action">
+                        <button type="button" class="auth-eye-btn" @click="show = !show" aria-controls="password_confirmation"
+                                aria-label="{{ __('admin.account.pw_show') }}" :aria-label="show ? @js(__('admin.account.pw_hide')) : @js(__('admin.account.pw_show'))">
+                            <svg x-show="!show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
+                            <svg x-show="show" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -43,6 +70,10 @@
                 <span wire:loading wire:target="resetPassword">{{ __('auth.processing') }}</span>
             </button>
         </form>
+
+        <div style="text-align:center;margin-top:18px">
+            <a href="{{ $plane::route('login') }}" style="color:#3b82f6;font-size:13px;text-decoration:none">← {{ __('auth.back_to_login') }}</a>
+        </div>
     @elseif ($state === 'dead')
         @php
             [$head, $text] = match (true) {

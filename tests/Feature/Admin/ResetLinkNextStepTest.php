@@ -105,6 +105,13 @@ it('shows a link that holds as «Đặt mật khẩu mới» for the account, it
         ->assertSee('Nhập lại mật khẩu mới')
         ->assertSee('Đặt mật khẩu')
         ->assertDontSee('Gửi liên kết mới')
+        // kept from the page before the board: the field icons, a show-password button on each field
+        // (named for what it does) and the way back to sign-in
+        ->assertSeeHtml('aria-controls="password"')
+        ->assertSeeHtml('aria-controls="password_confirmation"')
+        ->assertSeeHtml('aria-label="Hiện mật khẩu"')
+        ->assertSeeHtml('class="auth-input-icon"')
+        ->assertSee('Quay lại Đăng nhập')
         ->assertNotDispatched('auth-focus');
 
     // the hint states the rule the submit applies
