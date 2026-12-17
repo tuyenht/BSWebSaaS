@@ -46,12 +46,12 @@ use Livewire\Component;
  *    adds its next rows at once, as the board shows a group alone in full.
  *  - The rows found are kept with the page (locked) and drawn again from there: «Xem thêm» reads only
  *    the next rows, a filter of the groups reads nothing. New words or a language search again.
- *  - Every action that reads the search (typing, a language, «Xem thêm», a group chosen) counts once toward
- *    the member's per-minute allowance; it is the drop-down's own (QuickSearchController::LIMITER, the same
+ *  - Every action that reads the search (typing, a language, «Xem thêm», a group chosen) costs one hit of
+ *    the member's per-minute allowance (a request with several calls pays for each); it is the drop-down's own (QuickSearchController::LIMITER, the same
  *    counter), so the page and the drop-down share one limit of PER_MINUTE a minute per member, over every website.
  *    Past it nothing is searched: the board's «Tìm hơi nhanh — đợi một chút» shows the real limit and the
  *    seconds the limiter still asks for (counting down; at 0 the page searches again), the words stay in the
- *    field, the filters and the total line are hidden and the rows already found are kept.
+ *    field and the filters, the total line and the rows are hidden (the rows are dropped with their cursors).
  */
 #[Layout('admin::layouts.app')]
 final class SearchResults extends Component
@@ -68,9 +68,6 @@ final class SearchResults extends Component
 
     #[Url(as: 'q', except: '')]
     public string $q = '';
-
-    /** Whether this request's one search of the allowance was granted (null: not asked yet; a component lives one request). */
-    private ?bool $allowed = null;
 
     /** The last search asked for was refused by the per-minute limit: the page shows «Tìm hơi nhanh». */
     #[Locked]
@@ -176,7 +173,7 @@ final class SearchResults extends Component
         }
         $before = count($this->groups[$at]['hits']);
         $this->more($user, $at);
-        if ($this->groups[$at]['next'] === null && count($this->groups[$at]['hits']) > $before) {
+        if (isset($this->groups[$at]) && $this->groups[$at]['next'] === null && count($this->groups[$at]['hits']) > $before) {
             // the button that was pressed goes away: the focus moves to the first row added
             $this->added = [$key, $before];
             $this->dispatch('ks-focus-new');
@@ -199,8 +196,9 @@ final class SearchResults extends Component
             'words' => $words,
             'searched' => $searched,
             'limited' => $limited,
-            // the seconds the limiter still asks for, read when the page is drawn (never a sample figure)
-            'wait' => $limited ? max(1, RateLimiter::availableIn(QuickSearchController::limiterKey(Cast::int(Auth::id())))) : 0,
+            // the seconds the limiter still asks for, read when the page is drawn (never a sample figure); it counts down
+            // whole seconds, so one more is shown: the card never says 0 while the limit still holds
+            'wait' => $limited ? RateLimiter::availableIn(QuickSearchController::limiterKey(Cast::int(Auth::id()))) + 1 : 0,
             'filtered' => $filtered,
             'languages' => $this->languages(),
             'typeChips' => [
@@ -262,7 +260,7 @@ final class SearchResults extends Component
             return;
         }
         if (! $this->spend($user)) {
-            return;   // past the limit: nothing is searched, the rows found before are kept
+            return;   // past the limit: nothing is searched
         }
         $this->groups = [];
         $found = app(AdminSearch::class)->overview($query, $user);
@@ -290,7 +288,7 @@ final class SearchResults extends Component
     private function more(User $user, int $at): void
     {
         if (! $this->spend($user)) {
-            return;
+            return;   // spend() dropped the rows: no cursor outlives the allowance
         }
         $group = app(AdminSearch::class)->more($this->query(), $user, $this->groups[$at]['key'], $this->groups[$at]['next']);
         if ($group === null) {
@@ -402,20 +400,22 @@ final class SearchResults extends Component
     }
 
     /**
-     * One search of the member's allowance, once per request: the drop-down's own counter
-     * (QuickSearchController::limiterKey), so both share PER_MINUTE a minute. The hit is atomic (it returns
-     * the count); past the limit it is refused and the page shows «Tìm hơi nhanh» ($limited).
+     * One hit of the member's allowance for each search that is about to run (the overview, or a group's next
+     * rows): the drop-down's own counter (QuickSearchController::limiterKey), so both share PER_MINUTE a minute,
+     * and a request that carries several calls pays for each. The hit is atomic (it returns the count); past the
+     * limit it is refused, the page shows «Tìm hơi nhanh» ($limited), and the rows and cursors found before are
+     * dropped, so no later «Xem thêm» can read from a cursor that belongs to other words.
      */
     private function spend(User $user): bool
     {
-        if ($this->allowed !== null) {
-            return $this->allowed;
-        }
         $hits = RateLimiter::hit(QuickSearchController::limiterKey(Cast::int($user->id)), 60);
-        $this->allowed = $hits <= QuickSearchController::PER_MINUTE;
-        $this->limited = ! $this->allowed;
+        $allowed = $hits <= QuickSearchController::PER_MINUTE;
+        $this->limited = ! $allowed;
+        if (! $allowed) {
+            $this->groups = [];
+        }
 
-        return $this->allowed;
+        return $allowed;
     }
 
     /** A group key from the browser: the screens, products, members, settings or a content section's (else the field `key` is refused). */

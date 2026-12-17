@@ -100,6 +100,8 @@ it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» 
     // lost connection: an alert in the danger ink with its icon (never colour alone) and a «Thử lại» button
     $error = $drop->querySelector('[x-show="status === \'error\'"]');
     $retry = $error?->querySelector('button');
+    // the error line is still read out through the shared live region
+    expect($html)->toContain("(status === 'error' ? ")->toContain('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.');
     expect($error?->getAttribute('role'))->toBe('alert')
         ->and($error?->getAttribute('class'))->toContain('text-danger-text')
         ->and($error?->querySelector('svg'))->not->toBeNull()

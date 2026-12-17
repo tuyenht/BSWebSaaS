@@ -80,10 +80,10 @@
                 {{-- a new key on every drawing: the countdown starts again from the limiter's own seconds --}}
                 <div x-ignore wire:ignore.self data-bs-lazy="bsSearchWait" x-data="bsSearchWait({{ $wait }})" wire:key="ks-wait-{{ $wait }}-{{ \Illuminate\Support\Str::random(6) }}">
                     <x-bs-admin::state-card state="limit" icon="ri-timer" :title="__('admin.search_page.limit_title')" data-ks-state="limit">
-                        <p x-text="say({{ \Illuminate\Support\Js::from($waitLine) }})">{{ trans_choice('admin.search_page.limit_text', $wait, ['seconds' => $wait, 'limit' => $per]) }}</p>
+                        <p aria-live="off" x-text="say({{ \Illuminate\Support\Js::from($waitLine) }})">{{ trans_choice('admin.search_page.limit_text', $wait, ['seconds' => $wait, 'limit' => $per]) }}</p>
                         <x-slot:actions>
                             <x-bs-admin::button variant="outline" color="secondary" aria-disabled="true" data-ks-wait>
-                                <x-bs-admin::icon name="ri-time" class="size-ic" /><span x-text="say({{ \Illuminate\Support\Js::from($waitButton) }})">{{ trans_choice('admin.search_page.limit_button', $wait, ['seconds' => $wait]) }}</span>
+                                <x-bs-admin::icon name="ri-time" class="size-ic" /><span aria-live="off" x-text="say({{ \Illuminate\Support\Js::from($waitButton) }})">{{ trans_choice('admin.search_page.limit_button', $wait, ['seconds' => $wait]) }}</span>
                             </x-bs-admin::button>
                         </x-slot:actions>
                     </x-bs-admin::state-card>

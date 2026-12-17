@@ -15,7 +15,7 @@
     $tile = $full ? 'size-[2.125rem] rounded-md' : 'size-[1.875rem] rounded-[0.4375rem]';
     $glyph = $full ? 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]' : 'size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]';
     $pad = $full ? 'px-4' : 'px-[0.9375rem]';
-    $quickText = ['found' => __('admin.search_quick_found'), 'none' => __('admin.search_quick_none')];
+    $quickText = ['found' => __('admin.search_quick_found'), 'none' => __('admin.search_quick_none'), 'error' => __('admin.search_quick_error')];
 @endphp
 <div id="{{ $id }}-head" @class([
     $pad, 'pt-2.5 pb-1.5 text-caption text-text-muted',
@@ -58,8 +58,7 @@
     </template>
 </div>
 <div x-show="status === 'done' && rows.length === 0" class="{{ $pad }} py-2.5 text-small text-text-muted">{{ __('admin.search_quick_none') }}</div>
-{{-- the error line is read out as an alert of its own --}}
-<x-bs-admin::sr-live x-text="status === 'done' ? (rows.length ? {{ Js::from($quickText['found']) }}.replace(':count', rows.length) : {{ Js::from($quickText['none']) }}) : ''" />
+<x-bs-admin::sr-live x-text="status === 'done' ? (rows.length ? {{ Js::from($quickText['found']) }}.replace(':count', rows.length) : {{ Js::from($quickText['none']) }}) : (status === 'error' ? {{ Js::from($quickText['error']) }} : '')" />
 @unless ($full)
     <button type="button" tabindex="-1" x-show="allUrl" @mousedown.prevent @click="all()"
             class="flex min-h-10 w-full items-center gap-1.5 border-t border-border px-[0.9375rem] py-[0.5625rem] text-start text-caption text-text-muted transition-colors hover:bg-surface-hover">
