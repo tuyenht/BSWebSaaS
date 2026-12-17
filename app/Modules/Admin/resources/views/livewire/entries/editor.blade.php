@@ -44,7 +44,11 @@
     $card = 'rounded-md border border-border bg-surface shadow-card';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
-    $chip = $multiLocale ? strtoupper($locale) : null;
+    $chip = match (true) {
+        ! $multiLocale => null,
+        \Illuminate\Support\Facades\Lang::has('entries.lang_short_'.$locale) => (string) __('entries.lang_short_'.$locale),
+        default => strtoupper($locale),
+    };
     $glyph = 'size-[1.15em] shrink-0';
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
@@ -188,7 +192,7 @@
 
                     {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
                     <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
-                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$multiLocale ? strtoupper($locale) : null"
+                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
