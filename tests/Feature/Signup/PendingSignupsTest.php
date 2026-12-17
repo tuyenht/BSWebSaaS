@@ -9,6 +9,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 
 /*
  * A sign-up waiting for its email code lives only in the cache: found by an opaque token, its
@@ -399,6 +400,25 @@ it('looks at the lock again after comparing: a right code loses to a lock set me
     });
 
     expect($signups->verify($token, $code))->toBe(SignupRefusal::Locked);
+});
+
+it('hands a proved code to one session: none holds it at the claim, then only the one it is handed to, kept as a hash', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token, '203.0.113.7');
+    $holder = Str::random(40);
+    $other = Str::random(40);
+
+    expect($signups->verify($token, signupLastCode()))->toBeInstanceOf(PendingSignup::class)
+        ->and($signups->holdsProof($token, $holder))->toBeFalse()
+        ->and($signups->holdsProof($token, ''))->toBeFalse();
+
+    $signups->holdProof($token, $holder);
+    $dump = serialize((fn (): array => $this->storage)->call(Cache::store()->getStore()));
+    expect($signups->holdsProof($token, $holder))->toBeTrue()
+        ->and($signups->holdsProof($token, $other))->toBeFalse()
+        ->and($signups->proved($token))->not->toBeNull()
+        ->and($dump)->not->toContain($holder);
 });
 
 it('lets only one of two checks with the right code at once pass', function (): void {
