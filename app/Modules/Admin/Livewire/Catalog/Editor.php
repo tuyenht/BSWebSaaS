@@ -2895,6 +2895,12 @@ final class Editor extends Component
         return true;
     }
 
+    /** A product's version translated again is saved as its draft: the line is in the confirmation, the done notice says it itself. */
+    private function aiAgainNote(bool $done): string
+    {
+        return $done ? '' : Cast::string(__('catalog.ai.again_draft'));
+    }
+
     private function resolveOrFail(string $ulid): Product
     {
         return Product::query()->where('ulid', $ulid)->firstOrFail();

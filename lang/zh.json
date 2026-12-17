@@ -10695,8 +10695,6 @@
     "entries.ai.r_prose": ":lang版本：翻译了 :texts 段文字",
     "entries.ai.r_cut": "有 :count 个短字段（标题、简短描述、Google 标题/描述）译文超过 :max 个字符，已截短 — 请检查。",
     "catalog.ai.tip": "只填写空白版本，从已保存的:source版本翻译。译文保存为草稿 — 在您打开该版本、检查并点击“发布”之前，访客看不到。",
-    "catalog.ai.tip_again": "根据已保存的:source版本重新翻译为:lang版本的草稿 — 在您检查并点击“发布”之前，访客看不到。执行前会先询问。",
-    "catalog.ai.again_text": ":lang版本的现有文字将被替换为 AI 根据已保存的:source版本重新翻译的文字，并保存为草稿 — 在您点击“发布”之前，访客仍看到旧文字。将使用套餐中约 :words 个 AI 字词。",
     "catalog.ai.err_source": ":lang版本还没有商品名称 — 翻译前请先撰写并保存源版本。",
     "catalog.ai.err_long": "本商品共 :words 个字词，超过单次翻译上限 :max — 未扣除 AI 字词。请缩短描述后再翻译。",
     "catalog.ai.err_size": "本商品单次翻译超过 :max 个字符 — 未扣除 AI 字词。请缩短描述后再翻译。",
@@ -11279,5 +11277,11 @@
     "signup.page.progress.reason.paused": "网站已暂停，因此无法开启。您的账户已保留，没有任何损失。请联系客服开启网站。",
     "signup.page.progress.reason.account_gone": "此账户已不再管理正在创建的网站，因此未能完成。请联系客服获取帮助。",
     "signup.page.progress.notice.throttled": "您已多次点击“重试”。请等待几分钟后再试。",
-    "signup.page.progress.notice.refused": "目前无法重试。页面显示的是网站的最新状态。"
+    "signup.page.progress.notice.refused": "目前无法重试。页面显示的是网站的最新状态。",
+    "entries.ai.busy_again": "正在重新翻译…",
+    "entries.ai.done_again": "已重新翻译 :lang 版本 — 使用 :words 个 AI 字数，剩余 :left 个。",
+    "entries.ai.again_pending": "您没有发布权限 — 重新翻译的内容将成为待审批的更改。",
+    "entries.ai.done_pending": "重新翻译的内容将成为待审批的更改。",
+    "catalog.ai.again_draft": "重新翻译的内容保存为草稿 — 在您点击“发布”之前，顾客看到的仍是旧版本。",
+    "catalog.ai.done_again": "已重新翻译 :lang 版本 — 使用 :words 个 AI 字数，剩余 :left 个。重新翻译的内容保存为草稿，在您点击“发布”之前，顾客看到的仍是旧版本。"
 }

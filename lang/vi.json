@@ -10695,8 +10695,6 @@
     "entries.ai.r_prose": "Bản :lang: dịch :texts đoạn chữ",
     "entries.ai.r_cut": ":count trường ngắn (tiêu đề, mô tả ngắn, tiêu đề/mô tả Google) dịch ra dài quá :max ký tự nên đã cắt bớt — xem lại.",
     "catalog.ai.tip": "Chỉ điền bản còn trống, dịch từ bản :source đã lưu. Bản dịch được lưu nháp — khách chưa thấy cho tới khi bạn mở bản đó, kiểm lại và bấm «Đăng».",
-    "catalog.ai.tip_again": "Dịch lại từ bản :source đã lưu thành bản nháp của bản :lang — khách chưa thấy cho tới khi bạn kiểm lại và bấm «Đăng». Hỏi lại trước khi dịch.",
-    "catalog.ai.again_text": "Chữ đang có của bản :lang sẽ được thay bằng bản AI dịch lại từ bản :source đã lưu, lưu thành bản nháp — khách vẫn thấy bản cũ cho tới khi bạn bấm «Đăng». Dùng khoảng :words từ AI của gói.",
     "catalog.ai.err_source": "Bản :lang chưa có tên sản phẩm — viết và lưu bản nguồn trước khi dịch.",
     "catalog.ai.err_long": "Sản phẩm này dài :words từ, quá :max từ cho một lần dịch — chưa trừ từ AI nào. Rút gọn mô tả rồi dịch lại.",
     "catalog.ai.err_size": "Sản phẩm này gửi quá :max ký tự cho một lần dịch — chưa trừ từ AI nào. Rút gọn mô tả rồi dịch lại.",
@@ -11279,5 +11277,11 @@
     "signup.page.progress.reason.paused": "Website đang tạm dừng nên chưa mở được. Tài khoản của bạn vẫn giữ, không mất gì. Hãy liên hệ hỗ trợ để mở website.",
     "signup.page.progress.reason.account_gone": "Tài khoản này không còn quản lý website đang tạo nên chưa tạo xong. Hãy liên hệ hỗ trợ để được giúp.",
     "signup.page.progress.notice.throttled": "Bạn đã bấm «Thử lại» nhiều lần. Hãy chờ vài phút rồi thử lại.",
-    "signup.page.progress.notice.refused": "Không thử lại được lúc này. Trang đang hiện tình trạng mới nhất của website."
+    "signup.page.progress.notice.refused": "Không thử lại được lúc này. Trang đang hiện tình trạng mới nhất của website.",
+    "entries.ai.busy_again": "Đang dịch lại…",
+    "entries.ai.done_again": "Đã dịch lại bản :lang — dùng :words từ AI, còn :left từ.",
+    "entries.ai.again_pending": "Bạn chưa có quyền đăng — bản dịch lại thành thay đổi chờ duyệt.",
+    "entries.ai.done_pending": "Bản dịch lại thành thay đổi chờ duyệt.",
+    "catalog.ai.again_draft": "Bản dịch lại lưu thành bản nháp — khách vẫn thấy bản cũ cho tới khi bấm «Đăng».",
+    "catalog.ai.done_again": "Đã dịch lại bản :lang — dùng :words từ AI, còn :left từ. Bản dịch lại lưu thành bản nháp; khách vẫn thấy bản cũ cho tới khi bấm «Đăng»."
 }

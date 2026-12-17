@@ -5819,6 +5819,16 @@ final class Editor extends Component
         return false;
     }
 
+    /** A member who may not publish sees that a version translated again becomes a change waiting for approval. */
+    private function aiAgainNote(bool $done): string
+    {
+        if ($this->mayPublish) {
+            return '';
+        }
+
+        return $done ? ' '.Cast::string(__('entries.ai.done_pending')) : Cast::string(__('entries.ai.again_pending'));
+    }
+
     private function user(): User
     {
         $user = Auth::user();

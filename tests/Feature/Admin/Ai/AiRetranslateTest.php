@@ -173,7 +173,9 @@ it('offers «Dịch lại bản X» on a version that holds text and, once confi
             ->and($bar['replace'])->toBeTrue()
             ->and($bar['ask']['title'])->toBe('Dịch lại bản Tiếng Anh?')
             ->and($bar['ask']['text'])->toContain('Chữ hiện có của bản Tiếng Anh sẽ được thay')->toContain(':words')
-            ->and($bar['job']['note'])->toBe(__('entries.ai.job_note_again'));
+            ->and($bar['job']['note'])->toBe(__('entries.ai.job_note_again'))
+            ->and($bar['busy'])->toBe('Đang dịch lại…')
+            ->and($bar['ask']['panel'])->toBeFalse();
 
         // the plan the confirmation reads its words from: nothing sent, nothing charged
         $plan = artReturned($c->call('aiTranslatePlan', ['en'], true));
@@ -186,6 +188,7 @@ it('offers «Dịch lại bản X» on a version that holds text and, once confi
         $result = artReturned($c->call('aiTranslate', 'en', true, $plan['version'] ?? null));
         $en = artEn($page);
         expect($result['ok'])->toBeTrue()
+            ->and($result['message'])->toStartWith('Đã dịch lại bản Tiếng Anh — dùng '.AiWordQuota::words(artSent()).' từ AI, còn ')
             ->and($en->title)->toBe('EN: Giới thiệu công ty')
             ->and($en->excerpt)->toBe('EN: Một đoạn tóm tắt')
             ->and($en->seo_title)->toBe('EN: Tiêu đề Google')
@@ -312,9 +315,11 @@ it('puts the translation into a pending change for a member without the publish 
         $revisions = EntryRevision::query()->where('entry_id', $page->id)->count();
 
         $c = artOpen($writer, $page);
-        expect($c->get('aiBar')['replace'])->toBeTrue();
+        expect($c->get('aiBar')['replace'])->toBeTrue()
+            ->and($c->get('aiBar')['ask']['note'])->toBe('Bạn chưa có quyền đăng — bản dịch lại thành thay đổi chờ duyệt.');
         artConfirm($c);
-        expect(artReturned($c)['ok'])->toBeTrue();
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artReturned($c)['message'])->toEndWith(' Bản dịch lại thành thay đổi chờ duyệt.');
 
         $change = EntryDraft::query()->where('entry_id', $page->id)->sole();
         expect(artEn($page)->title)->toBe('About us')
@@ -356,7 +361,9 @@ it('translates a product\'s language again into its draft, the visible version a
     app(Tenancy::class)->enter(1, function () use ($member, $product): void {
         $c = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
         expect($c->get('aiBar')['label'])->toBe('Dịch lại bản Tiếng Anh')
-            ->and($c->get('aiBar')['ask']['text'])->toContain('lưu thành bản nháp');
+            ->and($c->get('aiBar')['ask']['panel'])->toBeTrue()
+            ->and($c->get('aiBar')['ask']['note'])->toBe('Bản dịch lại lưu thành bản nháp — khách vẫn thấy bản cũ cho tới khi bấm «Đăng».')
+            ->and($c->get('aiBar')['tip'])->toStartWith('Dịch lại từ bản ');
 
         artConfirm($c);
         expect(artReturned($c)['ok'])->toBeTrue();

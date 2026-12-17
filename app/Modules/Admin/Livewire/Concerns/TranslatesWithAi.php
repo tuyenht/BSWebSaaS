@@ -63,7 +63,7 @@ trait TranslatesWithAi
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, string>, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
      */
     #[Locked]
     public array $aiBar = [];
@@ -167,6 +167,14 @@ trait TranslatesWithAi
             return $result;
         }
 
+        if ($confirmed !== null) {
+            // «Đã dịch lại bản X…» (board 07/09): the words of a translation over text, not of a fill
+            $result['message'] = Cast::string(__($this->aiLockable() ? 'catalog.ai.done_again' : 'entries.ai.done_again', [
+                'lang' => LangBar::name($code),
+                'words' => number_format($result['words'], 0, ',', '.'),
+                'left' => number_format($result['left'], 0, ',', '.'),
+            ])).$this->aiAgainNote(true);
+        }
         $this->dispatch('bs-toast', text: $result['message']);
         if ($code === $this->locale) {
             // the version open was the empty one: it opens again with what was just written
@@ -214,7 +222,7 @@ trait TranslatesWithAi
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, string>, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
     private function readAiBar(Closure $mayEdit, array $items): array
     {
@@ -284,7 +292,7 @@ trait TranslatesWithAi
         }
         $source = LangBar::name(app(SiteLocale::class)->default());
         $tip = $replace
-            ? ($this->aiLockable() ? 'catalog.ai.tip_again' : 'entries.ai.tip_again')
+            ? 'entries.ai.tip_again'
             : ($this->aiLockable() ? 'catalog.ai.tip' : 'entries.ai.tip');
 
         return [
@@ -296,7 +304,7 @@ trait TranslatesWithAi
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
-            'busy' => Cast::string(__('entries.ai.busy')),
+            'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
             'many' => $current['source'],
@@ -304,7 +312,11 @@ trait TranslatesWithAi
             'replace' => $replace,
             'ask' => $replace ? [
                 'title' => Cast::string(__('entries.ai.again_title', ['lang' => $current['label']])),
-                'text' => Cast::string(__($this->aiLockable() ? 'catalog.ai.again_text' : 'entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
+                'text' => Cast::string(__('entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
+                // the line under it (board 09: a product's draft; board 07: a member who may not publish)
+                'note' => $this->aiAgainNote(false),
+                // board 09: the shared `.sx-ud` dialog; board 07: the editor's confirmation
+                'panel' => $this->aiLockable(),
                 'ok' => Cast::string(__('entries.ai.again_ok')),
                 'cancel' => Cast::string(__('admin.cancel')),
             ] : [],
@@ -324,6 +336,12 @@ trait TranslatesWithAi
             'locked' => $locked,
         ];
     }
+
+    /**
+     * The extra line of «Dịch lại bản X»: what a version translated again becomes for this member. In the
+     * confirmation it stands alone; after the run it follows the done notice (a leading space).
+     */
+    abstract private function aiAgainNote(bool $done): string;
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;

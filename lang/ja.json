@@ -10695,8 +10695,6 @@
     "entries.ai.r_prose": "「:lang」版: :texts個のテキストを翻訳",
     "entries.ai.r_cut": ":count個の短い項目（タイトル、短い説明、Googleのタイトル・説明）が:max文字を超えたため短くしました。確認してください。",
     "catalog.ai.tip": "空の版だけを、保存済みの「:source」版から埋めます。翻訳は下書きとして保存され、その版を開いて確認し「公開」を押すまで訪問者には表示されません。",
-    "catalog.ai.tip_again": "保存済みの「:source」版から「:lang」版の下書きとして翻訳し直します。確認して「公開」を押すまで訪問者には表示されません。実行前に確認します。",
-    "catalog.ai.again_text": "「:lang」版の現在の文章は、保存済みの「:source」版からAIが翻訳し直した文章に置き換わり、下書きとして保存されます。「公開」を押すまで訪問者には以前の文章が表示されます。プランのAI語数を約:words語使います。",
     "catalog.ai.err_source": "「:lang」版にはまだ商品名がありません。翻訳の前に元の版を書いて保存してください。",
     "catalog.ai.err_long": "この商品は:words語あり、1回の翻訳の上限:max語を超えています。AI語数は使われていません。説明を短くしてから翻訳し直してください。",
     "catalog.ai.err_size": "この商品は1回の翻訳で:max文字を超えます。AI語数は使われていません。説明を短くしてから翻訳し直してください。",
@@ -11279,5 +11277,11 @@
     "signup.page.progress.reason.paused": "ウェブサイトが一時停止中のため、公開できませんでした。アカウントはそのままで、何も失われていません。ウェブサイトを公開するにはサポートにお問い合わせください。",
     "signup.page.progress.reason.account_gone": "このアカウントは作成中のウェブサイトを管理していないため、作成が完了しませんでした。サポートにお問い合わせください。",
     "signup.page.progress.notice.throttled": "「もう一度試す」を何度も押しました。数分待ってからもう一度お試しください。",
-    "signup.page.progress.notice.refused": "現在はもう一度試すことができません。ページにはウェブサイトの最新の状態が表示されています。"
+    "signup.page.progress.notice.refused": "現在はもう一度試すことができません。ページにはウェブサイトの最新の状態が表示されています。",
+    "entries.ai.busy_again": "翻訳し直しています…",
+    "entries.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用、残り :left 語。",
+    "entries.ai.again_pending": "公開する権限がありません — 翻訳し直した内容は承認待ちの変更になります。",
+    "entries.ai.done_pending": "翻訳し直した内容は承認待ちの変更になります。",
+    "catalog.ai.again_draft": "翻訳し直した内容は下書きとして保存されます — 「公開」を押すまで、お客様には以前の版が表示されます。",
+    "catalog.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用、残り :left 語。翻訳し直した内容は下書きとして保存され、「公開」を押すまでお客様には以前の版が表示されます。"
 }

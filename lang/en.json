@@ -10695,8 +10695,6 @@
     "entries.ai.r_prose": ":lang version: translated :texts texts",
     "entries.ai.r_cut": ":count short fields (title, short description, Google title/description) came out longer than :max characters and were shortened — check them.",
     "catalog.ai.tip": "Fills only empty versions, from the saved :source version. The translation is saved as a draft — visitors do not see it until you open that version, check it and press «Publish».",
-    "catalog.ai.tip_again": "Translates the saved :source version again into a draft of the :lang version — visitors do not see it until you check it and press «Publish». You are asked first.",
-    "catalog.ai.again_text": "The current text of the :lang version will be replaced by a new AI translation of the saved :source version, saved as a draft — visitors keep seeing the old text until you press «Publish». This uses about :words AI words from your plan.",
     "catalog.ai.err_source": "The :lang version has no product name yet — write and save the source version before translating.",
     "catalog.ai.err_long": "This product is :words words long, more than the :max words of one translation — no AI words were used. Shorten the description and translate again.",
     "catalog.ai.err_size": "This product sends more than :max characters for one translation — no AI words were used. Shorten the description and translate again.",
@@ -11279,5 +11277,11 @@
     "signup.page.progress.reason.paused": "The website is paused, so it couldn't be opened. Your account is kept; nothing is lost. Contact support to open the website.",
     "signup.page.progress.reason.account_gone": "This account no longer manages the website being created, so it wasn't finished. Contact support for help.",
     "signup.page.progress.notice.throttled": "You pressed “Try again” several times. Wait a few minutes, then try again.",
-    "signup.page.progress.notice.refused": "It can't be tried again right now. The page shows the website's latest state."
+    "signup.page.progress.notice.refused": "It can't be tried again right now. The page shows the website's latest state.",
+    "entries.ai.busy_again": "Translating again…",
+    "entries.ai.done_again": "Translated the :lang version again — used :words AI words, :left left.",
+    "entries.ai.again_pending": "You can't publish — the new translation becomes a change waiting for approval.",
+    "entries.ai.done_pending": "The new translation becomes a change waiting for approval.",
+    "catalog.ai.again_draft": "The new translation is saved as a draft — customers keep seeing the old version until you press “Publish”.",
+    "catalog.ai.done_again": "Translated the :lang version again — used :words AI words, :left left. The new translation is saved as a draft; customers keep seeing the old version until you press “Publish”."
 }
