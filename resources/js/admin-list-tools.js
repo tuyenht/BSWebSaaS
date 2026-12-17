@@ -66,15 +66,13 @@ const place = (panel) => {
     const width = panel.getBoundingClientRect().width;
     const [lo, hi] = room(panel, width);
     const used = Math.min(width, hi - lo);
-    if (used < width) {
-        panel.style.maxWidth = used + 'px';
-    }
+    used < width && (panel.style.maxWidth = used + 'px');
     panel.style.left = placeLeft(panel.offsetParent.getBoundingClientRect(), used, lo, hi) + 'px';
     panel.style.right = 'auto';
     const box = panel.getBoundingClientRect();
     const left = window.innerHeight - box.top - 12;
     if (left < box.height) {
-        panel.style.maxHeight = Math.max(240, Math.round(left)) + 'px';
+        panel.style.maxHeight = Math.max(240, left) + 'px';
     }
     held.forEach(([el, top]) => top > 0 && (el.scrollTop = top));
 };
@@ -87,9 +85,8 @@ const nameButton = (root, more) => {
     }
     const n = [...button.querySelectorAll('[data-lf-n]')].find(shown)?.textContent.trim() ?? '';
     const name = more ? (n === '' ? button.dataset.more : button.dataset.moreOn.replace(':n', n)) : (button.dataset.name ?? '');
-    const title = more ? name : (button.dataset.title ?? '');
-    name === '' ? button.removeAttribute('aria-label') : button.setAttribute('aria-label', name);
-    button.title = title;
+    button.ariaLabel = name || null;
+    button.title = more ? name : (button.dataset.title ?? '');
 };
 
 // Measures again from scratch, so it may run after any change (window, text size, a live update).
@@ -102,9 +99,12 @@ const fit = (root) => {
     secs.forEach((el) => el.removeAttribute('data-ov'));
     root.dataset.fmore = '0';
     root.style.removeProperty('--list-more-w');
-    const row = secs.filter(shown);
+    // a button whose panel is open comes first, so it is the last to give way: the member is in it. Asked of Alpine, not
+    // of the screen: a live update may have left its panel not yet shown
+    const open = secs.filter((el) => window.Alpine?.$data(el).open);
+    const row = [...open, ...secs.filter((el) => shown(el) && !open.includes(el))];
     // below the row's width only the «Lọc» button stands there, and a list that folds its filters into it keeps it
-    if (row.length > 0 && one && !shown(one)) {
+    if (one && !shown(one)) {
         const held = [...root.querySelectorAll('[data-lf-only]')].some((el) => getComputedStyle(el).display !== 'none');
         const gap = parseFloat(getComputedStyle(root).columnGap) || 0;
         const widths = row.map((el) => el.getBoundingClientRect().width);
@@ -114,10 +114,10 @@ const fit = (root) => {
             // «Lọc thêm» keeps its own room: the search gives way (down to its least width) before the button would
             root.dataset.fmore = '1';
             const more = one.getBoundingClientRect().width;
-            root.style.setProperty('--list-more-w', Math.ceil(more) + 'px');
+            root.style.setProperty('--list-more-w', more + 'px');
             n = fitCount(widths, gap, avail(), more, true);
             // the search giving way must not bring back the last button beside «Lọc thêm»: it would then hide nothing
-            n = held ? n : Math.min(n, row.length - 1);
+            n = Math.max(open.length, Math.min(n, row.length - !held));
         }
         row.slice(n).forEach((el) => el.setAttribute('data-ov', '1'));
     }

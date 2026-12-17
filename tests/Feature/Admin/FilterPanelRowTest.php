@@ -64,6 +64,28 @@ it('draws an on/off filter as a pressed button on the row and a checkbox in the 
 
     expect($button?->getAttribute('aria-pressed'))->toBe('true')
         ->and($button?->getAttribute('wire:click'))->toBe("\$toggle('support')")
-        ->and($box?->getAttribute('wire:click'))->toBe("\$toggle('support')")
+        ->and($box?->hasAttribute('wire:click'))->toBeFalse()
+        ->and($box?->getAttribute('wire:model.live'))->toBe('support')
         ->and($box?->hasAttribute('checked'))->toBeTrue();
+});
+
+it('has no «choose several» hint on a section that is a single on/off choice', function (): void {
+    $dom = fprDom((string) $this->blade('<x-bs-admin::filter-panel :sections="$sections" />', ['sections' => [
+        ['key' => 'support', 'label' => 'Hỗ trợ', 'model' => 'support', 'toggle' => ['call' => "\$toggle('support')", 'on' => false, 'label' => 'Chỉ hỗ trợ']],
+        fprSection('cat'),
+    ]]));
+    $head = fn (string $key): string => (string) $dom->querySelector('[data-fsheet="'.$key.'"] [data-sec]')?->textContent;
+
+    expect($head('support'))->not->toContain(__('admin.list.choose_many'))
+        ->and($head('cat'))->toContain(__('admin.list.choose_many'));
+});
+
+it('keys every choice by its group and value, so a choice that drops out cannot hand its tick to the next', function (): void {
+    $dom = fprDom((string) $this->blade('<x-bs-admin::filter-panel :sections="$sections" />', ['sections' => [
+        fprSection('cat', ['options' => [['value' => 'x', 'label' => 'X', 'count' => 2], ['value' => 'y', 'label' => 'Y', 'count' => 1]]]),
+    ]]));
+    $keys = fprAll($dom, 'label[wire\\:key]', 'wire:key');
+
+    expect($keys)->toHaveCount(4)->and(array_unique($keys))->toHaveCount(4)
+        ->and(collect($keys)->filter(fn (string $k): bool => str_ends_with($k, '-x'))->count())->toBe(2);
 });

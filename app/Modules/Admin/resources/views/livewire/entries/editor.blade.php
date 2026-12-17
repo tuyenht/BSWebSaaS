@@ -44,11 +44,7 @@
     $card = 'rounded-md border border-border bg-surface shadow-card';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
-    $chip = match (true) {
-        ! $multiLocale => null,
-        \Illuminate\Support\Facades\Lang::has('entries.lang_short_'.$locale) => (string) __('entries.lang_short_'.$locale),
-        default => strtoupper($locale),
-    };
+    $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">

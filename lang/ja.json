@@ -1612,7 +1612,7 @@
     "admin.support.link_invalid": "このサインインリンクは期限切れか、すでに使用されています。コンソールからやり直してください。",
     "admin.support.ended": "サポートセッションは終了しました。",
     "admin.support.staff": "サポート担当者",
-    "admin.support.start_title": "サポートログイン",
+    "admin.support.start_title": "サポートサインイン",
     "admin.support.start_close_aria": "サポートサインインの画面を閉じる",
     "admin.support.start_busy": ":site の管理画面を :member として開いています…",
     "admin.support.start_member": "使用するアカウント",

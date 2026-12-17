@@ -164,7 +164,7 @@
      x-init="$nextTick(() => { watch(); fit(); }); try { stopMorph = $wire.interceptMessage(({ onSuccess }) => onSuccess(({ onMorphed }) => onMorphed(() => { watch(); fit(); }))); } catch (e) {}">
     @foreach ($onRow as $section)
         @if ($section['toggle'] ?? null)
-            <div class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec>
+            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec>
                 <button type="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}" aria-pressed="{{ $section['on'] ? 'true' : 'false' }}"
                         wire:click="{{ $section['toggle']['call'] }}" class="{{ $secPill }} {{ $secState($section['on']) }}">
                     @if ($section['icon'] ?? null)
@@ -176,12 +176,12 @@
             @continue
         @endif
         {{-- data-guide: a screen's guide step «Lọc» points at the first one shown (below 900, the «Lọc» button) --}}
-        <div class="relative hidden shrink-0 {{ $secAt }} {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-sec
+        <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-sec
              x-data="{
                  open: false,
                  tally(on) { {{ $tallyJs }} },
                  show() { this.open = true; this.tally(true); this.whenShown(() => { this.place(); (this.$refs.panel.querySelector('input:checked') || this.$refs.panel.querySelector('input'))?.focus(); }); },
-                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); },
+                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); this.$nextTick(() => window.bsListTools?.fit(this.$root.closest('.list-filters'))); },
                  // x-show reveals the panel a moment after open turns true, so wait until it is on screen
                  whenShown(fn, tries = 20) { this.$refs.panel.getClientRects().length || ! tries ? fn() : setTimeout(() => this.whenShown(fn, tries - 1), 16); },
                  place() { window.bsListTools?.place(this.$refs.panel); },
@@ -300,7 +300,7 @@
                      class="list-pop-scroll flex w-[min(16em,36%)] shrink-0 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain border-e border-border bg-surface-muted p-2">
                     @foreach ($view as $section)
                         @php $jump = \Illuminate\Support\Js::from($section['key']); @endphp
-                        <button type="button" @click="go({{ $jump }})" :aria-current="cur === {{ $jump }} ? 'true' : null"
+                        <button type="button" wire:key="{{ $panelId }}-nav-{{ $section['key'] }}" @click="go({{ $jump }})" :aria-current="cur === {{ $jump }} ? 'true' : null"
                                 aria-label="{{ __('admin.list.go_to_section', ['name' => $section['label']]) }}{{ $section['summary'] !== '' ? ': '.$section['summary'] : '' }}"
                                 class="group flex min-h-hit w-full shrink-0 flex-col items-start justify-center gap-0.5 rounded px-3 py-2 text-start transition-colors hover:bg-surface-hover aria-[current=true]:bg-primary/10 aria-[current=true]:font-semibold aria-[current=true]:text-primary-text {{ $section['class'] ?? '' }}">
                             {{-- a section that filters carries an accent dot and its value in bold, so it reads as on without opening it --}}
@@ -321,15 +321,17 @@
                     @foreach ($view as $section)
                         {{-- the divider sits on a wrapper: a fieldset's own top border is cut by its legend --}}
                         {{-- the divider sits under each section but the last, so a first section hidden at this width leaves none on top --}}
-                        <div class="border-border [&:not(:last-child)]:border-b {{ $section['class'] ?? '' }}" data-fsheet="{{ $section['key'] }}" @if ($section['sheet'] ?? false) data-lf-only @endif>
+                        <div wire:key="{{ $panelId }}-sheet-{{ $section['key'] }}" class="border-border [&:not(:last-child)]:border-b {{ $section['class'] ?? '' }}" data-fsheet="{{ $section['key'] }}" @if ($section['sheet'] ?? false) data-lf-only @endif>
                         <div role="group" aria-labelledby="{{ $panelId }}-s-{{ $section['key'] }}" class="min-w-0 pb-2">
                             <p id="{{ $panelId }}-s-{{ $section['key'] }}" data-sec="{{ $section['key'] }}" tabindex="-1" class="sticky top-0 z-1 m-0 flex flex-wrap items-baseline gap-x-2 bg-surface px-4 pb-1.5 pt-2.5 text-small font-semibold text-text-strong">
                                 <span>{{ $section['label'] }}@if ($section['suffix'] !== '')<span x-show="cols === 1" class="font-normal">{{ $section['suffix'] }}</span>@endif</span>
-                                <span class="font-normal text-text-muted">{{ __($section['multiple'] ? 'admin.list.choose_many' : 'admin.list.choose_one') }}</span>
+                                @unless ($section['toggle'] ?? null)
+                                    <span class="font-normal text-text-muted">{{ __($section['multiple'] ? 'admin.list.choose_many' : 'admin.list.choose_one') }}</span>
+                                @endunless
                             </p>
                             @if ($section['toggle'] ?? null)
                                 <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 px-4 py-1.5 text-body text-text hover:bg-surface-hover has-checked:font-bold any-pointer-coarse:min-h-menu-row-touch">
-                                    <input type="checkbox" wire:click="{{ $section['toggle']['call'] }}" @checked($section['on']) class="size-4.5 shrink-0 accent-primary-text">
+                                    <input type="checkbox" wire:model.live="{{ $section['model'] }}" @checked($section['on']) class="size-4.5 shrink-0 accent-primary-text">
                                     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $section['toggle']['label'] }}</span>
                                 </label>
                             @else
