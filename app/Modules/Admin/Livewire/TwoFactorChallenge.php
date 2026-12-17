@@ -130,9 +130,15 @@ final class TwoFactorChallenge extends Component
         return $this->afterCodePassed($user);
     }
 
-    /** Another way picked while the shared budget is spent: the wait stays on screen, as it covers every way. */
+    /**
+     * Another way picked while the shared budget is spent: the wait stays on screen, as it covers
+     * every way. When the lock line already says it, the field keeps its own hint (no second line).
+     */
     protected function methodChosen(): void
     {
+        if ($this->lockedNow()) {
+            return;
+        }
         $user = $this->stagedMember();
         if ($user instanceof User && RateLimiter::tooManyAttempts(SecondFactorGuesses::key($user), SecondFactorGuesses::ATTEMPTS)) {
             $this->addError('code', __('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]));

@@ -152,7 +152,8 @@ trait PasskeySecondStep
 
     /**
      * A way picked from the list: it shows on its own, empty, with the cursor on its button or field.
-     * A lock covers every way, so its line stays.
+     * A lock covers every way, so its line stays, and the cursor goes to that line when the way's
+     * field is closed by it.
      */
     public function useMethod(string $method): void
     {
@@ -172,7 +173,11 @@ trait PasskeySecondStep
         $this->reset('code');
         $this->resetErrorBag();
         $this->methodChosen();
-        $this->focusField($method === 'pk' ? 'step2-pk' : $this->codeFocusId());
+        $this->focusField(match (true) {
+            $method === 'pk' => 'step2-pk',
+            $this->lockedNow() => 'step2-msg',
+            default => $this->codeFocusId(),
+        });
     }
 
     /** What else a screen does when a way is picked (the app's screen keeps saying a spent budget). */
@@ -282,9 +287,10 @@ trait PasskeySecondStep
             return null;
         }
 
-        // the next way shows right under the line, nothing to look for
+        // the next way shows right under the line, nothing to look for (a list opened meanwhile closes)
         $this->pkMsg = 'refused';
         $this->pkFallback = true;
+        $this->methodsOpen = false;
         if ($result === PasskeySignInResult::Unknown) {
             $id = $signIn->unknownCredentialId($response);
             if ($id !== null) {
@@ -474,6 +480,8 @@ trait PasskeySecondStep
         $this->pkState = '';
         $this->pkMsg = 'locked';
         $this->pkFallback = false;
+        // the lock line shows in the way's place, not behind a list opened while the prompt was open
+        $this->methodsOpen = false;
         $this->pkLockedUntil = now()->getTimestamp() + $seconds;
         // the page clears the lock itself once the wait is over
         $this->dispatch('step2-passkey-locked', seconds: $seconds);

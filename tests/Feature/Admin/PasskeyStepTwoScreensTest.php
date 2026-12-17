@@ -267,14 +267,62 @@ it('pauses step two once the shared budget is spent, closing the code field too'
             ->assertDispatched('step2-passkey-locked')
             ->assertDontSeeHtml('id="code"')
             ->assertDontSee($app ? __('auth.step2_or_app') : __('auth.step2_or_email'));
-        // another way keeps the line, with its field closed
-        $page->call('useMethod', 'code')->assertSet('pkMsg', 'locked')->assertSee(__('auth.step2_pk_locked'));
-        expect($page->html())->toMatch('/<input id="code"[^>]*\sdisabled/');
+        // another way keeps the line once, with its field closed under its own hint, the cursor on the line
+        $page->call('useMethod', 'code')->assertSet('pkMsg', 'locked')->assertSee(__('auth.step2_pk_locked'))
+            ->assertHasNoErrors('code')
+            ->assertSee($app ? __('auth.step2_hint_app') : __('auth.step2_hint_email'))
+            ->assertDontSee(__('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]))
+            ->assertDispatched('auth-focus', field: 'step2-msg')
+            ->assertSeeHtml('id="step2-msg" tabindex="-1"');
+        expect($page->html())->toMatch('/<input id="code"[^>]*\sdisabled/')
+            ->and(substr_count($page->html(), e(__('auth.step2_pk_locked'))))->toBe(1);
         $page->call('useMethod', 'pk');
 
         // a new click while locked opens no prompt
         $page->call('passkeyBegin')->assertSet('pkState', '')->assertDispatched('step2-passkey-abort');
         $page->call('passkeyStart')->assertSet('pkState', '')->assertNotDispatched('step2-passkey-get');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('sends the cursor to the lock line when the emailed code is picked before any code went out', function (): void {
+    Notification::fake();
+    [$user] = s2Member(false);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($user, $key): void {
+        $page = Livewire::test(EmailOtpChallenge::class)->call('passkeyBegin');
+        $options = $page->get('pkOptions');
+        s2SpendBudget($user);
+        $page->call('passkeyAnswer', $key->get($options))->assertSet('pkMsg', 'locked');
+
+        // «Gửi mã 6 số tới …» is not drawn while locked: the cursor goes to the line that is
+        $page->call('useMethod', 'code')
+            ->assertSet('codeSent', false)
+            ->assertDontSeeHtml('id="step2-send"')
+            ->assertSeeHtml('id="step2-msg"')
+            ->assertDispatched('auth-focus', field: 'step2-msg')
+            ->assertNotDispatched('auth-focus', field: 'step2-send');
+    });
+    Notification::assertNotSentTo($user, EmailOtpNotification::class);
+});
+
+it('closes a list opened while the prompt was open when the key is refused, so the line and the code show', function (bool $app): void {
+    [$user] = s2Member($app);
+    s2Key($user);
+    [$other] = s2Member($app);
+    $otherKey = s2Key($other);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $otherKey): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin')->call('openMethods')->assertSet('methodsOpen', true);
+        $page->call('passkeyAnswer', $otherKey->get($page->get('pkOptions')))
+            ->assertSet('methodsOpen', false)
+            ->assertSet('pkMsg', 'refused')
+            ->assertSee(__('auth.step2_pk_refused', ['host' => 'site-a.test']))
+            ->assertSee($app ? __('auth.step2_or_app') : __('auth.step2_or_email'))
+            ->assertDontSeeHtml('class="auth-step-list"');
     });
     $this->assertGuest();
 })->with(['app code' => [true], 'emailed code' => [false]]);

@@ -1226,7 +1226,8 @@ label.text-base {
   gap: 12px;
   min-height: 56px;
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  /* the board's row edge (3.62:1 on white) */
+  border: 1px solid #80869a;
   border-radius: 10px;
   background: #ffffff;
   font: inherit;
@@ -1299,6 +1300,16 @@ label.text-base {
 
 .auth-submit--big {
   min-height: 48px;
+}
+
+/* «Gửi mã 6 số tới …» on step two: the board's button text, 14px, regular weight beside the passkey */
+.auth-submit.auth-step-send {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.auth-submit--secondary.auth-step-send {
+  font-weight: 500;
 }
 
 .auth-submit svg.auth-spinner {

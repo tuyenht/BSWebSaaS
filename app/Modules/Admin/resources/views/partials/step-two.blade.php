@@ -121,7 +121,7 @@
                 </div>
             @endif
             @if ($msg !== null)
-                <div class="auth-alert auth-alert--{{ $msg[0] }} auth-alert--icon" role="alert">
+                <div class="auth-alert auth-alert--{{ $msg[0] }} auth-alert--icon" id="step2-msg" tabindex="-1" role="alert">
                     <x-bs-admin::icon :name="$msg[1]" />
                     <span>{{ $msg[2] }}</span>
                 </div>
@@ -135,7 +135,7 @@
 
             @if ($needSend)
                 <div class="auth-step-block">
-                    <button type="button" id="step2-send" @class(['auth-submit', 'auth-submit--secondary' => $showPk]) wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
+                    <button type="button" id="step2-send" @class(['auth-submit', 'auth-step-send', 'auth-submit--secondary' => $showPk]) wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
                         <x-bs-admin::icon name="ri-mail-send" />
                         <span>{{ __('auth.step2_send', ['email' => $maskedEmail]) }}</span>
                     </button>
