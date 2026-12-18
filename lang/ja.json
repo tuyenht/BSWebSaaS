@@ -3748,6 +3748,8 @@
     "catalog.video_loop": "繰り返し再生",
     "catalog.video_controls": "コントロールバーを表示",
     "catalog.video_ratio": "画面比率",
+    "catalog.video_ratio_invalid": "用意された選択肢（16:9、4:3、1:1）から画面比率を選んでください。",
+    "catalog.video_option_invalid": "スイッチの設定を読み取れませんでした。このウィンドウを閉じて開き直し、もう一度設定してください。",
     "catalog.video_recognised": "認識: :name",
     "catalog.trash_tab": "ゴミ箱",
     "catalog.back_to_list": "← 商品一覧",

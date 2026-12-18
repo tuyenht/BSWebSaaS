@@ -3748,6 +3748,8 @@
     "catalog.video_loop": "Play on a loop",
     "catalog.video_controls": "Show the control bar",
     "catalog.video_ratio": "Frame ratio",
+    "catalog.video_ratio_invalid": "Pick the frame shape from the choices offered (16:9, 4:3 or 1:1).",
+    "catalog.video_option_invalid": "The switches could not be read. Close this window, open it again and set them once more.",
     "catalog.video_recognised": "Recognised: :name",
     "catalog.trash_tab": "Trash",
     "catalog.back_to_list": "← Product list",
