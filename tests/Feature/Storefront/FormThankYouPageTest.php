@@ -88,6 +88,14 @@ it('stays on the page with the thank-you card when the page is not one a visitor
     'a ulid that names nothing' => [fn (): string => '01JZ0000000000000000000000'],
 ]);
 
+it('stays on the page with the thank-you card when the page has no version in the visitor\'s language', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+    tyRedirectTo(tyPage(1, ['vi' => 'cam-on']));
+
+    tySend(['locale' => 'en'])->assertStatus(302)->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_success');
+    tySend(['locale' => 'vi'])->assertStatus(303)->assertRedirect('http://a.test/cam-on');
+});
+
 it('never sends the visitor off the site, whatever the setting holds', function (mixed $value): void {
     tyPage(1, ['vi' => 'cam-on']);
     tyRedirectTo($value);

@@ -239,12 +239,66 @@
             <section class="{{ $card }}" aria-labelledby="bm-s3">
                 <div class="{{ $head }}"><h2 id="bm-s3" class="{{ $h2 }}">{{ __('form_builder.card_after') }}</h2></div>
                 <div class="flex min-w-0 flex-col gap-4 p-4">
+                    {{-- Khách thấy gì sau khi gửi: the thank-you sentence on the page, or a page of the website --}}
+                    <fieldset class="m-0 min-w-0 border-0 p-0">
+                        <legend class="{{ $lab }} p-0">{{ __('form_builder.after_label') }}@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</legend>
+                        <div class="flex flex-col gap-2">
+                            @foreach ([[false, 'after_msg', 'after_msg_hint'], [true, 'after_page', 'after_page_hint']] as [$mode, $optLabel, $optHint])
+                                <label @class(['flex min-h-hit items-start gap-2.5 rounded-md border px-3 py-2.5', 'cursor-pointer' => ! $translating, 'border-border-strong' => $afterPage !== $mode, 'border-primary-text bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]' => $afterPage === $mode])>
+                                    <input type="radio" name="bm-after" class="mt-0.5 size-4.5 shrink-0 accent-primary-text" @checked($afterPage === $mode) wire:click="$set('afterPage', {{ $mode ? 'true' : 'false' }})" @disabled($translating)>
+                                    <span class="flex min-w-0 flex-col gap-1 text-body text-text-strong [overflow-wrap:anywhere]">
+                                        <span>{{ __('form_builder.'.$optLabel) }}</span>
+                                        <small class="text-small text-text-muted">{{ __('form_builder.'.$optHint) }}</small>
+                                    </span>
+                                </label>
+                            @endforeach
+                        </div>
+                    </fieldset>
+                    @if ($afterPage && $thanks !== null)
+                        <div>
+                            <label for="bm-thp" class="{{ $lab }}">{{ __('form_builder.thanks_page_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
+                            <select id="bm-thp" class="{{ $in }} min-h-hit disabled:opacity-60" wire:model.live="thanksPage" @disabled($translating) aria-required="true" aria-describedby="bm-thp-h"
+                                @if ($err('redirect')) aria-invalid="true" @endif>
+                                <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
+                                @foreach ($thanks['options'] as $page)
+                                    <option value="{{ $page['ulid'] }}" @disabled($page['disabled']) @selected(trim($thanksPage) === $page['ulid'])>{{ $page['title'] }}</option>
+                                @endforeach
+                            </select>
+                            @if ($err('redirect'))
+                                <x-bs-admin::field-error id="bm-thp-e" class="mt-1.5">{{ $err('redirect') }}</x-bs-admin::field-error>
+                            @endif
+                            @if ($thanks['state'] === 'off' || $thanks['state'] === 'gone')
+                                <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-warning-soft p-3 text-warning-text" role="status">
+                                    <x-bs-admin::icon name="ri-alert" class="size-5 shrink-0" />
+                                    <span class="min-w-0 flex-[1_1_15rem] text-small [overflow-wrap:anywhere]">{{ $thanks['state'] === 'off' ? __('form_builder.thanks_page_off', ['title' => $thanks['title']]) : __('form_builder.thanks_page_gone') }}</span>
+                                    @if ($pagesHref !== null)
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$pagesHref" target="_blank" rel="noopener">
+                                            <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('form_builder.thanks_page_open') }}
+                                        </x-bs-admin::button>
+                                    @endif
+                                </div>
+                            @endif
+                            <p id="bm-thp-h" class="{{ $hint }}">
+                                @if ($thanks['state'] === 'live' && $thanks['path'] !== null)
+                                    {{ $multiLang ? __('form_builder.thanks_page_go_lang', ['lang' => $langName]) : __('form_builder.thanks_page_go') }}
+                                    <a href="{{ $thanks['path'] }}" target="_blank" rel="noopener" class="font-semibold text-primary-text underline underline-offset-2 [overflow-wrap:anywhere]">{{ $thanks['path'] }}</a>.
+                                @endif
+                                {{ __('form_builder.thanks_page_only') }}
+                            </p>
+                            @if ($thanks['state'] === 'live' && $thanks['missing'])
+                                <p class="{{ $hint }} flex items-start gap-1.5 text-warning-text"><x-bs-admin::icon name="ri-translate-2" class="mt-0.5 size-4 shrink-0" />{{ __('form_builder.thanks_page_no_tr', ['title' => $thanks['title'], 'lang' => $langName]) }}</p>
+                            @endif
+                        </div>
+                    @endif
                     <div>
-                        <label for="bm-thx" class="{{ $lab }}">{{ __('form_builder.success_label') }}@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
+                        <label for="bm-thx" class="{{ $lab }}">{{ $afterPage ? __('form_builder.success_label_fallback') : __('form_builder.success_label') }}@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
                         <textarea id="bm-thx" rows="3" class="{{ $in }} py-2 text-body" wire:model.blur="success" maxlength="1000" dir="{{ $textDir }}" lang="{{ $locale }}"
                             placeholder="{{ $translating && $src['success'] !== '' ? $src['success'] : __('form_builder.success_placeholder') }}" @if ($err('success')) aria-invalid="true" aria-describedby="bm-thx-e" @endif></textarea>
                         @if ($err('success'))
                             <x-bs-admin::field-error id="bm-thx-e" class="mt-1.5">{{ $err('success') }}</x-bs-admin::field-error>
+                        @endif
+                        @if ($afterPage)
+                            <p class="{{ $hint }}">{{ in_array($thanks['state'] ?? '', ['off', 'gone'], true) ? __('form_builder.success_fallback_active') : __('form_builder.success_fallback_hint') }}</p>
                         @endif
                     </div>
                     <div>
@@ -307,7 +361,17 @@
                 </div>
                 <div class="flex flex-col gap-3 bg-surface-muted p-4" dir="{{ $textDir }}" inert>
                     <b class="text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $shownName }}</b>
-                    @if ($showThanks)
+                    @if ($showThanks && ($thanks['state'] ?? '') === 'live')
+                        <div class="flex gap-2 rounded-md bg-success-soft p-4 text-success-text">
+                            <x-bs-admin::icon name="ri-external-link" class="size-5 shrink-0" />
+                            <span class="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+                                <span>{{ __('form_builder.preview_redirect', ['title' => $thanks['title']]) }}</span>
+                                @if ($thanks['path'] !== null)
+                                    <a href="{{ $thanks['path'] }}" target="_blank" rel="noopener" class="font-semibold underline underline-offset-2">{{ __('form_builder.preview_redirect_open', ['path' => $thanks['path']]) }}</a>
+                                @endif
+                            </span>
+                        </div>
+                    @elseif ($showThanks)
                         <div class="flex gap-2 rounded-md bg-success-soft p-4 text-success-text">
                             <x-bs-admin::icon name="ri-checkbox-circle" class="size-5 shrink-0" /><span class="[overflow-wrap:anywhere]">{{ trim($success) !== '' ? trim($success) : ($translating && $src['success'] !== '' ? $src['success'] : $thanksDefault) }}</span>
                         </div>
