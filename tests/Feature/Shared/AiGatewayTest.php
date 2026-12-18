@@ -36,13 +36,15 @@ it('names every job with the capability its model needs and the book it is count
         ->each->toBe('words');
 });
 
-it('turns on only translation, and only while its provider has a key', function (): void {
+it('turns on only translation and the search title suggestion, and only while their provider has a key', function (): void {
     config(['ai.providers.anthropic.key' => '']);
-    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse();
+    expect(AiGateway::enabled(AiTask::Translate))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse();
 
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
     expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()
-        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::SeoPair))->toBeTrue()
+        ->and(AiGateway::enabled(AiTask::WritePost))->toBeFalse()
         ->and(AiGateway::enabled(AiTask::ImageGenerate))->toBeFalse();
 });
 
@@ -224,6 +226,26 @@ it('runs one part per job at a time, the job\'s lock going with the slot', funct
     $a?->release();
     expect($ai->acquire(AiTask::Translate, 1, '7:en'))->not->toBeNull();
 });
+
+it('keeps a slot\'s locks past the longest its calls can run, the provider\'s one wait before a retry included', function (AiTask $task, int $budget, int $timeout): void {
+    config(["bs-ai.{$task->value}.budget" => $budget, "bs-ai.{$task->value}.timeout" => $timeout, "bs-ai.{$task->value}.platform" => 1]);
+    // the budget, one more call of `timeout` after laravel/ai's wait of up to 10 s, then 15 s for the rest
+    $seconds = $budget + $timeout + 10 + 15;
+    expect(AiGateway::lockSeconds($task))->toBe($seconds)
+        ->and(AiGateway::holdSeconds($task))->toBe($seconds + 120);
+
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire($task, 1, 'job');
+    expect($slot)->not->toBeNull();
+    // a part that never lets go: its job and the platform's one slot stay taken until the locks run out
+    $this->travel($seconds - 1)->seconds();
+    expect($ai->acquire($task, 1, 'job'))->toBeNull()->and($ai->acquire($task, 2, 'other'))->toBeNull();
+    $this->travel(2)->seconds();
+    expect($ai->acquire($task, 1, 'job'))->not->toBeNull();
+})->with([
+    'translation' => [AiTask::Translate, 25, 20],
+    'search title and description' => [AiTask::SeoPair, 12, 10],
+]);
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
     $lock = Mockery::mock(Lock::class);

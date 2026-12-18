@@ -493,12 +493,10 @@ final readonly class SeedMeasurementSite
         $blocks = [
             ['type' => 'hero_slider', 'props' => [
                 'slides' => [
-                    ['image_url' => $photos['slide-1']->id, 'heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Đồ gá, khuôn mẫu và chi tiết máy theo bản vẽ.'],
-                    ['image_url' => $photos['slide-2']->id, 'heading' => 'Hàn và lắp ráp', 'subheading' => 'Dây chuyền hàn robot và hàn tay.'],
-                    ['image_url' => $photos['slide-3']->id, 'heading' => 'Khuôn dập, khuôn ép', 'subheading' => 'Thiết kế, chế tạo và bảo trì khuôn.'],
+                    ['image_url' => $photos['slide-1']->id, 'heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Đồ gá, khuôn mẫu và chi tiết máy theo bản vẽ.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
+                    ['image_url' => $photos['slide-2']->id, 'heading' => 'Hàn và lắp ráp', 'subheading' => 'Dây chuyền hàn robot và hàn tay.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
+                    ['image_url' => $photos['slide-3']->id, 'heading' => 'Khuôn dập, khuôn ép', 'subheading' => 'Thiết kế, chế tạo và bảo trì khuôn.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
                 ],
-                'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he',
-                'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH,
                 'autoplay' => 5,
             ]],
             ['type' => 'entry_grid', 'props' => [

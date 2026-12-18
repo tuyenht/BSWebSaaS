@@ -60,10 +60,42 @@ return [
         // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
         // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
         // words, nothing charged. A running part holds its words in the database ledger
-        // (ai_usage_holds) for `budget` + 135 seconds at most (Shared\Ai\AiGateway::holdSeconds):
-        // a worker that dies mid-call never keeps them longer.
+        // (ai_usage_holds) for `budget` + `timeout` + 145 seconds at most (Shared\Ai\AiGateway::holdSeconds;
+        // its slot's locks last `budget` + `timeout` + 25 s, AiGateway::lockSeconds): a worker that dies
+        // mid-call never keeps them longer.
         'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 2),
         'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
+    ],
+
+    // «Gợi ý tiêu đề & mô tả» (Shared\Ai\AnthropicSeoSuggester): a Google title and description for the
+    // post or page open in the editor, previewed before they go into the form. Optional environment names,
+    // each with the default below: AI_SEO_PROVIDER, AI_SEO_MODEL, AI_SEO_TIMEOUT, AI_SEO_BUDGET,
+    // AI_SEO_REPAIR, AI_SEO_CONCURRENT, AI_SEO_PLATFORM, AI_SEO_SOURCE_WORDS, AI_SEO_UNITS.
+    'seo_pair' => [
+        'provider' => env('AI_SEO_PROVIDER', 'anthropic'),
+        'model' => env('AI_SEO_MODEL', 'claude-haiku-4-5'),
+
+        // Seconds one call may take, and the first call with its one repair call together (a repair needs
+        // at least 3 s left): the request waits for them.
+        'timeout' => (int) env('AI_SEO_TIMEOUT', 10),
+        'budget' => (int) env('AI_SEO_BUDGET', 12),
+        'repair' => (bool) env('AI_SEO_REPAIR', true),
+
+        // How many may run at once for one website and across the platform. Each holds an Octane worker
+        // (prod runs 4) and translations already take up to 2, so one for the whole platform leaves a
+        // worker for visitors; a busy moment is refused in plain words, nothing charged. A running one
+        // holds its slot for `budget` + `timeout` + 25 s at most and its words for `budget` + `timeout`
+        // + 145 s at most (Shared\Ai\AiGateway::lockSeconds, ::holdSeconds).
+        'concurrent' => (int) env('AI_SEO_CONCURRENT', 1),
+        'platform' => (int) env('AI_SEO_PLATFORM', 1),
+
+        // The most words of the body sent (its beginning): the charge does not grow with the page, so
+        // neither may the cost.
+        'source_words' => (int) env('AI_SEO_SOURCE_WORDS', 400),
+
+        // AI words held before the call, and the most one suggestion is charged: the words of the pair
+        // that comes back, at least 20 (Admin\Support\Ai\AiSeoRun::MIN_CHARGE) and never more than this.
+        'units' => (int) env('AI_SEO_UNITS', 45),
     ],
 
     // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with

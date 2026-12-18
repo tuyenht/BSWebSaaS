@@ -209,3 +209,105 @@
         transition: none;
     }
 }
+
+/*
+ | A home slider's own controls in this frame (board 27 «Băng chuyển ảnh», .pb3-sarr/.pb3-sdot/.pb3-scount):
+ | round 44px arrows at the sides, dark see-through with a white ring; a 44px dot per slide at the foot;
+ | «Ảnh n/N» at the bottom right. Over the block's own button, so a click on them shows another slide
+ | and a click elsewhere on the slider still chooses the block. The slider's controls of the page
+ | itself are hidden here (they are what these move).
+ */
+.sf-slider__controls {
+    visibility: hidden;
+}
+
+.pbx-sl {
+    position: absolute;
+    z-index: 2;
+    pointer-events: none;
+
+    & button {
+        pointer-events: auto;
+    }
+
+    & :where(button):focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
+        box-shadow: 0 0 0 4px #2050a0;
+    }
+}
+
+.pbx-sl-arr {
+    top: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(44px * var(--pbx-i, 1));
+    height: calc(44px * var(--pbx-i, 1));
+    border: 1px solid rgb(255 255 255 / 0.55);
+    border-radius: 9999px;
+    background: rgb(15 23 42 / 0.55);
+    color: #fff;
+    transform: translateY(-50%);
+
+    &:hover {
+        background: rgb(15 23 42 / 0.8);
+    }
+
+    & svg {
+        width: calc(24px * var(--pbx-i, 1));
+        height: calc(24px * var(--pbx-i, 1));
+    }
+}
+
+.pbx-sl-prev {
+    left: calc(12px * var(--pbx-i, 1));
+}
+
+.pbx-sl-next {
+    right: calc(12px * var(--pbx-i, 1));
+}
+
+.pbx-sl-count {
+    position: absolute;
+    right: calc(12px * var(--pbx-i, 1));
+    bottom: calc(20px * var(--pbx-i, 1));
+    padding: calc(4px * var(--pbx-i, 1)) calc(10px * var(--pbx-i, 1));
+    border-radius: 9999px;
+    background: rgb(15 23 42 / 0.6);
+    color: #fff;
+    font-size: calc((13px + var(--pbx-b, 0px)) * var(--pbx-i, 1));
+    font-weight: 600;
+}
+
+.pbx-sl-dots {
+    position: absolute;
+    right: 0;
+    bottom: calc(12px * var(--pbx-i, 1));
+    left: 0;
+    display: flex;
+    justify-content: center;
+    gap: calc(4px * var(--pbx-i, 1));
+}
+
+.pbx-sl-dot {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(44px * var(--pbx-i, 1));
+    height: calc(44px * var(--pbx-i, 1));
+
+    & span {
+        display: block;
+        width: calc(12px * var(--pbx-i, 1));
+        height: calc(12px * var(--pbx-i, 1));
+        border-radius: 9999px;
+        background: rgb(255 255 255 / 0.6);
+    }
+
+    &[aria-current="true"] span {
+        background: var(--color-primary, #fff);
+        transform: scale(1.25);
+    }
+}

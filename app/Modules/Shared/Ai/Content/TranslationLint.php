@@ -72,6 +72,28 @@ final class TranslationLint
         return $counts;
     }
 
+    /**
+     * Whether texts written in $language from $source are plainly in another one, as far as this check can
+     * tell: for a language other than Vietnamese, one of them keeps enough Vietnamese words to block a
+     * translation; for Vietnamese, the source has Vietnamese letters and the texts have none.
+     *
+     * @param  list<string>  $texts
+     */
+    public static function wrongLanguage(string $source, array $texts, string $language, ?string $brand = null): bool
+    {
+        if (TranslationRules::isVietnamese($language)) {
+            return self::hasVietnamese($source, 'vi') && ! self::hasVietnamese(implode("\n", $texts), 'vi');
+        }
+        $brandWords = self::brandWords(new TranslationContext('page', brand: $brand));
+        foreach ($texts as $text) {
+            if (self::leftoverBlocks($text, self::lowerLeftovers($text, $language, $brandWords), $language)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return list<LintIssue> */
     private static function blocks(int $i, string $source, string $answer, string $from, string $to, ?TranslationContext $context): array
     {

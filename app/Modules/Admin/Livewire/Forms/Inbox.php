@@ -89,11 +89,15 @@ final class Inbox extends Component
     #[Url(as: 'to', except: '')]
     public string $to = '';
 
+    /** «Sắp xếp» (LeadListQuery::SORTS); an unknown value in the address reads as the default. */
+    #[Url(as: 'sort', except: LeadListQuery::SORT_NEW)]
+    public string $sort = LeadListQuery::SORT_NEW;
+
     /** The lead opened (its ulid); '' = none opened (a wide screen shows the first row). */
     #[Url(as: 'lead', except: '')]
     public string $lead = '';
 
-    /** `created_at|ulid` of the last row loaded after "Tải thêm"; null = the first page only. */
+    /** The cursor of the last row loaded after "Tải thêm" (`created_at|ulid`, or `rank|created_at|ulid` under «Cần xử lý trước»); null = the first page only. */
     #[Locked]
     public ?string $until = null;
 
@@ -170,7 +174,7 @@ final class Inbox extends Component
         if ($property === 'from' || $property === 'to') {
             $this->when = self::dateOr($this->from) !== '' || self::dateOr($this->to) !== '' ? LeadListQuery::RANGE : '';
         }
-        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to'], true)) {
+        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to', 'sort'], true)) {
             $this->clean();
             $this->until = null;
             $this->selected = [];
@@ -188,6 +192,14 @@ final class Inbox extends Component
     {
         $this->guardRead();
         $this->lead = '';
+    }
+
+    /** A new order starts the list again from its top; what is ticked stays. */
+    public function setSort(string $key): void
+    {
+        $this->guardRead();
+        $this->sort = in_array($key, LeadListQuery::SORTS, true) ? $key : LeadListQuery::SORT_NEW;
+        $this->until = null;
     }
 
     public function loadMore(): void
@@ -809,7 +821,7 @@ final class Inbox extends Component
      */
     private function listQuery(Collection $forms, array $hidden): LeadListQuery
     {
-        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class));
+        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class), $this->sort);
     }
 
     /**
@@ -866,6 +878,9 @@ final class Inbox extends Component
         }
         $this->search = mb_substr($this->search, 0, 100);
         $this->formF = array_slice(array_values(array_unique(array_filter($this->formF, fn (mixed $v): bool => preg_match('/^[0-9A-Za-z]{26}$/', Cast::string($v)) === 1))), 0, 50);
+        if (! in_array($this->sort, LeadListQuery::SORTS, true)) {
+            $this->sort = LeadListQuery::SORT_NEW;
+        }
         if (! in_array($this->when, [...LeadListQuery::WHEN, LeadListQuery::RANGE], true)) {
             $this->when = '';
         }
