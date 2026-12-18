@@ -280,14 +280,15 @@ TRIAL_TOOLS_ON_SQL="select count(*) from sites s join tenants t on t.id = s.tena
 TRACKING_PAID_AT_RISK_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id left join plans p on p.id = coalesce(s.plan_id, t.plan_id) where p.is_free is not true and (exists (select 1 from site_integrations i where i.site_id = s.id and i.enabled) or exists (select 1 from site_settings ss where ss.site_id = s.id and ss.group_name = 'storefront' and ss.key = 'embed_code' and ss.value->>'on' = 'true')) and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations'), (select pf.value from plan_features pf where pf.plan_id = p.id and pf.feature_key = 'tracking.integrations')) is distinct from 'true'::jsonb"
 # websites with no plan (neither their own nor their customer's) holding no value of the key: 0 after one-off 1
 TRACKING_PLANLESS_NO_VALUE_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations')"
-# the trial item without its own tracking.integrations grant: 1 before one-off 2, 0 after
 # The one plan rederive-plans cannot derive on prod before and after this release (seen 18/12 by the owner's dry run
-# at da130b88): plan.shop, on no website, was seeded from the catalog with the order keys that no shipped module
+# at da130b88): plan.shop, on no website (step 0 checks it), was seeded from the catalog with the order keys that no shipped module
 # registers yet (billing-catalog.json:479,499). The line is taken as it is printed, its two keys in either order
 # (the query that lists them has no order); any other plan left alone or not derived still stops the run.
 REDERIVE_KNOWN='plan.shop: cannot be derived yet (unknown_feature: module.orders, orders.coupons).'
 REDERIVE_KNOWN_SWAPPED='plan.shop: cannot be derived yet (unknown_feature: orders.coupons, module.orders).'
+PLAN_SHOP_SITES_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id join billing_items b on b.plan_id = coalesce(s.plan_id, t.plan_id) where b.code = 'plan.shop'"
 rederive_left() { grep -E 'left as it is|cannot be derived' | grep -vxF -e "$REDERIVE_KNOWN" -e "$REDERIVE_KNOWN_SWAPPED" || true; }
+# the trial item without its own tracking.integrations grant: 1 before one-off 2, 0 after
 TRIAL_GRANT_MISSING_SQL="select count(*) from billing_items i where i.code = 'plan.free' and not exists (select 1 from billing_item_grants g where g.item_id = i.id and g.feature_key = 'tracking.integrations')"
 # the same item as the command finds it (FillCatalogDefaults.php:155-161: kind plan with a plan, composed as
 # PlanComposition::isComposed reads it, PlanComposition.php:47-49): step 0 stops unless it equals the line above,
@@ -416,6 +417,7 @@ release_before() { # read-only, step 0, old code serving
     sw=$(art billing:fill-catalog-defaults --preview 2>&1) || die "billing:fill-catalog-defaults --preview lỗi: ${sw}"
     expect "billing:fill-catalog-defaults (bản cũ) không có gì để điền" "$(tail -1 <<<"$sw")" "Rows to change: 0 (feature roles to set: 0; AI costing to add: 0; custom plan to add: 0)"
     sw=$(art billing:rederive-plans --dry-run 2>&1) || die "billing:rederive-plans --dry-run lỗi: ${sw}"
+    expect "website (hay khách hàng) đang ở gói plan.shop mà rederive-plans bỏ qua" "$(q "$PLAN_SHOP_SITES_SQL")" "0"
     expect "billing:rederive-plans --dry-run (bản cũ) không ghi gói nào, không gói nào để nguyên (trừ plan.shop đã biết)" "$(rederive_left <<<"$sw" | grep -c . || true)|$(tail -2 <<<"$sw" | paste -sd'|' -)" "0|Would write 0 plan(s): none.|0"
     sw=$(art billing:keep-existing-features --dry-run --key=tracking.integrations 2>&1) || die "billing:keep-existing-features --dry-run lỗi: ${sw}"
     note "billing:keep-existing-features --dry-run --key=tracking.integrations (bản cũ): $(tail -2 <<<"$sw" | paste -sd' ' -)"
