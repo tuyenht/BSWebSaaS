@@ -38,6 +38,12 @@ return [
     | không sửa code. primary_base — base ghép cho site tạo mới
     | (slug => {slug}.{primary_base}). trim + array_values: chống khoảng trắng
     | trong "baoson.net, bsweb.com" và re-index sạch.
+    |
+    | CẢNH BÁO: mọi base (và mọi tên con của nó) đều bị hỏi Turnstile
+    | (Shared\Support\TurnstileHosts). Thêm một base mới thì owner phải thêm nó
+    | vào danh sách hostname của widget Turnstile trên Cloudflare TRƯỚC khi đổi env,
+    | nếu không mọi đăng nhập ở base đó bị từ chối và mọi liên hệ thành thư rác
+    | (docs/runbooks/prod-deploy.md, mục `.env` changes).
     */
 
     'base_domains' => array_values(array_filter(array_map(

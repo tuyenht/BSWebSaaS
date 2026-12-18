@@ -142,9 +142,11 @@ Route::domain((string) config('tenancy.platform_host'))
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
-            $user = User::find($id);
+            // the signature first: an unsigned request never reaches the users table
+            abort_unless($request->hasValidSignature(), 403);
+            $user = User::fromVerifyLink($id);
 
-            if (! $request->hasValidSignature() || ! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
+            if (! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
                 abort(403);
             }
 
@@ -353,9 +355,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Email verification link target (signed, no auth — verification happens BEFORE the
         // email+password login is allowed to complete).
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
-            $user = User::find($id);
+            // the signature first: an unsigned request never reaches the users table
+            abort_unless($request->hasValidSignature(), 403);
+            $user = User::fromVerifyLink($id);
 
-            if (! $request->hasValidSignature() || ! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
+            if (! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
                 abort(403);
             }
 
