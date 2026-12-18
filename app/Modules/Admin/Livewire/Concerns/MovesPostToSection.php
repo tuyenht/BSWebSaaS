@@ -6,13 +6,16 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
+use App\Modules\Workflow\Services\WorkflowEngine;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Js;
@@ -38,7 +41,9 @@ trait MovesPostToSection
      * with the categories it may be filed under there, by key, and for a member limited to some
      * categories only those inside their limits. Nothing for a post not saved yet.
      *
-     * @return array{refused: ?string, why: ?string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
+     * An offer also carries the post's own section (from) and stored status, read once, for the dialog's lines.
+     *
+     * @return array{refused: ?string, why: ?string, from?: ?string, status?: string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
      */
     public function moveChoices(): array
     {
@@ -60,7 +65,58 @@ trait MovesPostToSection
         $offered = static fn (string $key): bool => in_array($key, $open, true);
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
-        return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
+        return ['refused' => null, 'why' => null, 'from' => $from, 'status' => Cast::string($entry->status), 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
+    }
+
+    /**
+     * What the open dialog draws, for the section picked (moveSection; the first on offer when it is none of them,
+     * and moveCategory goes back to that section's first category when it is none of its): the sections to pick,
+     * the picked one's categories, whether the post's address stays (both sections build addresses the same way),
+     * and, when the picked section runs an approval workflow, what the move does to the post by its stored status
+     * (public: sent for review and taken off the website · draft: sent for review · archived: stays archived).
+     * Null when nothing is on offer. Reads the offer kept when the dialog opened and one workflow, the picked
+     * section's; the move itself judges everything again.
+     *
+     * @return array{sections: list<array{key: string, label: string}>, section: string, categories: list<array{ulid: string, label: string, root: bool}>, from: string, to: string, flat: bool, review: ?string}|null
+     */
+    private function moveDialog(): ?array
+    {
+        $targets = $this->moveOffer['targets'] ?? [];
+        if ($targets === [] || $this->ulid === null) {
+            return null;
+        }
+        $from = $this->moveOffer['from'] ?? null;
+        $picked = $targets[0];
+        foreach ($targets as $target) {
+            if ($target['key'] === $this->moveSection) {
+                $picked = $target;
+            }
+        }
+        $this->moveSection = $picked['key'];
+        $ulids = array_column($picked['categories'], 'ulid');
+        if (! in_array($this->moveCategory, $ulids, true)) {
+            $this->moveCategory = $ulids[0];
+        }
+        $permalinks = app(PermalinkConfig::class);
+        $pattern = static fn (?string $key): string => $key !== null ? $permalinks->pattern($key, 'posts') : PermalinkConfig::DEFAULT_PATTERN;
+        $flat = $pattern($from) === $pattern($picked['key'])
+            && ($pattern($from) === PermalinkConfig::DEFAULT_PATTERN || ($pattern($from) === 'base' && $permalinks->base((string) $from) === $permalinks->base($picked['key'])));
+        $review = app(WorkflowEngine::class)->activeFor($picked['key']) === null ? null : match ($this->moveOffer['status'] ?? '') {
+            EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value => 'public',
+            EntryStatus::Draft->value => 'draft',
+            EntryStatus::Archived->value => 'archived',
+            default => null,
+        };
+
+        return [
+            'sections' => array_map(static fn (array $target): array => ['key' => $target['key'], 'label' => $target['label']], $targets),
+            'section' => $picked['key'],
+            'categories' => $picked['categories'],
+            'from' => $this->choices()->sectionLabel($from) ?? $this->listLabel,
+            'to' => $picked['label'],
+            'flat' => $flat,
+            'review' => $review,
+        ];
     }
 
     /**
