@@ -5,7 +5,12 @@
 //      every Livewire answer and every "Tiếp tục làm việc" writes the time to localStorage, so work
 //      in any tab of this admin counts. Two minutes before the end a dialog counts down; Esc or
 //      "Tiếp tục làm việc" keeps the session (one small request), "Đăng xuất" signs out. At 0:00 the
-//      dialog says the session ended and its button opens the sign-in, coming back here after.
+//      dialog says the session ended; "Đăng nhập lại" (Esc too) opens the sign-in, coming back here
+//      after, and the text the editor keeps on this device stays for «Khôi phục».
+//      Unsaved text kept on this device (admin-kept-keys.js) changes the second button: before the
+//      end "Đăng xuất" asks first (signing out clears that text); after it «Xoá chữ và thoát» (shown
+//      only then) asks, clears the text in this browser and opens the sign-in without a request to
+//      the server, which says once that the text was cleared. Esc while asking goes back a step.
 //      Tab stays inside the dialog; focus goes back where it was when it closes.
 //    - offline: the strip "Mất kết nối…" with "Kiểm tra lại"; back online "Đã kết nối lại." for 3s.
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
@@ -14,17 +19,17 @@
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, and "Sao chép mã" for the fault's reference.
 
+import { clearAll as clearKept, hasAny as hasKept } from './admin-kept-keys.js';
+
 const ACTIVITY_KEY = 'bs-admin-activity';
+// Set by «Xoá và thoát» for the sign-in page of this tab to say once that the text was cleared.
+export const WIPED_KEY = 'bs-wiped';
 
 // Text the entry editor keeps on this device (admin-kept.js) goes when the member signs out: every
-// form marked data-bs-signout (the user menu; the session dialog's button submits it too).
+// form marked data-bs-signout (the user menu; the session dialog's "Đăng xuất" submits it too).
 document.addEventListener('submit', (e) => {
     if (e.target instanceof Element && e.target.hasAttribute('data-bs-signout')) {
-        try {
-            Object.keys(localStorage).filter((k) => k.startsWith('bs-entry-kept:')).forEach((k) => localStorage.removeItem(k));
-        } catch {
-            // storage blocked: nothing was kept
-        }
+        clearKept();
     }
 });
 const WARN_SECONDS = 120;
@@ -67,10 +72,12 @@ function focusables(root) {
     ).filter((el) => el.offsetParent !== null || el === document.activeElement);
 }
 
-function sessionGuard(cfg) {
+export function sessionGuard(cfg) {
     return {
         open: false,
         ended: false,
+        kept: false,
+        asking: false,
         clock: '2:00',
         net: 'none',
         live: '',
@@ -137,6 +144,8 @@ function sessionGuard(cfg) {
             if (shown === 0 && !this.ended) {
                 this.ended = true;
                 window.clearInterval(this._timer);
+                this.kept = hasKept();
+                this.asking = this.asking && this.kept;
             }
             if (!this.open) {
                 this.show();
@@ -145,13 +154,23 @@ function sessionGuard(cfg) {
 
         show() {
             this._returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            this.kept = hasKept();
+            this.asking = false;
             this.open = true;
-            this.$nextTick(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
+            this.focusFirst();
+        },
+
+        // The dialog is read now: a click on a step's button removes that step (and the button) before
+        // the next tick, so the lookup must not start from it.
+        focusFirst() {
+            const dlg = this.$refs.dlg;
+            this.$nextTick(() => (dlg ?? this.$refs.dlg)?.querySelector('[data-te-first]')?.focus());
         },
 
         close() {
             this.open = false;
             this.ended = false;
+            this.asking = false;
             const back = this._returnFocus;
             this._returnFocus = null;
             this.$nextTick(() => back?.isConnected && back.focus());
@@ -161,7 +180,7 @@ function sessionGuard(cfg) {
         // straight away (the server remembers this page to come back to), never a second notice.
         async extend() {
             if (this.ended || !cfg.ping) {
-                window.location.assign(expiredUrl(cfg.expired, this.ended));
+                this.go(expiredUrl(cfg.expired, this.ended));
                 return;
             }
             if (this._busy) {
@@ -196,10 +215,55 @@ function sessionGuard(cfg) {
             this.$refs.logoutForm?.requestSubmit();
         },
 
+        // The second button: "Đăng xuất" before the end, «Xoá chữ và thoát» after it. Both clear the
+        // text kept on this device, so with any kept they ask first; with none, "Đăng xuất" signs out
+        // at once (and «Xoá chữ và thoát» is not shown).
+        secondary() {
+            this.kept = hasKept();
+            if (this.kept) {
+                this.asking = true;
+                this.focusFirst();
+                return;
+            }
+            if (!this.ended) {
+                this.logout();
+            }
+        },
+
+        // «Quay lại»: the step before, focus on its main button.
+        back() {
+            this.asking = false;
+            this.focusFirst();
+        },
+
+        // «Xoá và đăng xuất» signs out as before (the form clears the kept text). «Xoá và thoát»: the
+        // session is over, so a sign-out request would only be refused; the text goes from this browser
+        // and the sign-in opens, saying so once.
+        wipe() {
+            if (!this.ended) {
+                this.announce(cfg.words?.logoutWiped);
+                this.$refs.logoutForm?.requestSubmit();
+                return;
+            }
+            clearKept();
+            try {
+                window.sessionStorage.setItem(WIPED_KEY, '1');
+            } catch {
+                // storage blocked: the sign-in opens without the notice
+            }
+            this.go(expiredUrl(cfg.expired, true));
+        },
+
+        go(url) {
+            window.location.assign(url);
+        },
+
         onKey(event) {
             if (event.key === 'Escape') {
                 event.preventDefault();
-                if (!this.ended) {
+                if (this.asking) {
+                    this.back();
+                } else {
                     this.extend();
                 }
                 return;
@@ -321,9 +385,34 @@ function supportBar({ left, words }) {
     };
 }
 
+// Alpine.data('bsWiped') — the sign-in page after «Xoá và thoát»: «Đã xoá chữ chưa lưu trên máy này.»
+// once (the flag goes as it is read, so a reload or the next sign-in does not repeat it).
+export function takeWiped() {
+    try {
+        if (window.sessionStorage.getItem(WIPED_KEY) !== '1') {
+            return false;
+        }
+        window.sessionStorage.removeItem(WIPED_KEY);
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function wipedNotice() {
+    return {
+        on: false,
+        init() {
+            this.on = takeWiped();
+        },
+    };
+}
+
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsSession', sessionGuard);
     window.Alpine.data('bsSupportBar', supportBar);
+    window.Alpine.data('bsWiped', wipedNotice);
 });
 
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the

@@ -434,6 +434,39 @@ it('puts the session guard and the expired address in the admin frame', function
         ->assertSee(e(__('errors.warn.title')), false);
 });
 
+it('draws the session dialog\'s steps for text kept on this device, with no sign-out request after the end', function (): void {
+    $member = errorMember();
+
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin')->assertOk()->getContent();
+    $start = (int) strpos($html, 'id="te-w-t"');
+    $dialog = substr($html, $start, (int) strpos($html, 'x-ref="logoutForm"') - $start);
+
+    expect($dialog)
+        // the second button: "Đăng xuất" before the end, «Xoá chữ và thoát» after it only when text is kept
+        ->toContain('<template x-if="! ended || kept">')
+        ->toContain('x-on:click="secondary()"')
+        ->toContain(e(__('errors.warn.wipe_exit')))
+        ->not->toContain('x-on:click="logout()"')
+        // the line says the text is kept only when it is
+        ->toContain('x-show="ended && ! kept">'.e(__('errors.warn.ended_line')).'</span>')
+        ->toContain('x-show="ended && kept">'.e(__('errors.warn.ended_line_kept')).'</span>')
+        // the step that asks: «Quay lại» takes the focus, the red button clears
+        ->toContain('<template x-if="asking">')
+        ->toContain(e(__('errors.warn.wipe_ask')))
+        ->toContain(e(__('errors.warn.wipe_exit_ask')))
+        ->toContain(e(__('errors.warn.wipe_exit_note')))
+        ->toContain('x-on:click="wipe()"')
+        ->toContain(e(__('errors.warn.wipe_exit_go')))
+        ->toContain(e(__('admin.back')));
+    expect(substr_count($dialog, 'data-te-first="data-te-first"'))->toBe(2); // one per step, each step in its own x-if
+    expect(preg_match('/<button[^>]*data-te-first[^>]*x-on:click="back\(\)"|<button[^>]*x-on:click="back\(\)"[^>]*data-te-first/', $dialog))->toBe(1);
+});
+
+it('leaves a place on the sign-in for the one-time «text cleared» notice, read in the browser only', function (): void {
+    $this->get('http://a.test/admin/login')->assertOk()
+        ->assertSee('x-data="bsWiped" x-show="on" wire:ignore.self>'.e(__('errors.warn.wiped')).'</div>', false);
+});
+
 it('leaves the session-ending dialog out while support is signed in as the member', function (): void {
     $member = errorMember();
     $staff = User::factory()->create();

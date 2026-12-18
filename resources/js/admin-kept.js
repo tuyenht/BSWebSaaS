@@ -4,27 +4,15 @@
 // One record per member, entry and language, under  bs-entry-kept:<member ulid>:<entry ulid>:<locale>
 // as { at: ISO time, values: {...} }, so two people on one browser never see each other's text.
 // Records older than a week are dropped when a page opens, and every record goes when the member
-// signs out (admin-session.js: a form marked data-bs-signout, or the session dialog's own button).
+// signs out (admin-session.js: a form marked data-bs-signout, or «Xoá chữ và thoát» once the session
+// has ended). The keys and their clearing live in admin-kept-keys.js, which every admin page loads.
 // Loaded with the editor's lazy part, which is the only screen that keeps text.
 
-export const PREFIX = 'bs-entry-kept:';
+import { PREFIX, keys, remove, clearAll } from './admin-kept-keys.js';
+
+export { PREFIX, remove, clearAll };
+
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-function keys() {
-    const found = [];
-    try {
-        for (let i = 0; i < window.localStorage.length; i += 1) {
-            const k = window.localStorage.key(i);
-            if (k && k.startsWith(PREFIX)) {
-                found.push(k);
-            }
-        }
-    } catch {
-        // storage blocked: nothing is kept, so nothing to clear
-    }
-
-    return found;
-}
 
 export function read(key) {
     try {
@@ -46,18 +34,6 @@ export function write(key, values) {
     } catch {
         return null;
     }
-}
-
-export function remove(key) {
-    try {
-        window.localStorage.removeItem(key);
-    } catch {
-        // nothing to forget
-    }
-}
-
-export function clearAll() {
-    keys().forEach(remove);
 }
 
 export function prune(now = Date.now()) {

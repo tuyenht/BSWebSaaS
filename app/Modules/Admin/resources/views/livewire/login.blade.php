@@ -6,6 +6,10 @@
     @if (session('status'))
         <div class="auth-alert auth-alert--success" role="status" style="margin-bottom:14px">{{ session('status') }}</div>
     @endif
+    {{-- After «Xoá và thoát» in the ended-session dialog, once (a flag in this tab's sessionStorage,
+         read and dropped by Alpine.data('bsWiped') in admin-session.js; nothing goes to the server).
+         wire:ignore.self keeps it shown when the form re-renders; its words still follow the language. --}}
+    <div class="auth-alert auth-alert--success" role="status" style="display:none;margin-bottom:14px" x-data="bsWiped" x-show="on" wire:ignore.self>{{ __('errors.warn.wiped') }}</div>
 
     <form wire:submit="login" class="auth-form">
         {{-- Account / Email --}}
