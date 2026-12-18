@@ -42,6 +42,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use App\Modules\Workflow\Models\Workflow;
 use Carbon\CarbonInterface;
@@ -1794,9 +1795,9 @@ final class Planner
             $row = [
                 'title' => $title,
                 'excerpt' => self::text($item->data, 'excerpt', $locale),
-                // as the body cast will store it (formatted text sanitized), so the read-back check and the
-                // next run's comparison see the same body
-                'body' => SanitizedPageBody::cleanBody(['blocks' => $this->resolveBody(Cast::arr($bodies[$locale] ?? $bodies[$this->locale] ?? []), $item->key)]),
+                // as the editor stores it (formatted text sanitized, a slider's band buttons on each slide), so
+                // the read-back check and the next run's comparison see the same body
+                'body' => SanitizedPageBody::cleanBody(['blocks' => SlideButtons::moveAll(Cast::arr($this->resolveBody(Cast::arr($bodies[$locale] ?? $bodies[$this->locale] ?? []), $item->key)))['blocks']]),
                 'seo_title' => self::text($item->data, 'seo_title', $locale),
                 'seo_description' => self::text($item->data, 'seo_description', $locale),
                 'status' => $status,
@@ -2624,7 +2625,7 @@ final class Planner
 
     /**
      * A block-slot map (slot → language → {"blocks": […]}) with each block list cleaned the way the
-     * page editor stores it.
+     * page editor stores it (LayoutSlotInput: formatted text sanitized, a slider's band buttons on each slide).
      *
      * @param  array<string, mixed>  $slots
      * @return array<string, mixed>
@@ -2638,7 +2639,7 @@ final class Planner
             $cleaned = [];
             foreach ($perLocale as $locale => $text) {
                 $clean = SanitizedPageBody::cleanBody(['blocks' => Cast::arr(Cast::arr($text)['blocks'] ?? null)])['blocks'];
-                $cleaned[$locale] = ['blocks' => is_array($clean) ? array_values($clean) : []];
+                $cleaned[$locale] = ['blocks' => is_array($clean) ? array_values(SlideButtons::moveAll($clean)['blocks']) : []];
             }
             $slots[$slot] = $cleaned;
         }
