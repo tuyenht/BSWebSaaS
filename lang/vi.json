@@ -8211,6 +8211,7 @@
     "errors.warn.wipe_exit_ask": "Xoá chữ chưa lưu trên máy này rồi thoát?",
     "errors.warn.wipe_exit_note": "Chữ đã xoá không lấy lại được. Chỉ nên làm khi đây là máy dùng chung.",
     "errors.warn.wipe_exit_go": "Xoá và thoát",
+    "errors.warn.wipe_exit_failed": "Máy này không kết nối được với máy chủ nên chưa xoá gì. Hãy thử lại.",
     "errors.warn.wiped": "Đã xoá chữ chưa lưu trên máy này.",
     "errors.offline.line": "Mất kết nối — thay đổi của bạn vẫn được giữ trên máy này.",
     "errors.offline.recheck": "Kiểm tra lại",

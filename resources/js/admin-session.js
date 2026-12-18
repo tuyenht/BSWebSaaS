@@ -15,8 +15,10 @@
 //      sign-out request (it would be refused). Still signed in: the normal sign-out request first,
 //      with the form token that answer carries. The sign-in says once that the text was cleared and
 //      remembers no page to come back to, so the next person to sign in starts at the first page.
-//      When the server cannot say, nothing is cleared and the dialog stays, so the member never
-//      believes they left while still signed in. Esc while asking goes back a step.
+//      When the server cannot say (no answer within 8 seconds counts as none), or still says signed in
+//      after the sign-out, nothing is cleared and the dialog stays, so the member never believes they
+//      left while still signed in: a screen reader is told so on every try, and the red button is
+//      busy while it waits. Esc while asking goes back a step.
 //      Tab stays inside the dialog; focus goes back where it was when it closes.
 //      The end is only what this browser can see, so for the dialog it gives way to anything newer:
 //      activity from another tab (signed in again there, or used the admin) closes the ended dialog
@@ -33,6 +35,8 @@
 import { clearAll as clearKept, hasAny as hasKept } from './admin-kept-keys.js';
 
 const ACTIVITY_KEY = 'bs-admin-activity';
+// How long the exit waits for each answer before it counts as none (a request that hangs).
+export const EXIT_WAIT_MS = 8000;
 // Set by «Xoá và thoát» for the sign-in page of this tab to say once that the text was cleared.
 export const WIPED_KEY = 'bs-wiped';
 
@@ -107,6 +111,7 @@ export async function serverState(url) {
             credentials: 'same-origin',
             cache: 'no-store',
             redirect: 'manual',
+            signal: AbortSignal.timeout(EXIT_WAIT_MS),
         });
         if (!response.ok) {
             return null;
@@ -126,7 +131,8 @@ export async function serverState(url) {
 }
 
 // The user menu's sign-out request, with the session's current form token. True once the server
-// answered it (it answers with a redirect to the sign-in, not followed here).
+// answered it (it answers with a redirect to the sign-in, not followed here); the exit then asks
+// serverState again, since a redirect alone does not prove the session ended.
 export async function signOut(url, token) {
     try {
         const response = await fetch(url, {
@@ -134,6 +140,7 @@ export async function signOut(url, token) {
             headers: { 'X-CSRF-TOKEN': token, Accept: 'text/html' },
             credentials: 'same-origin',
             redirect: 'manual',
+            signal: AbortSignal.timeout(EXIT_WAIT_MS),
         });
 
         return response.type === 'opaqueredirect' || response.ok;
@@ -154,6 +161,8 @@ export function sessionGuard(cfg) {
         ended: false,
         kept: false,
         asking: false,
+        // «Xoá và thoát» is waiting for the server (the red button is aria-busy, repeat clicks do nothing)
+        exiting: false,
         clock: '2:00',
         net: 'none',
         live: '',
@@ -306,11 +315,15 @@ export function sessionGuard(cfg) {
                     method: 'POST',
                     headers: { 'X-CSRF-TOKEN': csrfToken(), Accept: 'application/json' },
                     credentials: 'same-origin',
+                    // a redirect is not followed: it goes to the sign-in, whose page would read as "kept"
+                    redirect: 'manual',
                 });
                 // This page's form token is no longer the session's: the session ended, or it is another
                 // one (signed in again in another tab). Like a Livewire 419, the page that says so and
                 // signs in again, never this dialog's end, which would offer the exit over a live session.
-                if (response.status === 419) {
+                // A redirect means the same: the session was signed out (a password change, a device
+                // removed) and the server sends the request to the sign-in.
+                if (response.status === 419 || response.type === 'opaqueredirect') {
                     this.go(expiredUrl(cfg.expired));
                     return;
                 }
@@ -368,9 +381,12 @@ export function sessionGuard(cfg) {
         // tab's countdown ended, but only the server knows whether the session did, so it asks first.
         //  - signed out: a sign-out request would only be refused; the text goes and the sign-in opens;
         //  - still signed in: the normal sign-out request with the token that answer carries, then the same;
-        //  - no answer (no network, a server fault) or a sign-out that did not go through: nothing is
-        //    cleared and the dialog stays on this step («Xoá và thoát» tries again), with the line the
-        //    frame shows for a lost connection.
+        //  - no answer within EXIT_WAIT_MS (no network, a server fault, a request that hangs), a sign-out
+        //    that did not go through, or a server that still says signed in after it: nothing is cleared
+        //    and the dialog stays on this step («Xoá và thoát» tries again), with the line the frame
+        //    shows for a lost connection and the reason said to a screen reader on every try.
+        //  - activity from another tab while it waits (the dialog closed, the clock started over): it
+        //    stops there, as the dialog has.
         // The sign-in says once that the text was cleared. No page to come back to: whoever signs in
         // next on this device starts at the first page, not on the last member's screen, and Back
         // does not return to this one.
@@ -384,10 +400,27 @@ export function sessionGuard(cfg) {
                 return;
             }
             this._busy = true;
+            this.exiting = true;
+            // still this dialog's exit after each wait
+            const here = () => this.open && this.ended;
             try {
-                const state = await serverState(cfg.state);
-                if (state === null || (state.signedIn && !(await signOut(cfg.logout, state.token)))) {
+                let state = await serverState(cfg.state);
+                if (!here()) {
+                    return;
+                }
+                if (state?.signedIn) {
+                    const sent = await signOut(cfg.logout, state.token);
+                    if (!here()) {
+                        return;
+                    }
+                    state = sent ? await serverState(cfg.state) : null;
+                    if (!here()) {
+                        return;
+                    }
+                }
+                if (state === null || state.signedIn) {
                     this.offline();
+                    this.announce(cfg.words?.exitFailed);
                     return;
                 }
                 clearKept();
@@ -399,6 +432,7 @@ export function sessionGuard(cfg) {
                 this.go(`${cfg.expired}?signin=1`, true);
             } finally {
                 this._busy = false;
+                this.exiting = false;
             }
         },
 

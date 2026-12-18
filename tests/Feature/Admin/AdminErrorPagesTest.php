@@ -474,7 +474,11 @@ it('draws the session dialog\'s steps for text kept on this device, the exit ask
         ->toContain(e(__('errors.warn.wipe_exit_note')))
         ->toContain('x-on:click="wipe()"')
         ->toContain(e(__('errors.warn.wipe_exit_go')))
+        // busy while the exit waits for the server; nothing changes how it looks
+        ->toContain('x-on:click="wipe()" x-bind:aria-busy="exiting ? \'true\' : null"')
         ->toContain(e(__('admin.back')));
+    // a failed exit is said to a screen reader, in the member's language
+    expect($html)->toContain(substr(Js::from(['exitFailed' => __('errors.warn.wipe_exit_failed')])->toHtml(), strlen("JSON.parse('{"), -strlen("}')")));
     expect(substr_count($dialog, 'data-te-first="data-te-first"'))->toBe(2); // one per step, each step in its own x-if
     expect(preg_match('/<button[^>]*data-te-first[^>]*x-on:click="back\(\)"|<button[^>]*x-on:click="back\(\)"[^>]*data-te-first/', $dialog))->toBe(1);
     // «Quay lại» is described by the question, so a screen reader says it as the step appears
@@ -538,6 +542,12 @@ it('tells «Xoá và thoát» whether the session is still signed in here, with 
     $this->post('http://a.test/admin/logout', ['_token' => $answer->json('token')])->assertRedirect(route('admin.login'));
     expect(auth()->check())->toBeFalse();
     $this->getJson($url)->assertExactJson(['signedIn' => false, 'token' => null]);
+});
+
+it('limits how often the session\'s state can be asked, like the other small requests of the admin', function (): void {
+    foreach (['admin.session.state', 'platform.session.state'] as $name) {
+        expect(Route::getRoutes()->getByName($name)?->gatherMiddleware())->toContain('throttle:60,1');
+    }
 });
 
 it('answers a member of another website as not signed in to this one, with no token', function (): void {

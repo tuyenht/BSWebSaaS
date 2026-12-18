@@ -8211,6 +8211,7 @@
     "errors.warn.wipe_exit_ask": "この端末の未保存の文字を消去して終了しますか？",
     "errors.warn.wipe_exit_note": "消去した文字は元に戻せません。共用の端末の場合だけ行ってください。",
     "errors.warn.wipe_exit_go": "消去して終了",
+    "errors.warn.wipe_exit_failed": "この端末からサーバーに接続できなかったため、何も消去していません。もう一度お試しください。",
     "errors.warn.wiped": "この端末の未保存の文字を消去しました。",
     "errors.offline.line": "接続が切れました — 変更はこの端末に保持されています。",
     "errors.offline.recheck": "もう一度確認",

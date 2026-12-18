@@ -8211,6 +8211,7 @@
     "errors.warn.wipe_exit_ask": "清除此设备上未保存的文字并离开？",
     "errors.warn.wipe_exit_note": "清除的文字无法恢复。仅在公用电脑上这样做。",
     "errors.warn.wipe_exit_go": "清除并离开",
+    "errors.warn.wipe_exit_failed": "此设备无法连接到服务器，因此没有清除任何内容。请重试。",
     "errors.warn.wiped": "已清除此设备上未保存的文字。",
     "errors.offline.line": "连接已断开 — 您的更改仍保留在此设备上。",
     "errors.offline.recheck": "重新检查",

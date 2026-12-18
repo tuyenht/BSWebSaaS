@@ -2,7 +2,8 @@
 // offers with and without unsaved text kept on this device, what «Xoá và thoát» does after the
 // session ended (asks the server first: signs out only a session still signed in, clears only the
 // kept records, opens the sign-in without a page to come back to; clears nothing and stays when the
-// server cannot say), a "Tiếp tục làm việc" answered 419, the end said at 0:00, Esc, the end giving way to newer activity from another tab or another script's request,
+// server cannot say, or says nothing within EXIT_WAIT_MS, or still says signed in after the sign-out),
+// a "Tiếp tục làm việc" answered 419 or by a redirect, the end said at 0:00, Esc, the end giving way to newer activity from another tab or another script's request,
 // where the focus goes when kept text goes meanwhile, and the one-time notice the sign-in page reads. `node --test tests/js/admin-session.test.mjs`.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
@@ -18,7 +19,7 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 
-const { sessionGuard, takeWiped, WIPED_KEY } = await import('../../resources/js/admin-session.js');
+const { sessionGuard, takeWiped, WIPED_KEY, EXIT_WAIT_MS } = await import('../../resources/js/admin-session.js');
 
 const store = window.localStorage;
 const KEPT = 'bs-entry-kept:m1:e1:vi';
@@ -42,19 +43,26 @@ function answer({ status = 200, body = null, type = 'basic', redirected = false 
 const SIGNED_OUT = () => answer({ body: { signedIn: false, token: null } });
 const SIGNED_IN = () => answer({ body: { signedIn: true, token: 'fresh-token' } });
 const SIGNED_OFF_REDIRECT = () => answer({ status: 0, type: 'opaqueredirect' }); // the sign-out's redirect, not followed
+// The session as the server keeps it: signed in until the sign-out request reaches it.
+const LIVE_UNTIL_SIGNED_OUT = (log) => (log.fetch.some((f) => f.url === LOGOUT) ? SIGNED_OUT() : SIGNED_IN());
+// A request that hangs: no answer until its signal gives up.
+const STALLED = (log, init) => new Promise((resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+});
 
 // One guard as Alpine would hold it: the dialog's buttons, the hidden sign-out form, and every
 // request or navigation it makes written down. `answers` sets what the server says per address.
 function guard({ answers = {}, words = {} } = {}) {
     document.body.innerHTML = `<div id="dlg"><button id="sec">sec</button><button id="first" data-te-first>first</button></div>
         <form id="out" data-bs-signout method="POST" action="/admin/logout"></form>`;
-    const log = { fetch: [], tokens: [], submit: 0, went: [], replaced: [] };
+    const log = { fetch: [], tokens: [], inits: [], submit: 0, went: [], replaced: [] };
     const server = { [STATE]: SIGNED_OUT, [LOGOUT]: SIGNED_OFF_REDIRECT, ...answers };
     window.fetch = globalThis.fetch = async (url, init) => {
         log.fetch.push({ url, method: init?.method });
         log.tokens.push(init?.headers?.['X-CSRF-TOKEN'] ?? null);
+        log.inits.push(init);
         const reply = server[url];
-        return reply ? reply() : { ok: true, status: 204 };
+        return reply ? reply(log, init) : { ok: true, status: 204 };
     };
     const form = document.getElementById('out');
     form.requestSubmit = () => {
@@ -148,11 +156,12 @@ test('«Xoá và thoát» over a session still signed in (renewed by a request t
     store.clear();
     window.sessionStorage.clear();
     store.setItem(KEPT, '{}');
-    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
+    const { g, log } = guard({ answers: { [STATE]: LIVE_UNTIL_SIGNED_OUT } });
     ended(g);
     g.secondary();
     await g.wipe();
-    assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }, { url: LOGOUT, method: 'POST' }]);
+    // and asks once more: only the server saying "signed out" ends the exit
+    assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }, { url: LOGOUT, method: 'POST' }, { url: STATE, method: undefined }]);
     assert.equal(log.tokens[1], 'fresh-token');
     assert.equal(store.getItem(KEPT), null);
     assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
@@ -216,12 +225,167 @@ test('«Xoá và thoát» whose sign-out does not go through stays, and trying a
 test('a second click on «Xoá và thoát» while the first is asking sends nothing more', async () => {
     store.clear();
     store.setItem(KEPT, '{}');
-    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
+    const { g, log } = guard({ answers: { [STATE]: LIVE_UNTIL_SIGNED_OUT } });
     ended(g);
     g.secondary();
     await Promise.all([g.wipe(), g.wipe()]);
-    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT, STATE]);
     assert.equal(log.went.length, 1);
+});
+
+// AbortSignal.timeout as the exit uses it, made to give up at once: which waits were asked for.
+function quickTimeouts() {
+    const real = AbortSignal.timeout;
+    const asked = [];
+    AbortSignal.timeout = (ms) => {
+        asked.push(ms);
+        const c = new AbortController();
+        setTimeout(() => c.abort(new DOMException('The operation timed out.', 'TimeoutError')), 5);
+        return c.signal;
+    };
+    return { asked, restore: () => (AbortSignal.timeout = real) };
+}
+
+// Everything the dialog says to a screen reader, in order (an empty text is said by no one).
+function heard(g) {
+    const said = [];
+    const announce = g.announce.bind(g);
+    g.announce = (text) => {
+        if (text) {
+            said.push(text);
+        }
+        announce(text);
+    };
+    return said;
+}
+
+const FAILED = 'Could not reach the server, nothing cleared, try again';
+
+test('«Xoá và thoát» whose question hangs gives up after EXIT_WAIT_MS: nothing cleared, no sign-out, the reason said, the red button busy only while it waits and a repeat click ignored', async () => {
+    const timers = quickTimeouts();
+    try {
+        store.clear();
+        window.sessionStorage.clear();
+        store.setItem(KEPT, '{}');
+        const { g, log } = guard({ answers: { [STATE]: STALLED }, words: { exitFailed: FAILED } });
+        const said = heard(g);
+        ended(g);
+        g.secondary();
+        const waiting = g.wipe();
+        assert.equal(g.exiting, true); // the Blade binds aria-busy="true" on the red button to it
+        await g.wipe(); // a second click while it waits
+        assert.equal(log.fetch.length, 1);
+        await waiting;
+        assert.equal(EXIT_WAIT_MS, 8000);
+        assert.deepEqual(timers.asked, [8000]);
+        assert.ok(log.inits[0].signal instanceof AbortSignal);
+        assert.deepEqual(log.fetch.map((f) => f.url), [STATE]);
+        assert.equal(store.getItem(KEPT), '{}');
+        assert.deepEqual(log.went, []);
+        assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
+        assert.equal(g.open && g.ended && g.asking, true);
+        assert.equal(g.exiting, false);
+        assert.deepEqual(said, [FAILED]);
+        assert.equal(g.live, FAILED);
+    } finally {
+        timers.restore();
+    }
+});
+
+test('«Xoá và thoát» whose sign-out hangs gives up after EXIT_WAIT_MS: nothing cleared, the reason said', async () => {
+    const timers = quickTimeouts();
+    try {
+        store.clear();
+        window.sessionStorage.clear();
+        store.setItem(KEPT, '{}');
+        const { g, log } = guard({ answers: { [STATE]: SIGNED_IN, [LOGOUT]: STALLED }, words: { exitFailed: FAILED } });
+        const said = heard(g);
+        ended(g);
+        g.secondary();
+        await g.wipe();
+        assert.deepEqual(timers.asked, [8000, 8000]);
+        assert.ok(log.inits[1].signal instanceof AbortSignal);
+        assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+        assert.equal(store.getItem(KEPT), '{}');
+        assert.deepEqual(log.went, []);
+        assert.equal(g.asking && g.exiting === false, true);
+        assert.deepEqual(said, [FAILED]);
+    } finally {
+        timers.restore();
+    }
+});
+
+test('every failed try of «Xoá và thoát» says the reason again', async () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g, log } = guard({ answers: { [STATE]: () => answer({ status: 500 }) }, words: { exitFailed: FAILED } });
+    const said = heard(g);
+    ended(g);
+    g.secondary();
+    // what the live region is given: emptied first each time, so the same words are a new announcement
+    const live = [];
+    let text = g.live;
+    Object.defineProperty(g, 'live', { get: () => text, set: (v) => live.push((text = v)), configurable: true });
+    await g.wipe();
+    await g.wipe();
+    assert.deepEqual(said, [FAILED, FAILED]);
+    assert.deepEqual(live, ['', FAILED, '', FAILED]);
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, STATE]);
+    assert.equal(store.getItem(KEPT), '{}');
+});
+
+test('a sign-out answered by a redirect while the server still says signed in is a failed exit', async () => {
+    store.clear();
+    window.sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN, [LOGOUT]: SIGNED_OFF_REDIRECT }, words: { exitFailed: FAILED } });
+    const said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT, STATE]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.deepEqual(log.went, []);
+    assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
+    assert.equal(g.open && g.ended && g.asking, true);
+    assert.equal(g.net, 'off');
+    assert.deepEqual(said, [FAILED]);
+});
+
+test('activity from another tab while «Xoá và thoát» waits stops it where the dialog closed', async () => {
+    // during the question: nothing sent after it, nothing cleared, nothing said
+    store.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    const during = (reply) => () => {
+        g.seen(Date.now());
+        return reply();
+    };
+    let t = guard({ answers: { [STATE]: during(SIGNED_IN) }, words: { exitFailed: FAILED } });
+    g = t.g;
+    let said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(g.open, false);
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.deepEqual(t.log.went, []);
+    assert.deepEqual(said, []);
+    assert.equal(g.exiting, false);
+
+    // during the sign-out: no second question, nothing cleared, nowhere to go
+    t = guard({ answers: { [STATE]: SIGNED_IN, [LOGOUT]: during(SIGNED_OFF_REDIRECT) }, words: { exitFailed: FAILED } });
+    g = t.g;
+    said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(g.open, false);
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.deepEqual(t.log.went, []);
+    assert.deepEqual(said, []);
 });
 
 test('«Đăng nhập lại» after the end leaves the kept text for «Khôi phục»', () => {
@@ -335,13 +499,13 @@ test('after the end, the member signing in again in another tab closes this tab\
 test('a tab that missed the other tab\'s news (frozen, late storage event): the exit goes by the server\'s answer, and the dialog checks again before it asks', async () => {
     store.clear();
     store.setItem(KEPT, '{}');
-    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
+    const { g, log } = guard({ answers: { [STATE]: LIVE_UNTIL_SIGNED_OUT } });
     ended(g);
     g.secondary();
     store.setItem('bs-admin-activity', String(Date.now())); // written by another tab, no event here
     await g.wipe();
     // signed in again there: the session is live, so the exit signs it out
-    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT, STATE]);
     assert.equal(store.getItem(KEPT), null);
     assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
     // before «Xoá chữ và thoát» asks, the dialog itself gives way to the newer activity
@@ -379,6 +543,20 @@ test('"Tiếp tục làm việc" answered 419 opens "Phiên đã hết hạn" (l
     assert.deepEqual(log.went, ['/admin/session/expired?to=%2Fadmin%2Fentries%2Fe1%2Fedit%3Flang%3Dvi']);
     assert.equal(g.ended, false);
     assert.equal(log.submit, 0);
+});
+
+test('"Tiếp tục làm việc" answered by a redirect (the session was signed out: a password change, a device removed) opens "Phiên đã hết hạn", never «extended»', async () => {
+    store.clear();
+    const { g, log } = guard({ answers: { '/admin/session/ping': () => answer({ status: 0, type: 'opaqueredirect' }) }, words: { extended: 'Extended' } });
+    const said = heard(g);
+    const before = store.getItem('bs-admin-activity');
+    await g.extend();
+    assert.equal(log.inits[0].redirect, 'manual');
+    assert.deepEqual(log.went, ['/admin/session/expired?to=%2Fadmin%2Fentries%2Fe1%2Fedit%3Flang%3Dvi']);
+    assert.deepEqual(said, []);
+    assert.equal(g.ended, false);
+    // not counted as activity
+    assert.equal(store.getItem('bs-admin-activity'), before);
 });
 
 test('0:00 under an open dialog says the end, and the new question while it asks', () => {
