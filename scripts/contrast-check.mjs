@@ -599,6 +599,29 @@ lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên d�
 lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
 lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
 
+// Slider dots (sf-slider.css, board 27): a dot sits on any photo or background, so the dot is read on
+// every grey from black to white. A control reaches 3:1 (WCAG 1.4.11) when its fill or its ring does
+// against the background around it; the current dot's outer rings are the white border and the dark shadow.
+const sliderRules = parseRules(read('resources/css/sf-slider.css'));
+const sliderDecl = (selector, property) => sliderRules.find((rule) => rule.selector === selector)?.declarations[property];
+const ringColor = (value) => parseColor(value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, ''), {});
+const dotMark = '.sf-slider__dot-mark';
+const dotCurrent = '.sf-slider__dot[aria-current="true"] .sf-slider__dot-mark';
+const dotLayers = {
+    'chấm chưa chọn': [parseColor(sliderDecl(dotMark, 'background'), {}), ringColor(sliderDecl(dotMark, 'border'))],
+    'chấm đang chọn (viền ngoài)': [ringColor(sliderDecl(dotCurrent, 'border')), ringColor(sliderDecl(dotCurrent, 'box-shadow'))],
+};
+lines.push('', '**Storefront — chấm chuyển ảnh** (`sf-slider.css`, bảng 27; đo trên 256 mức xám từ đen tới trắng, đạt khi ruột hoặc viền ≥ 3:1).', '');
+lines.push('| Chấm | Mức xám kém nhất | Ngưỡng |', '|---|---|---|');
+for (const [name, layers] of Object.entries(dotLayers)) {
+    const worst = Array.from({ length: 256 }, (_, g) => {
+        const bg = rgba(g, g, g);
+        return { value: Math.max(...layers.map((layer) => ratio(over(layer, bg), bg))), bg: hex(bg) };
+    }).reduce((low, sample) => (sample.value < low.value ? sample : low));
+    if (!passes(worst, 3)) failures++;
+    lines.push(`| ${name} | ${shown(worst.value)}:1 trên \`${worst.bg}\` ${passes(worst, 3) ? '✅' : '❌'} | 3 |`);
+}
+
 lines.push('', failures === 0 ? '**Kết quả:** mọi cặp được gác đều đạt ngưỡng.' : `**Kết quả:** ${failures} cặp được gác chưa đạt.`);
 console.log(lines.join('\n'));
 process.exitCode = failures === 0 ? 0 : 1;
