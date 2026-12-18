@@ -98,6 +98,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -3439,6 +3440,9 @@ final class Editor extends Component
             $this->openBlock = null;
             /** @var list<array<string, mixed>> $layout */
             $layout = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            // text kept before sliders held their buttons per slide: each slide gets its own fields, as on opening
+            /** @var list<array<string, mixed>> $layout only a slider's props change */
+            $layout = SlideButtons::moveAll($layout)['blocks'];
             $this->blocks = $layout;
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;

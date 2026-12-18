@@ -24,6 +24,10 @@
 // whenever the page may have moved them (its size, a picture loaded). Where the chosen block is seen
 // goes back as `rects`: one box, the part of it in view, in the frame's own pixels (none when it is
 // out of view or nothing is chosen), so the editor puts its toolbar at the block's top right.
+// A home slider of more than one slide (board 27, «Băng chuyển ảnh») gets its own arrows, a dot per
+// slide and «Ảnh n/N» over it, on the layer (its own controls are hidden here, and it never turns by
+// itself in this frame): a slide shown here is said as `slide` (the block and the slide's place in its
+// list, data-pb-slide), and the editor's `slide` shows that slide.
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -51,7 +55,7 @@ if (nonce && window.parent !== window && error) {
     layer.className = 'pbx';
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '' };
     let chosen = null;
     let boxes = [];
     // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
@@ -126,6 +130,86 @@ if (nonce && window.parent !== window && error) {
         return b;
     };
 
+    // the slider of block i (one of more than one slide), its slides and the one shown
+    const sliderOf = (i) => {
+        const root = Array.from(document.querySelectorAll('[data-sf-slider]')).find((el) => el.closest('[data-pb-i]')?.dataset.pbI === String(i)) ?? null;
+        const slides = root ? Array.from(root.querySelectorAll('[data-pb-slide]')) : [];
+
+        return root && slides.length > 1 ? { root, slides, at: Math.max(0, slides.findIndex((el) => el.classList.contains('is-active'))) } : null;
+    };
+    const say = (text, n, total) => text.replace(':n', () => String(n)).replace(':total', () => String(total));
+    // the slider's own control shows slide k (sf-slider.js moves it), then the layer says which
+    const showSlide = (i, k) => {
+        const s = sliderOf(i);
+        if (!s) {
+            return null;
+        }
+        const to = ((k % s.slides.length) + s.slides.length) % s.slides.length;
+        s.root.querySelector(`[data-sf-dot="${to}"]`)?.click();
+        paintSlider(i);
+
+        return Number.parseInt(s.slides[to].dataset.pbSlide, 10);
+    };
+    const paintSlider = (i) => {
+        const box = layer.querySelector(`.pbx-sl[data-i="${i}"]`);
+        const s = sliderOf(i);
+        if (!box || !s) {
+            return;
+        }
+        const total = s.slides.length;
+        box.querySelector('.pbx-sl-count').textContent = say(words.slOf, s.at + 1, total);
+        box.querySelector('.pbx-sl-dots').title = say(words.slTip, s.at + 1, total);
+        box.querySelectorAll('.pbx-sl-dot').forEach((dot, k) => dot.setAttribute('aria-current', k === s.at ? 'true' : 'false'));
+    };
+    const sliderControls = (i) => {
+        const s = sliderOf(i);
+        if (!s) {
+            return null;
+        }
+        const total = s.slides.length;
+        const box = document.createElement('div');
+        box.className = 'pbx-sl';
+        box.dataset.i = String(i);
+        const go = (k) => {
+            const n = showSlide(i, k);
+            if (Number.isInteger(n)) {
+                send({ type: 'slide', i, n });
+            }
+        };
+        const arrow = (dir, label) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pbx-sl-arr pbx-sl-' + dir;
+            b.setAttribute('aria-label', label);
+            b.title = label;
+            b.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="' + (dir === 'prev' ? 'M15 19l-7-7 7-7' : 'M9 5l7 7-7 7') + '"/></svg>';
+            b.addEventListener('click', () => go((sliderOf(i)?.at ?? 0) + (dir === 'prev' ? -1 : 1)));
+
+            return b;
+        };
+        const count = document.createElement('span');
+        count.className = 'pbx-sl-count';
+        count.setAttribute('aria-live', 'polite');
+        const dots = document.createElement('div');
+        dots.className = 'pbx-sl-dots';
+        dots.setAttribute('role', 'group');
+        dots.setAttribute('aria-label', words.slGroup);
+        for (let k = 0; k < total; k++) {
+            const d = document.createElement('button');
+            d.type = 'button';
+            d.className = 'pbx-sl-dot';
+            const label = say(words.slGo, k + 1, total);
+            d.setAttribute('aria-label', label);
+            d.title = label;
+            d.append(document.createElement('span'));
+            d.addEventListener('click', () => go(k));
+            dots.append(d);
+        }
+        box.append(arrow('prev', words.slPrev), arrow('next', words.slNext), count, dots);
+
+        return box;
+    };
+
     // the buttons for the names the editor sent: «Chèn khối vào đây» and the block's own button for
     // each block it can be chosen in (written text, a null name, has none), then the end
     const build = () => {
@@ -144,6 +228,11 @@ if (nonce && window.parent !== window && error) {
                 pick.firstChild.textContent = names[i];
                 pick.setAttribute('aria-label', words.pick.replace(':name', () => names[i]));
                 layer.append(pick);
+                const sl = sliderControls(i);
+                if (sl) {
+                    layer.append(sl);
+                    paintSlider(i);
+                }
             }
         }
         const end = button('ins', count);
@@ -169,6 +258,18 @@ if (nonce && window.parent !== window && error) {
             }
             el.hidden = box === null;
             if (box === null) {
+                continue;
+            }
+            if (el.classList.contains('pbx-sl')) {
+                // over the slider itself, which may be narrower than its block
+                const r = sliderOf(i)?.root.getBoundingClientRect();
+                el.hidden = !r || r.width === 0;
+                if (r) {
+                    el.style.left = round(r.left + window.scrollX) + 'px';
+                    el.style.top = round(r.top + window.scrollY) + 'px';
+                    el.style.width = round(r.width) + 'px';
+                    el.style.height = round(r.height) + 'px';
+                }
                 continue;
             }
             last = Math.max(last, box.y + box.h);
@@ -291,7 +392,8 @@ if (nonce && window.parent !== window && error) {
 
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
-        if (!b || !layer.contains(b)) {
+        // a slider's own arrows and dots answer by themselves (sliderControls)
+        if (!b || !layer.contains(b) || b.closest('.pbx-sl')) {
             return;
         }
         const i = Number(b.dataset.i);
@@ -315,7 +417,7 @@ if (nonce && window.parent !== window && error) {
             // the editor's list is the one that counts: a block that draws nothing here has no box
             count = d.names.length;
             names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
-            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), insAt: String(d.say.insAt ?? ''), pill: String(d.say.pill ?? ''), end: String(d.say.end ?? '') };
+            words = Object.fromEntries(Object.keys(words).map((k) => [k, String(d.say[k] ?? '')]));
             layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
             build();
             choose(chosen, false);
@@ -328,6 +430,13 @@ if (nonce && window.parent !== window && error) {
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
             if (to && !to.hidden) {
                 to.focus();
+            }
+        } else if (d.type === 'slide' && whole(d.i) && Number.isInteger(d.n) && d.n >= 0) {
+            // the editor chose slide n of block i's list: shown here, if the page draws it
+            const s = sliderOf(d.i);
+            const k = s ? s.slides.findIndex((el) => el.dataset.pbSlide === String(d.n)) : -1;
+            if (k >= 0 && k !== s.at) {
+                showSlide(d.i, k);
             }
         } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
             layer.style.setProperty('--pbx-i', String(1 / d.s));
