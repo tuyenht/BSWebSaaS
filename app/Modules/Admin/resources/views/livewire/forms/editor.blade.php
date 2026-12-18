@@ -257,7 +257,7 @@
                     @if ($afterPage && $thanks !== null)
                         <div>
                             <label for="bm-thp" class="{{ $lab }}">{{ __('form_builder.thanks_page_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
-                            <select id="bm-thp" class="{{ $in }} min-h-hit disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
+                            <select id="bm-thp" class="field {{ $in }} disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
                                 @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
                                 @if ($err('redirect')) aria-invalid="true" @endif>
                                 <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
@@ -269,15 +269,16 @@
                                 <x-bs-admin::field-error id="bm-thp-e" class="mt-1.5">{{ $err('redirect') }}</x-bs-admin::field-error>
                             @endif
                             @if ($thanks['state'] === 'off' || $thanks['state'] === 'gone')
-                                <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-warning-soft p-3 text-warning-text" role="status">
-                                    <x-bs-admin::icon name="ri-alert" class="size-5 shrink-0" />
+                                <x-bs-admin::alert color="warning" icon="ri-alert" role="status" class="mt-2">
+                                    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                                     <span class="min-w-0 flex-[1_1_15rem] text-small [overflow-wrap:anywhere]">{{ $thanks['state'] === 'off' ? __('form_builder.thanks_page_off', ['title' => $thanks['title']]) : __('form_builder.thanks_page_gone') }}</span>
                                     @if ($thanks['state'] === 'off' && $pagesHref !== null)
                                         <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$pagesHref" target="_blank" rel="noopener">
                                             <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('form_builder.thanks_page_open') }}
                                         </x-bs-admin::button>
                                     @endif
-                                </div>
+                                    </div>
+                                </x-bs-admin::alert>
                             @endif
                             @if ($thanks['state'] === 'live' && $thanks['path'] !== null)
                                 <p id="bm-thp-h" class="{{ $hint }}">
