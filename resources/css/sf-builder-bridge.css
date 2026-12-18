@@ -304,7 +304,6 @@
         height: calc(12px * var(--pbx-i, 1));
         border-radius: 9999px;
         background: rgb(255 255 255 / 0.6);
-        box-shadow: 0 0 0 1px rgb(15 23 42 / 0.35);
     }
 
     &[aria-current="true"] span {

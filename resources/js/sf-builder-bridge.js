@@ -55,7 +55,7 @@ if (nonce && window.parent !== window && error) {
     layer.className = 'pbx';
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '' };
     let chosen = null;
     let boxes = [];
     // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
@@ -158,6 +158,7 @@ if (nonce && window.parent !== window && error) {
         }
         const total = s.slides.length;
         box.querySelector('.pbx-sl-count').textContent = say(words.slOf, s.at + 1, total);
+        box.querySelector('.pbx-sl-dots').title = say(words.slTip, s.at + 1, total);
         box.querySelectorAll('.pbx-sl-dot').forEach((dot, k) => dot.setAttribute('aria-current', k === s.at ? 'true' : 'false'));
     };
     const sliderControls = (i) => {

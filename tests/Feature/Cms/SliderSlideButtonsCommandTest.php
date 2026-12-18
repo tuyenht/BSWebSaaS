@@ -6,6 +6,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /*
@@ -84,4 +85,143 @@ it('changes nothing on a dry run, then gives each slide its own buttons everywhe
     $this->artisan('cms:slider-slide-buttons')
         ->expectsOutputToContain('moved the buttons of 0 slider(s) in 0 row(s)')
         ->assertSuccessful();
+});
+
+/** A page holding an old slider in each of $locales, its headings naming $mark (the site). */
+function ssbPage(string $mark, array $locales = ['vi'], string $title = 'Trang'): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+    foreach ($locales as $locale) {
+        $slider = ssbOldSlider();
+        $slider['props']['slides'][0]['heading'] = $mark.' '.$locale;
+        $page->translations()->create(['locale' => $locale, 'title' => $title, 'slug' => 'trang-'.strtolower((string) Str::ulid()), 'status' => 'draft', 'body' => ['blocks' => [$slider]]]);
+    }
+
+    return $page;
+}
+
+it('moves each site\'s sliders inside that site, every language of a page and of a pending change', function (): void {
+    $made = fn (string $mark): array => (function () use ($mark): array {
+        $page = ssbPage($mark, ['vi', 'en']);
+        $locales = [];
+        foreach (['vi', 'en'] as $locale) {
+            $slider = ssbOldSlider();
+            $slider['props']['slides'][0]['heading'] = $mark.' nháp '.$locale;
+            $locales[$locale] = ['title' => 'Trang', 'body' => ['blocks' => [$slider]]];
+        }
+        $draft = EntryDraft::query()->create(['entry_id' => $page->id, 'content' => ['v' => 1, 'shared' => [], 'locales' => $locales]]);
+
+        return [$page->id, $draft->id];
+    })();
+    [$pageA, $draftA] = app(Tenancy::class)->enter(1, fn (): array => $made('A'));
+    [$pageB, $draftB] = app(Tenancy::class)->enter(2, fn (): array => $made('B'));
+
+    // two sites × (two languages of a page + one pending change holding two languages)
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('Checked 2 site(s); moved the buttons of 8 slider(s) in 6 row(s)')
+        ->assertSuccessful();
+
+    $expected = function (string $heading): array {
+        $props = ssbMovedProps();
+        $props['slides'][0]['heading'] = $heading;
+
+        return $props;
+    };
+    foreach ([[1, 'A', $pageA, $draftA, $pageB], [2, 'B', $pageB, $draftB, $pageA]] as [$site, $mark, $page, $draft, $other]) {
+        app(Tenancy::class)->enter($site, function () use ($expected, $mark, $page, $draft, $other): void {
+            foreach (['vi', 'en'] as $locale) {
+                expect(EntryTranslation::query()->where('entry_id', $page)->where('locale', $locale)->firstOrFail()->body['blocks'][0]['props'])
+                    ->toEqual($expected($mark.' '.$locale))
+                    ->and(EntryDraft::query()->findOrFail($draft)->content['locales'][$locale]['body']['blocks'][0]['props'])
+                    ->toEqual($expected($mark.' nháp '.$locale));
+            }
+            // the other site's rows stay out of reach (RLS and the site scope)
+            expect(EntryTranslation::query()->where('entry_id', $other)->count())->toBe(0);
+        });
+    }
+});
+
+it('moves every row past the first chunk of 200', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        for ($n = 0; $n < 205; $n++) {
+            $block = ContentBlock::query()->create(['key' => 'khoi-'.strtolower((string) Str::ulid()), 'name' => 'Băng '.$n, 'region' => 'inline', 'status' => ContentBlock::PUBLISHED]);
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [ssbOldSlider()]]]);
+        }
+    });
+
+    $this->artisan('cms:slider-slide-buttons', ['--dry-run' => true])
+        ->expectsOutputToContain('would have moved the buttons of 205 slider(s) in 205 row(s)')
+        ->assertSuccessful();
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 205 slider(s) in 205 row(s)')
+        ->assertSuccessful();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $bodies = ContentBlockTranslation::query()->orderBy('id')->pluck('body');
+        expect($bodies)->toHaveCount(205);
+        foreach ($bodies as $body) {
+            expect($body['blocks'][0]['props'])->toEqual(ssbMovedProps());
+        }
+    });
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 0 slider(s) in 0 row(s)')
+        ->assertSuccessful();
+});
+
+it('finds a band that holds only a button\'s typed link, and a slide holding only its own keeps it', function (): void {
+    $band = ['k' => 'anchor', 'anchor' => 'lien-he'];
+    $own = ['k' => 'anchor', 'anchor' => 'bao-gia'];
+    $page = app(Tenancy::class)->enter(1, function () use ($band, $own): Entry {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang-'.strtolower((string) Str::ulid()), 'status' => 'draft', 'body' => ['blocks' => [
+            ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một'], ['heading' => 'Hai', 'cta_url_do' => $own]], 'cta_url_do' => $band]],
+        ]]]);
+
+        return $page;
+    });
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 1 slider(s) in 1 row(s)')
+        ->assertSuccessful();
+
+    app(Tenancy::class)->enter(1, function () use ($page, $band, $own): void {
+        expect(EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks'][0]['props'])
+            ->toEqual(['slides' => [['heading' => 'Một', 'cta_url_do' => $band], ['heading' => 'Hai', 'cta_url_do' => $own]]]);
+    });
+});
+
+it('names a row it cannot move, moves the others and ends as failed', function (): void {
+    [$broken, $fine] = app(Tenancy::class)->enter(1, fn (): array => [ssbPage('A', ['vi'], 'Hỏng')->id, ssbPage('A')->id]);
+    $admin = DB::connection('pgsql_admin');
+    // a write of the first page's body fails, as a real error would (a lock timeout, a bad row)
+    $admin->unprepared(<<<'SQL'
+        create or replace function test_ssb_fail() returns trigger language plpgsql as $fn$
+        begin
+            raise exception 'the body of this row cannot be written';
+        end
+        $fn$;
+        drop trigger if exists test_ssb_fail on entry_translations;
+        create trigger test_ssb_fail before update on entry_translations
+            for each row when (new.title = 'Hỏng') execute function test_ssb_fail();
+        SQL);
+
+    try {
+        $row = app(Tenancy::class)->enter(1, fn (): int => (int) EntryTranslation::query()->where('entry_id', $broken)->value('id'));
+        $this->artisan('cms:slider-slide-buttons')
+            ->expectsOutputToContain("Site 1: entry_translations row {$row} could not be moved: database error (SQLSTATE P0001)")
+            ->doesntExpectOutputToContain('cannot be written')
+            ->expectsOutputToContain('moved the buttons of 1 slider(s) in 1 row(s)')
+            ->expectsOutputToContain('1 row(s) could not be moved (listed above); the others were.')
+            ->assertFailed();
+    } finally {
+        $admin->unprepared('drop trigger if exists test_ssb_fail on entry_translations; drop function if exists test_ssb_fail();');
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($broken, $fine): void {
+        $props = fn (int $page): array => EntryTranslation::query()->where('entry_id', $page)->firstOrFail()->body['blocks'][0]['props'];
+        $moved = ssbMovedProps();
+        $moved['slides'][0]['heading'] = 'A vi';
+        expect($props($broken))->toHaveKey('cta_label', 'Báo giá')
+            ->and($props($fine))->toEqual($moved);
+    });
 });

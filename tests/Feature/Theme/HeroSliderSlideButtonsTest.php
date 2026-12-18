@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\View;
  * button on that slide. A block saved in the older shape (one pair of buttons for the whole band)
  * keeps showing them on every slide that holds none of its own, and SlideButtons::move gives each
  * slide its copy and drops the band's, so the page shows the same buttons before and after. In the
- * page builder's preview nothing turns by itself and each slide names its place in the block's list.
+ * page builder's preview nothing turns by itself, each slide names its place in the block's list and
+ * an empty slide is drawn too (a visitor's page skips it).
  */
 
 /**
@@ -122,10 +123,19 @@ it('never turns in the builder preview and names each slide by its place in the 
     ], ['autoplay' => 6]);
 
     expect($html)->toContain('data-sf-slider data-interval="0"')
+        // every slide of the list, the empty second one too (board 27 counts the list's slides), each at its own place
         ->and($html)->toContain('data-pb-slide="0"')
-        // the empty second slide is not drawn: the third keeps its own place
+        ->and($html)->toContain('data-pb-slide="1"')
         ->and($html)->toContain('data-pb-slide="2"')
-        ->and($html)->not->toContain('data-pb-slide="1"');
+        ->and(substr_count($html, 'data-sf-dot='))->toBe(3);
+});
+
+it('draws nothing in the builder preview for a list with nothing in any slide, and skips an empty slide for a visitor', function (): void {
+    $visitor = ownButtonsSlider([['heading' => 'Một'], ['heading' => ''], ['heading' => 'Ba']]);
+    expect(substr_count($visitor, 'data-sf-dot='))->toBe(2);
+
+    BuilderPreview::enable(request(), str_repeat('a', 32));
+    expect(trim(ownButtonsSlider([['heading' => ''], ['heading' => '', 'subheading' => 'Dòng']])))->toBe('');
 });
 
 it('keeps turning on a visitor page, with no builder marks', function (): void {

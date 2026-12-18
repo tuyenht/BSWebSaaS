@@ -10591,6 +10591,7 @@
     "entries.pb.sl_go": "Show photo :n/:total",
     "entries.pb.sl_of": "Photo :n/:total",
     "entries.pb.sl_group": "Choose a photo",
+    "entries.pb.sl_tip": "Photo :n/:total — press a dot or an arrow to see another photo",
     "entries.pb.undo_stale": "The page just changed, so this could not be undone. Try again.",
     "entries.pb.undo_refused": "This layout could not be put back: it has something the page would not take when saved.",
     "entries.pb.redo_stale": "The page just changed, so this could not be redone. Try again.",

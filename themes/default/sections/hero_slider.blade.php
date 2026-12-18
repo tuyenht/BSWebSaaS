@@ -14,7 +14,9 @@
     band's on each slide that holds none of its own (SlideButtons).
     In the page builder's preview (BuilderPreview) nothing rotates, so the slide being edited stays,
     and each slide names its place in the block's list (data-pb-slide), for the builder's own arrows,
-    dots and «Ảnh n/N» (sf-builder-bridge.js).
+    dots and «Ảnh n/N» (sf-builder-bridge.js). There a slide with neither a photo nor a heading is
+    drawn too (blank), so «Ảnh n/N» counts the slides of the list as board 27 does and a slide just
+    added can be shown; a list with nothing in any slide still draws nothing.
 --}}
 @php
     $sfSlides = [];
@@ -24,7 +26,7 @@
         $sfRaw = is_string($sfSlide['image_url'] ?? null) ? $sfSlide['image_url'] : null;
         $sfImage = \App\Modules\Shared\Support\SafeLink::href($sfRaw);
         $sfHeading = \App\Modules\Theme\Components\SectionProps::text($sfSlide, 'heading');
-        if ($sfImage === null && $sfHeading === '') {
+        if ($sfImage === null && $sfHeading === '' && ! $sfBuilder) {
             continue;
         }
         $sfSlides[] = [
@@ -38,6 +40,9 @@
         if (count($sfSlides) === 5) {
             break;
         }
+    }
+    if ($sfBuilder && array_filter($sfSlides, static fn (array $s): bool => $s['image'] !== null || $s['heading'] !== '') === []) {
+        $sfSlides = [];
     }
     $sfCount = count($sfSlides);
     $sfAutoplay = \App\Modules\Theme\Components\SectionProps::clampInt($props, 'autoplay', 0, 15, 0);

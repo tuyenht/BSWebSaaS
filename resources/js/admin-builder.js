@@ -571,7 +571,10 @@ export function builder(cfg) {
         scroll: null,
         formsErr: null,
         names: [],
-        // the slide each slider shows on the page (block => place in its list), so a redrawn page shows it again
+        // each block's own id (BlockIds, null when it has none), from the last redraw
+        ids: [],
+        // the slide each slider shows on the page (its block's id => place in its list, board 27 pvSlide
+        // by b.id), so a page drawn again shows it again, also after the blocks moved
         slideAt: {},
         icons: [],
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
@@ -693,6 +696,7 @@ export function builder(cfg) {
             };
             this.names = read('pbNames');
             this.icons = read('pbIcons');
+            this.ids = read('pbIds');
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -712,22 +716,41 @@ export function builder(cfg) {
                 names: this.names.slice(0, MAX_BLOCKS),
                 say: {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
-                    slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'),
+                    slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
             this.tell('select', { i: this.sel, show });
-            for (const [i, n] of Object.entries(this.slideAt)) {
-                this.tell('slide', { i: Number(i), n });
+            for (const [id, n] of Object.entries(this.slideAt)) {
+                const i = this.ids.indexOf(id);
+                if (i >= 0 && i < this.count) {
+                    this.tell('slide', { i, n });
+                }
+            }
+        },
+
+        // the id block i holds (BlockIds' shape), or null: a block without one has no slide remembered
+        blockId(i) {
+            const id = this.ids[i];
+
+            return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{5,39}$/.test(id) ? id : null;
+        },
+
+        // slide n of block i's list is the one its page shows
+        keepSlide(i, n) {
+            const id = this.blockId(i);
+            if (id !== null && this.slideAt[id] !== n) {
+                this.slideAt = { ...this.slideAt, [id]: n };
             }
         },
 
         // a card of a slider's list chosen in the right panel (focus or click in it): the page shows that slide
         panelItem(e) {
             const it = itemOf(e.target instanceof Element ? e.target.closest('#pb-right [data-pb-item]')?.dataset.pbItem : null);
-            if (it && it.list === 'slides' && this.slideAt[it.i] !== it.n) {
-                this.slideAt = { ...this.slideAt, [it.i]: it.n };
+            const id = it && it.list === 'slides' ? this.blockId(it.i) : null;
+            if (it && it.list === 'slides' && (id === null || this.slideAt[id] !== it.n)) {
+                this.keepSlide(it.i, it.n);
                 this.tell('slide', { i: it.i, n: it.n });
             }
         },
@@ -1134,7 +1157,7 @@ export function builder(cfg) {
                 }
             } else if (d.type === 'slide' && current(this.frames[this.shown], this.rev)) {
                 // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
-                this.slideAt = { ...this.slideAt, [d.i]: d.n };
+                this.keepSlide(d.i, d.n);
                 if (this.sel !== d.i) {
                     this.sel = d.i;
                 }

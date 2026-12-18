@@ -2283,10 +2283,10 @@ test('a slide chosen on the page marks its own card in «Nội dung»', async ()
     }
 });
 
-// A slider of three drawn slides (the empty second slide of the list is not drawn) in block 0, with the
+// A slider of three drawn slides (the second slide of the list is not drawn, as one past the fifth is not) in block 0, with the
 // slider's own dots, which show their slide as sf-slider.js does.
 const SLIDER = `<section class="sf-slider" data-sf-slider data-interval="0" data-pb-i="0"><div class="sf-slider__controls">${[0, 1, 2].map((k) => `<button data-sf-dot="${k}"></button>`).join('')}</div><div class="sf-slider__viewport">${[0, 2, 3].map((n, k) => `<div class="sf-slide${k === 0 ? ' is-active' : ''}" data-pb-slide="${n}"></div>`).join('')}</div></section><section data-pb-i="1"><p>x</p></section>`;
-const SL_SAY = { ...SAY, slPrev: 'Ảnh trước', slNext: 'Ảnh sau', slGo: 'Xem ảnh :n/:total', slOf: 'Ảnh :n/:total', slGroup: 'Chọn ảnh' };
+const SL_SAY = { ...SAY, slPrev: 'Ảnh trước', slNext: 'Ảnh sau', slGo: 'Xem ảnh :n/:total', slOf: 'Ảnh :n/:total', slGroup: 'Chọn ảnh', slTip: 'Ảnh :n/:total — bấm chấm hoặc mũi tên để xem ảnh khác' };
 
 async function sliderBridge(t) {
     const b = await bridge(t, [0, 1], { html: SLIDER });
@@ -2333,9 +2333,90 @@ test('the editor\'s slide is shown, unless the page does not draw it', async (t)
     assert.equal(active(), '3');
     assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
     tell({ type: 'slide', i: 0, n: 1 });
-    assert.equal(active(), '3', 'slide 2 of the list is empty and not drawn');
+    assert.equal(active(), '3', 'slide 2 of the list is not drawn');
     tell({ type: 'slide', i: 1, n: 0 });
     tell({ type: 'slide', i: 5, n: 0 });
     assert.equal(active(), '3');
     assert.equal(sent.filter((s) => s.m.type === 'slide').length, 0, 'the editor is not told back');
+});
+
+// board 27 keeps the slide each slider shows by the block's id (pvSlide[b.id]): a page drawn again after
+// the blocks moved shows it on the same slider, wherever that slider went; a block without an id keeps none
+test('the slide a slider shows follows its block when the blocks move or one is removed', (t) => {
+    globalThis.window = { location: { origin: ORIGIN }, getComputedStyle: () => ({ getPropertyValue: () => '0px', fontSize: '16px' }) };
+    globalThis.document = { documentElement: {}, getElementById: () => null, activeElement: null };
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+        delete globalThis.requestAnimationFrame;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'hero_slider' }, { type: 'text' }, { type: 'hero_slider' }] };
+    const told = [];
+    b.tell = (type, data) => told.push([type, data]);
+    const slides = () => told.filter(([type]) => type === 'slide').map(([, data]) => data);
+    b.count = 3;
+    b.names = ['Băng chuyển ảnh', 'Đoạn văn', 'Băng chuyển ảnh'];
+    b.ids = ['slider-first', 'text-block', 'slider-second'];
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const fromPage = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    fromPage({ type: 'slide', i: 0, n: 2 });
+    fromPage({ type: 'slide', i: 2, n: 1 });
+    assert.deepEqual(b.slideAt, { 'slider-first': 2, 'slider-second': 1 });
+
+    // the first slider moved to the end, the second to the top: each page drawn again shows each its own slide
+    b.ids = [b.ids[2], b.ids[1], b.ids[0]];
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 2, n: 2 }, { i: 0, n: 1 }]);
+
+    // the first slider removed: only the other is told, at its place
+    told.length = 0;
+    b.ids = [b.ids[0], b.ids[1]];
+    b.count = 2;
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 0, n: 1 }]);
+
+    // a block with no id (or a malformed one) keeps no slide, so none is shown on another block later
+    b.ids = [null, 'Bad id'];
+    b.frames.a.print = b.printNow();
+    fromPage({ type: 'slide', i: 0, n: 3 });
+    fromPage({ type: 'slide', i: 1, n: 3 });
+    assert.equal(Object.values(b.slideAt).includes(3), false);
+    told.length = 0;
+    b.hello();
+    assert.deepEqual(slides(), []);
+});
+
+test('a slide chosen on the page opens the group of «Nội dung» that holds its card', async () => {
+    const card = (n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`;
+    const dom = new JSDOM(`<div id="p"><div data-pb-groups="0"><div data-pb-grp="btn"><label>Nút<input wire:model="blocks.0.props.autoplay" value="0"></label></div><div data-pb-grp="list">${card(0)}${card(1)}</div></div></div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    const opened = [];
+    w.document.querySelector('[data-pb-groups]').addEventListener('pb-grp', (e) => opened.push(e.detail));
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.deepEqual(opened, ['list']);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+test('the dots of a slider say which slide shows and how to see another (board 27 dotsLabel)', async (t) => {
+    const { box } = await sliderBridge(t);
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 1/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 2/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
 });

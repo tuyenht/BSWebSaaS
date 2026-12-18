@@ -10591,6 +10591,7 @@
     "entries.pb.sl_go": "Xem ảnh :n/:total",
     "entries.pb.sl_of": "Ảnh :n/:total",
     "entries.pb.sl_group": "Chọn ảnh",
+    "entries.pb.sl_tip": "Ảnh :n/:total — bấm chấm hoặc mũi tên để xem ảnh khác",
     "entries.pb.undo_stale": "Trang vừa thay đổi, chưa hoàn tác được. Thử lại.",
     "entries.pb.undo_refused": "Không đưa được bố cục này trở lại: nó có phần mà trang không nhận khi lưu.",
     "entries.pb.redo_stale": "Trang vừa thay đổi, chưa làm lại được. Thử lại.",

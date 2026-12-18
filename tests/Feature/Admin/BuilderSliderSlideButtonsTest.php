@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -104,24 +105,35 @@ it('does not change a slide for a member who lost the right to edit', function (
     app(Tenancy::class)->enter(1, function (): void {
         $member = bssMember();
         $page = bssPage($member);
+        // two forms open: a refused call answers with no new state, so each refusal is asked of its own form
         $c = bssOpen($member, $page);
+        $d = bssOpen($member, $page);
 
         $member->roles()->firstOrFail()->revokePermissionTo('entries.edit.any');
 
-        try {
-            $c->call('addItem', 0, 'slides');
-        } catch (Throwable) {
-            // refused: either way the form keeps its two slides
-        }
-        try {
-            $c->set('blocks.0.props.slides.1.cta_label', 'Đổi')->call('save');
-        } catch (Throwable) {
-            // refused: either way nothing is stored
-        }
+        $c->call('addItem', 0, 'slides')->assertForbidden();
+        $d->set('blocks.0.props.slides.1.cta_label', 'Đổi')->assertOk()->call('save')->assertForbidden();
 
         $stored = bssStored($page);
         expect($stored['slides'])->toHaveCount(2)
             ->and($stored)->toHaveKey('cta_label')
             ->and($stored['slides'][1])->not->toHaveKey('cta_label');
+    });
+});
+
+it('hands the builder each block\'s own id, so the slide it shows follows the block when blocks move', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+        $c = bssOpen($member, $page);
+
+        $c->call('addBlock', 'hero_slider');
+        $ids = array_map(static fn (array $block): string => $block['id'], $c->get('blocks'));
+        expect($ids)->toHaveCount(2)
+            ->each->toMatch(BlockIds::PATTERN);
+        $c->assertSeeHtml('data-pb-ids="'.e(json_encode($ids, JSON_THROW_ON_ERROR)).'"');
+
+        $c->call('moveDown', 0);
+        $c->assertSeeHtml('data-pb-ids="'.e(json_encode(array_reverse($ids), JSON_THROW_ON_ERROR)).'"');
     });
 });
