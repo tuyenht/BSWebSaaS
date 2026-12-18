@@ -418,6 +418,12 @@ it('sends a trial website past its month\'s lead emails no held-leads email eith
     tlmPost(); // past the hour's ceiling, and past the month's lead emails: kept, no digest
     expect(tlmMails())->toBe(1)->and($held(1))->toBe(0)->and(tlmLeadCount(1))->toBe(2);
 
+    // the refused hour keeps its mark 5 minutes only: upgraded within the hour, the digest comes back soon
+    tlmPlan(1, 10);
+    $this->travel(6)->minutes();
+    tlmPost();
+    expect($held(1))->toBe(1)->and(tlmLeadCount(1))->toBe(3);
+
     tlmPost('b.test');
     tlmPost('b.test'); // past the hour's ceiling only: the hour's digest, as before
     expect(tlmMails(2))->toBe(1)->and($held(2))->toBe(1)->and(tlmLeadCount(2))->toBe(2);
@@ -450,6 +456,11 @@ it('sends nothing from a lead notice of no website, and checks one sent at once 
         expect($notice->shouldSend($to, 'mail'))->toBeTrue()
             ->and($to->routes['mail'])->toBe([$member->email])
             ->and(app(CurrentSite::class)->hasId())->toBeFalse();
+
+        // checked with another website current, or inside a transaction someone else opened: nothing is sent
+        $other = (new AnonymousNotifiable)->route('mail', [$member->email]);
+        expect(app(Tenancy::class)->enter(2, fn (): bool => $notice->shouldSend($other, 'mail')))->toBeFalse()
+            ->and(DB::transaction(fn (): bool => $notice->shouldSend($other, 'mail')))->toBeFalse();
     }
 });
 

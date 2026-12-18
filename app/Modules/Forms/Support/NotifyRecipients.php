@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Entitlement\TrialRules;
 use Closure;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Who a form's lead notices may go to. On the free trial (TrialRules::isTrial()) only a verified email of
@@ -94,7 +95,8 @@ final readonly class NotifyRecipients
      * Runs a lead notice's send check ($check, narrow() among it) inside website $siteId, the one the notice
      * was built for: as it stands when that website is the current one (the worker, under WithinSite),
      * entering it when there is none (a send made at once, after the request's transaction has closed the
-     * website). False for a notice of no website, or with another website current: nothing is sent.
+     * website). False for a notice of no website, or with another website current: nothing is sent. Nor is
+     * a website entered inside a transaction someone else opened: its setting would outlive the savepoint.
      *
      * @param  Closure(): bool  $check
      */
@@ -105,6 +107,9 @@ final readonly class NotifyRecipients
         }
         if ($this->current->hasId()) {
             return $this->current->id() === $siteId && $check();
+        }
+        if (DB::transactionLevel() > 0) {
+            return false;
         }
 
         return (bool) app(Tenancy::class)->enter($siteId, $check);

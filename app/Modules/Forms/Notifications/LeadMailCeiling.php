@@ -85,7 +85,16 @@ final class LeadMailCeiling
         }
 
         // Asked only for the hour's first held lead: a flood on a paid plan costs one query an hour, not one a lead.
+        // A refusal keeps the mark for 5 minutes only, so a website that upgrades or enters a new month inside
+        // the hour gets its digest again soon.
         if (! app(TrialLeadMails::class)->allows($lead)) {
+            try {
+                Cache::store(is_string($store) && $store !== '' ? $store : null)
+                    ->put('lead-owner-digest:'.Cast::int($form->site_id).':'.$channel, 1, 300);
+            } catch (Throwable $e) {
+                report($e);
+            }
+
             return;
         }
 

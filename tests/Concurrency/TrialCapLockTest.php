@@ -20,8 +20,9 @@ use Livewire\Livewire;
 /*
  * The free trial caps the pages and posts, and the products, a website holds, and the leads a month that
  * email its owner (TrialRules::hasRoom()): a new row decides "is there room?" under one per-site, per-cap
- * advisory lock taken inside the write's transaction, before it counts (a lead's after its own insert). Two writes racing for the last place therefore run one after
- * the other: the second waits for the first to finish, then counts the cap and is refused.
+ * advisory lock taken inside the write's transaction, before it counts (a lead's after its own insert).
+ * Two writes racing for the last place therefore run one after the other: the second waits for the
+ * first to finish, then counts the cap and is refused.
  *
  * PHP runs one statement at a time, so the race is staged on two real connections (as in
  * ContentBlockCapLockTest): the first write runs on pgsql_admin and stays uncommitted while the
