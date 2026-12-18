@@ -4,10 +4,12 @@ use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -430,6 +432,32 @@ describe('view choices', function (): void {
         });
     });
 
+    it('saves no view choice of staff working in a member\'s account during a support session', function (): void {
+        $member = User::factory()->create();
+
+        app(Tenancy::class)->enter(1, function () use ($member): void {
+            grantRole($member, 'editor', ['entries.view']);
+            lhSection();
+            // every Livewire request in the test carries the same session, as the browser's would
+            $session = app('session')->driver();
+            request()->setLaravelSession($session);
+            app()->rebinding('request', function ($app, Request $request) use ($session): void {
+                if (! $request->hasSession()) {
+                    $request->setLaravelSession($session);
+                }
+            });
+            auth()->login($member);
+            app(SupportSession::class)->start($member, $member, 1, 'Kiểm tra', now()->addMinutes(30));
+
+            // the choice still applies on the screen, for this visit
+            Livewire::actingAs($member->fresh())->test(Index::class)
+                ->set('cols', ['path'])
+                ->assertSet('cols', ['path'])
+                ->set('card', ['tpl']);
+            expect($member->fresh()->preferences['lists'] ?? null)->toBeNull();
+        });
+    });
+
     it('keys a view choice to the list the screen opened, whatever section the browser sends', function (): void {
         $user = User::factory()->create();
 
@@ -622,7 +650,7 @@ describe('shared parts', function (): void {
 
         expect($html)->not->toContain('data-fsec="status"')
             ->and($html)->toContain('data-fsec="when"')
-            ->and($html)->toContain('<legend data-sec="status"')
+            ->and($html)->toContain('data-sec="status"')
             ->and($html)->toContain('data-fsheet="status"')
             ->and($html)->toMatch('/class="[^"]*min-\[900px\]:hidden[^"]*" data-fsheet="status"/')
             ->and($html)->toContain('Theo ngày đăng')

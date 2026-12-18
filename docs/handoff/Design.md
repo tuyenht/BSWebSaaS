@@ -161,3 +161,12 @@ Không ép bật (không chặn đăng nhập vì thiếu khóa/ứng dụng); �
 Test (Pest): danh sách việc theo từng tổ hợp (khóa có/không × ứng dụng/email × số mã khôi phục); qua bằng khóa → không nhắc; «Để sau» → không nhắc trong 7 ngày, nhắc lại sau đó; impersonation → không chấm; quyền + Query Budget không đổi (không thêm truy vấn N+1 ở khung — tính một lần mỗi request, eager).
 ```
 
+## Việc 13. Port bảng 13: hai trạng thái «Chụp ảnh» (owner 18/12/2026 17:06)
+
+- **Issue:** #1761 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`). Không sửa cùng tệp với PR #1686 đang mở — làm trong PR đó nếu nó chưa merge.
+- **Xong khi:** PR merge; hai trạng thái chạy đúng: máy ảnh đang bị ứng dụng khác dùng (NotReadableError/TrackStartError → câu riêng + «Thử lại»), gửi ảnh không được (dòng báo role=alert, giữ ảnh vừa chụp).
+
+```
+Port 1:1 hai trạng thái mới của khung «Chụp ảnh» ở bảng 13-chon-anh (công tắc «Máy ảnh (#1687)»: «Máy ảnh đang bận», «Gửi ảnh không được»). Câu chữ đúng như bảng.
+```

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\EdgeCache;
 
 use App\Modules\Shared\Contracts\EdgeCache;
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
@@ -62,25 +62,14 @@ final class PurgeSiteEdgeCache implements ShouldBeUniqueUntilProcessing, ShouldQ
     }
 
     /**
-     * The hosts that are a platform base domain or one of its subdomains.
+     * The hosts that are a platform base domain or one of its subdomains: the platform's own
+     * Cloudflare zone, decided in one place (TurnstileHosts) for the edge cache and the bot check alike.
      *
      * @param  list<string>  $hosts
      * @return list<string>
      */
     public static function inZone(array $hosts): array
     {
-        $bases = array_map(static fn (string $base): string => strtolower(trim($base, ' .')), Cast::strings(config('tenancy.base_domains')));
-        $bases = array_filter($bases, static fn (string $base): bool => $base !== '');
-
-        return array_values(array_filter($hosts, static function (string $host) use ($bases): bool {
-            $host = strtolower(rtrim($host, '.'));
-            foreach ($bases as $base) {
-                if ($host === $base || str_ends_with($host, '.'.$base)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }));
+        return array_values(array_filter($hosts, static fn (string $host): bool => TurnstileHosts::covers($host)));
     }
 }

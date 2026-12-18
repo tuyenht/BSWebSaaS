@@ -17,27 +17,35 @@
           "media": "hero-1"
          },
          "heading": "CÔNG NGHỆ HIỆN ĐẠI - TIÊU CHUẨN TOÀN CẦU",
-         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm."
+         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         },
         {
          "image_url": {
           "media": "hero-2"
          },
          "heading": "THIẾT KẾ & CHẾ TẠO JIG, ĐỒ GÁ",
-         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử."
+         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         },
         {
          "image_url": {
           "media": "hero-3"
          },
          "heading": "SẢN XUẤT KHUÔN MẪU CHẤT LƯỢNG CAO",
-         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội."
+         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         }
        ],
-       "cta_label": "Yêu cầu báo giá",
-       "cta_url": "/lien-he",
-       "cta2_label": "Xem sản phẩm",
-       "cta2_url": "/san-pham",
        "autoplay": 5,
        "overlay": 60
       }
@@ -1232,27 +1240,35 @@
           "media": "sl-s1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
-         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng."
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s2"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
-         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng."
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s3"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
-         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi."
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         }
        ],
-       "cta_label": "Liên hệ tư vấn",
-       "cta_url": "/lien-he",
-       "cta2_label": "Xem dịch vụ",
-       "cta2_url": "/dich-vu",
        "autoplay": 6,
        "overlay": 60
       }
@@ -3607,21 +3623,25 @@
           "media": "sl-g1"
          },
          "heading": "ĐẶT SÂN NHANH — CHƠI NGAY",
-         "subheading": "Sân tiêu chuẩn, mái che, đèn chiếu sáng thi đấu."
+         "subheading": "Sân tiêu chuẩn, mái che, đèn chiếu sáng thi đấu.",
+         "cta_label": "Đặt sân",
+         "cta_url": "#dat-san",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         },
         {
          "image_url": {
           "media": "sl-g2"
          },
          "heading": "LỚP HỌC CHO NGƯỜI MỚI",
-         "subheading": "Huấn luyện viên kèm từ cầm vợt đến thi đấu đôi."
+         "subheading": "Huấn luyện viên kèm từ cầm vợt đến thi đấu đôi.",
+         "cta_label": "Đặt sân",
+         "cta_url": "#dat-san",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         }
        ],
-       "cta_label": "Đặt sân",
-       "cta_url": "#dat-san",
-       "overlay": 60,
-       "cta2_label": "Nhắn Zalo",
-       "cta2_url": "https://zalo.me/0900000000"
+       "overlay": 60
       }
      },
      {
@@ -3914,21 +3934,25 @@
           "media": "farm"
          },
          "heading": "NGHỈ DƯỠNG GIỮA THIÊN NHIÊN",
-         "subheading": "Cách thành phố 2 giờ lái xe."
+         "subheading": "Cách thành phố 2 giờ lái xe.",
+         "cta_label": "Đặt phòng",
+         "cta_url": "#dat-phong",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         },
         {
          "image_url": {
           "media": "sl-about"
          },
          "heading": "TRẢI NGHIỆM LÀM NÔNG",
-         "subheading": "Thu hoạch rau, câu cá, nấu bữa quê."
+         "subheading": "Thu hoạch rau, câu cá, nấu bữa quê.",
+         "cta_label": "Đặt phòng",
+         "cta_url": "#dat-phong",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         }
        ],
-       "cta_label": "Đặt phòng",
-       "cta_url": "#dat-phong",
-       "overlay": 60,
-       "cta2_label": "Nhắn Zalo",
-       "cta2_url": "https://zalo.me/0900000000"
+       "overlay": 60
       }
      },
      {
@@ -4100,21 +4124,25 @@
           "media": "sl-s1"
          },
          "heading": "NHÀ CUNG CẤP LINH KIỆN ĐẠT CHUẨN",
-         "subheading": "Gia công chính xác cho chuỗi cung ứng của doanh nghiệp FDI."
+         "subheading": "Gia công chính xác cho chuỗi cung ứng của doanh nghiệp FDI.",
+         "cta_label": "Gửi yêu cầu báo giá (RFQ)",
+         "cta_url": "#rfq",
+         "cta2_label": "Tải hồ sơ năng lực",
+         "cta2_url": "/ho-so-nang-luc"
         },
         {
          "image_url": {
           "media": "sl-s2"
          },
          "heading": "CHẤT LƯỢNG ỔN ĐỊNH — GIAO ĐÚNG HẠN",
-         "subheading": "Kiểm soát từng công đoạn, truy vết theo lô."
+         "subheading": "Kiểm soát từng công đoạn, truy vết theo lô.",
+         "cta_label": "Gửi yêu cầu báo giá (RFQ)",
+         "cta_url": "#rfq",
+         "cta2_label": "Tải hồ sơ năng lực",
+         "cta2_url": "/ho-so-nang-luc"
         }
        ],
-       "cta_label": "Gửi yêu cầu báo giá (RFQ)",
-       "cta_url": "#rfq",
-       "overlay": 60,
-       "cta2_label": "Tải hồ sơ năng lực",
-       "cta2_url": "/ho-so-nang-luc"
+       "overlay": 60
       }
      },
      {
@@ -4551,21 +4579,25 @@
           "media": "sl-g5"
          },
          "heading": "ĐẶC SẢN TỪ VÙNG TRỒNG GỐC",
-         "subheading": "Thu hoạch đúng vụ, đóng gói tại vườn."
+         "subheading": "Thu hoạch đúng vụ, đóng gói tại vườn.",
+         "cta_label": "Xem sản phẩm",
+         "cta_url": "/san-pham",
+         "cta2_label": "Nhận giá sỉ",
+         "cta2_url": "#gia-si"
         },
         {
          "image_url": {
           "media": "sl-g3"
          },
          "heading": "SẢN PHẨM OCOP",
-         "subheading": "Rõ nguồn gốc, quét mã xem quy trình."
+         "subheading": "Rõ nguồn gốc, quét mã xem quy trình.",
+         "cta_label": "Xem sản phẩm",
+         "cta_url": "/san-pham",
+         "cta2_label": "Nhận giá sỉ",
+         "cta2_url": "#gia-si"
         }
        ],
-       "cta_label": "Xem sản phẩm",
-       "cta_url": "/san-pham",
-       "overlay": 60,
-       "cta2_label": "Nhận giá sỉ",
-       "cta2_url": "#gia-si"
+       "overlay": 60
       }
      },
      {
@@ -4664,27 +4696,35 @@
           "media": "sl-s1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
-         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng."
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s2"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
-         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng."
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s3"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
-         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi."
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         }
        ],
-       "cta_label": "Liên hệ tư vấn",
-       "cta_url": "/lien-he",
-       "cta2_label": "Xem dịch vụ",
-       "cta2_url": "/dich-vu",
        "autoplay": 6,
        "overlay": 60
       }
@@ -5477,20 +5517,24 @@
           "media": "food-hero1"
          },
          "heading": "Tên quán của bạn",
-         "subheading": "Ẩm thực Việt · Không gian ấm cúng"
+         "subheading": "Ẩm thực Việt · Không gian ấm cúng",
+         "cta_label": "Đặt bàn",
+         "cta_url": "#dat-ban",
+         "cta2_label": "Xem thực đơn",
+         "cta2_url": "/thuc-don"
         },
         {
          "image_url": {
           "media": "food-hero2"
          },
          "heading": "Món đặc trưng",
-         "subheading": "Món đặc trưng của quán"
+         "subheading": "Món đặc trưng của quán",
+         "cta_label": "Đặt bàn",
+         "cta_url": "#dat-ban",
+         "cta2_label": "Xem thực đơn",
+         "cta2_url": "/thuc-don"
         }
        ],
-       "cta_label": "Đặt bàn",
-       "cta_url": "#dat-ban",
-       "cta2_label": "Xem thực đơn",
-       "cta2_url": "/thuc-don",
        "overlay": 60
       }
      },
@@ -5676,21 +5720,25 @@
           "media": "sea-hero"
          },
          "heading": "KỲ NGHỈ TRỌN VẸN",
-         "subheading": "Vị trí trung tâm, gần biển và điểm tham quan."
+         "subheading": "Vị trí trung tâm, gần biển và điểm tham quan.",
+         "cta_label": "Đặt phòng",
+         "cta_url": "#dat-phong",
+         "cta2_label": "Gọi lễ tân",
+         "cta2_url": "tel:0900000000"
         },
         {
          "image_url": {
           "media": "city-hero2"
          },
          "heading": "PHÒNG NGHỈ TIỆN NGHI",
-         "subheading": "View đẹp, giường êm, dịch vụ chu đáo."
+         "subheading": "View đẹp, giường êm, dịch vụ chu đáo.",
+         "cta_label": "Đặt phòng",
+         "cta_url": "#dat-phong",
+         "cta2_label": "Gọi lễ tân",
+         "cta2_url": "tel:0900000000"
         }
        ],
-       "cta_label": "Đặt phòng",
-       "cta_url": "#dat-phong",
-       "overlay": 60,
-       "cta2_label": "Gọi lễ tân",
-       "cta2_url": "tel:0900000000"
+       "overlay": 60
       }
      },
      {
@@ -6450,18 +6498,20 @@
           "media": "city-hero1"
          },
          "heading": "TÊN DỰ ÁN CỦA BẠN",
-         "subheading": "Vị trí dự án · Tên chủ đầu tư"
+         "subheading": "Vị trí dự án · Tên chủ đầu tư",
+         "cta_label": "Nhận bảng giá",
+         "cta_url": "#bao-gia"
         },
         {
          "image_url": {
           "media": "city-hero2"
          },
          "heading": "TIỆN ÍCH ĐẲNG CẤP",
-         "subheading": "Hơn 40 tiện ích nội khu cho cả gia đình"
+         "subheading": "Hơn 40 tiện ích nội khu cho cả gia đình",
+         "cta_label": "Nhận bảng giá",
+         "cta_url": "#bao-gia"
         }
        ],
-       "cta_label": "Nhận bảng giá",
-       "cta_url": "#bao-gia",
        "overlay": 60
       }
      },
@@ -7349,21 +7399,25 @@
           "media": "sl-g4"
          },
          "heading": "LƯU GIỮ KHOẢNH KHẮC ĐẸP NHẤT",
-         "subheading": "Ảnh cưới, gia đình, sự kiện."
+         "subheading": "Ảnh cưới, gia đình, sự kiện.",
+         "cta_label": "Xem gói chụp",
+         "cta_url": "#goi",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         },
         {
          "image_url": {
           "media": "sl-g6"
          },
          "heading": "CHỤP NGOẠI CẢNH & STUDIO",
-         "subheading": "Ê-kíp trang điểm, váy cưới trọn gói."
+         "subheading": "Ê-kíp trang điểm, váy cưới trọn gói.",
+         "cta_label": "Xem gói chụp",
+         "cta_url": "#goi",
+         "cta2_label": "Nhắn Zalo",
+         "cta2_url": "https://zalo.me/0900000000"
         }
        ],
-       "cta_label": "Xem gói chụp",
-       "cta_url": "#goi",
-       "overlay": 60,
-       "cta2_label": "Nhắn Zalo",
-       "cta2_url": "https://zalo.me/0900000000"
+       "overlay": 60
       }
      },
      {

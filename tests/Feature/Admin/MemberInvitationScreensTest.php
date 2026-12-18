@@ -35,6 +35,7 @@ use PragmaRX\Google2FA\Google2FA;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users, site_settings, platform_settings restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

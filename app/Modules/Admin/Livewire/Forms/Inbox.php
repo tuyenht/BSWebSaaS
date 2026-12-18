@@ -15,6 +15,7 @@ use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
@@ -88,11 +89,15 @@ final class Inbox extends Component
     #[Url(as: 'to', except: '')]
     public string $to = '';
 
+    /** «Sắp xếp» (LeadListQuery::SORTS); an unknown value in the address reads as the default. */
+    #[Url(as: 'sort', except: LeadListQuery::SORT_NEW)]
+    public string $sort = LeadListQuery::SORT_NEW;
+
     /** The lead opened (its ulid); '' = none opened (a wide screen shows the first row). */
     #[Url(as: 'lead', except: '')]
     public string $lead = '';
 
-    /** `created_at|ulid` of the last row loaded after "Tải thêm"; null = the first page only. */
+    /** The cursor of the last row loaded after "Tải thêm" (`created_at|ulid`, or `rank|created_at|ulid` under «Cần xử lý trước»); null = the first page only. */
     #[Locked]
     public ?string $until = null;
 
@@ -169,7 +174,7 @@ final class Inbox extends Component
         if ($property === 'from' || $property === 'to') {
             $this->when = self::dateOr($this->from) !== '' || self::dateOr($this->to) !== '' ? LeadListQuery::RANGE : '';
         }
-        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to'], true)) {
+        if (in_array(explode('.', $property)[0], ['tab', 'search', 'formF', 'when', 'from', 'to', 'sort'], true)) {
             $this->clean();
             $this->until = null;
             $this->selected = [];
@@ -187,6 +192,14 @@ final class Inbox extends Component
     {
         $this->guardRead();
         $this->lead = '';
+    }
+
+    /** A new order starts the list again from its top; what is ticked stays. */
+    public function setSort(string $key): void
+    {
+        $this->guardRead();
+        $this->sort = in_array($key, LeadListQuery::SORTS, true) ? $key : LeadListQuery::SORT_NEW;
+        $this->until = null;
     }
 
     public function loadMore(): void
@@ -251,7 +264,8 @@ final class Inbox extends Component
     {
         $this->guardWrite();
         abort_unless(in_array($status, LeadListQuery::STATUSES, true), 422);
-        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->first();
+        // locked before it is read: a colleague moving the same lead waits, then reads the status this left
+        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->lockForUpdate()->first();
         if ($lead === null) {
             $this->say(__('leads.gone'), 'error');
 
@@ -261,6 +275,7 @@ final class Inbox extends Component
             return;
         }
         $before = $lead->status;
+        app(LeadCounts::class)->idsChanging([(int) $lead->id], $status);
         $lead->forceFill(['status' => $status])->save();
         $message = match (true) {
             $status === 'spam' => __('leads.toast_spam'),
@@ -592,9 +607,17 @@ final class Inbox extends Component
         $asked = 0;
         foreach ($byStatus as $status => $ulids) {
             $asked += count($ulids);
-            // only a lead still in the status the action gave it: one a colleague changed since stays
-            $back += LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
-                ->update(['status' => $status, 'updated_at' => now()]);
+            // only a lead still in the status the action gave it: one a colleague changed since stays.
+            // Locked in id order before they are counted, so a colleague's undo of the same leads waits
+            // and then finds them moved.
+            $ids = array_values(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
+                ->orderBy('id')->lockForUpdate()->pluck('id')
+                ->map(static fn (mixed $id): int => Cast::int($id))->all());
+            if ($ids === []) {
+                continue;
+            }
+            app(LeadCounts::class)->idsChanging($ids, $status);
+            $back += FormSubmission::query()->whereIn('id', $ids)->update(['status' => $status, 'updated_at' => now()]);
         }
         if ($asked === 0) {
             return;
@@ -758,6 +781,7 @@ final class Inbox extends Component
         foreach ($targets as $lead) {
             $undo[$lead->ulid] = $lead->status;
         }
+        app(LeadCounts::class)->idsChanging(array_values($targets->map(fn (FormSubmission $lead): int => (int) $lead->id)->all()), $to);
         FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())->update(['status' => $to, 'updated_at' => now()]);
         $this->selected = [];
         $this->say(__($doneKey, ['count' => count($undo)]), 'success', ['items' => $undo, 'set' => $to]);
@@ -797,7 +821,7 @@ final class Inbox extends Component
      */
     private function listQuery(Collection $forms, array $hidden): LeadListQuery
     {
-        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class));
+        return LeadListQuery::of($this->search, $this->formF, $this->when, self::dateOr($this->from), self::dateOr($this->to), $forms, $hidden, app(SiteTime::class), $this->sort);
     }
 
     /**
@@ -854,6 +878,9 @@ final class Inbox extends Component
         }
         $this->search = mb_substr($this->search, 0, 100);
         $this->formF = array_slice(array_values(array_unique(array_filter($this->formF, fn (mixed $v): bool => preg_match('/^[0-9A-Za-z]{26}$/', Cast::string($v)) === 1))), 0, 50);
+        if (! in_array($this->sort, LeadListQuery::SORTS, true)) {
+            $this->sort = LeadListQuery::SORT_NEW;
+        }
         if (! in_array($this->when, [...LeadListQuery::WHEN, LeadListQuery::RANGE], true)) {
             $this->when = '';
         }

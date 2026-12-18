@@ -34,6 +34,7 @@ use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
@@ -54,9 +55,11 @@ use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Rbac\Support\RoleLabel;
@@ -719,6 +722,10 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the move, the action refuses it
 
             return;
+        } catch (IncompleteLegalDocumentException $refused) {
+            $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
+
+            return;
         } catch (ExpiredContentException $refused) {
             $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
@@ -774,6 +781,10 @@ final class Index extends Component
             $this->move($entry, $key, $note);
         } catch (InvalidTransitionException) {
             $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
+
+            return;
+        } catch (IncompleteLegalDocumentException $refused) {
+            $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
         } catch (ExpiredContentException $refused) {
@@ -2092,7 +2103,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2144,7 +2155,7 @@ final class Index extends Component
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
@@ -2336,6 +2347,8 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
+        } catch (IncompleteLegalDocumentException) {
+            return 'entries.bulk_document_incomplete'; // an official document without all its facts
         } catch (EntryCapReachedException) {
             return 'entries.err_cap_full';    // the plan holds no more pages and posts: said once, in the plan's words
         } catch (AuthorizationException) {
@@ -2429,7 +2442,7 @@ final class Index extends Component
      * default when it has that text, otherwise its first translation (a post written only in another
      * language would otherwise fail on the missing default text).
      *
-     * @throws InvalidTransitionException|AuthorizationException|RouteConflictException|EntryNotGovernedException
+     * @throws InvalidTransitionException|AuthorizationException|RouteConflictException|EntryNotGovernedException|IncompleteLegalDocumentException
      */
     private function move(Entry $entry, string $key, string $note): void
     {
@@ -2644,31 +2657,14 @@ final class Index extends Component
     }
 
     /**
-     * Keep this member's Cột / Hiện trên thẻ choice in their own preferences, nobody else's. One UPDATE
-     * writes just this list's entry inside preferences.lists, so whatever else was saved since the screen
-     * opened (the theme, another list's choice, from another tab) is kept rather than overwritten.
+     * Keep this member's Cột / Hiện trên thẻ choice in their own preferences, nobody else's. Only this
+     * list's entry inside preferences.lists is written, so whatever else was saved since the screen
+     * opened (the theme, another list's choice, from another tab) is kept rather than overwritten. In a
+     * support session nothing is saved: the account belongs to the customer.
      */
     private function saveView(): void
     {
-        $user = $this->actingUser();
-
-        // preferences and preferences.lists are made objects first (a missing or odd value starts empty), then
-        // only lists.<this list> is set
-        DB::connection($user->getConnectionName())->update(<<<SQL
-            update {$user->getTable()} set preferences = jsonb_set(
-                jsonb_set(
-                    case when jsonb_typeof(preferences) = 'object' then preferences else '{}'::jsonb end,
-                    '{lists}',
-                    case when jsonb_typeof(preferences->'lists') = 'object' then preferences->'lists' else '{}'::jsonb end,
-                    true
-                ),
-                array['lists', ?]::text[],
-                ?::jsonb,
-                true
-            ) where id = ?
-            SQL,
-            [$this->viewKey, json_encode($this->savedView(), JSON_THROW_ON_ERROR), $user->getKey()],
-        );
+        UserPreferences::set($this->actingUser(), ['lists', $this->viewKey], $this->savedView());
     }
 
     /**
@@ -3099,7 +3095,7 @@ final class Index extends Component
                 'send' => $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
                 'duplicate' => $canCreate && $covered,
-                'out' => ! $covered && $scopeRefusal !== null && ($editAny || ($editOwn && $own))
+                'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it
                 'deleteRole' => $deleteAny || ($deleteOwn && $own),
@@ -3476,7 +3472,7 @@ final class Index extends Component
                 // a button with nothing to do says why instead of running
                 'none' => $ok === 0 ? Cast::string(__('entries.bulk_none', ['noun' => $noun, 'label' => $name, 'why' => $reasons])) : null,
                 'confirm' => $key === 'destroy' ? [
-                    'title' => Cast::string($ok === 1 && $first !== null
+                    'title' => Cast::string($ok === 1
                         ? __('entries.destroy_ask_title_one', ['name' => Cast::string($first->translations->first()?->title, Cast::string(__('entries.untitled')))])
                         : __('entries.destroy_ask_title', ['count' => $ok, 'noun' => $noun])),
                     'text' => Cast::string(__($ok === 1 ? 'entries.destroy_ask_text_one' : 'entries.destroy_ask_text', ['count' => $ok, 'noun' => $noun])),
@@ -4033,7 +4029,9 @@ final class Index extends Component
         // asked once per request (mount and render both need it); never kept across requests
         if ($this->sectionFor !== $this->section) {
             $this->sectionFor = $this->section;
-            $this->sectionRow = ContentSection::query()->where('key', $this->section)->first();
+            $row = ContentSection::query()->where('key', $this->section)->first();
+            // a section the website's plan leaves out opens as one it does not have
+            $this->sectionRow = $row instanceof ContentSection && app(LegalDocumentSection::class)->hides($row->key) ? null : $row;
         }
 
         return $this->sectionRow;

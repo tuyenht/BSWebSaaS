@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Console;
 
+use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +25,9 @@ use Throwable;
  * each of its few notices, one range of the (site_id, notice_id, created_at) index — so a website
  * with years of records never holds one long transaction, and a website with nothing to remove costs
  * one short transaction of index probes. Its old notices go in the same transaction as its last
- * batch. A website that fails is reported and the sweep moves on.
+ * batch, and so do its daily choice tallies (consent_choice_daily) older than
+ * ConsentChoiceTally::KEEP_DAYS website days (its own calendar, as the tally files them; one range
+ * of the (site_id, day) key). A website that fails is reported and the sweep moves on.
  */
 final class PruneConsentRecords extends Command
 {
@@ -58,31 +62,39 @@ final class PruneConsentRecords extends Command
           )
         SQL;
 
+    /** The website's tally days before its last KEEP_DAYS (today included). Binds: site id, timezone, KEEP_DAYS. */
+    private const string OLD_TALLIES = 'delete from consent_choice_daily where site_id = ? and day <= (now() at time zone ?)::date - ?::int';
+
     #[\Override]
     protected $signature = 'consent:prune {--batch=2000 : Records removed per transaction}';
 
     #[\Override]
-    protected $description = 'Remove visitors\' consent records and unused banner texts older than 36 months, on every site.';
+    protected $description = 'Remove visitors\' consent records and unused banner texts older than 36 months, and daily choice tallies older than 90 days, on every site.';
 
-    public function handle(Tenancy $tenancy): int
+    public function handle(Tenancy $tenancy, SiteTime $time): int
     {
         $batch = max(1, is_numeric($this->option('batch')) ? (int) $this->option('batch') : 2000);
         $records = 0;
         $notices = 0;
+        $tallies = 0;
         $sites = 0;
         $failed = 0;
 
         foreach ($tenancy->siteIds() as $siteId) {
             try {
                 do {
-                    /** @var array{0: int, 1: int} $removed */
-                    $removed = $tenancy->enter($siteId, function () use ($siteId, $batch): array {
+                    /** @var array{0: int, 1: int, 2: int} $removed */
+                    $removed = $tenancy->enter($siteId, function () use ($siteId, $batch, $time): array {
                         $gone = DB::delete(self::EXPIRED_RECORDS, [$siteId, $batch, $siteId, $batch]);
+                        if ($gone === $batch) {
+                            return [$gone, 0, 0];
+                        }
 
-                        return [$gone, $gone < $batch ? DB::delete(self::UNUSED_NOTICES, [$siteId]) : 0];
+                        return [$gone, DB::delete(self::UNUSED_NOTICES, [$siteId]), DB::delete(self::OLD_TALLIES, [$siteId, $time->zone(), ConsentChoiceTally::KEEP_DAYS])];
                     });
                     $records += $removed[0];
                     $notices += $removed[1];
+                    $tallies += $removed[2];
                 } while ($removed[0] === $batch);
                 $sites++;
             } catch (Throwable $e) {
@@ -93,6 +105,7 @@ final class PruneConsentRecords extends Command
         }
 
         $this->info("Removed {$records} consent record(s) and {$notices} unused notice(s) older than ".self::RETENTION." on {$sites} site(s), {$failed} failed.");
+        $this->info("Removed {$tallies} daily choice tally row(s) older than ".ConsentChoiceTally::KEEP_DAYS.' days.');
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }

@@ -276,6 +276,22 @@ final class DashboardReader
     }
 
     /**
+     * The names of the website's post sections, in menu order («Tin tức», «Dịch vụ», «Dự án»), for
+     * the «Bài viết» figure card. Read with the sections the screen already reads (no statement).
+     *
+     * @return list<string>
+     */
+    public function postSectionNames(): array
+    {
+        $labels = $this->sectionLabels();
+
+        return array_values(array_filter($this->sections()
+            ->filter(fn (ContentSection $section): bool => $section->entry_type === 'post')
+            ->map(fn (ContentSection $section): string => $labels[(string) $section->key] ?? (string) $section->label)
+            ->all(), fn (string $name): bool => trim($name) !== ''));
+    }
+
+    /**
      * "Nội dung gần đây": the newest edits — pages and posts — or, for someone who only reads,
      * the newest published.
      *

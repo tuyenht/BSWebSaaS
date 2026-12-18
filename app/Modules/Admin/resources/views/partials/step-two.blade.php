@@ -12,8 +12,10 @@
 @php
     $recovery = $way === 'recovery';
     $showPk = $way === 'pk';
-    // the code shows on its own way, or under the passkey button once its prompt was cancelled or refused
+    // the code shows on its own way, or once the passkey prompt was cancelled or refused: then the code
+    // comes first and the passkey waits at the bottom as a retry
     $codeHere = ! $showPk || $pkFallback;
+    $pkRetry = $showPk && $pkFallback && ! $locked;
     $send = $email && $pkReady && $codeHere && ! $recovery && ! ($codeSent ?? true);
     $needSend = $send && ! $locked;
     $showForm = $codeHere && (($send === false && ! $locked) || ($locked && ! $showPk));
@@ -26,6 +28,7 @@
     };
     $sub = match (true) {
         $methodsOpen => __('auth.step2_sub_list', ['way' => $wayName]),
+        $pkRetry => $email ? __('auth.step2_sub_pk_fallback_email') : __('auth.step2_sub_pk_fallback_app'),
         $showPk => __('auth.step2_sub_pk'),
         $recovery => __('auth.step2_sub_recovery'),
         $email => $pkReady ? __('auth.step2_sub_email_ask', ['email' => $maskedEmail]) : __('auth.step2_sub_email', ['email' => $maskedEmail]),
@@ -117,7 +120,7 @@
                 <button type="button" class="auth-step-link" wire:click="closeMethods">{{ __('auth.step2_list_back', ['way' => $wayName]) }}</button>
             </div>
         @else
-            @if ($showPk)
+            @if ($showPk && ! $pkRetry)
                 <div class="auth-step-block">
                     <button type="button" id="step2-pk" class="auth-submit auth-submit--big"
                             x-on:click="$dispatch('step2-passkey-start')"
@@ -148,13 +151,10 @@
             @if ($email && ($resent ?? '') === 'wait')
                 <div class="auth-alert auth-alert--error" role="alert">{{ __('auth.otp_resend_wait') }}</div>
             @endif
-            @if ($showPk && $pkFallback && ! $locked)
-                <div class="auth-step-or">{{ $email ? __('auth.step2_or_email') : __('auth.step2_or_app') }}</div>
-            @endif
 
             @if ($needSend)
                 <div class="auth-step-block">
-                    <button type="button" id="step2-send" @class(['auth-submit', 'auth-step-send', 'auth-submit--secondary' => $showPk]) wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
+                    <button type="button" id="step2-send" class="auth-submit auth-step-send" wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
                         <x-bs-admin::icon name="ri-mail-send" />
                         <span>{{ __('auth.step2_send', ['email' => $maskedEmail]) }}</span>
                     </button>
@@ -176,7 +176,7 @@
                     @else
                         <p class="auth-step-hint" id="step2-code-help">{{ $recovery ? __('auth.step2_hint_recovery') : ($email ? __('auth.step2_hint_email') : __('auth.step2_hint_app')) }}</p>
                     @endif
-                    <button type="submit" @class(['auth-submit', 'auth-submit--secondary' => $showPk]) wire:loading.attr="aria-busy" wire:target="verify"
+                    <button type="submit" class="auth-submit" wire:loading.attr="aria-busy" wire:target="verify"
                             @if ($locked) aria-disabled="true" @endif>
                         <span>{{ __('auth.verify') }}</span>
                     </button>
@@ -186,6 +186,18 @@
                         </div>
                     @endif
                 </form>
+            @endif
+            @if ($pkRetry)
+                <div class="auth-step-or">{{ __('auth.step2_or') }}</div>
+                <div class="auth-step-block">
+                    <button type="button" id="step2-pk" class="auth-submit auth-submit--secondary"
+                            x-on:click="$dispatch('step2-passkey-start')"
+                            aria-describedby="step2-pk-hint">
+                        <x-bs-admin::icon name="ri-fingerprint" />
+                        <span>{{ __('auth.step2_pk_retry') }}</span>
+                    </button>
+                    <p class="auth-step-hint auth-step-hint--center" id="step2-pk-hint">{{ __('auth.step2_pk_retry_hint') }}</p>
+                </div>
             @endif
 
             <div class="auth-step-links">
