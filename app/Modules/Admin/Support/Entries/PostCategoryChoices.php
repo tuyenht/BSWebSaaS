@@ -264,6 +264,39 @@ final class PostCategoryChoices
     }
 
     /**
+     * «Chuyển sang mục khác…» (board 07): every post section but $except and the hidden ones, in menu
+     * order, each with the categories a post of it may be filed under — its own category first (a post
+     * filed there shows on the section's page), then its tree in card order, each named with the names
+     * above it. One pass over the categories already read; no query.
+     *
+     * @param  callable(string): bool  $hidden  whether the website does not show the section with this key now
+     * @return list<array{key: string, label: string, categories: list<array{id: int, label: string, root: bool}>}>
+     */
+    public function moveTargets(?string $except, callable $hidden): array
+    {
+        $targets = [];
+        foreach ($this->sections as $key => $section) {
+            if ($key === $except || $hidden($key)) {
+                continue;
+            }
+            $root = $section['root'];
+            $targets[$key] = ['key' => $key, 'label' => $section['label'],
+                'categories' => isset($this->nodes[$root]) && $this->sectionOf($root) === $key ? [['id' => $root, 'label' => $section['label'], 'root' => true]] : []];
+        }
+        foreach ($this->ordered(null) as [$id]) {
+            $key = $this->sectionOf($id);
+            if ($key === null || ! isset($targets[$key])) {
+                continue;
+            }
+            $above = $this->nodes[$id]['parent'];
+            $path = $above === null || isset($this->homeRoot[$above]) ? '' : $this->pathOf($above).' › ';
+            $targets[$key]['categories'][] = ['id' => $id, 'label' => $path.$this->nodes[$id]['name'], 'root' => false];
+        }
+
+        return array_values($targets);
+    }
+
+    /**
      * Every category in card order with its depth below its section's own category: the home
      * section, the other sections in menu order, then the categories no section is built on.
      *

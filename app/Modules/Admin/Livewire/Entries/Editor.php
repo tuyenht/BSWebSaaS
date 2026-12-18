@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
 use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
+use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
@@ -159,6 +160,7 @@ final class Editor extends Component
     use EditsJobCard;
     use EditsPageOrder;
     use EditsPendingChange;
+    use MovesPostToSection;
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
@@ -991,6 +993,30 @@ final class Editor extends Component
         }
     }
 
+    /**
+     * The post is still in the section this form opened it in: moved to another one since (another tab,
+     * another member, «Chuyển sang mục khác…»), a save of this form would file it back under the old
+     * section's categories, keeping them over the move even after the overwrite question. Refused instead,
+     * with the sentence that says to open it again. A post whose main category no section is built on
+     * is judged by nothing here (no move leaves a post there). Judged by the stored row and the locked
+     * section only: the form's own category list is the client's.
+     *
+     * @param  list<int>  $stored  the post's categories as stored now, the main one first
+     *
+     * @throws ValidationException
+     */
+    private function assertStillInSection(PostCategoryChoices $choices, array $stored): void
+    {
+        $main = $stored[0] ?? null;
+        if ($main === null) {
+            return;
+        }
+        $section = $this->sectionKeyOf($choices, $main);
+        if (is_string($section) && $section !== $this->sectionKey) {
+            throw ValidationException::withMessages(['categoryId' => Cast::string(__('entries.move.err_moved_elsewhere'))]);
+        }
+    }
+
     /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
     private function ownCategory(PostCategoryChoices $choices, int $id): bool
     {
@@ -1245,6 +1271,7 @@ final class Editor extends Component
         // only the post's own section may be newly filed under; a category of another section the
         // post is stored under now stays (and can be taken out), the main one never leads there
         $stored = $this->storedCategories($entry);
+        $this->assertStillInSection($choices, $stored);
         $this->assertOwnSection($choices, $ids, $stored);
         if ($this->homeGoverned()) {
             // while an approval workflow governs the post's section, its categories in other
