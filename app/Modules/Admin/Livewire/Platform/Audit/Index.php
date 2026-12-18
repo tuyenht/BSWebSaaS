@@ -59,6 +59,11 @@ final class Index extends Component
 
     public const string RANGE = 'range';
 
+    /** The order of the list: newest first (default) or oldest first. */
+    public const string SORT_NEW = 'new';
+
+    public const string SORT_OLD = 'old';
+
     /** The "Người làm" choices are the people on this many newest matching rows. */
     public const int PEOPLE_SAMPLE = 500;
 
@@ -105,6 +110,9 @@ final class Index extends Component
     #[Url]
     public string $session = '';
 
+    #[Url(except: self::SORT_NEW)]
+    public string $sort = self::SORT_NEW;
+
     /** The ulid of the row the page starts after (older rows) … */
     #[Url]
     public string $after = '';
@@ -147,6 +155,12 @@ final class Index extends Component
         if (in_array($name, ['q', 'groups', 'sites', 'people', 'when', 'from', 'to', 'support', 'session', 'per'], true)) {
             $this->firstPage();
         }
+    }
+
+    public function setSort(string $key): void
+    {
+        $this->sort = $key === self::SORT_OLD ? self::SORT_OLD : self::SORT_NEW;
+        $this->firstPage();
     }
 
     public function older(string $ulid): void
@@ -364,13 +378,16 @@ final class Index extends Component
             $newer = false;
         }
 
-        $direction = $newer ? 'asc' : 'desc';
+        // `older` and `newer` are the next and the previous page of the order in force: in the
+        // oldest-first order the next page lies on the greater side of the anchor.
+        $ascending = ($this->sort === self::SORT_OLD) !== $newer;
+        $direction = $ascending ? 'asc' : 'desc';
         $rows = (clone $query)
             // The plain bound on created_at repeats the row comparison so the planner can skip the
             // months of the log on the far side of the anchor (it does not prune on a row value).
             ->when($anchor !== null, fn (Builder $w) => $w
-                ->where('created_at', $newer ? '>=' : '<=', $anchor?->getRawOriginal('created_at'))
-                ->whereRaw('(created_at, id) '.($newer ? '>' : '<').' (?, ?)', [$anchor?->getRawOriginal('created_at'), $anchor?->getKey()]))
+                ->where('created_at', $ascending ? '>=' : '<=', $anchor?->getRawOriginal('created_at'))
+                ->whereRaw('(created_at, id) '.($ascending ? '>' : '<').' (?, ?)', [$anchor?->getRawOriginal('created_at'), $anchor?->getKey()]))
             ->orderBy('created_at', $direction)->orderBy('id', $direction)->limit($this->per + 1)
             ->get(['id', 'ulid', 'created_at', 'action', 'actor_id', 'actor_label', 'impersonator_id', 'impersonator_label',
                 'site_id', 'ip_address', 'user_agent', 'meta', 'support_session_ulid']);
@@ -543,6 +560,7 @@ final class Index extends Component
         $ranged = $this->from !== '' || $this->to !== '';
         $this->when = $ranged ? self::RANGE : (in_array($this->when, self::WHEN, true) ? $this->when : '');
         $this->session = self::ulidOr($this->session);
+        $this->sort = $this->sort === self::SORT_OLD ? self::SORT_OLD : self::SORT_NEW;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
         $this->per = in_array($this->per, self::PER_PAGE, true) ? $this->per : 20;
