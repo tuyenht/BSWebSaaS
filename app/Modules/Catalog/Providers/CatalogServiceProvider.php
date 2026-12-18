@@ -12,8 +12,11 @@ use App\Modules\Catalog\Console\ReconcileDescriptionUsage;
 use App\Modules\Catalog\Console\UnpublishDueProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Observers\ProductCountsObserver;
+use App\Modules\Catalog\Observers\ProductTranslationCountsObserver;
 use App\Modules\Catalog\Policies\CatalogPolicy;
 use App\Modules\Catalog\Support\AppRoutePaths;
+use App\Modules\Catalog\Support\ProductCountsReconciler;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Catalog\Support\ProductRoutes;
@@ -21,6 +24,7 @@ use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -40,11 +44,17 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->scoped(ProductIndexLink::class);
         // The first path segments the application answers on itself, read from the router once per request.
         $this->app->scoped(AppRoutePaths::class);
+        // The product totals of "Tổng quan", recounted nightly by counters:reconcile.
+        $this->app->tag([ProductCountsReconciler::class], CounterReconciler::TAG);
     }
 
     public function boot(): void
     {
         Gate::policy(Product::class, CatalogPolicy::class);
+        // The website's product totals (ProductCounts), in the transaction of every product write.
+        Product::observe(ProductCountsObserver::class);
+        // ... and its first language added or last removed, which moves a product on or off the website.
+        ProductTranslation::observe(ProductTranslationCountsObserver::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, ReconcileDescriptionUsage::class, UnpublishDueProducts::class]);
