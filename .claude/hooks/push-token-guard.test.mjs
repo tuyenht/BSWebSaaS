@@ -1,46 +1,90 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pushDir, check } from './push-token-guard.mjs';
 
+const temps = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'ptg-')); temps.push(d); return d; };
+after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
+const at = (c, cwd = '/a') => pushDir(c, cwd, (d) => d);
+
 test('finds the folder a push runs from', () => {
-  assert.equal(pushDir('git push -u origin x', '/a'), '/a');
-  assert.equal(pushDir('git -C /opt/wt/x push -q -u origin b 2>&1 | tail -2', '/a'), '/opt/wt/x');
-  assert.equal(pushDir('git -C "/opt/w t" push', '/a'), '/opt/w t');
-  assert.equal(pushDir('(cd /opt/wt/y && git push origin b)', '/a'), '/opt/wt/y');
-  assert.equal(pushDir('git -C wt/z push', '/a'), '/a/wt/z');
-  assert.equal(pushDir('git add x && git commit -m y && git push', '/a'), '/a');
+  assert.equal(at('git push -u origin x'), '/a');
+  assert.equal(at('git -C /opt/wt/x push -q -u origin b 2>&1 | tail -2'), '/opt/wt/x');
+  assert.equal(at('git -C "/opt/w t" push'), '/opt/w t');
+  assert.equal(at('(cd /opt/wt/y && git push origin b)'), '/opt/wt/y');
+  assert.equal(at('git -C wt/z push'), '/a/wt/z');
+  assert.equal(at('git add x && git commit -m y && git push'), '/a');
+  assert.equal(at('cd /a1 && make && cd /b && git push'), '/b');
+  assert.equal(at('cd /a1 && cd sub && git push'), '/a1/sub');
+  assert.equal(at('(cd /x && ls) && git push'), '/a');
+  assert.equal(at('W=/opt/wt/v; git -C $W push -q -u origin b'), '/opt/wt/v');
+  assert.equal(at('git -c core.x=1 push'), '/a');
+  assert.equal(at('git -C /w -c x=y push origin b'), '/w');
 });
 
-test('ignores commands that do not push', () => {
-  for (const c of ['git status', 'git log --grep push', 'echo "git push later"x', 'git push origin --delete old', 'gh pr create --title "push guard"', 'bash plans/tools/pr-merge.sh 1 none', undefined]) {
-    assert.equal(pushDir(c, '/a'), null, String(c));
+test('ignores commands that only mention a push, delete, or cannot be placed', () => {
+  for (const c of [
+    'git status', 'git log --grep push', 'echo "git push later"', "echo 'then git push'",
+    'git commit -m "then git push it"', 'gh pr create --body "then git push the branch"',
+    "git commit -F - <<'EOF'\nfix: x\n\ngit push origin x\nEOF",
+    'git push origin --delete old', 'git push origin :old', 'git push --dry-run',
+    'git -C $UNKNOWN push', 'cd ~/x && git push', 'bash plans/tools/pr-merge.sh 1 none', undefined,
+  ]) {
+    assert.equal(at(c), null, String(c));
   }
 });
 
+test('resolves a subfolder push to the checkout top', () => {
+  const repo = tmp();
+  execFileSync('git', ['init', '-q', repo]);
+  mkdirSync(join(repo, 'resources'));
+  assert.equal(pushDir('git push', join(repo, 'resources')), execFileSync('git', ['-C', repo, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
+});
+
 test('reports only when the checker exits 1', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ptg-'));
+  const dir = tmp();
   mkdirSync(join(dir, 'scripts'));
   const run = (body) => { writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), body); return check(dir); };
   assert.match(run("console.log('a.blade.php:1 text-accent'); process.exit(1);"), /text-accent/);
   assert.equal(run('process.exit(0);'), null);
-  assert.equal(run('process.exit(3);'), null);
+  assert.equal(run('process.exit(2);'), null);
   assert.equal(check(join(dir, 'missing')), null);
 });
 
-test('a hook run blocks with exit 2 on old names', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ptg-'));
+test('the real checker in --committed mode reads commits, not the working tree', () => {
+  const repo = tmp();
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  mkdirSync(join(repo, 'scripts')); mkdirSync(join(repo, 'resources'));
+  copyFileSync(new URL('../../scripts/check-legacy-tokens.mjs', import.meta.url), join(repo, 'scripts', 'check-legacy-tokens.mjs'));
+  writeFileSync(join(repo, 'resources', 'a.blade.php'), '<p class="text-text">a</p>\n');
+  g('add', '.'); g('commit', '-qm', 'base'); g('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  writeFileSync(join(repo, 'resources', 'a.blade.php'), '<p class="text-text">a</p>\n<p class="text-accent">dirty</p>\n');
+  assert.equal(check(repo), null, 'uncommitted old name does not block');
+  g('commit', '-qam', 'old name');
+  assert.match(check(repo), /text-accent/, 'committed old name blocks');
+  writeFileSync(join(repo, 'resources', 'a.blade.php'), '<p class="text-text">a</p>\n');
+  assert.match(check(repo), /text-accent/, 'a fix only in the working tree still blocks');
+});
+
+test('a hook run blocks with exit 2 and lets other commands through', () => {
+  const dir = tmp();
+  execFileSync('git', ['init', '-q', dir]);
   mkdirSync(join(dir, 'scripts'));
   writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), "console.log('x.blade.php:2 text-body-muted'); process.exit(1);");
   const hook = new URL('./push-token-guard.mjs', import.meta.url).pathname;
-  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: dir });
-  let status = 0, err = '';
-  try { execFileSync('node', [hook], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { status = e.status; err = e.stderr; }
+  const run = (command) => {
+    try { execFileSync('node', [hook], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }); return [0, '']; }
+    catch (e) { return [e.status, e.stderr]; }
+  };
+  const [status, err] = run('git push');
   assert.equal(status, 2);
   assert.match(err, /text-body-muted/);
-  const ok = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: dir });
-  assert.equal(execFileSync('node', [hook], { input: ok, encoding: 'utf8' }), '');
+  assert.deepEqual(run('git status'), [0, '']);
+  assert.deepEqual(run('git commit -m "git push later"'), [0, '']);
 });
