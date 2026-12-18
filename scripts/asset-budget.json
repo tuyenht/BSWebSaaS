@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 62039
+      "css": 64252
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -94,10 +94,10 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1073
+      "css": 1397
     },
     "resources/js/app.js": {
-      "js": 30212,
+      "js": 30295,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -113,7 +113,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 2888,
+      "js": 3713,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -181,7 +181,7 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 2893,
+      "js": 2970,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -191,11 +191,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 51151,
+      "js": 51169,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 38589,
+      "js": 38678,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 225784,
+      "js": 225867,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -222,12 +222,16 @@
       "js": 2750,
       "css": 0
     },
+    "resources/js/media-picker-camera.js": {
+      "js": 1354,
+      "css": 0
+    },
     "resources/js/media-picker-uploader.js": {
-      "js": 63279,
+      "js": 63364,
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 115040,
+      "js": 115058,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -243,7 +247,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 11571,
+      "js": 12066,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
@@ -255,7 +259,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 40451,
+      "js": 40642,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -287,7 +291,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1635,
+      "js": 1633,
       "css": 0
     }
   }
