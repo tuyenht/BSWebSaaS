@@ -90,23 +90,33 @@ it('changes nothing on a dry run, then gives each slide its own buttons everywhe
         ->assertSuccessful();
 });
 
-it('finds and moves a slider in a body whose blocks were kept as an object keyed by place', function (): void {
-    $page = app(Tenancy::class)->enter(1, function (): Entry {
+it('finds and moves a slider in a body whose blocks were kept as an object keyed by place, in each table', function (): void {
+    // written as stored by an older save: {"blocks": {"1": {...}}}
+    $object = ['blocks' => ['1' => ssbOldSlider()]];
+    [$page, $draft, $block] = app(Tenancy::class)->enter(1, function () use ($object): array {
         $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
         $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang-'.strtolower((string) Str::ulid()), 'status' => 'draft', 'body' => ['blocks' => []]]);
-        // written as stored by an older save: {"blocks": {"1": {...}}}
-        DB::table('entry_translations')->where('entry_id', $page->id)->update(['body' => json_encode(['blocks' => ['1' => ssbOldSlider()]])]);
+        DB::table('entry_translations')->where('entry_id', $page->id)->update(['body' => json_encode($object)]);
+        $draft = EntryDraft::query()->create(['entry_id' => $page->id, 'content' => ['v' => 1, 'shared' => [], 'locales' => ['vi' => ['title' => 'Trang', 'body' => ['blocks' => []]]]]]);
+        DB::table('entry_drafts')->where('id', $draft->id)->update(['content' => json_encode(['v' => 1, 'shared' => [], 'locales' => ['vi' => ['title' => 'Trang', 'body' => $object]]])]);
+        $block = ContentBlock::query()->create(['key' => 'khoi-'.strtolower((string) Str::ulid()), 'name' => 'Băng', 'region' => 'inline', 'status' => ContentBlock::PUBLISHED]);
+        $translation = ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => []]]);
+        DB::table('content_block_translations')->where('id', $translation->id)->update(['body' => json_encode($object)]);
 
-        return $page;
+        return [$page, $draft, $block];
     });
     expect(json_decode((string) app(Tenancy::class)->enter(1, fn () => DB::table('entry_translations')->where('entry_id', $page->id)->value('body'))))->blocks->toBeObject();
 
     $this->artisan('cms:slider-slide-buttons')
-        ->expectsOutputToContain('moved the buttons of 1 slider(s) in 1 row(s)')
+        ->expectsOutputToContain('moved the buttons of 3 slider(s) in 3 row(s)')
         ->assertSuccessful();
 
-    $blocks = app(Tenancy::class)->enter(1, fn (): array => EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks']);
-    expect(array_values($blocks)[0]['props'])->toEqual(ssbMovedProps());
+    app(Tenancy::class)->enter(1, function () use ($page, $draft, $block): void {
+        $first = static fn (array $blocks): array => array_values($blocks)[0]['props'];
+        expect($first(EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks']))->toEqual(ssbMovedProps())
+            ->and($first(EntryDraft::query()->findOrFail($draft->id)->content['locales']['vi']['body']['blocks']))->toEqual(ssbMovedProps())
+            ->and($first(ContentBlockTranslation::query()->where('content_block_id', $block->id)->firstOrFail()->body['blocks']))->toEqual(ssbMovedProps());
+    });
 });
 
 /** A page holding an old slider in each of $locales, its headings naming $mark (the site). */

@@ -1,7 +1,7 @@
 {{--
-    Hero slider (WAI-ARIA APG carousel). The first five slides that hold something (a photo or a
-    heading); an empty slide is skipped, none renders nothing, and one renders a still band with no controls (and
-    the page loads no slider script). Slide headings are h2: the page's h1 stays the layout's.
+    Hero slider (WAI-ARIA APG carousel). It shows the first five slides that hold something (a
+    photo or a heading) and skips an empty one; none renders nothing, and one renders a still band
+    with no controls (and the page loads no slider script). Slide headings are h2: the page's h1 stays the layout's.
     Every slide sits in the same grid cell, so the box is as tall as the tallest slide from the
     first paint and switching never moves the page. Slide 1's photo is the LCP image (eager, high
     priority); the photos of the others sit in a `hidden` wrapper, which no browser fetches, and
