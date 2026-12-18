@@ -20,7 +20,7 @@
     foreach ($availableTypes as $pbType) {
         $pbLib[$pbType] = ($kinds[$pbType]['label'] ?? \App\Modules\Admin\Support\BlockKinds::of($pbType)['label']).' '.\App\Modules\Admin\Support\BlockKinds::hint($pbType);
     }
-    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup', 'undo', 'redo', 'undo_none', 'redo_none', 'undo_stale', 'redo_stale', 'undo_refused', 'undone', 'redone', 'call_lost', 'call_error', 'removed'] as $pbKey) {
+    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup', 'undo', 'redo', 'undo_none', 'redo_none', 'undo_stale', 'redo_stale', 'undo_refused', 'undone', 'redone', 'call_lost', 'call_error', 'removed', 'pv_added'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['pick'] = __('entries.pb.pick');
