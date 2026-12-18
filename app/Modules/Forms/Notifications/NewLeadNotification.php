@@ -6,6 +6,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\LeadAnswers;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -100,10 +101,14 @@ final class NewLeadNotification extends Notification implements ShouldQueue
         return [5, 20];
     }
 
-    /** Sent only while the lead and its form can still be read in this website (RLS + the site scope). */
+    /**
+     * Sent only while the lead and its form can still be read in this website (RLS + the site scope), and
+     * only to the addresses the website may mail now (NotifyRecipients::narrow: on the free trial, verified
+     * emails of its members), the plan read here, at send time.
+     */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return $this->lead() !== null && $this->leadForm() !== null;
+        return $this->lead() !== null && $this->leadForm() !== null && app(NotifyRecipients::class)->narrow($notifiable);
     }
 
     /**

@@ -9,11 +9,17 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Notifications\AnonymousNotifiable;
 
 /**
  * Who a form's lead notices may go to. On the free trial (TrialRules::isTrial()) only a verified email of
  * a member of the website (an account holding a role on it), so the platform's shared mailbox never mails
  * a stranger for a website anyone can open for free. Every other plan takes any well-formed address.
+ *
+ * Checked twice: when a form's addresses are saved (SaveForm, the «Biểu mẫu» editor: firstRefused()), and
+ * again when a lead notice is sent (narrow(), from the notice's shouldSend() in the worker, inside the
+ * website), so an address stored before the rule, or a member who has left since, gets nothing, and a
+ * website that moved to the trial after the notice was queued is read at send time.
  */
 final readonly class NotifyRecipients
 {
@@ -33,6 +39,46 @@ final readonly class NotifyRecipients
         if ($emails === [] || ! $this->trial->isTrial()) {
             return null;
         }
+
+        return $this->members($emails)['refused'][0] ?? null;
+    }
+
+    /**
+     * Narrows a lead notice's mail addresses ($notifiable's on-demand `mail` route) to the ones the current
+     * website may send to, as firstRefused() decides; false when none is left, so nothing is sent. Every
+     * other plan keeps the route as it is. A notifiable that is not an on-demand one is refused on the
+     * trial: its addresses could not be narrowed.
+     */
+    public function narrow(object $notifiable): bool
+    {
+        if (! $this->trial->isTrial()) {
+            return true;
+        }
+        if (! $notifiable instanceof AnonymousNotifiable) {
+            return false;
+        }
+        $route = $notifiable->routeNotificationFor('mail');
+        $emails = Cast::strings(is_string($route) ? [$route] : (is_array($route) ? array_values($route) : []));
+        $allowed = $this->members($emails)['allowed'];
+        if ($allowed !== $emails) {
+            $notifiable->route('mail', $allowed);
+        }
+
+        return $allowed !== [];
+    }
+
+    /**
+     * $emails split, in their order, into verified emails of the current website's members and the rest (the
+     * trial's rule; the caller has checked the website is on the trial).
+     *
+     * @param  list<string>  $emails
+     * @return array{allowed: list<string>, refused: list<string>}
+     */
+    private function members(array $emails): array
+    {
+        if ($emails === []) {
+            return ['allowed' => [], 'refused' => []];
+        }
         $siteId = $this->current->id();
 
         // users.email is citext: an address matches whatever its case
@@ -47,13 +93,12 @@ final readonly class NotifyRecipients
             ->pluck('email')
             ->all());
         // ASCII case only: an address the database matched through a wider case folding is still refused
-        $allowed = array_flip(array_map(strtolower(...), $members));
+        $members = array_flip(array_map(strtolower(...), $members));
+        $sorted = ['allowed' => [], 'refused' => []];
         foreach ($emails as $email) {
-            if (! isset($allowed[strtolower($email)])) {
-                return $email;
-            }
+            $sorted[isset($members[strtolower($email)]) ? 'allowed' : 'refused'][] = $email;
         }
 
-        return null;
+        return $sorted;
     }
 }
