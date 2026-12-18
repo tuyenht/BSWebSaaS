@@ -600,13 +600,32 @@ it('keeps a translated short field to what its column stores, after a whole word
             ->and($en->title)->toBe(trim(str_repeat('word ', 40)))
             // one early space: cut at the size, not after «SEO:»
             ->and($en->excerpt)->toBe('SEO: '.str_repeat('x', 250))
-            // never between a letter and its accent mark
-            ->and($en->seo_title)->toBe(str_repeat('e', 254))
-            // nor inside an emoji sequence
-            ->and($en->seo_description)->toBe(str_repeat('f', 254))
-            ->and(aitReturned($c)['lines'])->toContain(__('entries.ai.r_cut', ['count' => 4, 'max' => 255]));
+            // the Google title and description are first held to Google's limits (60, 160), before the column's
+            ->and($en->seo_title)->toBe(str_repeat('e', 60))
+            ->and($en->seo_description)->toBe(str_repeat('f', 160))
+            ->and(aitReturned($c)['lines'])->toContain(__('entries.ai.r_cut', ['count' => 2, 'max' => 255]));
     });
 });
+
+it('cuts a field to its column never between a letter and its accent mark, nor inside an emoji sequence', function (string $excerpt, string $kept): void {
+    aitOn();
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => $text === 'Một đoạn tóm tắt' ? $excerpt : $text, json_decode($prompt, true)),
+    ]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $kept): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and(aitVersion($page, 'en')->excerpt)->toBe($kept);
+    });
+})->with([
+    'accent mark' => [str_repeat('e', 254).'e'."\u{0301}".'tail', str_repeat('e', 254)],
+    'emoji sequence' => [str_repeat('f', 254)."\u{1F468}\u{200D}\u{1F469}".'tail', str_repeat('f', 254)],
+]);
 
 it('pauses, calling nothing, after five calls of a website reached the AI and wrote nothing', function (): void {
     aitOn();
