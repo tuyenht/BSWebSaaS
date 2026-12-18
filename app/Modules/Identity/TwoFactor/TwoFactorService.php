@@ -58,11 +58,11 @@ final readonly class TwoFactorService
     /**
      * The member's app code, accepted once: false for a wrong code and for a code whose step was
      * already taken (the same code again, an older one, or the same code sent twice side by side).
-     * A wrong code is never remembered.
+     * A wrong code is never remembered. A stored secret that can no longer be read refuses every code.
      */
     public function verifyOnce(User $user, string $code): bool
     {
-        $secret = Cast::string($user->two_factor_secret);
+        $secret = $user->authenticatorSecret() ?? '';
 
         return $secret !== '' && $this->take($user, $secret, $code);
     }
@@ -101,11 +101,14 @@ final readonly class TwoFactorService
     }
 
     /**
-     * A short fingerprint of a secret: lets a step started on one secret check, later, that the
-     * account still uses that same secret, without keeping the secret itself.
+     * A short fingerprint of the account's secret: lets a step started on one secret check, later,
+     * that the account still uses that same secret, without keeping the secret itself. A secret that
+     * no longer decrypts is known by its stored text, so its owner can still replace it.
      */
-    public function fingerprint(string $secret): string
+    public function fingerprint(User $user): string
     {
+        $secret = $user->authenticatorSecret() ?? Cast::string($user->getRawOriginal('two_factor_secret'));
+
         return substr(hash('sha256', $secret), 0, 16);
     }
 
@@ -115,7 +118,7 @@ final readonly class TwoFactorService
      */
     public function hasRecoveryCode(User $user, string $code): bool
     {
-        return self::matchRecovery(Cast::strings($user->two_factor_recovery_codes), $code) !== null;
+        return self::matchRecovery($user->recoveryCodes(), $code) !== null;
     }
 
     /**
@@ -201,13 +204,13 @@ final readonly class TwoFactorService
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
             if (! $locked instanceof User
                 || $locked->two_factor_confirmed_at === null
-                || ! hash_equals($from, $this->fingerprint(Cast::string($locked->two_factor_secret)))) {
+                || ! hash_equals($from, $this->fingerprint($locked))) {
                 return self::MOVE_CHANGED;
             }
 
             $changes = ['two_factor_secret' => $secret];
             if ($recoveryHash !== null) {
-                $codes = Cast::strings($locked->two_factor_recovery_codes);
+                $codes = $locked->recoveryCodes();
                 $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
@@ -252,7 +255,7 @@ final readonly class TwoFactorService
 
         $stored = $user->getConnection()->transaction(static function () use ($user, $code): ?User {
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
-            $codes = $locked instanceof User ? Cast::strings($locked->two_factor_recovery_codes) : [];
+            $codes = $locked instanceof User ? $locked->recoveryCodes() : [];
             $match = $locked instanceof User ? self::matchRecovery($codes, $code) : null;
 
             if (! $locked instanceof User || $match === null) {
