@@ -52,9 +52,9 @@ it('opens a dropdown panel under the button at every width by default, never the
 it('keeps the sheet from the bottom below 900 for the lists whose board draws it', function (): void {
     $parts = fpsParts((string) $this->blade('<x-bs-admin::filter-panel opens="sheet" :sections="$sections" />', ['sections' => fpsSections()]));
 
-    expect($parts['panel'])->toContain(' fixed ', ' bottom-0 ', ' rounded-t-xl ')->not->toContain('absolute')
-        ->and($parts['scrim'])->toContain('fixed inset-0')->not->toContain(':hidden')
-        ->and($parts['head'])->not->toContain('hidden')
+    expect($parts['panel'])->toContain(' fixed ', ' bottom-0 ', ' rounded-t-xl ')->not->toContain(' absolute ')
+        ->and($parts['scrim'])->toContain('fixed inset-0')
+        ->and($parts['head'])->not->toContain(' hidden ')
         ->and($parts['modal'])->toBe('true')
         ->and($parts['js'])->toContain("this.wide = window.matchMedia('(min-width: 900px)').matches;");
 });
@@ -67,6 +67,14 @@ it('still opens the one-button panel from 900 on a sheet list that keeps the but
     expect($parts['panel'])->toContain(' fixed ', ' min-[900px]:absolute ')
         ->and($parts['scrim'])->toContain('min-[900px]:hidden')
         ->and($parts['head'])->toContain(' min-[900px]:hidden ');
+});
+
+it('hangs the sheet of those lists under its button from 900, in two columns', function (): void {
+    $parts = fpsParts((string) $this->blade('<x-bs-admin::filter-panel opens="sheet" :sections="$sections" />', ['sections' => fpsSections()]));
+
+    expect($parts['panel'])->toContain(' min-[900px]:absolute ', ' min-[900px]:w-[min(33.75rem,calc(100vw-3rem))] ')
+        ->and($parts['scrim'])->toContain('min-[900px]:hidden')
+        ->and($parts['js'])->toContain('this.cols = true && window.innerWidth / fs >= 29 ? 2 : 1;');
 });
 
 it('follows each live list\'s board', function (string $view, string $opens): void {
