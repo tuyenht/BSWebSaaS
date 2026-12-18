@@ -31,9 +31,10 @@ trait MovesPostToSection
     /**
      * What the dialog offers, read from MoveEntryToSection itself so it offers only what the move takes.
      * When this member may not move this post anywhere (refusalFor), no targets but the reason key and
-     * its sentence. Otherwise the sections the move takes this member's post into (opensTo: the
+     * its sentence. Otherwise the sections the move takes this member's post into (openSections: the
      * website's post sections it shows now, and where an approval workflow governs one, only with a
-     * send-for-review move the member's role holds — one workflow read per section) but its own, each
+     * send-for-review move the member's role holds and none of the move's refusals there — one workflow
+     * read per section) but its own, each
      * with the categories it may be filed under there, by key, and for a member limited to some
      * categories only those inside their limits. Nothing for a post not saved yet.
      *
@@ -55,7 +56,8 @@ trait MovesPostToSection
         }
         $scopes = app(CategoryScopes::class);
         // the same answers the move gives: its target check, and fileUnder category by category
-        $offered = static fn (string $key): bool => $move->opensTo($key, $user);
+        $open = $move->openSections($entry, $user, $this->locale);
+        $offered = static fn (string $key): bool => in_array($key, $open, true);
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
         return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
@@ -147,6 +149,7 @@ trait MovesPostToSection
             'target_forbidden' => __('entries.move.err_target_forbidden', ['section' => $choices->sectionLabel($to) ?? $to]),
             'path_taken' => __('entries.move.err_path_taken', ['path' => $path]),
             'outside_limits' => app(CategoryScopes::class)->refusal($this->user()),
+            'languages_live' => __('entries.move.err_languages_live', ['section' => $choices->sectionLabel($to) ?? $to]),
             'section_unavailable', 'category_invalid', 'not_post', 'trashed', 'approved_later', 'change_open' => __('entries.move.err_'.$reason),
             default => __('entries.move.err_forbidden'),
         });

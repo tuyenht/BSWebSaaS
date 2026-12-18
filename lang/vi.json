@@ -4314,6 +4314,7 @@
     "entries.move.err_change_open": "Bài đang có thay đổi chờ đăng. Hãy đăng hoặc bỏ thay đổi đó trước rồi chuyển.",
     "entries.move.err_source_governed": "Mục :section có quy trình duyệt, nên bài trong mục này chưa chuyển ra mục khác được.",
     "entries.move.err_target_forbidden": "Bạn chưa có quyền viết bài ở mục :section. Nhờ Chủ website hoặc Quản trị cấp quyền, hoặc chuyển giúp.",
+    "entries.move.err_languages_live": "Mục :section duyệt bài trước khi đăng, mỗi lần một ngôn ngữ, mà bài này còn bản ở ngôn ngữ khác đã đăng. Bài chưa được chuyển.",
     "entries.move.err_path_taken": "Địa chỉ của bài ở mục mới đã có nội dung khác dùng (:path). Hãy đổi đường dẫn của bài rồi chuyển lại.",
     "entries.move.err_forbidden": "Bạn chưa có quyền chuyển bài này.",
     "entries.move.err_moved_elsewhere": "Bài này vừa được chuyển sang mục khác ở nơi khác. Hãy mở lại bài rồi sửa tiếp.",

@@ -4314,6 +4314,7 @@
     "entries.move.err_change_open": "投稿に公開待ちの変更があります。先にその変更を公開または破棄してから移動してください。",
     "entries.move.err_source_governed": ":section には承認フローがあるため、その投稿はまだ別のセクションへ移動できません。",
     "entries.move.err_target_forbidden": ":section に投稿を書く権限がまだありません。サイトのオーナーか管理者に権限の付与、または移動を依頼してください。",
+    "entries.move.err_languages_live": ":section は公開前に投稿を1言語ずつ審査しますが、この投稿は別の言語版がすでに公開済みです。投稿は移動されていません。",
     "entries.move.err_path_taken": "新しいセクションでの投稿のアドレス（:path）は、すでに別のコンテンツが使っています。投稿のパスを変更してから、もう一度移動してください。",
     "entries.move.err_forbidden": "この投稿を移動する権限がありません。",
     "entries.move.err_moved_elsewhere": "この投稿は別の場所で別のセクションへ移動されたところです。開き直してから編集を続けてください。",

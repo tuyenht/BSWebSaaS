@@ -4314,6 +4314,7 @@
     "entries.move.err_change_open": "文章有等待发布的修改。请先发布或放弃该修改，再移动。",
     "entries.move.err_source_governed": ":section 栏目有审核流程，因此其中的文章暂时不能移到其他栏目。",
     "entries.move.err_target_forbidden": "您还没有在 :section 栏目撰写文章的权限。请联系网站所有者或管理员授权，或请他们代为移动。",
+    "entries.move.err_languages_live": ":section 栏目在发布前逐个语言审核文章，而这篇文章已有其他语言版本发布过。文章尚未移动。",
     "entries.move.err_path_taken": "文章在新栏目中的地址（:path）已被其他内容使用。请修改文章路径后再移动。",
     "entries.move.err_forbidden": "您没有移动此文章的权限。",
     "entries.move.err_moved_elsewhere": "此文章刚在别处被移到其他栏目。请重新打开后继续编辑。",

@@ -4,7 +4,9 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\MoveEntryToSection;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryMoveResult;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
@@ -133,6 +135,12 @@ function mtsRefusal(Closure $move): ?string
     }
 
     return null;
+}
+
+/** @return array<string, string> the post's languages, each with its own status */
+function mtsLanguages(Entry $post): array
+{
+    return $post->translations()->orderBy('locale')->pluck('status', 'locale')->all();
 }
 
 /** @return list<int> the post's categories, the main one first (facet terms left out) */
@@ -398,12 +406,10 @@ it('names without moving the refusals the move makes whatever the target, and op
         }
         expect($move->refusalFor($free, $publisher))->toBeNull()
             ->and($move->refusalFor($free, $limited))->toBeNull()
-            ->and($move->opensTo('du-an', $noSend))->toBeTrue()
-            ->and($move->opensTo('tuyen-dung', $publisher))->toBeTrue()
-            ->and($move->opensTo('tuyen-dung', $noSend))->toBeFalse()
+            ->and($move->openSections($free, $noSend, 'vi'))->toContain('du-an')->not->toContain('tuyen-dung')
+            ->and($move->openSections($free, $publisher, 'vi'))->toContain('tuyen-dung')
             ->and(mtsRefusal(fn () => mtsMove($free, 'tuyen-dung', $governed, $noSend)))->toBe('target_forbidden')
-            ->and($move->opensTo('khong-co', $publisher))->toBeFalse()
-            ->and($move->opensTo(LegalDocumentSection::KEY, $publisher))->toBeFalse();
+            ->and($move->openSections($free, $publisher, 'vi'))->not->toContain('khong-co')->not->toContain(LegalDocumentSection::KEY);
     });
 });
 
@@ -531,4 +537,117 @@ it('moves a live post within its query budget: a fixed number, and a fixed few m
     expect($inOne)->toBeLessThanOrEqual($fixed + $perLanguage)
         ->and($inTwo)->toBeLessThanOrEqual($fixed + 2 * $perLanguage)
         ->and(app(Tenancy::class)->enter(1, fn (): array => [mtsCategories($one), mtsCategories($two)]))->toBe([[$factories->id], [$factories->id]]);
+});
+
+it('refuses into a section with an approval workflow a post with another language published, which its approval would put live unreviewed; nothing changed, not offered', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $both = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi', 'en']);
+        // English published, then the post taken off: its English version keeps its status
+        $other = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['en']);
+        app(TransitionEntryStatus::class)->handle($other, EntryStatus::Draft, $publisher);
+        $move = app(MoveEntryToSection::class);
+
+        foreach ([$both, $other] as $post) {
+            $before = [mtsState($post), mtsLanguages($post), mtsCategories($post)];
+            expect(mtsLanguages($post)['en'])->toBe('published')
+                ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher)))->toBe('languages_live')
+                ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
+                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc']);
+        }
+    });
+});
+
+it('sends the one language a post has published into a section with an approval workflow; its approval leaves the language never published off the website', function (): void {
+    [$post, $approver] = app(Tenancy::class)->enter(1, function (): array {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $post = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
+
+        expect(app(MoveEntryToSection::class)->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+            ->and(mtsMove($post, 'tuyen-dung', $jobs, $publisher))->toMatchArray(['status' => 'pending', 'submitted' => true])
+            ->and(mtsLanguages($post))->toBe(['en' => 'draft', 'vi' => 'pending']);
+
+        return [$post, mtsMember('entries.view', 'entries.review', 'entries.approve')];
+    });
+
+    app(Tenancy::class)->enter(1, fn () => app(ApplyEntryWorkflowTransition::class)->handle(Entry::query()->findOrFail($post->id), 'vi', $approver, 'approve'));
+
+    [$vi, $en] = app(Tenancy::class)->enter(1, function () use ($post): array {
+        expect(mtsLanguages($post))->toBe(['en' => 'draft', 'vi' => 'published'])
+            ->and(SiteRoute::query()->where('entry_id', $post->id)->where('locale', 'en')->exists())->toBeFalse();
+        $slugs = $post->translations()->pluck('slug', 'locale')->all();
+
+        return ['/ky-thuat/'.$slugs['vi'], '/en/ky-thuat-en/'.$slugs['en']];
+    });
+    $this->get('http://a.test'.$vi)->assertOk();
+    $this->get('http://a.test'.$en)->assertNotFound();
+});
+
+it('never takes a move to an end of the line for a send-for-review move: a member whose role holds only that one may not move into the section', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true)->transitions()->create([
+            'key' => 'shelve', 'label' => 'Lưu trữ ngay', 'from_state' => 'draft', 'to_state' => 'archived', 'required_permission' => 'entries.review',
+        ]);
+        $publisher = mtsPublisher();
+        $shelver = mtsMember('entries.view', 'entries.edit.any', 'entries.publish', 'entries.review');
+        $post = mtsPost([$news], $publisher);
+        $before = mtsState($post);
+
+        expect(app(MoveEntryToSection::class)->openSections($post, $shelver, 'vi'))->toBe(['tin-tuc'])
+            ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $shelver)))->toBe('target_forbidden')
+            ->and(mtsState($post))->toBe($before);
+    });
+});
+
+it('needs the publish right to take a scheduled or waiting post into a section with an approval workflow, and not into one without', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        $projects = mtsSection('du-an', order: 3);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $writer = mtsMember('entries.view', 'entries.edit.any', 'entries.submit');
+        $scheduled = mtsPost([$news], $publisher);
+        $scheduled->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay()])->save();
+        $waiting = mtsPost([$news], $publisher);
+        $waiting->forceFill(['status' => 'pending'])->save();
+        $move = app(MoveEntryToSection::class);
+
+        foreach ([$scheduled, $waiting] as $post) {
+            $before = mtsState($post);
+            expect($move->refusalFor($post, $writer))->toBeNull()
+                ->and($move->openSections($post, $writer, 'vi'))->toBe(['tin-tuc', 'du-an'])
+                ->and(fn () => mtsMove($post, 'tuyen-dung', $jobs, $writer))->toThrow(AuthorizationException::class, __('entries.move.err_forbidden'))
+                ->and(mtsState($post))->toBe($before)
+                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung', 'du-an'])
+                ->and(mtsMove($post, 'du-an', $projects, $writer)->categoryId)->toBe($projects->id);
+        }
+    });
+});
+
+it('reads the website\'s sections once for the sections a post may go to, however many there are', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        foreach (['du-an', 'dich-vu', 'tuyen-dung'] as $i => $key) {
+            mtsSection($key, order: $i + 2);
+        }
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $post = mtsPost([$news], $publisher);
+        $reads = 0;
+        DB::listen(function ($query) use (&$reads): void {
+            $reads += (int) str_contains($query->sql, 'from "content_sections"');
+        });
+
+        expect(app(MoveEntryToSection::class)->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc', 'du-an', 'dich-vu', 'tuyen-dung'])
+            ->and($reads)->toBe(1);
+    });
 });
