@@ -52,6 +52,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -83,6 +84,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadTrash;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\UserPreferences;
@@ -101,6 +103,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
@@ -302,6 +305,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             ['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi ngay', 'url_do' => ['k' => 'tel', 'phone' => '0915 668 383']]]]],
             ['type' => 'richtext', 'props' => ['heading' => 'Năng lực', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 'l', 'spacing_bottom' => 'l', 'corner' => 'soft', 'anchor_id' => 'nang-luc']],
             ['type' => 'richtext', 'props' => ['heading' => 'Quy trình', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 's', 'spacing_bottom' => 'xl', 'motion' => 'rise']],
+            // two formatted-text blocks, so the builder's «Soạn thảo» view draws its cards
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>Chúng tôi gia công <strong>chính xác</strong> theo bản vẽ của khách.</p>']],
+            ['type' => 'richtext_html', 'props' => ['html' => '<ul><li>Phay CNC 5 trục</li><li>Tiện CNC</li></ul>']],
         ]]]);
 
         return $entry;
@@ -340,11 +346,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ])->assertOk()->getContent();
         expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
         file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+        if ($many === 20) {
+            // a page with no formatted text, the builder open: «Soạn thảo» from the bar shows «Chưa có nội
+            // dung văn bản» (scripts: browser checks)
+            app('livewire')->flushState();
+            $empty = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit?builder=1')->assertOk()->getContent();
+            expect($empty)->toContain('data-pb-tab="prose"', e(__('entries.pb.pv_empty_title')))->not->toContain('data-pv-card');
+            file_put_contents($dir.'/editor-prose-empty.html', $empty);
+        }
     }
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
     $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    // the same page with the builder open: «Soạn thảo»'s cards are drawn only then (scripts: browser checks)
+    file_put_contents($dir.'/editor-prose.html', $open);
     $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
     $picker = $openDoc->querySelector('[data-tpl-picker]');
     expect($picker)->not->toBeNull()
@@ -446,6 +462,38 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="form-off"');
     file_put_contents($dir.'/leads-form-off.html', $html);
     app(Tenancy::class)->enter(1, fn () => $contact->update(['status' => 'active']));
+    // The trial strip (board 16) on the free trial with the upgrade invitation on: 47 of the month's 50 lead emails
+    // sent («Sắp hết», info), then a cap of 47 («Đã hết», warning). The leads above that count this month (the
+    // trashed one only while its day is in this month) are read first and topped up to 47, so every day of the
+    // month renders the same two strips.
+    $admin = DB::connection('pgsql_admin');
+    $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $extra = [];
+    try {
+        $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
+        app(UpgradeInvitation::class)->set(true);
+        $setCap = fn (int $cap) => $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+        $setCap(50);
+        [$counted, $monthNo] = app(Tenancy::class)->enter(1, fn (): array => [app(TrialLeadMails::class)->thisMonth()['used'] ?? 0, app(SiteTime::class)->now()->month]);
+        expect($counted)->toBeLessThan(47);
+        $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 47 - $counted)));
+        foreach (['leads-trial-near' => [50, 'near', 'bg-admin-info/10', "Đã gửi 47/50 thư báo miễn phí của tháng {$monthNo}."], 'leads-trial-out' => [47, 'out', 'bg-admin-warning/10', "Đã dùng hết 47 thư báo miễn phí của tháng {$monthNo}."]] as $name => [$cap, $kind, $tone, $title]) {
+            $setCap($cap);
+            $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
+            expect(preg_match('/<div[^>]*data-state="trial-mail"[^>]*>/', $html, $strip))->toBe(1)
+                ->and($strip[0])->toContain('data-k="'.$kind.'"', $tone)
+                ->and($html)->toContain($title, 'data-plan-lock-cta');
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
+    } finally {
+        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+        $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
+        $admin->table('plans')->where('id', $trialPlan)->delete();
+        app(UpgradeInvitation::class)->set($upsellWas);
+        app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereIn('id', $extra)->delete());
+    }
 
     // Khối dùng chung: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.
     $footerBlock = app(Tenancy::class)->enter(1, function (): ContentBlock {
@@ -600,7 +648,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
     expect($to)->not->toBeNull();
     file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
-    // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
+    // «Đăng nhập hỗ trợ» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
     $this->flushSession();
@@ -980,6 +1028,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/advanced-visitor.html', $html);
     // «Mã nhúng thêm»: the question before the first save that turns code on, then the code saved and
     // running (the four boxes, the chip «Đang chạy trên website»), which the admin then sees «Chỉ xem».
+    enableTrackingIntegrations(1); // the embed code needs the tools' key, as a paid plan gives
     $asking = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
         ->call('toggleCode')->set('code.foot', '<script async src="https://chat.example.vn/widget.js"></script>')
         ->call('save')->assertSet('askCode', true));
@@ -1184,6 +1233,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ]));
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['og_image' => $share->storage_key]));
     $aiShot('seo-image', 'aria-label="Gỡ ảnh"');
+
+    // «Đưa website lên Google» with its four tasks: for these two shots the website has its own
+    // primary domain (the platform address is never on Google) and a Google code; first one main task
+    // done, then all three (with «Ẩn danh sách này»). Everything is put back afterwards.
+    $ggDb = DB::connection('pgsql_admin');
+    $ggPrimary = $ggDb->table('domains')->where('site_id', 1)->where('is_primary', true)->pluck('id')->all();
+    $ggDb->table('domains')->where('site_id', 1)->update(['is_primary' => false]);
+    $ggDomain = $ggDb->table('domains')->insertGetId(['site_id' => 1, 'hostname' => 'congtydemo-google.vn', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    $ggCodes = app(Tenancy::class)->enter(1, fn (): mixed => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first()?->value);
+    $ggSet = fn (string $group, string $key, array $value) => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $key], ['value' => $value]));
+    $ggSet('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    $aiShot('seo-gg', 'data-google-step="s" data-done="false"');
+    $ggSet('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true], 'hidden' => false]);
+    $aiShot('seo-gg-done', 'Ẩn danh sách này');
+    app(Tenancy::class)->enter(1, function () use ($ggCodes): void {
+        SiteSetting::query()->where('group_name', 'seo')->where('key', 'google_steps')->delete();
+        $codes = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first();
+        if (is_array($ggCodes)) {
+            $codes?->update(['value' => $ggCodes]);
+        } else {
+            $codes?->delete();
+        }
+    });
+    $ggDb->table('domains')->where('id', $ggDomain)->delete();
+    $ggDb->table('domains')->whereIn('id', $ggPrimary)->update(['is_primary' => true]);
 
     // "Giao diện website": a logo from the library with a long file name (wrapped, never clipped),
     // the dark logo and the favicon still empty, and the row saying who saved last.
@@ -1787,6 +1861,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
+    // The same address on a website whose plan has no members: the locked card, then the website's own back.
+    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
+    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
+    $type = (clone $sites)->value('site_type_id');
+    (clone $sites)->update(['site_type_id' => null]);
+    (clone $module)->update(['enabled' => false]);
+    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
+    (clone $sites)->update(['site_type_id' => $type]);
+    (clone $module)->update(['enabled' => true]);
+    app()->forgetInstance(Entitlement::class);
+    expect($html)->toContain('data-state="plan"');
+    file_put_contents($dir.'/members-plan.html', $html);
+
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.
     app(Tenancy::class)->enter(1, function (): void {
@@ -1887,6 +1976,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/session-expired')->assertOk()->getContent();
     file_put_contents($dir.'/error-expired.html', $html);
+    // Its states on a device that keeps unsaved text, as admin-session.js (expiredExit) shows them: the
+    // page is drawn with them hidden, so each is opened here by its `hidden` attribute alone.
+    $show = static function (string $html, array $open, array $close = []): string {
+        foreach ($open as $marker) {
+            $at = strpos($html, $marker);
+            expect($at)->not->toBeFalse();
+            $end = (int) strpos($html, '>', (int) $at);
+            $html = substr($html, 0, (int) $at).str_replace([' hidden="hidden"', ' hidden'], '', substr($html, (int) $at, $end - (int) $at)).substr($html, $end);
+        }
+        foreach ($close as $marker) {
+            $html = preg_replace('/(<[^<>]*'.preg_quote($marker, '/').'[^<>]*)>/', '$1 hidden>', $html, 1) ?? $html;
+        }
+
+        return $html;
+    };
+    $kept = $show($html, ['data-te-exit-ask', 'data-te-restore']);
+    file_put_contents($dir.'/error-expired-kept.html', $kept);
+    file_put_contents($dir.'/error-expired-ask.html', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']));
+    // the red line waits in a <template>, inserted on a failure: here it takes the template's place
+    $failed = (string) preg_replace('#<template data-te-ask-err>(.*?)</template>#s', '$1', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']), 1);
+    file_put_contents($dir.'/error-expired-failed.html', $failed);
+    file_put_contents($dir.'/error-expired-wiped.html', $show($html, ['data-te-open-login', 'data-te-wiped'], ['data-te-login']));
+    expect(file_get_contents($dir.'/error-expired-failed.html'))->not->toContain('data-te-ask-err')->toContain('<p class="te-werr" role="alert">')
+        ->not->toMatch('/<[^<>]*data-te-ask[ "=][^<>]*hidden/')
+        ->toMatch('/<[^<>]*data-te-login[^<>]*hidden/')
+        ->and(file_get_contents($dir.'/error-expired-wiped.html'))->not->toMatch('/<[^<>]*data-te-open-login[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-wiped[^<>]*hidden/')
+        ->and(file_get_contents($dir.'/error-expired-kept.html'))->not->toMatch('/<[^<>]*data-te-exit-ask[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-restore[ "=][^<>]*hidden/');
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/login')->assertForbidden()->getContent();
     expect($html)->toContain('data-te-page="suspended"');
@@ -2230,5 +2346,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 217);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 228);
 });

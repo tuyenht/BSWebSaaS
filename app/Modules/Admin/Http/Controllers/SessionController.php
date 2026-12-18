@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\Response as BaseResponse;
@@ -19,6 +20,21 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  * The admin session's own endpoints (design board 25):
  *  - ping: "Tiếp tục làm việc" in the session-ending dialog — any signed-in request keeps the
  *    session, so this one only answers "204, still yours".
+ *  - state: asked by «Xoá và thoát» at the moment of the exit, because the dialog's countdown only
+ *    sees this browser's requests. It answers whether this host's session is still signed in, by
+ *    anyone (a member of this website or not, an operator on the console or not: a role removed while
+ *    signed in still leaves a session to end) and, only then, the session's own form token, so the exit
+ *    can make the normal sign-out request, which needs no membership either. A guest gets
+ *    `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS covers it.
+ *    The one thing it changes: when the exit itself asks (header X-Bs-Exit: 1) and the answer is
+ *    "signed out", the page to come back to after signing in (url.intended, which the "Phiên đã hết
+ *    hạn" page keeps) is forgotten, since that answer is what lets the exit clear the kept text (if
+ *    the member pressed «Quay lại» while it asked, the text stays and only that page is forgotten):
+ *    the next person to sign in on this device starts at the first page, whether or not «Mở màn
+ *    đăng nhập» is opened; the page then drops ?to= from its address, so a reload of it or Back
+ *    from the sign-in keeps nothing again. A signed-in session loses it to the sign-out anyway.
+ *    Another website cannot send that header (a request carrying it needs a CORS answer, which none
+ *    gives), and a link or a form cannot either.
  *  - expired: the "Phiên làm việc đã hết" page a Livewire request refused with 419 opens. It
  *    remembers the admin page the member was on, on this host only, so signing in again lands
  *    there. The dialog at 0:00 has already said the session ended, so its "Đăng nhập lại" asks
@@ -27,9 +43,26 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  */
 final class SessionController
 {
+    /** The header «Xoá và thoát» sends when it asks (admin-session.js, serverState). */
+    public const string EXIT_HEADER = 'X-Bs-Exit';
+
     public function ping(): Response
     {
         return response()->noContent();
+    }
+
+    public function state(Request $request): JsonResponse
+    {
+        $signedIn = $request->user() instanceof User;
+        if (! $signedIn && $request->header(self::EXIT_HEADER) === '1') {
+            $request->session()->forget('url.intended');
+        }
+
+        return response()->json(
+            ['signedIn' => $signedIn, 'token' => $signedIn ? $request->session()->token() : null],
+            200,
+            ['Cache-Control' => 'no-store, private', 'X-Content-Type-Options' => 'nosniff'],
+        );
     }
 
     public function expired(Request $request): BaseResponse
@@ -39,6 +72,12 @@ final class SessionController
             $request->session()->put('url.intended', $request->getSchemeAndHttpHost().$back);
         }
         if ($request->query('signin') === '1') {
+            // The exit («Xoá và thoát») asks with no page to come back to: none left from earlier
+            // either, so whoever signs in next on this device starts at the first page.
+            if ($back === null) {
+                $request->session()->forget('url.intended');
+            }
+
             return redirect()->to(AdminPlane::route('login'));
         }
 

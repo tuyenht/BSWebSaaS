@@ -32,6 +32,8 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
+    // the embed code needs the plan's tracking.integrations (IntegrationsPlanLockTest); these websites have no plan
+    enableTrackingIntegrations(1, 2);
 });
 
 afterEach(function (): void {

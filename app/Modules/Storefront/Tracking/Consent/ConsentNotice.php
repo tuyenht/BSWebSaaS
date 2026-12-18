@@ -11,7 +11,7 @@ use Illuminate\Support\Carbon;
 /**
  * A snapshot of the consent banner text a website showed in one language (`consent_notices`).
  * Tenant table (site_id + RLS), append-only for the app: written once per (website, locale,
- * version) by ConsentNotices::publish(), never updated, removed only by `consent:prune` once it is
+ * version) by ConsentNotices::publish() or publishAll(), never updated, removed only by `consent:prune` once it is
  * past retention, unreferenced and no longer its language's current notice. The browser names a
  * notice by (locale, version), never by id. created_at is the database's own (the app may not write it).
  *
@@ -20,6 +20,7 @@ use Illuminate\Support\Carbon;
  * @property string $locale
  * @property string $version
  * @property array<string, mixed> $text
+ * @property int|null $published_by the account that published it (publishAll()); null for the platform's versions, older texts and a removed account
  * @property Carbon|null $created_at
  */
 final class ConsentNotice extends Model
@@ -40,6 +41,6 @@ final class ConsentNotice extends Model
     #[\Override]
     protected function casts(): array
     {
-        return ['text' => 'array', 'created_at' => 'datetime'];
+        return ['text' => 'array', 'published_by' => 'integer', 'created_at' => 'datetime'];
     }
 }

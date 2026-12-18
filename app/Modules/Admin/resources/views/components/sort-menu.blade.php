@@ -5,6 +5,7 @@
     'set',
     'copy' => '',
     'named' => false,
+    'iconOnly' => false,
 ])
 @php
     // The Sort button of a record list's tools row (canvas .ql-sort, K69): "⇅ Sắp xếp" opens a menu headed
@@ -19,6 +20,9 @@
     // $named: the button reads "Sắp xếp: Mới nhất" (the order in force) instead of "Sắp xếp" (board c-chuyen-huong);
     // below a 37.5rem-wide container it keeps only the icon, as a square of the control size (board .rd-sortb),
     // its name and tooltip still saying the order.
+    //
+    // $iconOnly: the button is always a square of the control size with only the icon (a narrow column such as the review
+    // inbox's queue); its name and tooltip still say the order.
     //
     // Opens with Enter, Space or ↓ (focus goes to the order in force); ↑ ↓ move through it, Home / End jump to
     // the first / last; Esc or Tab closes it and focus returns to the button. One item at a time is in the
@@ -54,9 +58,9 @@
             aria-haspopup="menu" aria-controls="{{ $menuId }}" :aria-expanded="open ? 'true' : 'false'"
             aria-label="{{ $name }}" title="{{ $name }}"
             @click="open ? hide() : show()" @keydown.down.prevent="show()"
-            class="{{ $pill }} {{ $state }}{{ $named ? ' @max-[37.5rem]:w-control @max-[37.5rem]:px-0 @max-[37.5rem]:any-pointer-coarse:w-hit' : '' }}">
+            class="{{ $pill }} {{ $state }}{{ $iconOnly ? ' w-control px-0 any-pointer-coarse:w-hit' : ($named ? ' @max-[37.5rem]:w-control @max-[37.5rem]:px-0 @max-[37.5rem]:any-pointer-coarse:w-hit' : '') }}">
         <x-bs-admin::icon name="ri-arrow-up-down" @class(['size-4 shrink-0 group-aria-expanded:text-primary-text', 'text-primary-text' => $lit, 'text-text-muted' => ! $lit]) />
-        <span data-sort-text{!! $named ? ' class="@max-[37.5rem]:hidden"' : '' !!}>{{ $named ? $name : __('admin.list.sort') }}</span>
+        <span data-sort-text{!! $iconOnly ? ' class="sr-only"' : ($named ? ' class="@max-[37.5rem]:hidden"' : '') !!}>{{ $named ? $name : __('admin.list.sort') }}</span>
     </button>
     <div x-show="open" x-cloak x-ref="menu" id="{{ $menuId }}" role="menu" aria-label="{{ __('admin.list.sort_by') }}"
          @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)" @keydown.home.prevent="edge(false)" @keydown.end.prevent="edge(true)"

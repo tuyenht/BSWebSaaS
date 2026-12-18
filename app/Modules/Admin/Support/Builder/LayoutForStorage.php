@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -58,6 +59,11 @@ final readonly class LayoutForStorage
                 && array_key_exists('taxonomy_slug', $props) && GridCategoryKey::of($props['taxonomy_key'] ?? null) !== null) {
                 unset($props['taxonomy_slug']);
                 $block['props'] = $props;
+                $blocks[$index] = $block;
+            }
+            // a slider still in the older shape is saved with each slide holding its own buttons
+            if (is_array($block) && ($block['type'] ?? null) === SlideButtons::TYPE && is_array($props) && SlideButtons::hasBand($props)) {
+                $block['props'] = SlideButtons::move($props);
                 $blocks[$index] = $block;
             }
         }

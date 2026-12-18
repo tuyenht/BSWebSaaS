@@ -188,8 +188,9 @@ trait WithMediaLibraryPicker
             ],
         );
         if ($options->fails()) {
-            foreach ($options->errors()->messages() as $field => $messages) {
-                $this->addError($field, $messages[0]);
+            // plain words, not the validator's field names: each wrong choice is named in the dialog
+            foreach (array_keys($options->errors()->messages()) as $field) {
+                $this->addError($field, __($field === 'videoRatio' ? 'catalog.video_ratio_invalid' : 'catalog.video_option_invalid'));
             }
 
             return;
@@ -519,7 +520,7 @@ trait WithMediaLibraryPicker
     |------------------------------------------------------------------------
     */
 
-    /** Upload-tab screen: null = source grid; 'url' now, device/camera/clouds in later phases. */
+    /** Upload-tab screen: null = source grid; 'device', 'camera' or 'url' (clouds in a later phase). */
     public ?string $pickerSource = null;
 
     public string $pickerUrlInput = '';
@@ -540,13 +541,14 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.view'), 403);
 
-        if ($source === 'device') {
-            abort_unless(Gate::allows('media.upload'), 403); // device upload writes real media
-            $this->pickerSource = 'device';
+        if ($source === 'device' || $source === 'camera') {
+            // both write real media: a photo taken goes up through the device pane's uploader
+            abort_unless(Gate::allows('media.upload'), 403);
+            $this->pickerSource = $source;
 
             return;
         }
-        if ($source === 'url') { // camera/clouds join in phase 5
+        if ($source === 'url') { // clouds join in phase 5
             $this->pickerSource = 'url';
         }
     }

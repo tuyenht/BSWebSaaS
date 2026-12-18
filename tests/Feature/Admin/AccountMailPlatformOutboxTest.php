@@ -50,6 +50,7 @@ beforeEach(function (): void {
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -266,8 +267,7 @@ it('refuses a reset link of a non-member on this website\'s reset page and leave
     $token = Password::createToken($stranger);
 
     app(Tenancy::class)->enter(1, function () use ($stranger, $token): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $stranger->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $stranger->email])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword')
             ->assertHasErrors('email')
@@ -285,8 +285,7 @@ it('lets a member reset on this website\'s reset page', function (): void {
     $token = Password::createToken($member);
 
     app(Tenancy::class)->enter(1, function () use ($member, $token): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $member->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $member->email])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword')
             ->assertHasNoErrors();
@@ -347,13 +346,13 @@ it('answers every reset attempt on a website after the same floor, whoever the a
     $box = amTimebox();
 
     app(Tenancy::class)->enter(1, function () use ($email, $tokenSent): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $tokenSent)->set('email', $email)
+        Livewire::withQueryParams(['token' => $tokenSent, 'email' => $email])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword');
     });
 
-    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US])
+    // the page checks the link on opening and the submit checks it again, each after the floor
+    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US])
         ->and(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBe($who === 'member, right link');
 })->with(['unknown address', 'not a member', 'member, wrong link', 'member, right link']);
 
@@ -459,8 +458,7 @@ it('opens the mailed reset link on the platform subdomain for the member, who re
     parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
     amOnHost('a.test');
     app(Tenancy::class)->enter(1, function () use ($query): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $query['token'] ?? '')->set('email', $query['email'] ?? '')
+        Livewire::withQueryParams(['token' => $query['token'] ?? '', 'email' => $query['email'] ?? ''])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword')
             ->assertHasNoErrors();
@@ -504,8 +502,7 @@ it('lets one address start only a few floored replies a minute, refusing the res
     fakePwnedVerifier();
     $box = amTimebox();
     $forgot = fn () => Livewire::test(ForgotPassword::class)->set('email', 'nobody-'.Str::random(8).'@example.test')->call('submit');
-    $reset = fn () => Livewire::test(ResetPassword::class)
-        ->set('token', Str::random(64))->set('email', 'nobody-'.Str::random(8).'@example.test')
+    $reset = fn () => Livewire::withQueryParams(['token' => Str::random(64), 'email' => 'nobody-'.Str::random(8).'@example.test'])->test(ResetPassword::class)
         ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
         ->call('resetPassword');
 
@@ -516,7 +513,9 @@ it('lets one address start only a few floored replies a minute, refusing the res
         $page()->assertHasErrors('email')->assertSee(Str::before(__('auth.too_many_attempts'), ':seconds'));
     }
 
-    expect($box->floors)->toHaveCount(20);
+    // ten on «Quên mật khẩu», and ten link checks on opening plus ten submits on the reset page (the
+    // opening check has its own per-minute limit, so its eleventh opening is not floored)
+    expect($box->floors)->toHaveCount(30);
 });
 
 /** A site-1 owner who may invite, with the viewer role ready to grant. */

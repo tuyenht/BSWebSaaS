@@ -9,6 +9,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Site;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -297,6 +298,133 @@ it('says what needs doing about a customer domain name on its row', function ():
         ->assertSee(__('admin.psites.domain_ip'));
 });
 
+/**
+ * Websites in every domain state, with names in a less urgent state beside the most urgent one so the
+ * filter must follow the badge's order (stopped, broken, wait, ip); name => ulid.
+ *
+ * @return array<string, string>
+ */
+function wsDomainSites(): array
+{
+    $admin = DB::connection('pgsql_admin');
+    $add = function (string $site, string $host, array $domain = []) use ($admin): void {
+        $admin->table('domains')->insert($domain + ['site_id' => wsSiteId($site), 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]);
+    };
+    $sites = [];
+    $sites['Web Ngừng'] = wsSite('Web Ngừng');
+    $add($sites['Web Ngừng'], 'ngung.vn', ['failing_since' => now()->subDays(40)]);
+    $add($sites['Web Ngừng'], 'ngung-cho.vn'); // waiting too: the badge says stopped
+    $sites['Web Hỏng'] = wsSite('Web Hỏng');
+    $add($sites['Web Hỏng'], 'hong.vn', ['verified_at' => now()->subDays(20), 'failing_since' => now()->subDays(3)]);
+    $add($sites['Web Hỏng'], 'hong-ip.vn', ['verified_at' => now(), 'pointing_method' => 'a_record']);
+    $sites['Web Chờ'] = wsSite('Web Chờ');
+    $add($sites['Web Chờ'], 'cho.vn');
+    $add($sites['Web Chờ'], 'cho-ip.vn', ['verified_at' => now(), 'pointing_method' => 'a_record']);
+    $sites['Web Dãy số'] = wsSite('Web Dãy số');
+    $add($sites['Web Dãy số'], 'dayso.vn', ['verified_at' => now(), 'pointing_method' => 'a_record']);
+    $sites['Web Ổn'] = wsSite('Web Ổn');
+    $add($sites['Web Ổn'], 'on.vn', ['verified_at' => now(), 'pointing_method' => 'alias']);
+    // a spelling that only redirects is no name of its own: the website still has only its platform address
+    $sites['Web Chuyển'] = wsSite('Web Chuyển');
+    $add($sites['Web Chuyển'], 'www.chuyen.vn', ['verified_at' => now(), 'is_redirect' => true, 'failing_since' => now()->subDays(40)]);
+
+    return $sites;
+}
+
+it('filters by the state of the customer domain names, by the rule the row badge reads', function (): void {
+    wsDomainSites();
+    $directory = app(SiteDirectory::class);
+    $names = fn (array $domains): array => $directory->page('', '', [], [], 50, '', '', $domains)['rows']->pluck('name')->sort()->values()->all();
+
+    expect($names(['stopped']))->toBe(['Web Ngừng'])
+        ->and($names(['broken']))->toBe(['Web Hỏng'])
+        ->and($names(['wait']))->toBe(['Web Chờ'])
+        ->and($names(['ip']))->toBe(['Web Dãy số'])
+        ->and($names(['sub']))->toBe(['A', 'B', 'Web Chuyển'])
+        ->and($names(['wait', 'ip']))->toBe(['Web Chờ', 'Web Dãy số'])
+        ->and($names([]))->toHaveCount(8)
+        // a key the filter does not know matches nothing it could add
+        ->and($names(['nope']))->toHaveCount(8);
+
+    // every website lands in the option its badge names (or «Chỉ địa chỉ tạm» when it has no name of its own)
+    $all = $directory->page('', '', [], [], 50, '', '')['rows'];
+    foreach (SiteDirectory::DOMAIN_STATES as $state) {
+        $expected = $all->filter(function (Site $site) use ($state): bool {
+            $own = $site->domains->contains(fn ($d): bool => $d->kind === 'custom' && ! $d->is_redirect);
+
+            return $state === 'sub' ? ! $own : (SiteDirectory::domainState($site)['state'] ?? null) === $state;
+        })->pluck('name')->sort()->values()->all();
+        expect($names([$state]))->toBe($expected);
+    }
+
+    // the status groups count within the filter
+    expect($directory->page('', '', [], [], 50, '', '', ['sub'])['groups']['all'])->toBe(3);
+});
+
+it('combines the domain filter with the type and plan filters, and counts those within it', function (): void {
+    $sites = wsDomainSites();
+    $pro = wsPlan('pro', 'Chuyên nghiệp');
+    $shop = wsType('shop', 'Bán hàng');
+    $admin = DB::connection('pgsql_admin');
+    $other = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) Str::ulid(), 'name' => 'Khách hai', 'plan_id' => $pro, 'status' => 'active', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->whereIn('id', [wsSiteId($sites['Web Chờ']), wsSiteId($sites['Web Ngừng'])])->update(['tenant_id' => $other]);
+    $admin->table('sites')->whereIn('id', [wsSiteId($sites['Web Chờ']), wsSiteId($sites['Web Dãy số'])])->update(['site_type_id' => $shop]);
+    $directory = app(SiteDirectory::class);
+    $names = fn (array $types, array $plans, array $domains): array => $directory->page('', '', $types, $plans, 50, '', '', $domains)['rows']->pluck('name')->sort()->values()->all();
+
+    expect($names([$shop], [], ['wait', 'ip', 'stopped']))->toBe(['Web Chờ', 'Web Dãy số'])
+        ->and($names([], [$pro], ['wait', 'ip', 'stopped']))->toBe(['Web Chờ', 'Web Ngừng'])
+        ->and($names([$shop], [$pro], ['wait', 'ip', 'stopped']))->toBe(['Web Chờ'])
+        ->and($names([$shop], [$pro], ['sub']))->toBe([]);
+
+    $page = $directory->page('', '', [], [], 50, '', '', ['wait', 'ip']);
+    expect($page['types'])->toEqual([$shop => 2])
+        ->and($page['plans'])->toEqual([$pro => 1])
+        ->and($page['groups']['all'])->toBe(2);
+
+    Livewire::actingAs(wsStaff('super_admin'))->test(Index::class)->set('types', ['shop'])->set('domains', ['wait'])
+        ->assertSee('Web Chờ')->assertDontSee('Web Dãy số')
+        ->assertSee(__('admin.psites.chip_domain', ['domain' => __('admin.psites.domain_wait')]))
+        ->call('removeDomain', 'wait')->assertSet('domains', [])->assertSee('Web Dãy số')
+        ->set('domains', ['ip'])->call('clearFilters')->assertSet('domains', [])->assertSet('types', []);
+});
+
+it('keeps the domain filter in the address, drops keys it does not know, and pages within it', function (): void {
+    wsDomainSites();
+    $admin = DB::connection('pgsql_admin');
+    for ($i = 0; $i < 12; $i++) {
+        $site = wsSite(sprintf('Web Chờ %02d', $i));
+        $admin->table('domains')->insert(['site_id' => wsSiteId($site), 'hostname' => "cho{$i}.vn", 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    $staff = wsStaff('super_admin');
+
+    // the address the screen writes is the one it reads back
+    $html = $this->actingAs($staff)->get(wsHost().'/sites?domain[]=wait&domain[]=drop')->assertOk()->getContent();
+    expect($html)->toContain('Web Chờ 11')->not->toContain('Web Dãy số')->not->toContain('Web Ngừng');
+    Livewire::withQueryParams(['domain' => ['stopped', 'drop table']])->actingAs($staff)->test(Index::class)
+        ->assertSet('domains', ['stopped'])->assertSee('Web Ngừng')->assertDontSee('Web Chờ');
+
+    // pages by the last row seen within the filter: 13 waiting websites, no gap, no repeat, no other state
+    $directory = app(SiteDirectory::class);
+    $seen = [];
+    $after = '';
+    $pages = 0;
+    do {
+        $page = $directory->page('', '', [], [], 5, $after, '', ['wait']);
+        array_push($seen, ...$page['rows']->pluck('name')->all());
+        $after = $page['older'] ?? '';
+        $pages++;
+    } while ($after !== '' && $pages < 10);
+    $expected = $admin->table('sites')->where('name', 'like', 'Web Chờ%')->orderByDesc('id')->pluck('name')->all();
+    expect($seen)->toBe($expected)->and($seen)->toHaveCount(13)->and($pages)->toBe(3);
+
+    // through the screen: a changed domain filter starts again from the first page
+    $last = (string) $admin->table('sites')->where('name', 'like', 'Web Chờ%')->orderByDesc('id')->skip(9)->value('ulid');
+    Livewire::actingAs($staff)->test(Index::class)->set('per', 10)->set('domains', ['wait'])
+        ->call('older', $last)->assertSet('after', $last)->assertSee('Web Chờ 01')->assertDontSee('Web Chờ 11')
+        ->set('domains', ['wait', 'ip'])->assertSet('after', '')->assertSee('Web Chờ 11');
+});
+
 it('reads the list and a website in a fixed number of queries, however many there are', function (): void {
     $staff = wsStaff('support');
     $admin = DB::connection('pgsql_admin');
@@ -311,6 +439,12 @@ it('reads the list and a website in a fixed number of queries, however many ther
 
         return countQueries(fn () => $this->actingAs($staff)->get(wsHost().'/sites')->assertOk());
     };
+    // the domain filter is part of the list's own statements: no query of its own
+    $filteredQueries = function () use ($staff): int {
+        $this->actingAs($staff)->get(wsHost().'/sites?domain[]=wait&domain[]=sub')->assertOk();
+
+        return countQueries(fn () => $this->actingAs($staff)->get(wsHost().'/sites?domain[]=wait&domain[]=sub')->assertOk());
+    };
     $detailQueries = function () use ($staff, $ulid): int {
         $this->actingAs($staff)->get(wsHost().'/sites/'.$ulid)->assertOk();
 
@@ -324,6 +458,7 @@ it('reads the list and a website in a fixed number of queries, however many ther
     };
 
     $fewList = $listQueries();
+    $fewFiltered = $filteredQueries();
     $fewDetail = $detailQueries();
     $fewWorkflow = $workflowQueries();
     for ($t = 0; $t < 5; $t++) {
@@ -336,6 +471,8 @@ it('reads the list and a website in a fixed number of queries, however many ther
     $admin->table('domains')->insert(['site_id' => 1, 'hostname' => 'them.vn', 'kind' => 'custom', 'is_primary' => false, 'created_at' => now(), 'updated_at' => now()]);
 
     expect($listQueries())->toBe($fewList)
+        ->and($fewFiltered)->toBe($fewList)
+        ->and($filteredQueries())->toBe($fewList)
         ->and($detailQueries())->toBe($fewDetail)
         ->and($workflowQueries())->toBe($fewWorkflow)
         ->and($fewList)->toBeLessThanOrEqual(30)

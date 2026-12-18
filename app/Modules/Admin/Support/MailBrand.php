@@ -90,6 +90,28 @@ final readonly class MailBrand
         return (ReadableColor::ratio($color, self::HEADING) ?? 0) >= (ReadableColor::ratio($color, '#ffffff') ?? 0) ? self::HEADING : '#ffffff';
     }
 
+    /**
+     * The fill a mail button of this colour gets: the colour itself when white text reads on it at
+     * 4.5:1, else the same hue darkened until it does (ReadableColor::on). Mail buttons always carry
+     * white text, so a pale brand (yellow, light green) comes out deeper rather than with dark text.
+     */
+    public static function buttonFill(string $color): string
+    {
+        return ReadableColor::on($color, '#ffffff', self::AA) ?? self::FALLBACK_COLOR;
+    }
+
+    /**
+     * The name a mail sent with no website signs with: the platform's brand (admin.brand.name, a
+     * white-label setting), or the app's name when that is blank. Never the internal product name
+     * when a brand is set.
+     */
+    public static function platformName(): string
+    {
+        $brand = trim(Cast::string(config('admin.brand.name')));
+
+        return $brand !== '' ? $brand : Cast::string(config('app.name'));
+    }
+
     /** How well the button's text reads on this colour (the better of the two inks). */
     public static function contrast(string $color): float
     {
@@ -212,7 +234,8 @@ final readonly class MailBrand
     }
 
     /**
-     * Everything the mail frame draws for the website in context, or null for the plain frame.
+     * Everything the mail frame draws for the website in context, or null for the plain frame. The
+     * colour is the button's fill (buttonFill), the text its words: white on it at 4.5:1 or more.
      *
      * @return array{name: string, url: string, logo: array{url: string, width: int, height: int}|null, color: string, text: string, signature: string, signature_text: string}|null
      */
@@ -233,8 +256,8 @@ final readonly class MailBrand
                 'name' => $values['{site_name}'],
                 'url' => $values['{site_url}'],
                 'logo' => $logo,
-                'color' => $color,
-                'text' => self::textOn($color),
+                'color' => self::buttonFill($color),
+                'text' => '#ffffff',
                 'signature' => $this->signatureBlock($signature, $stored['layout'] === 'text' ? null : $logo, $stored['layout'], $values['{site_name}']),
                 'signature_text' => self::plainText($signature),
             ];
