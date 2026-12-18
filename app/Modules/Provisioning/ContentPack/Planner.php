@@ -630,10 +630,12 @@ final class Planner
     /**
      * Whether the ledger line holds the hash of a state whose «Băng chuyển ảnh» buttons sat on the band, as
      * a load recorded it before cms:slider-slide-buttons moved a stored body's buttons onto the slides (the
-     * move is not a staff edit). Each distinct button value among the slides is tried as the band's (a
-     * slider has at most five slides); only a hash equal to the stored one counts. Not recoverable, so
-     * planned skip:edited (`--force-item` loads the item anyway): a slide that held its own value equal to
-     * the band's, and a band dropped because every slide had its own.
+     * move is not a staff edit). Each distinct button value among the slides is tried as the band's (the
+     * editor offers at most five slides; more only means fewer tries); only a hash equal to the stored one
+     * counts. Not recoverable, so planned skip:edited (`--force-item` loads the item anyway): a slide that
+     * held its own value equal to the band's; a band dropped because every slide had its own; and a body
+     * that needs a different try per button field, or per slider when it holds several (one try applies to
+     * every field and every slider).
      *
      * @param  array<string, mixed>  $current
      * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
