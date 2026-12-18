@@ -105,7 +105,7 @@ it('copies the canvas it names', function (): void {
     expect($data['canvas'])->toMatchArray(['version' => '1796994947-3ed2', 'file' => 'project/ai-quota.js', 'sha256' => '200f43de76c53eda0c48b98aeb89a6fb8ded5054c6bd4d789a47adaaeff9d461'])
         // keys the catalog grants that FeatureRegistry does not know yet: registered with the switches that use them
         ->and($grantKeys->reject(fn (string $k): bool => FeatureRegistry::has($k))->sort()->values()->all())->toBe([
-            'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons', 'sections.legal_documents',
+            'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons',
         ]);
 });
 
