@@ -24,6 +24,12 @@
         'spam' => 'bg-danger-soft text-danger-text',
         'trash' => 'border border-dashed border-border-input bg-transparent text-text-muted',
     ];
+    // «Sắp xếp» (board 16): the three orders are offered in every group; «Cần xử lý trước» reads as «Mới nhất trước» in a group that is one status
+    $sorts = [
+        ['key' => LeadListQuery::SORT_NEW, 'label' => __('leads.sort_new')],
+        ['key' => LeadListQuery::SORT_OLD, 'label' => __('leads.sort_old')],
+        ['key' => LeadListQuery::SORT_TODO, 'label' => __('leads.sort_todo')],
+    ];
     $stOf = fn ($lead): string => $lead->deleted_at !== null ? 'trash' : $lead->status;
     $pill = 'inline-flex min-h-[1.375rem] items-center gap-1 whitespace-nowrap rounded-full px-2 text-caption font-semibold leading-snug';
 
@@ -31,11 +37,23 @@
     // never in "Khác". As board 16 draws the row: «Tất cả» without a number, «Mới» always in the row
     // with its number filled in the accent while new leads wait (none while there are none). The Filter
     // sheet's «Trạng thái» names every group with its number.
+    // While spam the filter filed waits to be looked at (board 16, «Thư rác chưa xem lại»), «Thư rác» moves
+    // up right after «Mới» and its number is that count, filled in deep amber; the Filter sheet stays as it is.
     $groups = [];
     $sheetGroups = [];
+    $rowTabs = $spamUnread > 0 ? ['all', 'new', 'spam', ...array_values(array_diff(LeadListQuery::TABS, ['all', 'new', 'spam']))] : LeadListQuery::TABS;
     foreach (LeadListQuery::TABS as $key) {
+        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($counts[$key] ?? 0)];
+    }
+    foreach ($rowTabs as $key) {
         $n = $counts[$key] ?? 0;
-        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($n)];
+        if ($key === 'spam' && $spamUnread > 0) {
+            $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key), 'count' => $spamUnread, 'review' => true,
+                'count_title' => __('leads.spam_unread_title', ['n' => $num($spamUnread)]),
+                'menu_count' => __('leads.spam_unread_menu', ['n' => $num($spamUnread)]), 'count_sr' => __('leads.spam_unread_sr')];
+
+            continue;
+        }
         $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key),
             'count' => match (true) { $key === 'all', $key === 'new' && $n === 0 => null, default => $countOf($n) },
             'pin' => $key === 'new', 'hot' => $key === 'new' && $n > 0];
@@ -242,6 +260,30 @@
         </x-bs-admin::alert>
     @endforeach
 
+    {{-- Board 16's trial strip: the month's free lead emails near their cap (info) or used up (warning). New
+         leads are still kept and listed; only the email stops until the next month's first day. The website's
+         owner gets «Xem gói nâng cấp» (the plan lock's way to a higher plan) when the locked card would offer it
+         (upgrade invitation on, a support address), else nothing more; any other member the line asking the
+         owner. Not on the error card. --}}
+    @if ($trialMail !== null)
+        <x-bs-admin::alert :color="$trialMail['out'] ? 'warning' : 'info'" role="status" data-state="trial-mail" :data-k="$trialMail['out'] ? 'out' : 'near'">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <x-bs-admin::icon :name="$trialMail['out'] ? 'ri-mail-forbid' : 'ri-mail-send'" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                <span class="min-w-0 flex-[1_1_260px] [overflow-wrap:anywhere]">
+                    <b>{{ __($trialMail['out'] ? 'leads.trial_out_title' : 'leads.trial_near_title', ['used' => $trialMail['used'], 'cap' => $trialMail['cap'], 'month' => $trialMail['month'], 'month_name' => $trialMail['monthName']]) }}</b>
+                    {{ __($trialMail['out'] ? 'leads.trial_out_text' : 'leads.trial_near_text', ['left' => $trialMail['left'], 'date' => $trialMail['next']]) }}
+                </span>
+                @if ($trialMail['owner'])
+                    @if ($trialMail['upgrade'] !== '')
+                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" />
+                    @endif
+                @else
+                    <span>{{ __('leads.trial_ask') }}</span>
+                @endif
+            </div>
+        </x-bs-admin::alert>
+    @endif
+
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
@@ -306,6 +348,7 @@
                 <x-bs-admin::filter-panel opens="dropdown" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
+                <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== LeadListQuery::SORT_NEW" set="setSort" />
             </div>
 
             <x-bs-admin::filter-status class="-mt-1 mb-2 px-3" :group="$groupLabel"
@@ -321,6 +364,19 @@
                         </x-bs-admin::button>
                     @endforeach
                 </x-bs-admin::list.bulk>
+            @endif
+
+            {{-- «Tất cả» and «Mới»: spam the filter filed since this member last opened «Thư rác» (board 16) --}}
+            @if ($spamUnread > 0 && in_array($tab, ['all', 'new'], true))
+                <x-bs-admin::alert color="warning" role="status" class="mx-3 my-2" data-state="spam-unread">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                        <x-bs-admin::icon name="ri-spam-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                        <span class="min-w-0 flex-[1_1_150px] [overflow-wrap:anywhere]">{{ __('leads.spam_unread_band', ['n' => $num($spamUnread)]) }}</span>
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" class="shrink-0" wire:click="$set('tab', 'spam')">
+                            {{ __('leads.spam_unread_go') }} <x-bs-admin::icon name="ri-arrow-right" class="size-4" />
+                        </x-bs-admin::button>
+                    </div>
+                </x-bs-admin::alert>
             @endif
 
             <div wire:loading.delay.class="opacity-60" class="flex min-w-0 flex-col">
@@ -353,6 +409,9 @@
                             <span class="text-small text-text [overflow-wrap:anywhere]">{{ $contact !== [] ? implode(' · ', $contact) : __('leads.no_contact') }}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
                                 <span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span>
+                                @if ($isFresh($lead))
+                                    <span data-fresh class="inline-flex items-center whitespace-nowrap rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review" title="{{ __('leads.spam_fresh_title') }}">{{ __('leads.spam_fresh') }}</span>
+                                @endif
                                 @if ($left !== null)
                                     <span class="whitespace-nowrap">{{ $left > 0 ? __('leads.trash_days_left', ['n' => $num($left)]) : __('leads.trash_goes_today') }}</span>
                                 @endif

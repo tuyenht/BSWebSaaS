@@ -41,7 +41,7 @@
                     class="inline-flex min-h-control items-center px-1 text-primary-text underline any-pointer-coarse:min-h-hit">{{ __('admin.list.clear_filters') }}</button>
         @endif
         @foreach ($chips as $chip)
-            <span class="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-border-input bg-surface ps-2.5 text-small {{ $chip['class'] ?? '' }}">
+            <span wire:key="chip-{{ substr(md5($chip['remove'].'|'.$chip['label']), 0, 10) }}" class="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-border-input bg-surface ps-2.5 text-small {{ $chip['class'] ?? '' }}">
                 @if ($chip['icon'] ?? null)
                     <x-bs-admin::icon :name="$chip['icon']" class="size-3.5 shrink-0 text-text-muted" />
                 @endif

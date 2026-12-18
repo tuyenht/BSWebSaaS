@@ -2189,7 +2189,7 @@ html:not(.sf-js) .sf-nav--mob .sf-nav__panel {
     outline-offset: 2px;
 }
 
-/* The "Sản phẩm" tab: a caption over the category tree, then an outlined button to every product. */
+/* A small caption in the phone menu (the language screen's «current» and «others» headings). */
 .sf-drawer__cap {
     margin: 0;
     padding: 16px 24px 4px;

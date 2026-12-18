@@ -8,6 +8,7 @@
 <body>
 @include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
     <a class="sf-skip" href="#noi-dung">{{ __('storefront.skip_to_content') }}</a>
+@include('theme::partials.consent-bar')
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
     <main class="category" id="noi-dung" tabindex="-1">
         @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? [], 'class' => 'category__crumbs'])

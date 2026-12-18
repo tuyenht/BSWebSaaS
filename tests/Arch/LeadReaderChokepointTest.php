@@ -44,6 +44,7 @@ function leadReaderAllowed(): array
         'LeadListQuery.php' => [
             '/FormSubmission::query\(\)/' => 'leads() itself: the one query that picks a side of the Trash',
             '/\bform_submissions\.\w+/' => 'column names of the query leads() started, not a new read',
+            '/->fromSub\(\$union, \'form_submissions\'\)/' => 'the to-do order wraps its per-status leads() branches in a subquery named like the table, so the site scope and column names still apply: not a new read',
         ],
         'Inbox.php' => [
             '/FormSubmission::query\(\)->where(?:Key|In)\([^;]*?->update\(/s' => 'writes by id of leads already read through leads(): trash, restore, change of status',

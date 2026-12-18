@@ -411,6 +411,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'subscriptions' => 'codes and states of what a website pays for',
         'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
+        'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',
         'media' => 'the rows themselves, asked by key (storage_key, moved_from, seed_source); the rest is plain words',
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,

@@ -14,7 +14,8 @@
  *     of the rule it sits in (or opens next);
  *   - a line carrying `legacy-token-ok` with the reason (for a place that has no new name yet).
  *
- * Usage: node scripts/check-legacy-tokens.mjs [base-ref]   (default: origin/main)
+ * Usage: node scripts/check-legacy-tokens.mjs [base-ref] [--committed]   (default: origin/main)
+ *   --committed reads only what HEAD commits (the push guard hook); without it the working tree counts too.
  *   CI passes HEAD^1 on a pull request (the checked-out merge commit's base parent).
  * Exit code 1 when an added line uses an old name.
  */
@@ -114,7 +115,8 @@ const hint = (token) => {
 };
 
 // ── Added lines ─────────────────────────────────────────────────────────────────────────────────
-const baseRef = process.argv[2] ?? 'origin/main';
+const committed = process.argv.includes('--committed');
+const baseRef = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? 'origin/main';
 let base;
 try {
     base = git('merge-base', baseRef, 'HEAD').trim();
@@ -123,8 +125,8 @@ try {
     process.exit(2);
 }
 
-// The working tree, not just HEAD: uncommitted edits are checked too when run locally.
-const diff = git('diff', '--no-color', '--no-ext-diff', '-U0', '--diff-filter=AMR', base, '--', 'resources', ':(glob)app/**/*.blade.php');
+// The working tree, not just HEAD: uncommitted edits are checked too when run locally (unless --committed).
+const diff = git('diff', '--no-color', '--no-ext-diff', '-U0', '--diff-filter=AMR', base, ...(committed ? ['HEAD'] : []), '--', 'resources', ':(glob)app/**/*.blade.php');
 
 const added = [];
 let file = null;
@@ -145,7 +147,12 @@ for (const line of diff.split('\n')) {
 const aliasLines = new Map();
 const aliasRegion = (path) => {
     if (aliasLines.has(path)) return aliasLines.get(path);
-    const lines = existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8').split('\n') : [];
+    let lines = [];
+    if (committed) {
+        try { lines = git('show', `HEAD:${path}`).split('\n'); } catch { lines = []; }
+    } else if (existsSync(join(root, path))) {
+        lines = readFileSync(join(root, path), 'utf8').split('\n');
+    }
     const inside = new Set();
     for (let i = 0; i < lines.length; i++) {
         if (!lines[i].includes('Bí danh — sẽ gỡ')) continue;

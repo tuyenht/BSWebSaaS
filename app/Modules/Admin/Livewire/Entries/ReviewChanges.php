@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -626,6 +627,9 @@ final class ReviewChanges extends Component
             if ($refused->reason === 'subpage_path_taken') {
                 $said = SubPageTakenText::say($path, $refused->locale, $this->languageOf($change), Locales::label(...));
             }
+        } catch (IncompleteLegalDocumentException $refused) {
+            $error = 'legal_documents.incomplete';
+            $said = $refused->getMessage();   // names what the document still lacks
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';
         } catch (AuthorizationException) {

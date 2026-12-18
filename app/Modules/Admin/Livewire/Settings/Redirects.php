@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Settings;
 
-use App\Modules\Admin\Support\Redirects\RedirectBook;
 use App\Modules\Admin\Support\Redirects\RedirectDirectory;
-use App\Modules\Admin\Support\Redirects\RedirectImport;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectImport;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;

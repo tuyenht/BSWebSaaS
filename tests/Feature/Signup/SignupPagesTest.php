@@ -751,6 +751,62 @@ it('lets a copy of the session from before the renewal neither drop a proved sig
         ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
 });
 
+it('lets a copy of the session from before the renewal not drop a proved sign-up by starting another for the same email', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = (string) suToken();
+    $old = (string) $GLOBALS['suSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($old);
+
+    suVerify($code)->assertSessionHasNoErrors();
+    $new = (string) $GLOBALS['suSession'];
+
+    // the copy, written back under the old id, starts a second sign-up for the same email once the
+    // minute between codes has passed: that one holds the person's newest code, started from this id
+    $handler->write($old, $before);
+    $GLOBALS['suSession'] = $old;
+    $this->travel(61)->seconds();
+    suStart($email)->assertSessionHasNoErrors();
+    expect(suToken())->not->toBe($token);
+
+    // the copy that names the proved sign-up is put back, and step 2 opened with it: the proved
+    // sign-up is not swapped for the newer one, so it is not dropped
+    $handler->write($old, $before);
+    suPage();
+    expect(app(PendingSignups::class)->proved($token))->not->toBeNull();
+
+    // the renewed session still holds the proved sign-up: step 3
+    $GLOBALS['suSession'] = $new;
+    expect(suPage()->getContent())->toContain(__('signup.page.website.title'))
+        ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBe($token);
+});
+
+it('lets the session holding a proved code whose reads failed press «Đổi email»: the sign-up is dropped and step 1 is filled in again', function (): void {
+    Exceptions::fake();
+    $email = suEmail();
+    suStart($email);
+    $code = suCode();
+    $token = (string) suToken();
+
+    config(['billing.trial_claim_keys.current.key' => '']);
+    suVerify($code)->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    expect(app(PendingSignups::class)->proved($token))->not->toBeNull();
+
+    suSend('POST', '/dang-ky/doi-email', suKey())
+        ->assertStatus(303)->assertRedirect('https://signup.test/dang-ky')
+        ->assertSessionHasNoErrors()
+        ->assertSessionHasInput('email', $email)
+        ->assertSessionHasInput('name', 'Nguyễn Văn An');
+    expect(app(PendingSignups::class)->find($token))->toBeNull()
+        ->and(app('session')->driver()->has(SignupController::TOKEN))->toBeFalse();
+
+    $page = suPage();
+    expect($page->getContent())->toContain('value="'.$email.'"')
+        ->and(suText($page))->not->toContain(__('signup.page.error.check_failed'));
+});
+
 it('never lets a browser or a cache keep steps 1 to 3, which show the email typed or its masked form', function (): void {
     expect(suPage()->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
 

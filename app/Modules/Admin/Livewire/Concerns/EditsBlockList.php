@@ -16,6 +16,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
@@ -379,7 +380,8 @@ trait EditsBlockList
      * The formatted-text blocks of a layout in the editor's form: library pictures by address, so no
      * id reaches the browser (as in the written body). An article grid saved with only its category's
      * slug opens with the category's key (read in the language being edited, the screen's `locale`), so
-     * its list shows the category chosen and saving writes the key (GridCategoryKey).
+     * its list shows the category chosen and saving writes the key (GridCategoryKey). A slider saved
+     * with the band's buttons opens with them on each slide (SlideButtons), so saving writes that shape.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      * @return list<array{type: string, props: array<string, mixed>}>
@@ -391,6 +393,8 @@ trait EditsBlockList
             /** @var list<array{type: string, props: array<string, mixed>}> $blocks only props of article grids change */
             $blocks = app(GridCategoryKey::class)->upgrade($blocks, $locale)['blocks'];
         }
+        /** @var list<array{type: string, props: array<string, mixed>}> $blocks only a slider's props change */
+        $blocks = SlideButtons::moveAll($blocks)['blocks'];
         $prose = app(EntryProseBody::class);
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
@@ -422,6 +426,16 @@ trait EditsBlockList
     }
 
     /**
+     * The kinds «Thêm khối» offers here, in the add list's order (a host that offers more says so).
+     *
+     * @return list<string>
+     */
+    private function addableTypes(): array
+    {
+        return app(ComponentRegistry::class)->listedTypes();
+    }
+
+    /**
      * The name, chip, glyph and tint of every kind «Trình dựng» shows: the body's blocks and the
      * kinds the add list offers, in the add list's order.
      *
@@ -430,7 +444,7 @@ trait EditsBlockList
     private function blockKinds(): array
     {
         $kinds = [];
-        foreach ([...app(ComponentRegistry::class)->listedTypes(), ...array_column($this->blocks, 'type')] as $type) {
+        foreach ([...$this->addableTypes(), ...array_column($this->blocks, 'type')] as $type) {
             if (is_string($type)) {
                 $kinds[$type] ??= BlockKinds::of($type);
             }
@@ -630,7 +644,10 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
-            $props[(string) $prop] = $this->defaultForSpec($spec);
+            // a prop of an older shape (`legacy`) is never given to a new block
+            if (! (is_array($spec) && ($spec['legacy'] ?? false) === true)) {
+                $props[(string) $prop] = $this->defaultForSpec($spec);
+            }
         }
 
         return $props;

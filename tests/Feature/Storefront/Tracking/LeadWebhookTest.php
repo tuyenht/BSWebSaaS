@@ -42,6 +42,7 @@ const LWH_IP = '93.184.216.34';
 
 beforeEach(function (): void {
     seedTenancy(); // sites 1 (a.test) / 2 (b.test)
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     Cache::flush();
     config(['services.turnstile.secret_key' => '']);
     Http::preventStrayRequests();
@@ -405,7 +406,7 @@ it('sends what failed on its next try', function (): void {
 
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
 
-it('sends only while the webhook is on and the website’s server switch and plan allow it', function (Closure $change): void {
+it('sends only while the webhook is on and the website’s server switch and plan allow it, and the plan has tracking tools', function (Closure $change): void {
     lwhHook();
     app(Tenancy::class)->enter(1, $change);
     Http::fake();
@@ -422,6 +423,7 @@ it('sends only while the webhook is on and the website’s server switch and pla
     'a value the key no longer opens' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->update(['secret_enc' => 'not-a-ciphertext'])],
     'an address edited by hand into a private one' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->update(['secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://localhost/x', 'key' => LWH_KEY]))])],
     'no webhook' => [fn () => SiteIntegration::query()->where('provider', 'webhook')->delete()],
+    'the plan without tracking tools (the free trial)' => [fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'tracking.integrations'], ['value' => false])],
 ]);
 
 it('hands the lead over whatever the visitor’s ads consent or do-not-track says', function (array $headers): void {
@@ -449,6 +451,18 @@ it('queues nothing for a spam lead or a preview', function (): void {
     PreviewMode::enable($request);
     app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->capture($request, lwhLead()));
     Queue::assertNotPushed(SendLeadWebhook::class);
+});
+
+it('queues nothing for a lead kept past the website\'s hourly ceiling', function (): void {
+    Queue::fake();
+    lwhHook();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+
+    lwhPost();
+    lwhPost(); // past the ceiling: kept, flagged, quiet
+
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderBy('id')->pluck('is_spam')->all()))->toBe([false, true]);
+    Queue::assertPushed(SendLeadWebhook::class, 1);
 });
 
 it('runs no query of its own while it queues the lead, and pushes it only once the lead is committed', function (): void {

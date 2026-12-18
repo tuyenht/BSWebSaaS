@@ -214,8 +214,8 @@
                     </div>
                     @if ($sfTabs)
                         <div class="sf-drawer__pane" role="tabpanel" id="msm-pane-products" aria-labelledby="msm-tab-products" hidden>
-                            <p class="sf-drawer__cap" id="msm-products-cap">{{ __('storefront.product_groups') }}</p>
-                            <nav class="sf-nav sf-nav--mob" aria-labelledby="msm-products-cap">
+                            {{-- No visible caption (owner 17/12): the tab already says «Sản phẩm»; the list keeps its name for screen readers. --}}
+                            <nav class="sf-nav sf-nav--mob" aria-label="{{ __('storefront.product_groups') }}">
                                 @include('theme::partials.drawer-tree', ['items' => \App\Modules\Theme\Chrome\StorefrontChrome::drawerCapDepth($drawerProducts['items']), 'depth' => 0, 'idPrefix' => 'psm'])
                             </nav>
                             <a class="sf-drawer__all" href="{{ $drawerProducts['url'] }}"><span>{{ __('storefront.products_all') }}</span>@include('theme::partials.sf-icon', ['name' => 'arrow-right', 'size' => 18])</a>

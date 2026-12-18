@@ -10,14 +10,15 @@ use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PreviewMode;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Components\SectionProps;
 
 /**
  * Data-bound page component: embeds a lead-capture form (resolved by key within the current site,
  * RLS) into a Page-JSON page — e.g. the contact / quote form on /lien-he alongside the NAP block.
- * The view renders the form's fields, a hidden honeypot, and (only when configured) the Turnstile
- * widget; the success / error state is read from the session by the view. In the admin's preview of a
+ * The view renders the form's fields, a hidden honeypot, and (only when configured, and only on a host
+ * the platform's widget serves) the Turnstile widget; the success / error state is read from the session by the view. In the admin's preview of a
  * page (PreviewMode) the form is drawn switched off: no address to send to, no Turnstile, no outcome. Fail-safe: an
  * unknown/inactive form_key yields a null action so the view renders nothing (the block-type
  * allow-list already gates rendering).
@@ -86,7 +87,8 @@ final class FormComponent implements Component
                 ? app(BranchMap::class)->places($locale)
                 : [],
             'callLink' => BranchMap::callLink(),
-            'turnstileSiteKey' => $preview ? '' : Cast::string(config('services.turnstile.site_key')),
+            // Only on a host the platform's Turnstile widget serves; a customer's own domain gets no widget.
+            'turnstileSiteKey' => $preview || ! TurnstileHosts::covers(request()->getHost()) ? '' : Cast::string(config('services.turnstile.site_key')),
             'preview' => $preview,
         ];
     }

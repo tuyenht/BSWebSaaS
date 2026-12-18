@@ -92,6 +92,11 @@ Schedule::command('counters:reconcile')->dailyAt('20:20')->timezone('UTC')->with
 // re-counts.
 Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC')->withoutOverlapping();
 
+// Re-count each customer's live websites (tenants.live_site_count, the customer list's «Nhiều website
+// trước», kept by a trigger on sites) and correct a drifted one (logged per drift). 20:35 UTC is 03:35 in
+// Vietnam, beside the other re-counts.
+Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone('UTC')->withoutOverlapping();
+
 // Ask the e-invoice issuer again for every invoice still requested: the after-commit event that asks first
 // can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
 // «requested» and nothing changes until staff type the number from Bkav). The overlap lock lasts 30
