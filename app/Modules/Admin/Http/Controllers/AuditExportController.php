@@ -71,6 +71,9 @@ final class AuditExportController
         abort_unless($user instanceof User && AuditLogFilter::mayRead($user), 403);
         $support->forbid();
         // asked from anywhere but the console's own page: refused before anything is written
+        // a HEAD request would take the lock and write the opening row, yet never run the stream that
+        // releases the one and closes the other
+        abort_unless($request->isMethod('GET'), 405);
         abort_unless(self::fromConsole($request), 403);
 
         $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
@@ -158,8 +161,16 @@ final class AuditExportController
         }
         $origin = trim((string) $request->headers->get('Origin'));
         $from = $origin !== '' ? $origin : trim((string) $request->headers->get('Referer'));
-        $host = $from === '' ? null : parse_url($from, PHP_URL_HOST);
+        $parts = $from === '' ? false : parse_url($from);
+        if (! is_array($parts) || ! isset($parts['scheme'], $parts['host'])) {
+            return false;
+        }
+        $scheme = strtolower($parts['scheme']);
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
 
-        return is_string($host) && strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) === 0;
+        // the whole origin must match: scheme, host and port, not the host alone
+        return $scheme === strtolower($request->getScheme())
+            && strcasecmp(rtrim($parts['host'], '.'), rtrim($request->getHost(), '.')) === 0
+            && (int) $port === (int) $request->getPort();
     }
 }

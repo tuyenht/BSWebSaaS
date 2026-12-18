@@ -511,7 +511,7 @@ it('takes a browser that sends no Sec-Fetch-Site by its Origin or Referer, which
     $console = 'http://'.config('tenancy.platform_host');
 
     $response = $this->actingAs(auditCsvOperator('support'))->withoutHeader('Sec-Fetch-Site')
-        ->withHeaders(array_map(fn (string $v): string => str_replace('{console}', $console, $v), $headers))->get(auditCsvUrl());
+        ->withHeaders(array_map(fn (string $v): string => str_replace(['{console}', '{secure}'], [$console, 'https://'.config('tenancy.platform_host')], $v), $headers))->get(auditCsvUrl());
 
     if ($given) {
         expect(auditCsvLines($response->assertOk()->streamedContent()))->toHaveCount(2);
@@ -526,8 +526,21 @@ it('takes a browser that sends no Sec-Fetch-Site by its Origin or Referer, which
     'another website as Referer' => [['Referer' => 'https://evil.example/page'], false],
     'another website as Origin, the console as Referer' => [['Origin' => 'https://evil.example', 'Referer' => '{console}/audit'], false],
     'an opaque Origin' => [['Origin' => 'null'], false],
+    'the console\'s host on another port' => [['Origin' => '{console}:8443'], false],
+    'the console\'s host over another scheme' => [['Referer' => '{secure}/audit'], false],
     'neither' => [[], false],
 ]);
+
+it('answers a HEAD request with 405, before the lock and the opening row', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $operator = auditCsvOperator('support');
+
+    $this->actingAs($operator)->call('HEAD', auditCsvUrl())->assertStatus(405);
+
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toHaveCount(0);
+    // the lock is free: a real download goes through at once
+    expect(auditCsvLines($this->actingAs($operator)->get(auditCsvUrl())->assertOk()->streamedContent()))->toHaveCount(2);
+});
 
 it('lets one download run at a time per person: a second gets the plain wait page and writes nothing', function (): void {
     auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
