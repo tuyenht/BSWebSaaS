@@ -599,9 +599,11 @@ lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên d�
 lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
 lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
 
-// The language row on the same gradient: its buttons' text over the pill's see-through slate. The
-// last rule for each selector is the one that applies (auth.css adds the large-text block at its end).
-const authDeclLast = (selector, property) => authRules.findLast((rule) => rule.selector === selector && rule.declarations[property] !== undefined)?.declarations[property];
+// The language row on the same gradient: its buttons' text over the pill's see-through slate. Only
+// rules outside @media count (parseRules flattens media blocks), and the last such rule for each
+// selector is the one that applies (auth.css adds the large-text block at its end).
+const authBaseRules = parseRules(read('public/assets/css/auth.css').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ''));
+const authDeclLast = (selector, property) => authBaseRules.findLast((rule) => rule.selector === selector && rule.declarations[property] !== undefined)?.declarations[property];
 const pillBg = parseColor(authDeclLast('.auth-lang-pill', 'background'), {});
 const langText = parseColor(authDeclLast('.auth-lang-btn', 'color'), {});
 const langSamples = Array.from({ length: 101 }, (_, k) => {
