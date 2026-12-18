@@ -326,7 +326,7 @@ it('purges only the hosts inside the platform zone, never a customer domain', fu
 });
 
 it('keeps a lead whose Turnstile token fails out of the inbox, with no notice sent', function (): void {
-    config(['services.turnstile.secret_key' => 'turnstile-secret']);
+    config(['services.turnstile.secret_key' => 'turnstile-secret', 'tenancy.base_domains' => ['test']]); // a.test: a host the widget serves
     Http::fake(['*siteverify*' => Http::response(['success' => false, 'error-codes' => ['invalid-input-response']])]);
     Notification::fake();
     app(Tenancy::class)->enter(1, fn () => Form::query()->create([
