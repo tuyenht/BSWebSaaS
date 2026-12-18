@@ -59,10 +59,10 @@ final readonly class AuditCsvExport
      * the end (the rest is not read), true when the file is whole.
      *
      * @param  CarbonImmutable  $until  when the download began: rows written after it are left out
-     * @param  string|null  $own  the ulid of the download's own audit row, left out too
+     * @param  string  $own  the ulid of the download's own audit row, left out too
      * @param  resource  $out
      */
-    public function write(AuditLogFilter $filter, CarbonImmutable $until, ?string $own, $out, int &$written = 0): bool
+    public function write(AuditLogFilter $filter, CarbonImmutable $until, string $own, $out, int &$written = 0): bool
     {
         // the UTF-16LE byte-order mark first, before anything can fail: the «unfinished» line that ends a
         // failed file is UTF-16LE too (see put())
@@ -78,7 +78,7 @@ final readonly class AuditCsvExport
             /** @var array{0: Collection<int, AuditLog>, 1: array<int, string>, 2: array<int, string>} $read */
             $read = $this->bounded->run(function () use ($filter, $until, $own, $cursor, $ascending, $direction): array {
                 $rows = $filter->query($this->catalog)->where('created_at', '<=', $until->utc()->format('Y-m-d H:i:s.uP'))
-                    ->when($own !== null, fn ($w) => $w->where('ulid', '<>', $own))
+                    ->where('ulid', '<>', $own)
                     ->when($cursor !== null, fn ($w) => AuditLogFilter::past($w, $cursor[0] ?? '', $cursor[1] ?? 0, $ascending))
                     ->orderBy('created_at', $direction)->orderBy('id', $direction)->limit(self::CHUNK)
                     ->get(self::COLUMNS);

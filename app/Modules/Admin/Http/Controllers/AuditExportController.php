@@ -24,9 +24,10 @@ use Throwable;
  *
  * Asked here, whatever the screen showed: the reader may read the log (platform.audit.view, or the
  * super-admin), and this is not a support session (staff never take a file on a member's behalf).
- * An audit row (who, which filters, never the search text) goes in before the first byte and a
- * second one, once the file is written, says how many rows it held; both best effort, as the
- * log's own reads are.
+ * The audit row (who, which filters, never the search text) is written before the first byte, as
+ * the leads file's is: when it cannot be written, no file goes out and the member gets the admin's
+ * plain error page. A second row, once the file is written, says how many rows it held and whether
+ * the file is whole; that one is best effort, as the leads file's closing row is.
  */
 final class AuditExportController
 {
@@ -42,24 +43,19 @@ final class AuditExportController
         $filter = AuditLogFilter::fromRequest($request);
         // the file holds the rows written up to this moment, its own audit row left out
         $until = CarbonImmutable::now();
-        try {
-            $own = Audit::recordOrFail(self::EXPORTED, ['meta' => [
-                'groups' => $filter->groups,
-                'sites' => count($filter->sites),
-                'people' => count($filter->people),
-                'when' => $filter->when,
-                'from' => $filter->from,
-                'to' => $filter->to,
-                'support' => $filter->support,
-                'session' => $filter->session !== '',
-                'search' => trim($filter->q) !== '',
-                'sort' => $filter->sort,
-            ]]);
-        } catch (Throwable $e) {
-            // best effort, as every audit row: the file still goes out
-            report($e);
-            $own = null;
-        }
+        // no audit row, no file: a failed insert stops here, before any byte goes out
+        $own = Audit::recordOrFail(self::EXPORTED, ['meta' => [
+            'groups' => $filter->groups,
+            'sites' => count($filter->sites),
+            'people' => count($filter->people),
+            'when' => $filter->when,
+            'from' => $filter->from,
+            'to' => $filter->to,
+            'support' => $filter->support,
+            'session' => $filter->session !== '',
+            'search' => trim($filter->q) !== '',
+            'sort' => $filter->sort,
+        ]]);
 
         return new StreamedResponse(function () use ($export, $filter, $until, $own): void {
             // A big log takes longer than a page: no time limit while this file is written (the

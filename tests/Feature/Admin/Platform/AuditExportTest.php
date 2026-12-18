@@ -3,17 +3,20 @@
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
 use App\Modules\Admin\Support\AuditCsvExport;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Models\Site;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /*
  * «Tải về bảng tính (CSV)» of the operator audit log: the rows the screen's search and filters select,
@@ -356,4 +359,100 @@ it('quotes a cell holding a tab, a quote or a line break, so the columns stay in
     expect($rows)->toHaveCount(1)
         ->and($rows[0])->toHaveCount(8)
         ->and([$rows[0][2], $rows[0][3]])->toBe(["hai\tcột\nhai dòng", 'Lan "Nhỏ"']);
+});
+
+it('sends no file when its audit row cannot be written, and shows the plain error page instead', function (): void {
+    config(['app.debug' => false]); // the member's error page, not the developer's
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $operator = auditCsvOperator('support');
+    // the audit store refuses the row (the service is final: swap the facade's object)
+    Audit::swap(new class
+    {
+        public function recordOrFail(): never
+        {
+            throw new RuntimeException('audit down');
+        }
+
+        /** @param  array<int, mixed>  $args */
+        public function __call(string $method, array $args): mixed
+        {
+            return null;
+        }
+    });
+
+    $response = $this->actingAs($operator)->get(auditCsvUrl());
+
+    expect($response->status())->toBe(500)
+        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class)
+        ->and($response->headers->get('Content-Disposition'))->toBeNull()
+        ->and($response->getContent())->toContain(__('errors.e500.title'))
+        ->and($response->getContent())->not->toContain('menu-a')
+        ->and($response->getContent())->not->toContain('audit down');
+});
+
+it('ends a file that fails after its first chunk with the «unfinished» line, and says so in the closing audit row', function (): void {
+    $base = CarbonImmutable::now()->subDays(2)->startOfMinute();
+    $rows = [];
+    foreach (range(1, AuditCsvExport::CHUNK + 5) as $n) {
+        $rows[] = ['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'actor_label' => 'x@example.test',
+            'meta' => json_encode(['name' => sprintf('r%05d', $n)]), 'created_at' => $base->addSeconds($n)->toDateTimeString()];
+    }
+    foreach (array_chunk($rows, 500) as $part) {
+        AuditLog::query()->insert($part);
+    }
+    $operator = auditCsvOperator('support');
+    // the second chunk's read fails (the database went away mid-file)
+    app()->instance(BoundedRead::class, new class extends BoundedRead
+    {
+        private int $reads = 0;
+
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            if (++$this->reads === 2) {
+                throw new RuntimeException('database away');
+            }
+
+            return parent::run($read, $milliseconds);
+        }
+    });
+
+    $file = $this->actingAs($operator)->get(auditCsvUrl(['sort' => 'old']))->assertOk()->streamedContent();
+    $lines = auditCsvLines($file);
+
+    expect($lines)->toHaveCount(1 + AuditCsvExport::CHUNK + 1)
+        ->and($lines[1][2])->toBe('r00001')
+        ->and($lines[AuditCsvExport::CHUNK][2])->toBe(sprintf('r%05d', AuditCsvExport::CHUNK))
+        ->and(end($lines))->toBe([__('admin.audit.csv_unfinished')])
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => AuditCsvExport::CHUNK, 'complete' => false]);
+});
+
+it('leaves out the rows written after the download began, and its own audit row', function (): void {
+    $now = CarbonImmutable::now();
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'before'], 'created_at' => $now->subMinute()]);
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'after'], 'created_at' => $now->addSecond()]);
+    $operator = auditCsvOperator('support');
+    // the clock stands still: the download's own audit row is written at its cut-off, not after it
+    $this->travelTo($now);
+
+    $file = $this->actingAs($operator)->get(auditCsvUrl())->assertOk()->streamedContent();
+    $rows = array_slice(auditCsvLines($file), 1);
+    $own = AuditLog::query()->where('action', AuditExportController::EXPORTED)->firstOrFail();
+
+    expect(array_column($rows, 2))->toBe(['before'])
+        // inside the cut-off by its time: only its ulid keeps it out of the file
+        ->and($own->created_at?->lessThanOrEqualTo($now))->toBeTrue();
+});
+
+it('refuses a plain website member, and the same address on a website\'s host', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+
+    $member = $this->actingAs(menuEditor(1))->get(auditCsvUrl());
+    expect($member->status())->toBe(403)
+        ->and($member->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
+
+    $tenantHost = $this->actingAs(auditCsvOperator('super_admin'))->get('http://a.test/audit/export');
+    expect($tenantHost->status())->toBe(404)
+        ->and($tenantHost->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
+
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
 });
