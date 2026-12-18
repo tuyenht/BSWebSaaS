@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -8,7 +9,8 @@ use Illuminate\Support\Facades\DB;
  * consent_notices + consent_records: what each banner said and what each visitor chose. Row-level
  * security forced and fail closed; append-only for the app's role — no UPDATE, no back-dated
  * created_at, DELETE only of rows past 36 months (a RESTRICTIVE policy), and a notice a record
- * points at cannot go; a record can only point at a notice of its own website. down() drops both;
+ * points at cannot go; a record can only point at a notice of its own website. A notice names the
+ * account that published it (published_by, emptied when that account goes). down() drops both;
  * up() builds them again, twice in a row.
  */
 
@@ -35,6 +37,14 @@ function cnsRecord(int $siteId, int $noticeId, ?string $createdAt = null, string
         'choices' => '{"analytics":true,"ads":false,"functional":true}', 'gpc' => false, 'source' => 'banner',
         'created_at' => $createdAt ?? now(),
     ]);
+}
+
+/** The later migrations that change consent_notices, run again after the table was rebuilt. */
+function cnsLaterMigrations(): void
+{
+    foreach (['2151_01_01_000000_add_published_by_to_consent_notices'] as $name) {
+        (require base_path("database/migrations/{$name}.php"))->up();
+    }
 }
 
 /** @return array<string, mixed> */
@@ -74,11 +84,11 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
             // no UPDATE, no TRUNCATE; INSERT only on the columns the app fills
             ->and($shape['table_grants'])->toBe(['consent_notices:DELETE', 'consent_notices:SELECT', 'consent_records:DELETE', 'consent_records:SELECT'])
             ->and($shape['column_grants'])->toBe([
-                'consent_notices.locale:INSERT', 'consent_notices.site_id:INSERT', 'consent_notices.text:INSERT', 'consent_notices.version:INSERT',
+                'consent_notices.locale:INSERT', 'consent_notices.published_by:INSERT', 'consent_notices.site_id:INSERT', 'consent_notices.text:INSERT', 'consent_notices.version:INSERT',
                 'consent_records.choices:INSERT', 'consent_records.gpc:INSERT', 'consent_records.notice_id:INSERT', 'consent_records.site_id:INSERT',
                 'consent_records.source:INSERT', 'consent_records.visitor_key:INSERT',
             ])
-            ->and($shape['constraints'])->toContain('consent_records_notice_fk:f:false:false')
+            ->and($shape['constraints'])->toContain('consent_records_notice_fk:f:false:false', 'consent_notices_published_by_fk:f:false:false')
             ->and($shape['indexes'])->toContain(
                 'CREATE INDEX consent_records_site_visitor_latest_idx ON public.consent_records USING btree (site_id, visitor_key, created_at DESC, id DESC)',
                 'CREATE INDEX consent_records_site_notice_created_idx ON public.consent_records USING btree (site_id, notice_id, created_at)',
@@ -91,12 +101,17 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
 
         $migration->up();
         $migration->up();       // twice is harmless too
+        cnsLaterMigrations();
+        cnsLaterMigrations();   // and so are the later ones
         expect(cnsShape())->toEqual($shape);
 
         $migration->down();
         $migration->up();
+        cnsLaterMigrations();
         expect(cnsShape())->toEqual($shape);
     } finally {
+        $migration->up();
+        cnsLaterMigrations();
         DB::setDefaultConnection($previous);
     }
 });
@@ -225,4 +240,32 @@ it('goes with a website removed for good, notices and records together', functio
 
     expect($admin->table('consent_records')->pluck('site_id')->all())->toBe([1])
         ->and($admin->table('consent_notices')->pluck('site_id')->all())->toBe([1]);
+});
+
+it('lets the app name the account that published a notice, and change it no more than the text', function (): void {
+    $user = User::factory()->create();
+    $tenancy = app(Tenancy::class);
+
+    $tenancy->enter(1, fn () => DB::table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => '2', 'text' => '{}', 'published_by' => $user->id]));
+
+    expect(DB::connection('pgsql_admin')->table('consent_notices')->value('published_by'))->toBe($user->id)
+        ->and(fn () => $tenancy->enter(1, fn () => DB::update('update consent_notices set published_by = null')))
+        ->toThrow(QueryException::class, 'permission denied');
+});
+
+it('empties the author of a notice when that account is removed, append-only rules and all', function (): void {
+    $gone = User::factory()->create();
+    $kept = User::factory()->create();
+    $admin = DB::connection('pgsql_admin');
+    foreach ([[1, 'a', $gone->id], [2, 'b', $gone->id], [1, 'c', $kept->id]] as [$site, $version, $by]) {
+        $admin->table('consent_notices')->insert(['site_id' => $site, 'locale' => 'vi', 'version' => $version, 'text' => '{}', 'published_by' => $by]);
+    }
+
+    // the key's ON DELETE SET NULL runs as the table's owner and is not held by the no-update policy
+    $admin->table('users')->where('id', $gone->id)->delete();
+
+    expect($admin->table('consent_notices')->orderBy('version')->pluck('published_by', 'version')->all())
+        ->toBe(['a' => null, 'b' => null, 'c' => $kept->id])
+        ->and(fn () => $admin->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => 'd', 'text' => '{}', 'published_by' => $gone->id]))
+        ->toThrow(QueryException::class, 'consent_notices_published_by_fk');
 });

@@ -69,6 +69,7 @@
             <x-bs-admin::search :label="__('admin.audit.search_label')" :placeholder="__('admin.audit.search_hint')" wire:model.live.debounce.400ms="q" data-guide="search" />
         </div>
         <x-bs-admin::filter-panel opens="dropdown" :sections="$sections" :active="$active" :results="__('admin.audit.show_results')" clear="clearFilters" />
+        <x-bs-admin::sort-menu :options="[['key' => Index::SORT_NEW, 'label' => __('admin.audit.sort_new')], ['key' => Index::SORT_OLD, 'label' => __('admin.audit.sort_old')]]" :active="$sort" :lit="$sort !== Index::SORT_NEW" set="setSort" named />
         @if ($canPurge)
             <div class="ms-auto flex max-w-full shrink-0 justify-end gap-3">
                 <x-bs-admin::button id="audit-cleanup-open" variant="outline" color="secondary" aria-haspopup="dialog" x-on:click="$dispatch('open-audit-cleanup')">
@@ -161,10 +162,10 @@
                 </label>
                 <nav class="flex gap-2" aria-label="{{ __('admin.audit.pager') }}">
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$newer === null" wire:click="newer({{ Js::from((string) $newer) }})">
-                        <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.audit.prev') }}
+                        <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.audit.'.($sort === Index::SORT_OLD ? 'prev_old' : 'prev')) }}
                     </x-bs-admin::button>
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$older === null" wire:click="older({{ Js::from((string) $older) }})">
-                        {{ __('admin.audit.next') }}<x-bs-admin::icon name="chevron-right" class="size-4" />
+                        {{ __('admin.audit.'.($sort === Index::SORT_OLD ? 'next_old' : 'next')) }}<x-bs-admin::icon name="chevron-right" class="size-4" />
                     </x-bs-admin::button>
                 </nav>
             </div>
