@@ -12,6 +12,7 @@ use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
@@ -173,6 +174,21 @@ it('keeps «Để sau» to seven days when no recovery code is left too', functi
     expect(ndLaterMark($user))->toBe(now()->addDays(7)->utc()->toIso8601ZuluString());
 
     ndPassApp($user->fresh(), $secret, 1)->assertSet('phase', 'done')->assertSet('offerKind', '')->assertRedirect(route('admin.dashboard'));
+});
+
+it('reads recovery codes that can no longer be decrypted as none left, and still lets the member in', function (): void {
+    [$user, $secret] = ndAppMember();
+    // the stored set was written under another app key: it is an empty set, never an error after sign-in
+    $other = (new Encrypter(random_bytes(32), 'aes-256-cbc'))->encryptString((string) json_encode(['ABCD-2345']));
+    DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['two_factor_recovery_codes' => $other]);
+
+    ndPassApp($user->fresh(), $secret)
+        ->assertNoRedirect()
+        ->assertSet('offerKind', 'rc')
+        ->assertSet('offerCodesLeft', 0)
+        ->assertSeeHtml('class="auth-alert auth-alert--error auth-alert--icon"')
+        ->assertSee(__('auth.step2_nudge_rc_none_title'));
+    $this->assertAuthenticatedAs($user);
 });
 
 it('counts the recovery code just used to pass the step', function (): void {
