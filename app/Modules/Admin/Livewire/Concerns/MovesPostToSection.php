@@ -11,9 +11,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
-use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -31,32 +29,36 @@ use Illuminate\Validation\ValidationException;
 trait MovesPostToSection
 {
     /**
-     * The sections a post may move to — the ones the move itself takes a post into (the website's post
-     * sections it shows now) but its own — each with the categories it may be filed under there, by key,
-     * and for a member limited to some categories only those inside their limits. Empty for a page or a
-     * post not saved yet.
+     * What the dialog offers, read from MoveEntryToSection itself so it offers only what the move takes.
+     * When this member may not move this post anywhere (refusalFor), no targets but the reason key and
+     * its sentence. Otherwise the sections the move takes this member's post into (opensTo: the
+     * website's post sections it shows now, and where an approval workflow governs one, only with a
+     * send-for-review move the member's role holds — one workflow read per section) but its own, each
+     * with the categories it may be filed under there, by key, and for a member limited to some
+     * categories only those inside their limits. Nothing for a post not saved yet.
      *
-     * @return list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>
+     * @return array{refused: ?string, why: ?string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
      */
     public function moveChoices(): array
     {
         if ($this->ulid === null) {
-            return [];
+            return ['refused' => null, 'why' => null, 'targets' => []];
         }
         $entry = $this->resolveOrFail($this->ulid);
         $this->authorize('update', $entry);
-        if ($entry->type !== 'post') {
-            return [];
-        }
-        $legal = app(LegalDocumentSection::class);
-        $posts = array_flip(app(ContentSections::class)->postSectionKeys());
         $user = $this->user();
+        $move = app(MoveEntryToSection::class);
+        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+        $refused = $move->refusalFor($entry, $user);
+        if ($refused !== null) {
+            return ['refused' => $refused, 'why' => $this->moveRefusal($refused, '', $this->choices(), $from, ''), 'targets' => []];
+        }
         $scopes = app(CategoryScopes::class);
-        // the same answers the move gives: MoveEntryToSection's target check, and fileUnder category by category
-        $offered = static fn (string $key): bool => isset($posts[$key]) && ! $legal->hides($key);
+        // the same answers the move gives: its target check, and fileUnder category by category
+        $offered = static fn (string $key): bool => $move->opensTo($key, $user);
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
-        return $this->choices()->moveTargets(app(SectionResolver::class)->forEntry($entry)['key'] ?? null, $offered, $inside);
+        return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
     }
 
     /**
@@ -100,7 +102,7 @@ trait MovesPostToSection
         try {
             $moved = app(MoveEntryToSection::class)->handle($entry, $section, $target, $this->user(), $this->locale);
         } catch (EntryMoveRejectedException $e) {
-            $this->refuseMove($this->moveRefusal($e, $choices, $from, $section));
+            $this->refuseMove($this->moveRefusal($e->reason, $e->path, $choices, $from, $section));
 
             return;
         } catch (AuthorizationException $e) {
@@ -108,7 +110,7 @@ trait MovesPostToSection
 
             return;
         } catch (InvalidTransitionException) {
-            $this->refuseMove($this->moveRefusal(new EntryMoveRejectedException('target_forbidden'), $choices, $from, $section));
+            $this->refuseMove($this->moveRefusal('target_forbidden', '', $choices, $from, $section));
 
             return;
         } catch (ValidationException $e) {
@@ -137,14 +139,15 @@ trait MovesPostToSection
         $this->js('window.bsLeaveTo('.Js::encode($this->editUrl($entry)).', '.Js::encode(['text' => implode(' ', $words)]).')');
     }
 
-    /** The sentence of a refused move, naming the section it is about where the reason does. */
-    private function moveRefusal(EntryMoveRejectedException $refused, PostCategoryChoices $choices, ?string $from, string $to): string
+    /** The sentence of a refused move's reason key, naming the section (or the address) it is about where the reason does. */
+    private function moveRefusal(string $reason, string $path, PostCategoryChoices $choices, ?string $from, string $to): string
     {
-        return Cast::string(match ($refused->reason) {
+        return Cast::string(match ($reason) {
             'source_governed' => __('entries.move.err_source_governed', ['section' => $choices->sectionLabel($from) ?? $this->listLabel]),
             'target_forbidden' => __('entries.move.err_target_forbidden', ['section' => $choices->sectionLabel($to) ?? $to]),
-            'path_taken' => __('entries.move.err_path_taken', ['path' => $refused->path]),
-            'section_unavailable', 'category_invalid', 'not_post', 'trashed', 'approved_later', 'change_open' => __('entries.move.err_'.$refused->reason),
+            'path_taken' => __('entries.move.err_path_taken', ['path' => $path]),
+            'outside_limits' => app(CategoryScopes::class)->refusal($this->user()),
+            'section_unavailable', 'category_invalid', 'not_post', 'trashed', 'approved_later', 'change_open' => __('entries.move.err_'.$reason),
             default => __('entries.move.err_forbidden'),
         });
     }

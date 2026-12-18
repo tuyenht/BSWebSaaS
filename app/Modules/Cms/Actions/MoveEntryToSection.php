@@ -27,6 +27,7 @@ use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowTransition;
+use App\Modules\Workflow\Services\WorkflowEngine;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -45,11 +46,15 @@ use Illuminate\Support\Facades\Gate;
  * check is judged on the post's locked row, in order, cheap and side-effect-free first: the target is a
  * section and category of this website; the post's state; the member's rights on the post where it is
  * (edit; publish too while it is live); the section it leaves runs no approval workflow (re-filing out
- * of one is refused everywhere); the member may file under the target category and give up every
- * category the post leaves; at a governed target, a send move exists that the member's role holds.
+ * of one is refused everywhere); the member gives up no category outside their limits; the member may
+ * file under the target category; at a governed target, a send move exists that the member's role holds.
  * The writes go through the roads that already guard them — EntryCategoryWriter (category limits, a
  * live official document's facts), TransitionEntryStatus, ApplyEntryWorkflowTransition — inside one
  * transaction: any refusal takes everything back.
+ *
+ * What the move dialog offers is read from this class too, so it offers only what the move takes:
+ * refusalFor() (the checks on the post and the member that no target changes) and opensTo() (a section
+ * the move takes a post into, from this member) are the same checks handle() makes.
  */
 final readonly class MoveEntryToSection
 {
@@ -65,7 +70,87 @@ final readonly class MoveEntryToSection
         private ApplyEntryWorkflowTransition $transitions,
         private CategoryPublicCounts $publicCounts,
         private CurrentSite $site,
+        private WorkflowEngine $engine,
     ) {}
+
+    /**
+     * Why this member may not move this post anywhere — the checks no target changes, in the order
+     * handle() makes them — as a reason key, or null when a target may take it. The post's state:
+     * not_post · trashed · approved_later · change_open. The member's rights on the post where it is:
+     * forbidden (no edit right, or no publish right while it is live, as its address changes and it may
+     * leave the website). source_governed: the section it leaves runs an approval workflow.
+     * outside_limits: a member limited to some categories, and the post has one outside them, which the
+     * move would take off (a target category among them is judged by fileUnder in handle(), which
+     * refuses it as outside the limits too). Reads only.
+     */
+    public function refusalFor(Entry $entry, User $actor): ?string
+    {
+        $reason = match (true) {
+            $entry->type !== 'post' => 'not_post',
+            $entry->trashed() => 'trashed',
+            $entry->approvedForLater() => 'approved_later',
+            EntryDraft::query()->where('entry_id', $entry->id)->exists() => 'change_open',
+            default => null,
+        };
+        if ($reason !== null) {
+            return $reason;
+        }
+        $gate = Gate::forUser($actor);
+        if (! $gate->allows('update', $entry) || ($entry->status === EntryStatus::Published->value && ! $gate->allows('publish', $entry))) {
+            return 'forbidden';
+        }
+        if ($this->workflows->forEntry($entry) !== null) {
+            return 'source_governed';
+        }
+        if ($this->scopes->isLimited($actor)) {
+            $current = $entry->taxonomies()->wherePivot('position', '<', Entry::FACET_POSITION_BASE)->pluck('taxonomies.id')->all();
+            foreach ($current as $id) {
+                if (! $this->scopes->coversId($actor, Cast::int($id))) {
+                    return 'outside_limits';
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the section with key $sectionKey takes a post moved by this member (the section the post
+     * is in aside): a post section this website has and shows, and where an approval workflow governs it,
+     * one with a send-for-review move the member's role holds. Reads one workflow per call.
+     */
+    public function opensTo(string $sectionKey, User $actor): bool
+    {
+        if (! $this->offers($sectionKey)) {
+            return false;
+        }
+        $workflow = $this->engine->activeFor($sectionKey);
+
+        return $workflow === null || $this->sendMoveFor($workflow, $actor) !== null;
+    }
+
+    /**
+     * The target workflow's send-for-review move: the first one, in the workflow's order, from its first
+     * stage to one that is neither the first nor a live one, needing no note, that the member's role
+     * holds (whether they may send THIS post is judged again by the workflow road once it is filed
+     * there); null when it has none.
+     */
+    public function sendMoveFor(Workflow $workflow, User $actor): ?WorkflowTransition
+    {
+        $workflow->loadMissing(['states', 'transitions']);
+        $initial = $workflow->initialState();
+        foreach ($workflow->transitions->sortBy('id') as $transition) {
+            $to = $workflow->states->firstWhere('key', $transition->to_state);
+            if ($initial !== null && $transition->from_state === $initial->key && $to !== null
+                && ! $to->is_initial && ! $to->is_published && ! $transition->requires_note
+                // another send move further down may be one the member's role holds
+                && $actor->can($transition->required_permission)) {
+                return $transition;
+            }
+        }
+
+        return null;
+    }
 
     /**
      * @param  string  $locale  the language the member works in: the one whose version is sent for review
@@ -86,14 +171,13 @@ final readonly class MoveEntryToSection
 
             $from = $this->resolver->forEntry($entry)['key'] ?? null;
             $this->assertTarget($sectionKey, $category, $from);
-            $this->assertMovable($entry);
-            $this->authorizeSource($entry, $actor);
-            if ($this->workflows->forEntry($entry) !== null) {
-                throw new EntryMoveRejectedException('source_governed');
-            }
-            $this->authorizeTarget($entry, $category, $actor);
-            $workflow = $this->workflows->forCategory($category);
-            $send = $workflow !== null ? $this->sendMove($workflow, $actor) : null;
+            $this->assertMovable($entry, $actor);
+            $this->authorizeTarget($category, $actor);
+            // the category's section is $sectionKey (assertTarget): the workflow opensTo() reads
+            $workflow = $this->engine->activeFor($sectionKey);
+            $send = $workflow !== null
+                ? ($this->sendMoveFor($workflow, $actor) ?? throw new EntryMoveRejectedException('target_forbidden'))
+                : null;
 
             // Off the website first where the target reviews what goes on it: a live post never arrives
             // there unapproved (a post with no stage would stand at the published one).
@@ -147,7 +231,7 @@ final readonly class MoveEntryToSection
      */
     private function assertTarget(string $sectionKey, Taxonomy $category, ?string $from): void
     {
-        if ($sectionKey === $from || $this->legal->hides($sectionKey) || ! in_array($sectionKey, $this->sections->postSectionKeys(), true)) {
+        if ($sectionKey === $from || ! $this->offers($sectionKey)) {
             throw new EntryMoveRejectedException('section_unavailable');
         }
         if (! $category->exists || $category->vocabulary !== 'post_cat' || Cast::int($category->site_id) !== $this->site->id()
@@ -156,84 +240,44 @@ final readonly class MoveEntryToSection
         }
     }
 
-    /** @throws EntryMoveRejectedException */
-    private function assertMovable(Entry $entry): void
+    /** A post section this website has and shows now. */
+    private function offers(string $sectionKey): bool
     {
-        $reason = match (true) {
-            $entry->type !== 'post' => 'not_post',
-            $entry->trashed() => 'trashed',
-            $entry->approvedForLater() => 'approved_later',
-            EntryDraft::query()->where('entry_id', $entry->id)->exists() => 'change_open',
-            default => null,
-        };
+        return ! $this->legal->hides($sectionKey) && in_array($sectionKey, $this->sections->postSectionKeys(), true);
+    }
+
+    /**
+     * refusalFor(), thrown: a right missing as an AuthorizationException, any other reason as the
+     * business refusal.
+     *
+     * @throws EntryMoveRejectedException
+     * @throws AuthorizationException
+     */
+    private function assertMovable(Entry $entry, User $actor): void
+    {
+        $reason = $this->refusalFor($entry, $actor);
+        if ($reason === 'forbidden') {
+            throw new AuthorizationException(Cast::string(__('entries.move.err_forbidden')));
+        }
+        if ($reason === 'outside_limits') {
+            throw new AuthorizationException($this->scopes->refusal($actor));
+        }
         if ($reason !== null) {
             throw new EntryMoveRejectedException($reason);
         }
     }
 
     /**
-     * The member may change this post where it is; a live post's address changes and it may leave the
-     * website, which is a publisher's control.
+     * The member may file the post under the target category.
      *
      * @throws AuthorizationException
      */
-    private function authorizeSource(Entry $entry, User $actor): void
-    {
-        $gate = Gate::forUser($actor);
-        if (! $gate->allows('update', $entry) || ($entry->status === EntryStatus::Published->value && ! $gate->allows('publish', $entry))) {
-            throw new AuthorizationException(Cast::string(__('entries.move.err_forbidden')));
-        }
-    }
-
-    /**
-     * The member may file the post under the target category, and give up every category it leaves: a
-     * member limited to some categories never takes a post out of one outside them.
-     *
-     * @throws AuthorizationException
-     */
-    private function authorizeTarget(Entry $entry, Taxonomy $category, User $actor): void
+    private function authorizeTarget(Taxonomy $category, User $actor): void
     {
         $response = Gate::forUser($actor)->inspect('fileUnder', [Entry::class, 'post', $category->id]);
         if ($response->denied()) {
             throw new AuthorizationException($response->message());
         }
-        if (! $this->scopes->isLimited($actor)) {
-            return;
-        }
-        $current = $entry->taxonomies()->wherePivot('position', '<', Entry::FACET_POSITION_BASE)->pluck('taxonomies.id')->all();
-        foreach ($current as $id) {
-            $id = Cast::int($id);
-            if ($id !== $category->id && ! $this->scopes->coversId($actor, $id)) {
-                throw new AuthorizationException($this->scopes->refusal($actor));
-            }
-        }
-    }
-
-    /**
-     * The target workflow's send-for-review move: the first one, in the workflow's order, from its first
-     * stage to one that is neither the first nor a live one, needing no note, that the member's role
-     * holds (whether they may send THIS post is judged again by the workflow road once it is filed there).
-     *
-     * @throws EntryMoveRejectedException
-     */
-    private function sendMove(Workflow $workflow, User $actor): WorkflowTransition
-    {
-        $workflow->loadMissing(['states', 'transitions']);
-        $initial = $workflow->initialState();
-        foreach ($workflow->transitions->sortBy('id') as $transition) {
-            $to = $workflow->states->firstWhere('key', $transition->to_state);
-            if ($initial !== null && $transition->from_state === $initial->key && $to !== null
-                && ! $to->is_initial && ! $to->is_published && ! $transition->requires_note) {
-                // another send move further down may be one the member's role holds
-                if (! $actor->can($transition->required_permission)) {
-                    continue;
-                }
-
-                return $transition;
-            }
-        }
-
-        throw new EntryMoveRejectedException('target_forbidden');
     }
 
     /**

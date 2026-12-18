@@ -352,6 +352,61 @@ it('refuses a post whose section runs an approval workflow, one approved for lat
     });
 });
 
+it('names without moving the refusals the move makes whatever the target, and opens only the sections it takes the member\'s post into', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $newsRoot = mtsSection('tin-tuc');
+        $news = mtsCategory('su-kien', $newsRoot);
+        $notices = mtsCategory('thong-bao', $newsRoot);
+        $governed = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        $projects = mtsSection('du-an', order: 3);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $ownOnly = mtsMember('entries.view', 'entries.edit.own', 'entries.publish');
+        $noSend = mtsMember('entries.view', 'entries.edit.any', 'entries.publish');
+        $limited = mtsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit');
+        foreach ([$news, $projects] as $inside) {
+            MemberCategoryScope::query()->create(['user_id' => $limited->id, 'taxonomy_id' => $inside->id]);
+        }
+        app(CategoryScopes::class)->forget();
+
+        $fromGoverned = mtsPost([$governed], $publisher);
+        $later = mtsPost([$news], $publisher);
+        $later->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay(), 'scheduled_by' => $publisher->id])->save();
+        $trashed = mtsPost([$news], $publisher);
+        $trashed->delete();
+        $changed = mtsPublish(mtsPost([$news], $publisher), $publisher);
+        EntryDraft::query()->create(['entry_id' => $changed->id, 'content' => ['v' => 1, 'locales' => ['vi' => ['title' => 'Bản sửa']]]]);
+        $colleagues = mtsPost([$news], $publisher);
+        $outside = mtsPost([$news, $notices], $publisher);
+        $free = mtsPost([$news], $publisher);
+        $move = app(MoveEntryToSection::class);
+
+        foreach ([['source_governed', $fromGoverned, $publisher], ['approved_later', $later, $publisher], ['trashed', $trashed, $publisher],
+            ['change_open', $changed, $publisher], ['forbidden', $colleagues, $ownOnly], ['outside_limits', $outside, $limited]] as [$reason, $post, $who]) {
+            $before = mtsState($post);
+            $refused = null;
+            try {
+                mtsMove($post, 'du-an', $projects, $who);
+            } catch (EntryMoveRejectedException $e) {
+                $refused = $e->reason;
+            } catch (AuthorizationException $e) {
+                $refused = $e->getMessage() === __('entries.move.err_forbidden') ? 'forbidden' : ($e->getMessage() === app(CategoryScopes::class)->refusal($who) ? 'outside_limits' : $e->getMessage());
+            }
+            expect($move->refusalFor(Entry::withTrashed()->findOrFail($post->id), $who))->toBe($reason)
+                ->and($refused)->toBe($reason)
+                ->and(mtsState($post))->toBe($before);
+        }
+        expect($move->refusalFor($free, $publisher))->toBeNull()
+            ->and($move->refusalFor($free, $limited))->toBeNull()
+            ->and($move->opensTo('du-an', $noSend))->toBeTrue()
+            ->and($move->opensTo('tuyen-dung', $publisher))->toBeTrue()
+            ->and($move->opensTo('tuyen-dung', $noSend))->toBeFalse()
+            ->and(mtsRefusal(fn () => mtsMove($free, 'tuyen-dung', $governed, $noSend)))->toBe('target_forbidden')
+            ->and($move->opensTo('khong-co', $publisher))->toBeFalse()
+            ->and($move->opensTo(LegalDocumentSection::KEY, $publisher))->toBeFalse();
+    });
+});
+
 it('refuses a live post into the «Văn bản» section without a document\'s facts, taking everything back, and moves one that has them', function (): void {
     DB::connection('pgsql_admin')->table('site_features')->upsert(
         [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],

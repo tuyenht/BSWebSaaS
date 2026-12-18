@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -108,7 +110,7 @@ it('draws the editor with the same queries however many sections there are, and 
 
     app(Tenancy::class)->enter(1, function () use ($member, $post, $projects, $factories): void {
         $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid]);
-        $targets = $editor->instance()->moveChoices();
+        $targets = $editor->instance()->moveChoices()['targets'];
 
         expect(array_column($targets, 'key'))->toBe(['du-an', 'dich-vu', 'tuyen-dung', 'van-hoa'])
             ->and($targets[0]['categories'])->toBe([
@@ -195,7 +197,7 @@ it('sends the dialog category keys only, and refuses an id sent in place of a ke
     $post = emsPost($events);
 
     app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
-        $targets = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        $targets = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices()['targets'];
         foreach ($targets as $target) {
             foreach ($target['categories'] as $category) {
                 expect(array_keys($category))->toBe(['ulid', 'label', 'root'])
@@ -233,10 +235,10 @@ it('offers only the sections the move takes a post into, and a limited member on
     $post = emsPost($events);
 
     app(Tenancy::class)->enter(1, function () use ($member, $limited, $post, $factories): void {
-        $all = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        $all = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices()['targets'];
         expect(array_column($all, 'key'))->toBe(['du-an', 'tuyen-dung']);
 
-        $mine = Livewire::actingAs($limited)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        $mine = Livewire::actingAs($limited)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices()['targets'];
         expect($mine)->toBe([['key' => 'du-an', 'label' => 'Du An', 'categories' => [['ulid' => $factories->ulid, 'label' => 'Nha May', 'root' => false]]]]);
 
         // what it offers goes through
@@ -308,4 +310,74 @@ it('never refuses a save because of a section with no entry type: a post under o
     });
 
     expect(emsCategories($post)[0])->toBe($events->id);
+});
+
+it('offers no section for a post the move refuses whatever the target, with the reason: an open pending change, an approval workflow where it is, a category outside a limited member\'s limits', function (): void {
+    $newsRoot = emsSection('tin-tuc');
+    $events = emsCategory('su-kien', $newsRoot);
+    $notices = emsCategory('thong-bao', $newsRoot);
+    $factories = emsCategory('nha-may', emsSection('du-an', 2));
+    $jobs = emsCategory('ky-thuat', emsSection('tuyen-dung', 3));
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit');
+    $limited = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $changed = emsPost($events, 'co-ban-sua');
+    $governed = emsPost($jobs, 'tuyen-tho');
+    $outside = emsPost($events, 'hai-muc');
+    app(Tenancy::class)->enter(1, function () use ($member, $limited, $changed, $outside, $events, $notices, $factories): void {
+        app(PublishEntry::class)->handle($changed, 'vi', $member);
+        EntryDraft::query()->create(['entry_id' => $changed->id, 'content' => ['v' => 1, 'locales' => ['vi' => ['title' => 'Bản sửa']]]]);
+        // the main category inside the limits, a second one outside them
+        $outside->assignCategories([$events->id, $notices->id]);
+        foreach ([$events, $factories] as $inside) {
+            MemberCategoryScope::query()->create(['user_id' => $limited->id, 'taxonomy_id' => $inside->id]);
+        }
+        app(CategoryScopes::class)->forget();
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $limited, $changed, $governed, $outside, $factories): void {
+        foreach ([[$member, $changed, 'change_open', __('entries.move.err_change_open')],
+            [$member, $governed, 'source_governed', __('entries.move.err_source_governed', ['section' => 'Tuyen Dung'])],
+            [$limited, $outside, 'outside_limits', app(CategoryScopes::class)->refusal($limited)]] as [$who, $post, $reason, $why]) {
+            expect(Livewire::actingAs($who)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices())
+                ->toBe(['refused' => $reason, 'why' => $why, 'targets' => []]);
+        }
+
+        // the move refuses them the same way
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $changed->ulid])->call('moveToSection', 'du-an', $factories->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_change_open')));
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $governed->ulid])->call('moveToSection', 'du-an', $factories->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_source_governed', ['section' => 'Tuyen Dung'])));
+        Livewire::actingAs($limited)->test(Editor::class, ['ulid' => $outside->ulid])->call('moveToSection', 'du-an', $factories->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(app(CategoryScopes::class)->refusal($limited)));
+    });
+
+    expect(emsCategories($changed))->toBe([$events->id])
+        ->and(emsCategories($governed))->toBe([$jobs->id])
+        ->and(emsCategories($outside))->toBe([$events->id, $notices->id]);
+});
+
+it('leaves out a section with an approval workflow the member may not send posts into for review', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    emsCategory('nha-may', emsSection('du-an', 2));
+    $jobs = emsCategory('ky-thuat', emsSection('tuyen-dung', 3));
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $sender = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit');
+    $noSend = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($sender, $noSend, $post, $jobs): void {
+        $theirs = Livewire::actingAs($sender)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        $mine = Livewire::actingAs($noSend)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+
+        expect(array_column($theirs['targets'], 'key'))->toBe(['du-an', 'tuyen-dung'])
+            ->and($mine['refused'])->toBeNull()
+            ->and(array_column($mine['targets'], 'key'))->toBe(['du-an']);
+
+        // the one left out is the one the move refuses
+        Livewire::actingAs($noSend)->test(Editor::class, ['ulid' => $post->ulid])->call('moveToSection', 'tuyen-dung', $jobs->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_target_forbidden', ['section' => 'Tuyen Dung'])));
+    });
+
+    expect(emsCategories($post))->toBe([$events->id]);
 });
