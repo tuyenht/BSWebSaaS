@@ -8,6 +8,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Jobs\DeleteLargeForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Shared\Support\Cast;
@@ -78,6 +79,7 @@ final class DeleteForm
                 ->whereIn(DB::raw("data->>'submission'"), FormSubmission::query()->where('form_id', $locked->id)->select('ulid'))
                 ->delete();
 
+            app(LeadCounts::class)->removingForm($locked->id);
             $locked->delete();
 
             Audit::recordOrFail('forms.form.deleted', [

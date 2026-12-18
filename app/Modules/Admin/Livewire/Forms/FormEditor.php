@@ -9,12 +9,14 @@ use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
+use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormLangStates;
 use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Forms\Support\LeadFileStorage;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -333,6 +335,8 @@ final class FormEditor extends Component
             ! FormDraft::isEmail($email) => __('form_builder.email_invalid'),
             in_array(mb_strtolower($email), array_map(mb_strtolower(...), $this->emails), true) => __('form_builder.email_dup'),
             count($this->emails) >= FormDraft::MAX_EMAILS => __('form_builder.email_max', ['max' => FormDraft::MAX_EMAILS]),
+            // the free trial sends lead notices only to its members' verified emails (SaveForm checks it again)
+            app(NotifyRecipients::class)->firstRefused([$email]) !== null => __('form_builder.email_trial_member', ['email' => $email]),
             default => '',
         };
         if ($this->emailError === '') {
@@ -398,6 +402,12 @@ final class FormEditor extends Component
             } else {
                 $form = app(SaveForm::class)->handle($form, $draft, $this->locale);
             }
+        } catch (NotifyEmailRefused $e) {
+            // an address the free trial does not send to: said on the email field, nothing was saved
+            $this->emailError = (string) __('form_builder.email_trial_member', ['email' => $e->email]);
+            $this->toast($this->emailError, 'error');
+
+            return;
         } catch (InvalidArgumentException) {
             $this->toast(__('form_builder.toast_failed'), 'error');
 

@@ -59,6 +59,7 @@ use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Rbac\Support\RoleLabel;
@@ -2656,31 +2657,14 @@ final class Index extends Component
     }
 
     /**
-     * Keep this member's Cột / Hiện trên thẻ choice in their own preferences, nobody else's. One UPDATE
-     * writes just this list's entry inside preferences.lists, so whatever else was saved since the screen
-     * opened (the theme, another list's choice, from another tab) is kept rather than overwritten.
+     * Keep this member's Cột / Hiện trên thẻ choice in their own preferences, nobody else's. Only this
+     * list's entry inside preferences.lists is written, so whatever else was saved since the screen
+     * opened (the theme, another list's choice, from another tab) is kept rather than overwritten. In a
+     * support session nothing is saved: the account belongs to the customer.
      */
     private function saveView(): void
     {
-        $user = $this->actingUser();
-
-        // preferences and preferences.lists are made objects first (a missing or odd value starts empty), then
-        // only lists.<this list> is set
-        DB::connection($user->getConnectionName())->update(<<<SQL
-            update {$user->getTable()} set preferences = jsonb_set(
-                jsonb_set(
-                    case when jsonb_typeof(preferences) = 'object' then preferences else '{}'::jsonb end,
-                    '{lists}',
-                    case when jsonb_typeof(preferences->'lists') = 'object' then preferences->'lists' else '{}'::jsonb end,
-                    true
-                ),
-                array['lists', ?]::text[],
-                ?::jsonb,
-                true
-            ) where id = ?
-            SQL,
-            [$this->viewKey, json_encode($this->savedView(), JSON_THROW_ON_ERROR), $user->getKey()],
-        );
+        UserPreferences::set($this->actingUser(), ['lists', $this->viewKey], $this->savedView());
     }
 
     /**

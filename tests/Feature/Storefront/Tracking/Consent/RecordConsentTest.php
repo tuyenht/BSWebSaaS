@@ -19,6 +19,7 @@ const RC_KEY = 'k3y_Of-A-Visitor-0123456789';
 
 beforeEach(function (): void {
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     foreach (['127.0.0.1', '203.0.113.7', '203.0.113.9', '203.0.113.10'] as $ip) {
         RateLimiter::clear('consent-ip:'.$ip);
         RateLimiter::clear('consent:1:'.$ip);

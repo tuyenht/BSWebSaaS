@@ -86,7 +86,8 @@ it('renders the storefront home with the site’s search settings within the sam
 });
 
 it('renders the storefront home with its extra embed code on within the same budget', function (): void {
-    $budget = 11; // the embed code rides the one site-settings query the page already makes
+    $budget = 11; // the embed code, and the plan's tracking.integrations it needs, ride the one site-settings query the page already makes
+    enableTrackingIntegrations(1);
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'embed_code', 'value' => [
         'on' => true, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => '<script>window.qbEmbed = 1;</script>'], 'acknowledged_at' => '2026-11-22T03:00:00Z', 'acknowledged_by' => null,
     ]]));
@@ -596,12 +597,14 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
 
     expect($html)->toContain(__('dash.rev_title'))->toContain(__('dash.wr_title'))->toContain(__('dash.wr_returned_title'))
         ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))->toContain(__('dash.st_label'))->toContain('id="tq-m-storage"')
+        ->toContain('id="tq-m-pages"')->toContain('id="tq-m-posts"')->toContain('id="tq-m-contacts"')
         // The shell (tenancy, nav, entitlement) and one bounded read per card: the newest unread
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
-        // the library's storage against the plan in one statement (measured 38 → 39 with it).
+        // the library's storage against the plan in one statement, and the figure cards (pages,
+        // posts, leads of the last 7 days and the 7 before) in one more (measured 42 → 43 with them).
         // Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(42); // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($count)->toBeLessThanOrEqual(43); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {
