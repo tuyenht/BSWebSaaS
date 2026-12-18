@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SecondFactorGuesses;
+use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -20,6 +21,7 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Security\SecurityCheck;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -602,6 +604,7 @@ final class Account extends Component
         $this->recoveryCodes = Cast::strings($user->refresh()->two_factor_recovery_codes);
         $this->tfaStep = 3;
         $this->reset('tfaCode');
+        $this->securityChanged($user);
     }
 
     /** "Xong" after the member confirmed they kept the codes: they are never shown again. */
@@ -816,6 +819,8 @@ final class Account extends Component
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
+        // a move begun with a recovery code leaves one code fewer
+        $this->securityChanged($user);
         $this->notify(__('admin.account.mv_toast'));
         $this->focus('ac-mv-done');
     }
@@ -899,6 +904,7 @@ final class Account extends Component
         $this->recoveryCodes = $codes;
         $this->dialog = 'codes';
         $this->reset('confirmPassword');
+        $this->securityChanged($user);
     }
 
     public function disableTwoFactor(): void
@@ -929,6 +935,7 @@ final class Account extends Component
 
         $this->closeDialog();
         $this->tfaStep = 0;
+        $this->securityChanged($user);
     }
 
     public function unlinkProvider(): void
@@ -1082,6 +1089,7 @@ final class Account extends Component
         $this->pkError = '';
         $this->pkStep = 'name';
         $this->focus('ac-pk-name');
+        $this->securityChanged($this->member());
     }
 
     /** The browser's prompt ended without a passkey: 'exists' (this device has one already), else cancelled or timed out. */
@@ -1147,6 +1155,7 @@ final class Account extends Component
             if ($this->pkFresh === $this->pkTarget) {
                 $this->pkFresh = '';
             }
+            $this->securityChanged($user);
         }
         $this->closeDialog();
     }
@@ -1253,6 +1262,10 @@ final class Account extends Component
             return;
         }
 
+        if ($recovery) {
+            // a recovery code was used up: the top bar's reminder may now ask for a new set
+            $this->securityChanged($user);
+        }
         $this->emailSentTo = (string) $change->newAddress($user, session()->getId());
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
@@ -1455,6 +1468,9 @@ final class Account extends Component
         }
         $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $move['secret'] ?? null : null;
         $platform = AdminPlane::isPlatform();
+        $passkeyCard = $this->passkeyCard($user, $twoFactorOn);
+        $codesLeft = count(Cast::strings($user->two_factor_recovery_codes));
+        $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
             'user' => $user,
@@ -1468,8 +1484,8 @@ final class Account extends Component
             'needTwoFactor' => $platform && ! $twoFactorOn,
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
-            'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
-            'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
+            'twoFactorSince' => $twoFactorSince,
+            'codesLeft' => $codesLeft,
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -1480,7 +1496,8 @@ final class Account extends Component
             'locales' => Locales::available(),
             'prefs' => $this->preferenceState($user),
             'noticeGroups' => $this->noticeGroups($user),
-            ...$this->passkeyCard($user, $twoFactorOn),
+            ...$passkeyCard,
+            ...$this->securityCheckCard($user, $passkeyCard['passkeys'], $twoFactorSince),
             ...($this->tab === 'sessions' ? $this->deviceRows($user) : ['devices' => [], 'deviceOthers' => 0]),
         ]);
         $view->layout($platform ? 'admin::layouts.platform' : 'admin::layouts.app');
@@ -1490,6 +1507,49 @@ final class Account extends Component
     }
 
     // ───────────────────────────── helpers ─────────────────────────────
+
+    /**
+     * «Kiểm tra bảo mật» at the top of «Bảo mật» (board 23): the account's security tasks, safest
+     * first, from the same source as the account menu's reminder (SecurityCheck), built from the
+     * passkey rows the tab already lists, so it asks the database nothing more. A done task reads
+     * «Đã xong»; «Thiết bị đang đăng nhập» closes the list (neutral, never counted). Only a task
+     * still to do counts in the chip; whether its button shows is the view's call (support session,
+     * a locked passkey add).
+     *
+     * @param  list<array<string, mixed>>  $passkeys
+     * @return array{checkRows: list<array{key: string, icon: string, tone: string, name: string, desc: string, done: bool}>, checkTodo: int, checkWarn: bool}
+     */
+    private function securityCheckCard(User $user, array $passkeys, ?string $twoFactorSince): array
+    {
+        if ($this->tab !== 'security') {
+            return ['checkRows' => [], 'checkTodo' => 0, 'checkWarn' => false];
+        }
+
+        $check = SecurityCheck::of($user, $passkeys !== []);
+        $t = self::accountText(...);
+        $rows = [
+            $check->hasPasskey
+                ? ['key' => 'passkey', 'icon' => 'ri-fingerprint', 'tone' => 'ok', 'name' => $t('chk_pk_name'), 'desc' => $t('chk_pk_ok', ['count' => count($passkeys)]), 'done' => true]
+                : ['key' => 'passkey', 'icon' => 'ri-fingerprint', 'tone' => $check->appOn ? 'info' : 'warn', 'name' => $t('chk_pk_name'), 'desc' => $t('chk_pk_todo'), 'done' => false],
+            $check->appOn
+                ? ['key' => 'app', 'icon' => 'ri-smartphone', 'tone' => 'ok', 'name' => $t('chk_app_name'), 'desc' => $t('chk_app_ok', ['date' => (string) $twoFactorSince]), 'done' => true]
+                : ['key' => 'app', 'icon' => 'ri-smartphone', 'tone' => 'warn', 'name' => $t('chk_app_name'), 'desc' => $t('chk_app_todo'), 'done' => false],
+        ];
+        if ($check->appOn) {
+            $rows[] = $check->fewCodes()
+                ? ['key' => 'codes', 'icon' => 'ri-key-2', 'tone' => 'warn', 'name' => $t('chk_codes_name'), 'desc' => $t('chk_codes_few', ['count' => $check->codesLeft]), 'done' => false]
+                : ['key' => 'codes', 'icon' => 'ri-key-2', 'tone' => 'ok', 'name' => $t('chk_codes_name'), 'desc' => $t('chk_codes_ok', ['count' => $check->codesLeft]), 'done' => true];
+        }
+        $rows[] = ['key' => 'devices', 'icon' => 'ri-computer', 'tone' => 'neutral', 'name' => $t('chk_dev_name'), 'desc' => $t('chk_dev_desc'), 'done' => false];
+
+        return ['checkRows' => $rows, 'checkTodo' => count($check->todo()), 'checkWarn' => $check->warns()];
+    }
+
+    /** @param array<string, int|string> $replace */
+    private static function accountText(string $key, array $replace = []): string
+    {
+        return Cast::string(__('admin.account.'.$key, $replace));
+    }
 
     /**
      * What the passkey card and its dialogs draw (read on the «Bảo mật» tab only, where they are). «Chưa có bước 2» shows
@@ -2048,6 +2108,20 @@ final class Account extends Component
     {
         UserPreferences::set($this->member(), $path, $value);
         $this->repaint();
+    }
+
+    /**
+     * A sign-in factor changed here: the account menu in the top bar (topbar-user) gets the tasks left
+     * (SecurityReminder, the same list the page load drew), so its dot, its «Bảo mật tài khoản» row and
+     * the account button's label follow at once, appearing or going away. Nothing in a support session
+     * (the reminder is not drawn there, and changes are refused anyway).
+     */
+    private function securityChanged(User $user): void
+    {
+        $reminder = app(SecurityReminder::class)->forShell($user);
+        if ($reminder !== null) {
+            $this->dispatch('account-security-changed', warn: $reminder['warn'], tasks: $reminder['tasks']);
+        }
     }
 
     /** Repaint <html> at once with the member's new appearance (app.js `admin-chrome-changed`). */

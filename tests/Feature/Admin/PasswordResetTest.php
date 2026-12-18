@@ -48,15 +48,13 @@ it('audits a completed reset and rejects a password shorter than 10', function (
 
     app(Tenancy::class)->enter(1, function () use ($user, $token): void {
         // Too short → rejected, token untouched.
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $user->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
             ->set('password', 'short1')->set('password_confirmation', 'short1')
             ->call('resetPassword')
             ->assertHasErrors('password');
 
         // Valid length → resets and audits.
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $user->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
             ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
             ->call('resetPassword')
             ->assertHasNoErrors();
@@ -115,8 +113,7 @@ it('puts the cursor in the new password when it is refused', function (): void {
     $token = Password::createToken($user);
 
     app(Tenancy::class)->enter(1, function () use ($user, $token): void {
-        Livewire::test(ResetPassword::class)
-            ->set('token', $token)->set('email', $user->email)
+        Livewire::withQueryParams(['token' => $token, 'email' => $user->email])->test(ResetPassword::class)
             ->set('password', 'short')
             ->set('password_confirmation', 'short')
             ->call('resetPassword')

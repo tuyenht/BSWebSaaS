@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Support;
 
 use App\Modules\Identity\Models\User;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -15,12 +16,22 @@ use Illuminate\Support\Facades\DB;
  *
  * A path is a list of keys written by the code, never by the browser. Missing or non-object levels
  * on the way are made empty objects first, so a path can be written into any stored value.
+ *
+ * During a support session the way staff look at the screens (LOOK) is never saved: the account
+ * belongs to the customer, who would otherwise find their theme, lists or hints changed by someone else.
  */
 final class UserPreferences
 {
+    /** The branches that only say how the member's own screens look, as opposed to a choice made on purpose. */
+    private const array LOOK = ['theme', 'lists', 'hints'];
+
     /** @param  non-empty-list<string>  $path */
     public static function set(User $user, array $path, mixed $value): void
     {
+        if (self::isStaffLook($user, $path)) {
+            return;
+        }
+
         $sql = "case when jsonb_typeof(preferences) = 'object' then preferences else '{}'::jsonb end";
         $bindings = [];
         $prefix = [];
@@ -51,6 +62,10 @@ final class UserPreferences
      */
     public static function forget(User $user, array $path): void
     {
+        if (self::isStaffLook($user, $path)) {
+            return;
+        }
+
         $db = DB::connection($user->getConnectionName());
         $table = $user->getTable();
 
@@ -75,6 +90,14 @@ final class UserPreferences
         $raw = DB::connection($user->getConnectionName())->table($user->getTable())->where('id', $user->getKey())->value('preferences');
         $user->setRawAttributes([...$user->getAttributes(), 'preferences' => $raw]);
         $user->syncOriginalAttribute('preferences');
+    }
+
+    /** @param  non-empty-list<string>  $path */
+    private static function isStaffLook(User $user, array $path): bool
+    {
+        return in_array($path[0], self::LOOK, true)
+            && Auth::id() === $user->getKey()
+            && app(SupportSession::class)->active();
     }
 
     /** @return literal-string `array[?, ?, …]::text[]` with one placeholder per key */
