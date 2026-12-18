@@ -39,7 +39,7 @@
     $hint = 'mt-1.5 text-caption text-text-muted';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
-    $chip = $multiLocale ? strtoupper($locale) : null;
+    $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
     $moneyBox = 'flex min-w-0 items-center rounded-md border border-border-input bg-surface-muted focus-within:border-primary-text has-aria-invalid:border-danger-text';
     $fold = 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-small text-text';

@@ -33,6 +33,7 @@ use Illuminate\Support\Str;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
 });
@@ -64,7 +65,7 @@ it('lists admin entries on a flat query budget (no N+1 across rows)', function (
     // creator columns) and ONE grouped status-count (tabs + trash). All flat: an N+1 would
     // scale with the 10 seeded rows and blow past this; the no-growth guarantee is additionally
     // pinned in PagesIndexTest ("renders at a flat query budget regardless of row count").
-    expect($count)->toBeLessThanOrEqual(24); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+    expect($count)->toBeLessThanOrEqual(25); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('lists admin entries on the same budget for a member who may edit only their own records', function (): void {
@@ -87,7 +88,7 @@ it('lists admin entries on the same budget for a member who may edit only their 
     $count = countQueries(fn () => $this->actingAs($author)->get('http://a.test/admin/content')->assertOk());
 
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($count)->toBeLessThanOrEqual(25); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
+    expect($count)->toBeLessThanOrEqual(26); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('lists admin catalog on a flat query budget (no N+1 across rows)', function (): void {
@@ -161,7 +162,7 @@ it('keeps the catalog list flat with a search, a sort and a second page, whateve
     // 10 rows on the page either way: twice the products must not add a single query. The search adds
     // one statement to the list without it: the word counts that choose its shape (ProductListQuery::whereWords)
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($more)->toBe($count)->and($count)->toBe(20);
+    expect($more)->toBe($count)->and($count)->toBe(21); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the catalog list flat for a member who manages products, with every row menu drawn, on a second page, whatever the number of rows', function (): void {
@@ -196,7 +197,7 @@ it('keeps the catalog list flat for a member who manages products, with every ro
     // the status menu, the labels, the Trash, the quick edits and the Xem button are decided from the rows already loaded: twice the products adds no query
     // (the search adds one statement, its word counts, to the list without it)
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($more)->toBe($count)->and($count)->toBe(19);
+    expect($more)->toBe($count)->and($count)->toBe(20); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the catalog list flat with every filter on and a second page, whatever the number of rows and categories', function (): void {
@@ -254,7 +255,7 @@ it('keeps the catalog list flat with every filter on and a second page, whatever
 
     // twice the products and categories must not add a single query, and the page still shows 10 rows
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($rendered)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(19);
+    expect($rendered)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(20); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the catalog list flat with every cell and column drawn, on a second page, whatever the number of rows', function (): void {
@@ -314,14 +315,14 @@ it('keeps the catalog list flat with every cell and column drawn, on a second pa
 
     // twice the rows: not one more query, and the page still shows 10 rows
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(18);
+    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(19); // +1: the account menu's security reminder (one passkey lookup on this address)
 
     // past the cap the value counts are skipped and the page costs exactly one statement less
     config(['admin.catalog_list_cap' => 20]);
     $this->actingAs($viewer)->get($url)->assertOk();
     $past = countQueries(fn () => $this->actingAs($viewer)->get($url)->assertOk());
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($past)->toBe(17);
+    expect($past)->toBe(18); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('reads the category chain of a full-path address in a fixed number of queries, with a three-level tree, whatever the number of rows', function (): void {
@@ -371,7 +372,7 @@ it('reads the category chain of a full-path address in a fixed number of queries
 
     // the chain adds two queries per level above the main category (the parents, then their names): two levels, four queries, for the whole page
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(21);
+    expect($shown)->toBe(10)->and($more)->toBe($count)->and($count)->toBe(22); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('pages the Trash of products by cursor on the deletion time, forward and back, meeting each row once', function (): void {
@@ -425,7 +426,7 @@ it('lists admin members on a flat query budget (no N+1 across rows)', function (
 
     // 14 for the list itself + 1 for the "Lời mời" tab label (its waiting invitations, read up to 99 + 1)
     // + 1: the top bar's bell reads the unread count (one bounded query on every admin page)
-    expect($count)->toBe(16);
+    expect($count)->toBe(17); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('lists the roles on a flat query budget, whatever the number of roles and members', function (): void {
@@ -498,7 +499,7 @@ it('keeps the members list flat with a search, a role filter and a second page, 
     // 20 rows on the page either way: the site's membership growing more than six-fold adds no query.
     // 16 for the list + the "Lời mời" tab label (up to 99 + 1 rows) + the mails of the last 24 hours (an inviter's near-limit note)
     // + 1: the top bar's bell reads the unread count
-    expect($many)->toBe($few)->and($few)->toBe(19);
+    expect($many)->toBe($few)->and($few)->toBe(20); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the invitations view flat whatever the number of invitations', function (): void {
@@ -534,7 +535,7 @@ it('keeps the invitations view flat whatever the number of invitations', functio
     // the counts per state, the role filter's counts, one keyset page with its roles and inviters, and
     // the inviters still on the site, the page's category limits (one read; their names only when
     // any), and the top bar's bell: 170 more invitations add no query
-    expect($many)->toBe($few)->and($few)->toBe(21);
+    expect($many)->toBe($few)->and($few)->toBe(22); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 // The posts list answers each row's actions (status menu, send for review, duplicate, trash) from what
@@ -570,12 +571,13 @@ it('lists posts on an absolute query ceiling for a publisher, a sender and an ow
 
     expect($load())->toBeLessThanOrEqual($ceiling);
 })->with([
-    'publisher 10' => [10, 'publisher', 21],
-    'publisher 20' => [20, 'publisher', 21],
-    'sender 10' => [10, 'sender', 21],
-    'sender 20' => [20, 'sender', 21],
-    'own-only 10' => [10, 'own', 20],
-    'own-only 20' => [20, 'own', 20],
+    // +1: the account menu's security reminder (one passkey lookup on this address)
+    'publisher 10' => [10, 'publisher', 22],
+    'publisher 20' => [20, 'publisher', 22],
+    'sender 10' => [10, 'sender', 22],
+    'sender 20' => [20, 'sender', 22],
+    'own-only 10' => [10, 'own', 21],
+    'own-only 20' => [20, 'own', 21],
 ]);
 
 // In a section that runs an approval workflow, each row's moves (the pill's menu) and the bulk bar's are read
@@ -614,4 +616,4 @@ it('lists governed posts with every row\'s workflow moves on a flat query budget
 
     // the ungoverned list's 21, plus the stages and the moves (and, for a sender, the role card's reading of the flow)
     expect($load(10))->toBe($load(20))->toBeLessThanOrEqual($ceiling);
-})->with(['approver' => ['approver', 24], 'sender' => ['sender', 26]]);
+})->with(['approver' => ['approver', 25], 'sender' => ['sender', 27]]); // +1: the account menu's security reminder (one passkey lookup on this address)

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Storefront\Support\ThirdPartyCode;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\StorefrontSettings;
 
 /**
@@ -33,6 +34,9 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *  - holds Google Ads back entirely (basic mode: nothing loads, no id is sent) until a consent
  *    update grants ad_storage — which the website's consent banner (Consent\ConsentBanner) sends
  *    when the visitor allows ads.
+ *
+ * Nothing either where the website's plan lacks `tracking.integrations` (the free trial): its tools stay
+ * stored, unprinted (SiteIntegrations::FEATURE_INTEGRATIONS, read in the same query as the tools).
  *
  * Reads the website's switched-on Google tools in one query, once per request, only when the partial
  * asks and only for a website whose «Tích hợp» screen was ever saved: that save writes the tools and
@@ -188,12 +192,15 @@ final class GoogleTag
      */
     private function tagsFor(mixed $stored): array|false
     {
-        if (! is_array($stored)) {
+        if (! is_array($stored) || ! app(CurrentSite::class)->hasId()) {
             return false;
         }
 
+        // the plan's tracking.integrations rides the same read (SiteIntegrations::allowedColumn())
+        [$allowed, $bindings] = SiteIntegrations::allowedColumn();
         $rows = SiteIntegration::query()
             ->select(['id', 'provider', 'public_id', 'load_strategy'])
+            ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
             ->whereIn('provider', self::TOOLS)
             ->whereNotNull('public_id')
@@ -203,6 +210,10 @@ final class GoogleTag
         $config = [];
         $now = false;
         foreach ($rows as $row) {
+            // a website without the feature keeps its tools but prints none of them
+            if (! SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'))) {
+                return false;
+            }
             $id = (string) $row->public_id;
             // checked again here: a hand-edited row can put nothing but a well-formed id into a page
             if (! TrackingProviders::accepts($row->provider, $id)) {

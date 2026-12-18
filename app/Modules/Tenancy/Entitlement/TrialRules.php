@@ -28,7 +28,9 @@ use Illuminate\Support\Facades\DB;
  *  - `users.max`: SiteHeadcount, for every plan;
  *  - `seo.indexable`: SiteSeo (noindex on every page, robots.txt closed, no sitemap), its value riding the
  *    storefront's one settings read (indexableExpression(), indexableFrom());
- *  - `trial.ads_after_days`: adsFrom(), for the platform ad block (not built: no design yet).
+ *  - `trial.ads_after_days`: adsFrom(), for the platform ad block (not built: no design yet);
+ *  - `trial.form_submissions_monthly`: how many leads a month may email the website's owner; past it a lead
+ *    is still kept and listed, only its email is not sent (Forms' TrialLeadMails, through hasRoom()).
  *
  * No site context → the registry defaults (no cap, indexable, no ad), as Entitlement answers.
  */
@@ -45,6 +47,8 @@ final readonly class TrialRules
     public const string INDEXABLE = 'seo.indexable';
 
     public const string ADS = 'trial.ads_after_days';
+
+    public const string FORM_LEADS = 'trial.form_submissions_monthly';
 
     /**
      * "On the free trial" as one SQL condition on a `sites` row named `s`: the plan it carries, else its
@@ -81,6 +85,12 @@ final readonly class TrialRules
     public function accountsMax(): int
     {
         return $this->limit(self::ACCOUNTS);
+    }
+
+    /** How many leads a month may email the website's owner (TrialLeadMails); the registry default is no cap. */
+    public function formLeadsMonthly(): int
+    {
+        return $this->limit(self::FORM_LEADS);
     }
 
     /** Whether the website's plan lets search engines find it (the website's own «Cho Google tìm thấy» setting comes on top, SiteSeo). */
@@ -162,7 +172,7 @@ final readonly class TrialRules
     }
 
     /**
-     * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS) on the current website. Call it in
+     * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS, FORM_LEADS) on the current website. Call it in
      * the transaction that writes the row, before the write. A website without a cap (every plan but the
      * trial) costs one query and waits for nobody. A capped one takes the cap's lock for the website,
      * held to the end of the transaction, so two saves cannot both take the last place, then counts the

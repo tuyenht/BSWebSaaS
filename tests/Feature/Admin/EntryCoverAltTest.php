@@ -185,6 +185,41 @@ describe('the editor', function (): void {
         });
     });
 
+    it('never puts the kept words on a picture they do not describe', function (array $copy, string $stands): void {
+        $user = coverAltEditor();
+
+        app(Tenancy::class)->enter(1, function () use ($user, $copy, $stands): void {
+            $cover = coverAltMedia();
+            $page = coverAltPage($cover, 'Ảnh của bạn');
+            $copy = array_map(fn (mixed $v): mixed => $v === 'same' ? $cover->ulid : ($v === 'key' ? $cover->storage_key : $v), $copy);
+
+            Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
+                ->call('restoreKept', ['coverAlt' => 'Chữ giữ lại', ...$copy])
+                ->assertSet('coverUlid', $cover->ulid)
+                ->assertSet('coverAlt', $stands);
+        });
+    })->with([
+        'the kept form had another cover it never changed' => [['coverUlid' => '01J00000000000000000000000', 'coverTouched' => false], 'Ảnh của bạn'],
+        'an older copy without a cover' => [['coverUlid' => ''], 'Ảnh của bạn'],
+        'a copy naming a key of another picture' => [['coverImageKey' => 'a/library/khac.png'], 'Ảnh của bạn'],
+        'the same cover' => [['coverUlid' => 'same', 'coverTouched' => false], 'Chữ giữ lại'],
+        'the same cover by its key' => [['coverImageKey' => 'key'], 'Chữ giữ lại'],
+    ]);
+
+    it('puts the kept words back with the other picture the kept form had chosen', function (): void {
+        $user = coverAltEditor();
+
+        app(Tenancy::class)->enter(1, function () use ($user): void {
+            $page = coverAltPage(coverAltMedia(), 'Ảnh của bạn');
+            $other = coverAltOtherMedia();
+
+            Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
+                ->call('restoreKept', ['coverUlid' => $other->ulid, 'coverTouched' => true, 'coverAlt' => 'Chữ giữ lại'])
+                ->assertSet('coverUlid', $other->ulid)
+                ->assertSet('coverAlt', 'Chữ giữ lại');
+        });
+    });
+
     it('refuses words longer than the column or holding markup, and keeps the stored ones', function (string $words, string $message): void {
         $user = coverAltEditor();
 

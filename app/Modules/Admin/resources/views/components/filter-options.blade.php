@@ -31,7 +31,7 @@
     </div>
 @endif
 @foreach ($section['options'] as $option)
-    <label @class([
+    <label wire:key="{{ $name }}-{{ $option['value'] }}" @class([
         'flex min-h-menu-row cursor-pointer items-center gap-2.5 py-1.5 pe-4 text-body text-text hover:bg-surface-hover has-checked:font-bold any-pointer-coarse:min-h-menu-row-touch',
         match (min(2, max(0, (int) ($option['depth'] ?? 0)))) { 1 => 'ps-8', 2 => 'ps-12', default => 'ps-4' },
         'border-t border-border' => $option['divider'] ?? false,

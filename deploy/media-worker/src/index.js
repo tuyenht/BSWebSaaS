@@ -80,8 +80,10 @@ export default {
     const moved = await movedTo(env, ctx, url.origin, key);
     if (moved !== null) return redirect(moved, url.search);
 
-    // (b) No width, or not a raster image → the raw master (canonical / L2 fallback).
-    if (width === null || !type.startsWith('image/')) return serveRaw(request, env, key, type);
+    // (b) No width, not an image, or a vector picture (sharp at any size, nothing to resize) → the raw
+    // master (canonical / L2 fallback). An svg is sent under the safety headers like every answer, so
+    // opened on its own it can run no script.
+    if (width === null || !type.startsWith('image/') || type === 'image/svg+xml') return serveRaw(request, env, key, type);
 
     // (c) Width → transform via cf.image to the client's best format, sourced from the internal raw
     // path. Format is an explicit transform param (not 'auto'), so Cloudflare's image cache splits
@@ -99,8 +101,9 @@ export default {
       return shortLived(await serveRaw(request, env, key, type));
     }
 
-    // Only raster output we asked for or that cf.image passes through; anything else (an svg, a
-    // body that is not an image) falls back to the master under its extension's type.
+    // Only raster output we asked for or that cf.image passes through; anything else (a vector or a
+    // body that is not an image, from a raster master that did not transform) falls back to the
+    // master under its extension's type. An svg master never gets here: (b) serves it as itself.
     const outType = (resp.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (!RASTER.has(outType)) return shortLived(await serveRaw(request, env, key, type));
     const headers = new Headers();

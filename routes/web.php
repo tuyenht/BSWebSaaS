@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
@@ -90,6 +91,7 @@ use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
+use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -139,13 +141,17 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('platform.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
-            $user = User::find($id);
+            // the signature first: an unsigned request never reaches the users table
+            abort_unless($request->hasValidSignature(), 403);
+            $user = User::fromVerifyLink($id);
 
-            if (! $request->hasValidSignature() || ! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
+            if (! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
                 abort(403);
             }
 
@@ -221,6 +227,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
+        // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
+        // controller asks platform.audit.view and "not a support session" itself.
+        Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
@@ -264,7 +273,13 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::post('/hint-preference', [HintPreferenceController::class, 'store'])->name('platform.hint.dismiss');
         // "Tiếp tục làm việc" in the session-ending dialog: a signed-in request keeps the session.
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('platform.session.ping');
+    });
 
+// Console sign-out: anyone signed in on this host may sign out, operator or not (a platform role
+// removed while signed in), with only `auth` and the form token; it still drops this device's entry.
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', 'auth', 'auth.session', SetLocale::class, TrackSignedInDevice::class])
+    ->group(function (): void {
         Route::post('/logout', function () {
             Auth::logout();
             request()->session()->invalidate();
@@ -313,6 +328,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('admin.session.state');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->name('admin.otp.challenge');
 
         // Member invitation link (mailed). Open to guests AND signed-in users: the page itself
@@ -354,9 +371,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Email verification link target (signed, no auth — verification happens BEFORE the
         // email+password login is allowed to complete).
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
-            $user = User::find($id);
+            // the signature first: an unsigned request never reaches the users table
+            abort_unless($request->hasValidSignature(), 403);
+            $user = User::fromVerifyLink($id);
 
-            if (! $request->hasValidSignature() || ! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
+            if (! $user || ! hash_equals(sha1($user->getEmailForVerification()), $hash)) {
                 abort(403);
             }
 
@@ -408,6 +427,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
         Route::get('/settings/catalog', CatalogSettings::class)->middleware('can:settings.manage')->name('admin.settings.catalog');
         Route::get('/settings/integrations', IntegrationsSettings::class)->middleware('can:settings.manage')->name('admin.settings.integrations');
+        // «Xem trước trên website» of the cookie notice: the home page with the bar in the member's unsaved
+        // words, inert (no choice sent or kept). settings.manage, like the words themselves.
+        Route::get('/settings/integrations/consent-preview', ConsentNoticePreviewController::class)->middleware('can:settings.manage')->name('admin.settings.integrations.consent-preview');
         Route::get('/settings/floating-contact', FloatingContactSettings::class)->middleware('can:settings.manage')->name('admin.settings.floating-contact');
         // Maintenance mode and the other owner-only switches: every holder of settings.manage may open
         // it, only the website's owner may change it (the component checks that on every action).
@@ -544,7 +566,17 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/media/upload', [MediaUploadController::class, 'upload'])->middleware('can:media.upload')->name('admin.media.upload');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');
+    });
 
+// ── Tenant admin — sign-out. Anyone signed in on this host may sign out, member of this website or
+//    not (a role removed while signed in, a session «Xoá và thoát» finds still signed in): it needs
+//    only `auth` and the form token. It runs in the website's context (SetCurrentSite: the support
+//    session's end is recorded there), still ends a support session that is over and still drops this
+//    device's entry (TrackSignedInDevice), but no address limit, no state of the website (paused,
+//    suspended) and no membership stops it, and it resumes or records nothing. ─────────────────────
+Route::prefix(config('admin.prefix', 'admin'))
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, 'auth', 'auth.session', SetLocale::class, TrackSignedInDevice::class])
+    ->group(function (): void {
         Route::post('/logout', function () {
             if (app(SupportSession::class)->active()) {
                 Audit::record('support.session.ended', ['meta' => ['why' => 'logged_out']]);

@@ -12,6 +12,7 @@ use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Models\Entry;
@@ -85,6 +86,10 @@ final class ReviewInbox extends Component
     /** Hard ceiling on how much of the queue is hydrated in one request (see waiting()). */
     private const int MAX_QUEUE = 500;
 
+    private const string SORT_WAIT = 'wait';
+
+    private const string SORT_NEW = 'new';
+
     /** Longest reason a move may carry (the same limit as the posts list's reason dialog). */
     private const int NOTE_MAX = 2000;
 
@@ -103,6 +108,10 @@ final class ReviewInbox extends Component
 
     #[Url(as: 'type', except: '')]
     public string $sectionFilter = '';
+
+    /** 'wait' = the post that has waited longest first (default, the order people review in); 'new' = newest first. Anything else reads as the default. */
+    #[Url(as: 'sort', except: 'wait')]
+    public string $sort = self::SORT_WAIT;
 
     /** The post open in the reader (ulid — never a raw id); validated against the queue, and
      *  #[Locked] so a crafted payload cannot make the client's value load-bearing. */
@@ -196,6 +205,14 @@ final class ReviewInbox extends Component
      */
     protected ?EloquentCollection $waitingMemo = null;
 
+    /**
+     * Per section key, how many posts the search leaves, for the whole queue ('all') and for the ones handed to me ('mine');
+     * filled with the memo above, from the same pass.
+     *
+     * @var array{all: array<string, int>, mine: array<string, int>}
+     */
+    protected array $sectionTally = ['all' => [], 'mine' => []];
+
     /** The guide («Hướng dẫn») is printed on the screen's first draw only (a redraw keeps it, wire:ignore). */
     private bool $guideDue = false;
 
@@ -255,6 +272,18 @@ final class ReviewInbox extends Component
 
     public function updatedSectionFilter(): void
     {
+        $this->resetList();
+    }
+
+    public function updatedSort(): void
+    {
+        $this->resetList();
+    }
+
+    /** The order menu's choice; a key it does not know leaves the default order. */
+    public function setSort(string $key): void
+    {
+        $this->sort = $key === self::SORT_NEW ? self::SORT_NEW : self::SORT_WAIT;
         $this->resetList();
     }
 
@@ -729,6 +758,8 @@ final class ReviewInbox extends Component
             return Cast::string(__('admin.inbox.err_stale'));
         } catch (AuthorizationException) {
             return Cast::string(__('admin.wfb.err_forbidden'));
+        } catch (IncompleteLegalDocumentException $refused) {
+            return $refused->getMessage();   // names what the document still lacks
         } catch (RouteConflictException) {
             return Cast::string(__('admin.inbox.err_slug'));
         } catch (EntryNotGovernedException) {
@@ -933,7 +964,8 @@ final class ReviewInbox extends Component
             'total' => $visible->count(),
             'queueCount' => $this->waiting()->count(),
             'mineCount' => $this->mineCount(),
-            'sections' => $this->loadFailed ? [] : $this->sectionOptions(),
+            'sectionPanel' => $this->loadFailed || count($this->sectionOptions()) < 2 ? [] : $this->sectionPanel($this->sectionOptions()),
+            'sortOn' => $this->sort === self::SORT_NEW ? self::SORT_NEW : self::SORT_WAIT,
             'reader' => $entry instanceof Entry ? $this->reader($entry) : null,
             'loadFailed' => $this->loadFailed,
             'bulk' => $this->bulkBar(),
@@ -1014,8 +1046,32 @@ final class ReviewInbox extends Component
         ];
     }
 
+    /** The section the list is narrowed to; a key from the address bar that is not one of this person's sections reads as «all». */
+    private function activeSection(): string
+    {
+        return $this->sectionFilter !== '' && array_key_exists($this->sectionFilter, $this->sectionOptions()) ? $this->sectionFilter : '';
+    }
+
     /**
-     * Everything waiting for this actor, newest movement first.
+     * The «Thể loại» panel's section for the shared filter panel: one choice, «all» first, each with the posts waiting in it.
+     *
+     * @param  array<string, string>  $sections
+     * @return list<array<string, mixed>>
+     */
+    private function sectionPanel(array $sections): array
+    {
+        $this->waiting();   // fills the tally
+        $tally = $this->sectionTally[$this->tab === 'mine' ? 'mine' : 'all'];
+        $options = [['value' => '', 'label' => __('admin.inbox.all_types'), 'count' => array_sum($tally)]];
+        foreach ($sections as $key => $label) {
+            $options[] = ['value' => $key, 'label' => $label, 'count' => $tally[$key] ?? 0];
+        }
+
+        return [['key' => 'type', 'label' => __('admin.inbox.type_label'), 'icon' => 'ri-folder-2-line', 'model' => 'sectionFilter', 'value' => $this->activeSection(), 'default' => '', 'keep_empty' => true, 'options' => $options]];
+    }
+
+    /**
+     * Everything waiting for this actor, longest-waiting first by default (newest movement first with the «Mới gửi trước» order).
      *
      * The list is a QUEUE, not an archive: it only ever holds posts parked mid-flow, so it is
      * small and bounded by how fast a team works through it. That is why "Tải thêm" grows a
@@ -1045,7 +1101,7 @@ final class ReviewInbox extends Component
         // there is no tenant context left to render under.
         $level = DB::transactionLevel();
         try {
-            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE)['entries']);
+            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE, oldestFirst: $this->sort !== self::SORT_NEW)['entries']);
         } catch (PDOException $failed) {   // QueryException and DeadlockException are PDOExceptions
             if (DB::transactionLevel() < $level) {
                 throw $failed;
@@ -1062,21 +1118,30 @@ final class ReviewInbox extends Component
         $term = trim(mb_strtolower($this->search));
         $locale = app(SiteLocale::class)->default();
 
-        $filtered = $entries->filter(function (Entry $entry) use ($term, $locale): bool {
-            if ($this->sectionFilter !== '' && $this->sectionKey($entry) !== $this->sectionFilter) {
-                return false;
+        $section = $this->activeSection();
+        $me = $this->actor()->id;
+        $this->sectionTally = ['all' => [], 'mine' => []];
+
+        $filtered = $entries->filter(function (Entry $entry) use ($term, $locale, $section, $me): bool {
+            if ($term !== '') {
+                $translation = $entry->translationFor($locale);
+                $author = $entry->author;
+                $title = mb_strtolower($translation instanceof EntryTranslation ? $translation->title : '');
+                $authorName = mb_strtolower($author instanceof User ? $author->name : '');
+
+                if (! str_contains($title, $term) && ! str_contains($authorName, $term)) {
+                    return false;
+                }
             }
 
-            if ($term === '') {
-                return true;
+            // the panel's counts follow the search but not the chosen section, so each one says what choosing it shows
+            $key = $this->sectionKey($entry) ?? '';
+            $this->sectionTally['all'][$key] = ($this->sectionTally['all'][$key] ?? 0) + 1;
+            if ($entry->assigned_to === $me) {
+                $this->sectionTally['mine'][$key] = ($this->sectionTally['mine'][$key] ?? 0) + 1;
             }
 
-            $translation = $entry->translationFor($locale);
-            $author = $entry->author;
-            $title = mb_strtolower($translation instanceof EntryTranslation ? $translation->title : '');
-            $authorName = mb_strtolower($author instanceof User ? $author->name : '');
-
-            return str_contains($title, $term) || str_contains($authorName, $term);
+            return $section === '' || $key === $section;
         })->values();
 
         /** @var EloquentCollection<int, Entry> $result */

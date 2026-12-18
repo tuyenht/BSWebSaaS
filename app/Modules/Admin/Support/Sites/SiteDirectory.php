@@ -22,13 +22,20 @@ use Illuminate\Support\Facades\DB;
  * customer by design, behind its own permission, and never enters a tenant context.
  *
  * Built for 10,000+ websites:
- * - pages move by the last row seen, newest first, on the identity key alone (`sites.id`, which is
- *   creation order and unique, so two websites created in the same instant never tie), served by the
- *   primary key; never by counting or skipping rows. The URL carries that row's ulid, never its id;
+ * - pages move by the last row seen, never by counting or skipping rows, in the order chosen (SORTS,
+ *   board 04 «Sắp xếp»): newest first on the identity key alone (`sites.id`, which is creation order and
+ *   unique, so two websites created in the same instant never tie; the primary key); the name A → Z in
+ *   the Vietnamese alphabet (name COLLATE "vi-VN-x-icu", id; sites_name_vi_order_index); or by customer
+ *   A → Z, a customer's websites by name (the customers walked on tenants_name_vi_order_index, each one's
+ *   websites reached on sites_tenant_id_live_index and sorted among themselves). The URL carries that
+ *   row's ulid, never its id, and the row's values are read again from the database;
  * - a page reads only the columns its rows show, then its customers, types and domains in one query
  *   each (eager loads), whatever the page size;
  * - the status groups and the type and plan filters' counts come from one GROUP BY over the
- *   websites matching the search (statuses x types x plans: a handful of groups), summed here.
+ *   websites matching the search (statuses x types x plans: a handful of groups), summed here;
+ * - the domain filter is the row badge's own rule (domainState) as EXISTS tests on the website's
+ *   domains, each served by the (site_id, hostname) index; its options carry no counts (a count per
+ *   state would be one more pass over every website's domains).
  *
  * Search ignores diacritics and case (VietnameseFold) over the website's name (the trigram index on
  * sites.name) and its customer's name (the trigram index on tenants.name); a six-character text is
@@ -43,6 +50,27 @@ final class SiteDirectory
     public const array PER_PAGE = [10, 20, 50];
 
     public const int SEARCH_MAX = 100;
+
+    public const string SORT_NEW = 'new';
+
+    public const string SORT_AZ = 'az';
+
+    public const string SORT_CUSTOMER = 'kh';
+
+    /** @var list<string> the orders the list offers; the first is the default (newest first) */
+    public const array SORTS = [self::SORT_NEW, self::SORT_AZ, self::SORT_CUSTOMER];
+
+    /** A name in the Vietnamese alphabet: word for word the indexes' collation, after the column. */
+    private const string VI = ' collate "vi-VN-x-icu"';
+
+    /**
+     * The domain filter's options, in the board's order: the four states a row's badge says
+     * (domainState), and `sub`, a website with no customer name of its own (only its platform address).
+     */
+    public const array DOMAIN_STATES = ['ip', 'wait', 'broken', 'stopped', 'sub'];
+
+    /** A customer name of the website that serves it (not a spelling that only redirects): what domainState() reads. */
+    private const string OWN_NAME = "domains.site_id = sites.id and domains.kind = 'custom' and not domains.is_redirect";
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
@@ -75,40 +103,50 @@ final class SiteDirectory
     public const array DOMAIN_COLUMNS = ['id', 'site_id', 'hostname', 'kind', 'is_primary', 'is_redirect', 'verified_at', 'failing_since', 'pointing_method'];
 
     /**
-     * One page of websites, newest first, with the list's counts under the same search.
+     * One page of websites in the order $sort (SORTS; anything else reads as the default), with the
+     * list's counts under the same search.
      *
      * @param  list<int>  $types  site type ids
      * @param  list<int>  $plans  plan ids (the customer's plan)
+     * @param  list<string>  $domains  DOMAIN_STATES keys: a website whose badge says one of them
      * @return array{rows: Collection<int, Site>, older: string|null, newer: string|null, groups: array<string, int>, types: array<int, int>, plans: array<int, int>}
      */
-    public function page(string $search, string $status, array $types, array $plans, int $per, string $after, string $before): array
+    public function page(string $search, string $status, array $types, array $plans, int $per, string $after, string $before, array $domains = [], string $sort = self::SORT_NEW): array
     {
+        $sort = in_array($sort, self::SORTS, true) ? $sort : self::SORT_NEW;
         $anchorUlid = $before !== '' ? $before : $after;
         $newer = $before !== '';
-        $anchor = $anchorUlid === '' ? null : Site::query()->withTrashed()->where('ulid', $anchorUlid)->value('id');
+        // the anchor's own values, read from the database (never from the URL); trashed or not: a row moved
+        // to the trash after its page was shown still marks where it ended
+        $anchor = $anchorUlid === '' ? null : DB::table('sites')->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
+            ->where('sites.ulid', $anchorUlid)->first(['sites.id', 'sites.name', 'sites.tenant_id', 'tenants.name as tenant_name']);
         if ($anchor === null) {
             $newer = false;
         }
-        $direction = $newer ? 'asc' : 'desc';
+        $domainTest = self::domainTest($domains);
+        [$order, $seek, $seekBindings] = self::ordered($sort, $newer, $anchor);
 
         $rows = $this->filtered($search)
             ->when($status !== '', fn (Builder $w) => $w->where('sites.status', $status))
             ->when($types !== [], fn (Builder $w) => $w->whereIn('sites.site_type_id', $types))
             ->when($plans !== [], fn (Builder $w) => $w->whereIn('sites.tenant_id', Tenant::query()->withTrashed()->select('id')->whereIn('plan_id', $plans)))
-            ->when($anchor !== null, fn (Builder $w) => $w->where('sites.id', $newer ? '>' : '<', Cast::int($anchor)))
+            ->when($domainTest !== null, fn (Builder $w) => $w->whereRaw($domainTest ?? 'true'))
+            // «Theo khách hàng» orders by the customer's name: its row comes in the page's statement
+            ->when($sort === self::SORT_CUSTOMER, fn (Builder $w) => $w->join('tenants', 'tenants.id', '=', 'sites.tenant_id'))
+            ->when($seek !== null, fn (Builder $w) => $w->whereRaw($seek ?? 'true', $seekBindings))
             ->select(self::PICKED)
             ->with([
                 'tenant' => fn (BelongsTo $q) => $q->withTrashed()->select(['id', 'ulid', 'name', 'plan_id']),
                 'siteType' => fn (BelongsTo $q) => $q->select(['id', 'key', 'label']),
                 'domains' => fn (HasMany $q) => $q->select(self::DOMAIN_COLUMNS)->orderBy('id'),
             ])
-            ->orderBy('sites.id', $direction)
+            ->orderByRaw($order)
             ->limit($per + 1)
             ->get();
 
         if ($anchor !== null && $rows->isEmpty()) {
             // a page link gone stale (nothing older or newer any more): the first page
-            return $this->page($search, $status, $types, $plans, $per, '', '');
+            return $this->page($search, $status, $types, $plans, $per, '', '', $domains, $sort);
         }
 
         $more = $rows->count() > $per;
@@ -125,8 +163,50 @@ final class SiteDirectory
             'rows' => $rows,
             'older' => $hasOlder && $rows->isNotEmpty() ? $rows->last()->ulid : null,
             'newer' => $hasNewer && $rows->isNotEmpty() ? $rows->first()->ulid : null,
-            ...$this->tally($this->groups($search), $types, $plans),
+            ...$this->tally($this->groups($search, $domains), $types, $plans),
         ];
+    }
+
+    /**
+     * The order's ORDER BY (read backward for the page before the anchor: every key and the comparison
+     * flipped together) and the rows after the anchor in it, with that test's bindings (null: no anchor).
+     *  - SORT_NEW: sites.id alone.
+     *  - SORT_AZ: (name, id) as one row comparison, on sites_name_vi_order_index.
+     *  - SORT_CUSTOMER: (customer name, customer id, website name, website id), all ascending. The full row
+     *    comparison spans two tables, so no index can take it; it comes with the customers' pair compared
+     *    on its own (>= the anchor's customer), which tenants_name_vi_order_index takes as its range.
+     *
+     * @return array{0: literal-string, 1: literal-string|null, 2: list<mixed>}
+     */
+    private static function ordered(string $sort, bool $backward, ?object $anchor): array
+    {
+        $site = 'sites.name'.self::VI;
+        $customer = 'tenants.name'.self::VI;
+        [$keys, $descending] = match ($sort) {
+            self::SORT_AZ => [[$site, 'sites.id'], false],
+            self::SORT_CUSTOMER => [[$customer, 'tenants.id', $site, 'sites.id'], false],
+            default => [['sites.id'], true],
+        };
+        $way = $descending !== $backward ? ' desc' : ' asc';
+        $parts = [];
+        foreach ($keys as $key) {
+            $parts[] = $key.$way;
+        }
+        $order = implode(', ', $parts);
+        if ($anchor === null) {
+            return [$order, null, []];
+        }
+        $op = $descending !== $backward ? '<' : '>';
+        $id = Cast::int($anchor->id ?? null);
+        $name = Cast::string($anchor->name ?? null);
+
+        return match ($sort) {
+            self::SORT_AZ => [$order, "({$site}, sites.id) {$op} (?, ?)", [$name, $id]],
+            self::SORT_CUSTOMER => [$order, "({$customer}, tenants.id) {$op}= (?, ?) and ({$customer}, tenants.id, {$site}, sites.id) {$op} (?, ?, ?, ?)",
+                [Cast::string($anchor->tenant_name ?? null), Cast::int($anchor->tenant_id ?? null),
+                    Cast::string($anchor->tenant_name ?? null), Cast::int($anchor->tenant_id ?? null), $name, $id]],
+            default => [$order, "sites.id {$op} ?", [$id]],
+        };
     }
 
     /**
@@ -445,6 +525,44 @@ final class SiteDirectory
         return null;
     }
 
+    /**
+     * The domain filter as one SQL test on `sites` (null for no filter): the states chosen, OR-ed, each the
+     * same rule as domainState() — a website's badge is its most urgent name (stopped, broken, wait, ip), so
+     * each state is "has a name in it and none in a more urgent one". Only fixed text: the keys are
+     * matched against DOMAIN_STATES, never put in the SQL.
+     *
+     * @param  list<string>  $states
+     * @return literal-string|null
+     */
+    private static function domainTest(array $states): ?string
+    {
+        $has = self::hasOwnName(...);
+        $stopped = 'domains.verified_at is null and domains.failing_since is not null';
+        $tests = [
+            'stopped' => $has($stopped),
+            'broken' => $has('domains.verified_at is not null and domains.failing_since is not null').' and not '.$has($stopped),
+            // stopped or broken: any failing streak
+            'wait' => $has('domains.verified_at is null and domains.failing_since is null').' and not '.$has('domains.failing_since is not null'),
+            'ip' => $has("domains.verified_at is not null and domains.failing_since is null and domains.pointing_method = 'a_record'")
+                .' and not '.$has('(domains.verified_at is null or domains.failing_since is not null)'),
+            'sub' => 'not exists (select 1 from domains where '.self::OWN_NAME.')',
+        ];
+        $chosen = array_values(array_intersect_key($tests, array_flip($states)));
+
+        return $chosen === [] ? null : '(('.implode(') or (', $chosen).'))';
+    }
+
+    /**
+     * Whether the website has a name of its own (OWN_NAME) passing $test.
+     *
+     * @param  literal-string  $test
+     * @return literal-string
+     */
+    private static function hasOwnName(string $test): string
+    {
+        return 'exists (select 1 from domains where '.self::OWN_NAME.' and '.$test.')';
+    }
+
     /** Typed, but too long a text is cut to SEARCH_MAX. */
     public static function needle(string $search): string
     {
@@ -487,13 +605,17 @@ final class SiteDirectory
     }
 
     /**
-     * How many websites match $search in each (status, type, customer plan): one GROUP BY.
+     * How many websites match $search (and the domain filter) in each (status, type, customer plan): one GROUP BY.
      *
+     * @param  list<string>  $domains
      * @return list<array{status: string, type: int|null, plan: int|null, n: int}>
      */
-    private function groups(string $search): array
+    private function groups(string $search, array $domains): array
     {
-        $rows = $this->filtered($search)->toBase()
+        $domainTest = self::domainTest($domains);
+        $rows = $this->filtered($search)
+            ->when($domainTest !== null, fn (Builder $w) => $w->whereRaw($domainTest ?? 'true'))
+            ->toBase()
             ->leftJoin('tenants', 'tenants.id', '=', 'sites.tenant_id')
             ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, count(*) as n')
             ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id')

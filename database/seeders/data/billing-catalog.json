@@ -85,7 +85,8 @@
   "trial.ads_after_days": 15,
   "trial.footer_notice": true,
   "trial.readonly": true,
-  "seo.indexable": false
+  "seo.indexable": false,
+  "tracking.integrations": false
  },
  "features": [
   {
