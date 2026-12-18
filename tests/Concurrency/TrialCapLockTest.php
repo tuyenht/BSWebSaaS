@@ -5,6 +5,9 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\DuplicateEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -15,9 +18,9 @@ use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 /*
- * The free trial caps the pages and posts, and the products, a website holds (TrialRules::hasRoom()):
- * a new row decides "is there room?" under one per-site, per-cap advisory lock taken inside the
- * write's transaction, before it counts. Two writes racing for the last place therefore run one after
+ * The free trial caps the pages and posts, and the products, a website holds, and the leads a month that
+ * email its owner (TrialRules::hasRoom()): a new row decides "is there room?" under one per-site, per-cap
+ * advisory lock taken inside the write's transaction, before it counts (a lead's after its own insert). Two writes racing for the last place therefore run one after
  * the other: the second waits for the first to finish, then counts the cap and is refused.
  *
  * PHP runs one statement at a time, so the race is staged on two real connections (as in
@@ -39,13 +42,13 @@ beforeEach(function (): void {
     app()->setLocale('vi');
     Cache::flush();
 
-    // website 1 on a small trial: room for TCL_CAP pages and posts, and TCL_CAP products
+    // website 1 on a small trial: room for TCL_CAP pages and posts, TCL_CAP products and TCL_CAP lead emails a month
     $admin = DB::connection('pgsql_admin');
     $plan = (int) $admin->table('plans')->insertGetId([
         'key' => 'tcl-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0,
         'created_at' => now(), 'updated_at' => now(),
     ]);
-    foreach (['trial.entries_max' => TCL_CAP, 'trial.products_max' => TCL_CAP] as $key => $value) {
+    foreach (['trial.entries_max' => TCL_CAP, 'trial.products_max' => TCL_CAP, 'trial.form_submissions_monthly' => TCL_CAP] as $key => $value) {
         $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode($value)]);
     }
     $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
@@ -181,4 +184,33 @@ it('lets exactly one of two racing first saves take the last product under the c
 
     expect(tclOnApp($save($categories[1], 'Đồ gá thứ hai')))->toBe(__('catalog.err_cap_full', ['max' => TCL_CAP]))
         ->and(tclHeld('products'))->toBe(TCL_CAP);
+});
+
+it('gives the month\'s last lead email to exactly one of two racing leads, keeping both leads', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $form = Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'notify_emails' => ['sales@anvinh.test'], 'status' => 'active']);
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['message' => 'x'], 'name' => "Khách {$i}", 'status' => 'new']);
+        }
+    });
+
+    // a lead stored as the contact form stores it, then asked whether it may still email the owner
+    // (SubmitForm::notify()), on whichever connection runs it; null when it is emailed
+    $lead = function (): ?string {
+        $kept = FormSubmission::query()->create([
+            'form_id' => Form::query()->value('id'), 'data' => ['message' => 'Cần báo giá'], 'name' => 'Khách mới', 'status' => 'new',
+        ]);
+
+        return app(TrialLeadMails::class)->allows($kept) ? null : 'kept without its email';
+    };
+
+    // the second lead waits for the first one's lock: it neither counts one below the cap nor takes the email
+    [$first, $whileOpen] = tclWhileFirstOpen($lead, $lead);
+    expect($first)->toBeNull()
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('form_submissions'))->toBe(TCL_CAP);
+
+    // run again once the first has committed: it counts the month's emails used up, and is kept without one
+    expect(tclOnApp($lead))->toBe('kept without its email')
+        ->and(tclHeld('form_submissions'))->toBe(TCL_CAP + 1);
 });

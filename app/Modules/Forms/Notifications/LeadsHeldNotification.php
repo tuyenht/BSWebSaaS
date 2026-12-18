@@ -95,11 +95,14 @@ final class LeadsHeldNotification extends Notification implements ShouldQueue
 
     /**
      * Sent only to the addresses the website may mail now (NotifyRecipients::narrow: on the free trial,
-     * verified emails of its members), the plan read here, at send time, inside the website.
+     * verified emails of its members), the plan read here, at send time, inside the website the notice was
+     * built for (NotifyRecipients::within): no website, or another one, sends nothing.
      */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return app(NotifyRecipients::class)->narrow($notifiable);
+        $recipients = app(NotifyRecipients::class);
+
+        return $recipients->within($this->siteId, fn (): bool => $recipients->narrow($notifiable));
     }
 
     /**

@@ -4,6 +4,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -405,6 +406,53 @@ it('sends the hour\'s held-leads email of a trial website only to its verified m
         ->and($paid->routes['mail'])->toBe(['khach.la@example.test']);
 });
 
+it('sends a trial website past its month\'s lead emails no held-leads email either, and one still under it the usual one', function (): void {
+    Queue::fake();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+    tlmPlan(1, 1); // website 1: its one lead email of the month goes to the hour's first lead
+    tlmPlan(2, 5); // website 2: room left this month
+    $held = fn (int $site): int => Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof LeadsHeldNotification
+        && $job->notification->siteId === $site)->count();
+
+    tlmPost();
+    tlmPost(); // past the hour's ceiling, and past the month's lead emails: kept, no digest
+    expect(tlmMails())->toBe(1)->and($held(1))->toBe(0)->and(tlmLeadCount(1))->toBe(2);
+
+    tlmPost('b.test');
+    tlmPost('b.test'); // past the hour's ceiling only: the hour's digest, as before
+    expect(tlmMails(2))->toBe(1)->and($held(2))->toBe(1)->and(tlmLeadCount(2))->toBe(2);
+});
+
+it('sends nothing from a lead notice of no website, and checks one sent at once inside its own', function (): void {
+    tlmPlan(1, null, free: false); // a paid plan would send to every address
+    $lead = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->create([
+        'form_id' => Form::query()->value('id'), 'data' => ['message' => 'x'], 'name' => 'Khách', 'status' => 'new',
+    ]));
+    $form = app(Tenancy::class)->enter(1, fn () => Form::query()->firstOrFail());
+    expect(app(CurrentSite::class)->hasId())->toBeFalse();
+
+    // no website at all: the plan cannot be read, so nothing is sent
+    $to = (new AnonymousNotifiable)->route('mail', ['sales@anvinh.test']);
+    expect(app(NotifyRecipients::class)->narrow($to))->toBeFalse()
+        ->and((new NewLeadNotification($lead, $form, 0, 'http://a.test/admin/forms'))->forCurrentSite(['sales@anvinh.test'])->shouldSend($to, 'mail'))->toBeFalse()
+        ->and((new LeadsHeldNotification('http://a.test/admin/forms'))->forCurrentSite(['sales@anvinh.test'])->shouldSend($to, 'mail'))->toBeFalse()
+        ->and($to->routes['mail'])->toBe(['sales@anvinh.test']);
+
+    // a notice built in website 1 (on the trial now) and sent at once, after the website was left: checked in it
+    tlmPlan(1, null);
+    $member = tlmMember(1);
+    $notices = app(Tenancy::class)->enter(1, fn (): array => [
+        (new NewLeadNotification($lead, $form, 0, 'http://a.test/admin/forms'))->forCurrentSite(['khach.la@example.test', $member->email]),
+        (new LeadsHeldNotification('http://a.test/admin/forms'))->forCurrentSite(['khach.la@example.test', $member->email]),
+    ]);
+    foreach ($notices as $notice) {
+        $to = (new AnonymousNotifiable)->route('mail', ['khach.la@example.test', $member->email]);
+        expect($notice->shouldSend($to, 'mail'))->toBeTrue()
+            ->and($to->routes['mail'])->toBe([$member->email])
+            ->and(app(CurrentSite::class)->hasId())->toBeFalse();
+    }
+});
+
 it('counts on the leads indexes that lead with the website, never past the limit', function (): void {
     tlmPlan(1, 50);
     $admin = DB::connection('pgsql_admin');
@@ -432,7 +480,7 @@ it('counts on the leads indexes that lead with the website, never past the limit
         expect(app(TrialLeadMails::class)->usedUp())->toBeFalse();
 
         expect($sent)->toHaveCount(2); // the kept leads, then the trashed ones
-        foreach ($sent as $statement) {
+        foreach ($sent as $i => $statement) {
             expect($statement['sql'])->toContain('limit')->toContain('"form_submissions"."site_id" = ?');
             $plan = DB::transaction(function () use ($statement): array {
                 DB::statement('SET LOCAL enable_seqscan = off');
@@ -462,6 +510,9 @@ it('counts on the leads indexes that lead with the website, never past the limit
                 ])
                     // the website, and the month from its first moment in Hồ Chí Minh, read as an index range
                     ->and($condition)->toContain('site_id = ')->toContain("'2026-11-30 17:00:00+00'");
+                if ($i === 0) { // the kept leads' scan ends the range before January's first moment in Hồ Chí Minh
+                    expect($condition)->toContain("'2026-12-31 17:00:00+00'");
+                }
             }
         }
     });

@@ -25,9 +25,10 @@ use Illuminate\Support\Facades\DB;
  *
  * What counts: the leads received in the lead's calendar month in the website's time zone (from its first
  * moment, before the next month's) that are not spam, in the Trash too (moving leads there gives no mail
- * back). A lead the owner later marks as spam stops counting. Counted, never past the limit, on the leads indexes that lead with site_id: the kept ones on
- * (site_id, status, created_at) WHERE deleted_at IS NULL, the trashed ones on (site_id, deleted_at) WHERE
- * deleted_at IS NOT NULL (a lead trashed this month was received in it or before), at most limit rows each.
+ * back). A lead the owner later marks as spam stops counting. Counted, never past the limit, on the leads
+ * indexes that lead with site_id: the kept ones on (site_id, status, created_at) WHERE deleted_at IS NULL,
+ * the trashed ones on (site_id, deleted_at) WHERE deleted_at IS NOT NULL (a lead trashed this month was
+ * received in it or before), at most limit rows each.
  *
  * Two leads at once: allows() takes the limit's lock for the website (TrialRules::hasRoom) before it counts,
  * held to the end of the request's transaction, so the second one counts the first once it has committed and
@@ -54,7 +55,8 @@ final readonly class TrialLeadMails
         $month = $this->monthOf($lead->created_at ?? CarbonImmutable::now());
 
         // The lock comes after the lead's insert (hasRoom() asks for it before the write), and cannot deadlock:
-        // its key is taken only here, and the new row stays unseen by the others until this transaction commits.
+        // before it this request has only inserted its own new rows (the lead, its files), and a holder of the
+        // lock waits on none of them: it only counts, and a read never waits on another's uncommitted row.
         return $this->trial->hasRoom(
             TrialRules::FORM_LEADS,
             fn (int $limit): int => $this->received($month, $limit, $lead->id),

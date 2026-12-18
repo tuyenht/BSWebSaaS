@@ -104,11 +104,15 @@ final class NewLeadNotification extends Notification implements ShouldQueue
     /**
      * Sent only while the lead and its form can still be read in this website (RLS + the site scope), and
      * only to the addresses the website may mail now (NotifyRecipients::narrow: on the free trial, verified
-     * emails of its members), the plan read here, at send time.
+     * emails of its members), the plan read here, at send time. Checked inside the website the notice was
+     * built for (NotifyRecipients::within): no website, or another one, sends nothing.
      */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return $this->lead() !== null && $this->leadForm() !== null && app(NotifyRecipients::class)->narrow($notifiable);
+        $recipients = app(NotifyRecipients::class);
+
+        return $recipients->within($this->siteId, fn (): bool => $this->lead() !== null && $this->leadForm() !== null
+            && $recipients->narrow($notifiable));
     }
 
     /**
