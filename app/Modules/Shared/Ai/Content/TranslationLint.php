@@ -90,7 +90,8 @@ final class TranslationLint
             $max = TranslationRules::range($base, $to)[1];
             $length = self::length($answer);
             if (in_array($role, $roles, true) && $length > $max) {
-                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}.");
+                $over = $length - $max;
+                $issues[] = new LintIssue($i, $code, LintSeverity::Block, "The {$what} has {$length} characters, counting every letter, space and punctuation mark: write at most {$max}. Shorten it by at least {$over} ".($over === 1 ? 'character' : 'characters').'.');
             }
         }
 
@@ -148,7 +149,7 @@ final class TranslationLint
     }
 
     /** A Google title's or description's length: every character, spaces and punctuation included, in composed form. */
-    private static function length(string $answer): int
+    public static function length(string $answer): int
     {
         return mb_strlen(trim(self::nfc($answer)));
     }

@@ -1,0 +1,105 @@
+<?php
+
+use App\Modules\Shared\Ai\Content\SeoTextCutter;
+use App\Modules\Shared\Ai\Content\TranslationLint;
+use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Ai\TranslationContext;
+use App\Modules\Shared\Ai\TranslationRole;
+
+/*
+ * Shortening a translated Google title or description still over its limit, without an AI call: at a
+ * title separator, a sentence end or a word boundary, never inside a word, never past the limit, with
+ * no ellipsis and no dangling linking word.
+ */
+
+function cutTitle(string $text, string $language = 'en'): string
+{
+    return SeoTextCutter::fit($text, TranslationRules::range(TranslationRules::TITLE_RANGE, $language), $language, true);
+}
+
+function cutDescription(string $text, string $language = 'en'): string
+{
+    return SeoTextCutter::fit($text, TranslationRules::range(TranslationRules::DESCRIPTION_RANGE, $language), $language, false);
+}
+
+it('leaves a text exactly at its limit as it is', function (): void {
+    $title = str_repeat('x', 59).'y';
+    $description = str_repeat('Safety training ', 10);   // 160 with its last space
+
+    expect(cutTitle($title))->toBe($title)
+        ->and(cutDescription($description))->toBe($description);
+});
+
+it('cuts a description one character over its limit at the last word boundary', function (): void {
+    $description = str_repeat('Safety training ', 10).'X';   // 161
+
+    expect(mb_strlen($description))->toBe(161)
+        ->and(cutDescription($description))->toBe(rtrim(str_repeat('Safety training ', 10)));
+});
+
+it('cuts at the last sentence end within the limit when what stays is long enough', function (): void {
+    $description = 'Yearly safety training for every workshop team, with machines, fire drills and first aid. Book a course for your whole team today and get a certificate for each worker.';
+
+    expect(mb_strlen($description))->toBeGreaterThan(160)
+        ->and(cutDescription($description))->toBe('Yearly safety training for every workshop team, with machines, fire drills and first aid.');
+});
+
+it('cuts at a word boundary when the only sentence end leaves less than the shortest length', function (): void {
+    $description = 'Training. Yearly safety training for every workshop team with machines fire drills and first aid and a certificate for each worker of the team and the whole region';
+    $out = cutDescription($description);
+
+    expect(mb_strlen($description))->toBe(163)
+        ->and($out)->toBe('Training. Yearly safety training for every workshop team with machines fire drills and first aid and a certificate for each worker of the team and the whole');
+});
+
+it('never ends on a comma, a dash or a linking word, and adds no ellipsis', function (): void {
+    $out = cutTitle('Safety training for every workshop team in the region, and the');   // 62
+
+    expect($out)->toBe('Safety training for every workshop team in the region')
+        ->and(SeoTextCutter::fit('Safety training for workshop teams, and the rest of the year', [10, 40], 'en', false))->toBe('Safety training for workshop teams')
+        ->and($out)->not->toContain('…');
+});
+
+it('cuts a title at its separator first, when the part before it is long enough', function (): void {
+    expect(cutTitle('Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh'))->toBe('Periodic Occupational Safety Training')
+        ->and(cutTitle('Periodic Occupational Safety Training: Courses for Every Workshop Team'))->toBe('Periodic Occupational Safety Training')
+        // the part before the separator is under the shortest length: a word cut instead
+        ->and(cutTitle('Training | Periodic Occupational Safety Courses For Every Workshop Team'))->toBe('Training | Periodic Occupational Safety Courses For Every');
+});
+
+it('cuts a word with no space in it at the limit rather than leave it over', function (): void {
+    expect(cutTitle(str_repeat('a', 70)))->toBe(str_repeat('a', 60));
+});
+
+it('counts Vietnamese letters as one character each, even when they arrive decomposed', function (): void {
+    $decomposed = (string) Normalizer::normalize('Đào tạo an toàn lao động định kỳ cho mọi tổ đội xưởng cơ khí và', Normalizer::FORM_D);
+    $out = cutTitle($decomposed, 'vi');
+
+    expect(strlen($decomposed))->toBeGreaterThan(strlen((string) Normalizer::normalize($decomposed, Normalizer::FORM_C)))
+        ->and($out)->toBe('Đào tạo an toàn lao động định kỳ cho mọi tổ đội xưởng cơ khí')
+        ->and(TranslationLint::length($out))->toBeLessThanOrEqual(60);
+});
+
+it('keeps Japanese and Chinese within their half limit at a word end', function (): void {
+    $ja = '定期的な労働安全研修、すべての工場チームのための機械と火災と応急手当の講習';   // 37
+    $zh = '专业机械加工服务为各类工厂提供高精度零件定制和快速交付以及完善的售后支持服务';   // 38
+
+    expect(cutTitle($ja, 'ja'))->toBe('定期的な労働安全研修、すべての工場チームのための機械と火災と')
+        ->and(mb_strlen(cutTitle($zh, 'zh')))->toBeLessThanOrEqual(30)->toBeGreaterThanOrEqual(15)
+        ->and(cutTitle(str_repeat('安', 40), 'ja'))->toBe(str_repeat('安', 30));
+});
+
+it('shortens only the Google texts among the answers, and counts them', function (): void {
+    $long = str_repeat('Safety training ', 12);
+    $context = new TranslationContext('post', roles: [0 => [TranslationRole::Title], 1 => [TranslationRole::SeoTitle], 2 => [TranslationRole::SeoDescription]]);
+
+    $out = SeoTextCutter::answers([$long, $long, $long, $long, null], 'en', $context);
+
+    expect($out['cut'])->toBe(2)
+        ->and($out['answers'][0])->toBe($long)
+        ->and(mb_strlen((string) $out['answers'][1]))->toBeLessThanOrEqual(60)
+        ->and(mb_strlen((string) $out['answers'][2]))->toBeLessThanOrEqual(160)
+        ->and($out['answers'][3])->toBe($long)
+        ->and($out['answers'][4])->toBeNull()
+        ->and(SeoTextCutter::answers([$long], 'en', null))->toBe(['answers' => [$long], 'cut' => 0]);
+});
