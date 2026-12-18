@@ -282,4 +282,20 @@
 }
 .mp-cam-card > b { font-size: calc(1rem + var(--user-text-boost, 0px)); color: var(--color-text-strong); }
 .mp-cam-card > .mp-cam-acts { margin-top: 4px; }
+.mp-cam-err {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 520px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-danger-base) 10%, var(--color-surface));
+    color: var(--color-danger-text);
+    font-size: calc(0.875rem + var(--user-text-boost, 0px));
+    line-height: 1.5;
+}
+.mp-cam-err[hidden] { display: none; }
+.mp-cam-err > svg { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.15rem; }
 .mp-cam-off { width: 2.25rem; height: 2.25rem; color: var(--color-text-muted); }
