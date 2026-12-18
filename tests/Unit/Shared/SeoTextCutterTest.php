@@ -71,6 +71,13 @@ it('cuts a word with no space in it at the limit rather than leave it over', fun
     expect(cutTitle(str_repeat('a', 70)))->toBe(str_repeat('a', 60));
 });
 
+it('never cuts inside an emoji sequence or between a letter and a mark that stays separate', function (): void {
+    // the man-ZWJ-woman sequence straddles the limit: it goes whole
+    expect(cutDescription(str_repeat('f', 159)."\u{1F468}\u{200D}\u{1F469}".'tail'))->toBe(str_repeat('f', 159))
+        // a Latin letter with a combining mark NFC has no single character for stays one character
+        ->and(cutTitle(str_repeat('a', 59).'q'."\u{0301}".'tail'))->toBe(str_repeat('a', 59));
+});
+
 it('counts Vietnamese letters as one character each, even when they arrive decomposed', function (): void {
     $decomposed = (string) Normalizer::normalize('Đào tạo an toàn lao động định kỳ cho mọi tổ đội xưởng cơ khí và', Normalizer::FORM_D);
     $out = cutTitle($decomposed, 'vi');
