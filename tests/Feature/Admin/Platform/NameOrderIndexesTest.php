@@ -53,14 +53,12 @@ function nameOrderStatement(Closure $render, string $marker): array
 }
 
 /**
- * The index scans Postgres plans for $sql when a full table read is ruled out: per index name, the
- * `Index Cond` of every scan node on it ('' for a scan with none, that is, a walk from the start of the
- * index with the comparison left to a Filter).
+ * The plan Postgres picks for $sql when a full table read is ruled out.
  *
  * @param  array<int, mixed>  $bindings
- * @return array<string, list<string>>
+ * @return array<string, mixed>
  */
-function nameOrderPlannedScans(string $sql, array $bindings): array
+function nameOrderPlan(string $sql, array $bindings): array
 {
     $plan = DB::transaction(function () use ($sql, $bindings): array {
         DB::statement('SET LOCAL enable_seqscan = off');
@@ -69,6 +67,18 @@ function nameOrderPlannedScans(string $sql, array $bindings): array
         return (array) json_decode((string) reset($row), true);
     });
 
+    return $plan[0]['Plan'];
+}
+
+/**
+ * The index scans in a plan: per index name, the `Index Cond` of every scan node on it ('' for a scan
+ * with none, that is, a walk from the start of the index with the comparison left to a Filter).
+ *
+ * @param  array<string, mixed>  $plan
+ * @return array<string, list<string>>
+ */
+function nameOrderPlannedScans(array $plan): array
+{
     $scans = [];
     $walk = function (array $node) use (&$walk, &$scans): void {
         if (isset($node['Index Name'])) {
@@ -78,9 +88,31 @@ function nameOrderPlannedScans(string $sql, array $bindings): array
             $walk($child);
         }
     };
-    $walk($plan[0]['Plan']);
+    $walk($plan);
 
     return $scans;
+}
+
+/**
+ * The sorting nodes in a plan (Sort, Incremental Sort): none means the index itself provides the order.
+ *
+ * @param  array<string, mixed>  $plan
+ * @return list<string>
+ */
+function nameOrderSortNodes(array $plan): array
+{
+    $found = [];
+    $walk = function (array $node) use (&$walk, &$found): void {
+        if (in_array($node['Node Type'] ?? '', ['Sort', 'Incremental Sort'], true)) {
+            $found[] = (string) $node['Node Type'];
+        }
+        foreach ($node['Plans'] ?? [] as $child) {
+            $walk($child);
+        }
+    };
+    $walk($plan);
+
+    return $found;
 }
 
 /**
@@ -121,11 +153,14 @@ it('plans each customer order on its index, the first page and a later one', fun
         'left join "users"',
     );
 
-    $scans = nameOrderPlannedScans($sql, $bindings);
+    $plan = nameOrderPlan($sql, $bindings);
+    $scans = nameOrderPlannedScans($plan);
 
     expect(array_keys($scans))->toContain($index);
     if ($later) {
         expectSeekInIndexCond($scans, $index);
+    } else {
+        expect(nameOrderSortNodes($plan))->toBe([], 'The first page sorts: the index does not provide the order.');
     }
 })->with([
     'name A → Z' => [CustomerDirectory::SORT_AZ, 'tenants_name_vi_order_index'],
@@ -142,11 +177,17 @@ it('plans each website order on its indexes, the first page and a later one', fu
         'limit 21',
     );
 
-    $scans = nameOrderPlannedScans($sql, $bindings);
+    $plan = nameOrderPlan($sql, $bindings);
+    $scans = nameOrderPlannedScans($plan);
 
     expect(array_keys($scans))->toContain(...$indexes);
     if ($later) {
         expectSeekInIndexCond($scans, $indexes[0]);
+    } else {
+        // by customer, the customers come in order from their index and the websites of one customer are
+        // ordered within it (an Incremental Sort on the key the index already delivered); a full Sort is never allowed
+        $allowed = $sort === SiteDirectory::SORT_CUSTOMER ? ['Incremental Sort'] : [];
+        expect(array_values(array_diff(nameOrderSortNodes($plan), $allowed)))->toBe([], 'The first page sorts: the index does not provide the order.');
     }
 })->with([
     'name A → Z' => [SiteDirectory::SORT_AZ, ['sites_name_vi_order_index']],

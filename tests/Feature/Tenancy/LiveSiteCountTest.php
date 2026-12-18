@@ -4,13 +4,16 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use PgSql\Connection;
 
 /*
  * `tenants.live_site_count` counts each customer's websites that are not in the trash, kept by the trigger
  * sites_live_site_count (2070_01_01_000100) in the writer's own transaction, whatever writes `sites`.
  * The writes here go through the app's own connection (app_user), so the trigger is shown to run with the
  * app's rights. customers:reconcile-site-counts corrects a count that drifted, and a second run finds
- * nothing. The migration's fill counts by exactly the trigger's rule.
+ * nothing. The migration's fill counts by exactly the trigger's rule. Two writers on one customer, and a
+ * writer with the reconcile, are interleaved on two real sessions (the second a libpq session, so a
+ * statement can be sent without waiting for it); no sleep decides the order, a wait on the lock does.
  */
 
 beforeEach(function (): void {
@@ -157,5 +160,97 @@ it('fills the count of the customers that exist by the trigger\'s own rule, and 
         DB::setDefaultConnection($previous);
     }
     expect(lscCounts())->toBe([1 => 1, 2 => 3, 3 => 0]);
+    $this->artisan('customers:reconcile-site-counts')->expectsOutputToContain('corrected 0.')->assertSuccessful();
+});
+
+/** A second session of the privileged role, outside Laravel, that can send a statement without waiting for it. */
+function lscSession(): Connection
+{
+    /** @var array{host: string, port: int|string, database: string, username: string, password: string} $c */
+    $c = config('database.connections.pgsql_admin');
+    $quote = fn (int|string $v): string => "'".addcslashes((string) $v, "'\\")."'";
+    $conn = pg_connect(sprintf('host=%s port=%s dbname=%s user=%s password=%s', $quote($c['host']), $quote($c['port']), $quote($c['database']), $quote($c['username']), $quote($c['password'])), PGSQL_CONNECT_FORCE_NEW);
+    expect($conn)->toBeInstanceOf(Connection::class);
+    assert($conn instanceof Connection);
+    // a test that goes wrong fails instead of hanging: a lock wait ends after 20s, an idle open transaction after 30s
+    pg_query($conn, "SET lock_timeout = '20s'");
+    pg_query($conn, "SET idle_in_transaction_session_timeout = '30s'");
+
+    return $conn;
+}
+
+/** Every result of what $conn sent last, then the session closed; true when none failed. */
+function lscFinish(Connection $conn): bool
+{
+    $ok = true;
+    while (($result = pg_get_result($conn)) !== false) {
+        $ok = $ok && in_array(pg_result_status($result), [PGSQL_TUPLES_OK, PGSQL_COMMAND_OK], true);
+    }
+    pg_close($conn);
+
+    return $ok;
+}
+
+it('keeps the count exact when two writers change the same customer at once', function (): void {
+    $other = lscSession();
+    $otherPid = (int) pg_fetch_result((pg_query($other, 'select pg_backend_pid()') ?: throw new RuntimeException('no pid')), 0, 0);
+    $committed = false;
+
+    $app = DB::connection();
+    $app->beginTransaction();
+    try {
+        // writer A adds a website to customer 1 and has not committed: it holds the customer's row
+        lscSite(1, 'C');
+        // writer B trashes another website of the same customer and commits; its trigger must wait for A
+        pg_send_query($other, 'BEGIN; UPDATE sites SET deleted_at = now() WHERE id = 2; COMMIT');
+        for ($i = 0; $i < 2000 && (int) $app->scalar('select count(*) from pg_locks where pid = ? and not granted', [$otherPid]) === 0; $i++) {
+            usleep(10_000);
+        }
+        expect($app->scalar('select count(*) from pg_locks where pid = ? and not granted', [$otherPid]))->toBeGreaterThan(0, 'B never waited for A')
+            ->and(pg_connection_busy($other))->toBeTrue();
+        $app->commit();
+    } finally {
+        while ($app->transactionLevel() > 0) {
+            $app->rollBack();
+        }
+        $committed = lscFinish($other);
+    }
+
+    expect($committed)->toBeTrue()
+        ->and(lscCounts())->toBe([1 => 2, 2 => 0])  // two before, +1 (C), -1 (B): neither change lost nor counted twice
+        ->and(DB::table('sites')->where('tenant_id', 1)->whereNull('deleted_at')->count())->toBe(2);
+});
+
+it('lets the reconcile wait for a writer that has not committed, then count it and correct only what drifted', function (): void {
+    $writer = lscSession();
+    // customer 2 drifted; customer 1 is written by a transaction that is still open when the reconcile starts
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 2)->update(['live_site_count' => 5]);
+    pg_query($writer, 'BEGIN');
+    pg_query($writer, sprintf("INSERT INTO sites (ulid, tenant_id, name, status, created_at, updated_at) VALUES ('%s', 1, 'C', 'active', now(), now())", (string) Str::ulid()));
+    // the writer commits as soon as another backend waits for it: the reconcile locking customer 1
+    pg_send_query($writer, <<<'SQL'
+        DO $$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'nothing waited for this transaction';
+        END $$;
+        COMMIT
+        SQL);
+
+    try {
+        $this->artisan('customers:reconcile-site-counts')
+            ->expectsOutputToContain('Checked 2 customer(s); corrected 1.')
+            ->assertSuccessful();
+    } finally {
+        $committed = lscFinish($writer);
+    }
+
+    expect($committed)->toBeTrue('the writer never saw the reconcile wait')
+        ->and(lscCounts())->toBe([1 => 3, 2 => 0]); // the writer's website counted once; the drift corrected
     $this->artisan('customers:reconcile-site-counts')->expectsOutputToContain('corrected 0.')->assertSuccessful();
 });

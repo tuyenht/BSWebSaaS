@@ -38,8 +38,10 @@ use Illuminate\Support\Facades\DB;
  *     website writes wait), so no website changes between the fill and the trigger; then tenants, by the
  *     column add (ACCESS EXCLUSIVE, metadata only on PostgreSQL 17: a constant default writes no row).
  *     Sites before tenants: a website write holds sites, then touches tenants (its foreign key check), so
- *     the other order could deadlock with one. Each lock waits at most 5 s; a wait that runs out rolls
- *     everything back, and the migration can be run again;
+ *     this order removes the foreign-key direction of the cycle. A deadlock is still possible with a
+ *     concurrent reader of tenants that then writes sites; the deploy engine retries 40P01 as it does a
+ *     lock timeout. Each lock waits at most 5 s; a wait that runs out (or a deadlock) rolls everything
+ *     back, and the migration can be run again;
  *  2. the column, integer NOT NULL DEFAULT 0, and its CHECK (>= 0) NOT VALID: it holds every new row at
  *     once, the next migration validates the old ones outside this lock;
  *  3. the function and the trigger;
