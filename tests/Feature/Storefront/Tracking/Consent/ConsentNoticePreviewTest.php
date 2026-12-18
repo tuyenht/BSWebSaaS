@@ -11,6 +11,7 @@ use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
@@ -222,6 +223,24 @@ it('keeps a draft to the member who wrote it and the website it was written on',
         ->and(cnpPreview($this, $writer)->getContent())->toContain('Bản nháp của An');
 });
 
+it('ignores a value held under the member’s own key that names another website or another member', function (): void {
+    $reader = cnpManager();
+    $other = cnpManager();
+    $key = 'consent:notice-draft:1:'.$reader->id.':vi';
+
+    // the key is the reader's: a value naming the reader and this website is read back
+    Cache::put($key, ['site' => 1, 'user' => $reader->id, 'text' => ['title' => 'Bản nháp đúng chủ']], ConsentNoticeDraft::TTL);
+    expect(cnpDrafts($reader, 1, fn (ConsentNoticeDraft $drafts) => $drafts->get('vi')))->toBe(['title' => 'Bản nháp đúng chủ']);
+
+    foreach (['another website' => ['site' => 2, 'user' => $reader->id], 'another member' => ['site' => 1, 'user' => $other->id]] as $owner) {
+        Cache::put($key, [...$owner, 'text' => ['title' => 'Bản nháp lạ chủ']], ConsentNoticeDraft::TTL);
+
+        expect(cnpDrafts($reader, 1, fn (ConsentNoticeDraft $drafts) => $drafts->get('vi')))->toBeNull()
+            // the preview falls back to the published (here the default) words
+            ->and(cnpPreview($this, $reader)->assertOk()->getContent())->not->toContain('Bản nháp lạ chủ')->toContain(e(__('storefront.cookie.title', [], 'vi')));
+    }
+});
+
 it('refuses the preview and the draft to a member who may not manage the website’s settings', function (): void {
     $editor = cnpMember(['entries.view', 'entries.edit.any']);
     $manager = cnpManager();
@@ -234,6 +253,17 @@ it('refuses the preview and the draft to a member who may not manage the website
     // a manager of another website only: not a member here
     cnpPreview($this, cnpManager([2]))->assertForbidden();
 });
+
+it('answers as missing to a member who manages the settings but may not preview the home page', function (array $permissions): void {
+    $member = cnpMember($permissions);
+    cnpDrafts($member, 1, fn (ConsentNoticeDraft $drafts) => $drafts->put('vi', ['title' => 'Bản nháp không được xem']));
+
+    $response = cnpPreview($this, $member)->assertNotFound();
+    expect((string) $response->getContent())->not->toContain('Bản nháp không được xem')->not->toContain('Trang chủ Ánh Kim Hà');
+})->with([
+    'settings only' => [['settings.manage']],
+    'settings and seeing pages, without editing them' => [['settings.manage', 'entries.view']],
+]);
 
 it('refuses a draft that is not a notice’s words, or in a language the website does not have', function (array $text, string $locale): void {
     $manager = cnpManager();
