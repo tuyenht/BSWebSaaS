@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Notifications;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -51,7 +52,9 @@ final class LeadMailCeiling
      * A lead of the form's website was kept without its own email: the first one this hour sends the
      * owner the digest (or, for a form that mails nobody, one bell notice of that lead to everyone
      * who may read leads), any later one of the same channel nothing. The mark is an atomic add in the limiter's store; a
-     * store that fails sends nothing (it could not promise the notice is not repeated).
+     * store that fails sends nothing (it could not promise the notice is not repeated). A website whose
+     * month's lead emails are used up (TrialLeadMails, the trial) gets no digest either: its owner's mail
+     * stops; the bell is not mail and still rings.
      */
     public static function heldBack(Form $form, FormSubmission $lead): void
     {
@@ -77,6 +80,20 @@ final class LeadMailCeiling
                 'submission' => $lead->ulid,
                 'name' => $lead->name ?: ($lead->phone ?: ($lead->email ?: '—')),
             ]);
+
+            return;
+        }
+
+        // Asked only for the hour's first held lead: a flood on a paid plan costs one query an hour, not one a lead.
+        // A refusal keeps the mark for 5 minutes only, so a website that upgrades or enters a new month inside
+        // the hour gets its digest again soon.
+        if (! app(TrialLeadMails::class)->allows($lead)) {
+            try {
+                Cache::store(is_string($store) && $store !== '' ? $store : null)
+                    ->put('lead-owner-digest:'.Cast::int($form->site_id).':'.$channel, 1, 300);
+            } catch (Throwable $e) {
+                report($e);
+            }
 
             return;
         }

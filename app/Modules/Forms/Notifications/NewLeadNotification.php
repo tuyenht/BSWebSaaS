@@ -6,6 +6,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\LeadAnswers;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -100,10 +101,18 @@ final class NewLeadNotification extends Notification implements ShouldQueue
         return [5, 20];
     }
 
-    /** Sent only while the lead and its form can still be read in this website (RLS + the site scope). */
+    /**
+     * Sent only while the lead and its form can still be read in this website (RLS + the site scope), and
+     * only to the addresses the website may mail now (NotifyRecipients::narrow: on the free trial, verified
+     * emails of its members), the plan read here, at send time. Checked inside the website the notice was
+     * built for (NotifyRecipients::within): no website, or another one, sends nothing.
+     */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return $this->lead() !== null && $this->leadForm() !== null;
+        $recipients = app(NotifyRecipients::class);
+
+        return $recipients->within($this->siteId, fn (): bool => $this->lead() !== null && $this->leadForm() !== null
+            && $recipients->narrow($notifiable));
     }
 
     /**
@@ -116,7 +125,15 @@ final class NewLeadNotification extends Notification implements ShouldQueue
             return;
         }
 
-        $record = fn () => app(MailFailureRecorder::class)->mailFailed(self::class, $e, $this->recipients);
+        // only the addresses the mail was going to (on the trial, the website's verified members: narrow());
+        // none left, no mail was going out and nothing is recorded
+        $record = function () use ($e): void {
+            $to = app(NotifyRecipients::class)->allowed($this->recipients);
+            if ($to === [] && $this->recipients !== []) {
+                return;
+            }
+            app(MailFailureRecorder::class)->mailFailed(self::class, $e, $to);
+        };
 
         try {
             $current = app(CurrentSite::class);

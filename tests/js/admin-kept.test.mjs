@@ -76,3 +76,19 @@ test('the time shows alone today and with the day otherwise', () => {
     assert.equal(kept.when('2026-01-02T03:04:00Z', { zone: 'Asia/Ho_Chi_Minh', format: 'iso' }), '2026-01-02 10:04');
     assert.equal(kept.when('nope', {}), '');
 });
+
+// admin-session.js (every admin page) finds and clears the records through admin-kept-keys.js; this file
+// keeps its own copy so the editor's lazy part does not load the app chunk. Both must mean the same records.
+test('the session dialog\'s lookup (admin-kept-keys.js) finds and clears exactly these records', async () => {
+    const shared = await import('../../resources/js/admin-kept-keys.js');
+    assert.equal(shared.PREFIX, kept.PREFIX);
+    store.clear();
+    store.setItem('other', 'x');
+    assert.equal(shared.hasAny(), false);
+    kept.write('bs-entry-kept:m1:e1:vi', {});
+    kept.write('bs-entry-kept:m2:e9:en', {});
+    assert.equal(shared.hasAny(), true);
+    assert.deepEqual(shared.keys().sort(), ['bs-entry-kept:m1:e1:vi', 'bs-entry-kept:m2:e9:en']);
+    shared.clearAll();
+    assert.deepEqual(Object.keys(store), ['other']);
+});

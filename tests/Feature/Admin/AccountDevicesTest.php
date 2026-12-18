@@ -10,6 +10,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\Events\KeyWritten;
@@ -320,6 +321,48 @@ it('drops the entry of a session that signs out', function (): void {
     $this->actingAs($user)->withCookie(config('session.cookie'), $sid)->post('http://a.test/admin/logout')->assertRedirect();
 
     expect(dvDevices()->exists($user->id, SignedInDevices::keyOf($sid)))->toBeFalse();
+});
+
+it('drops the entry of a session that signs out of the console, operator or not', function (bool $operator): void {
+    $console = 'http://'.config('tenancy.platform_host');
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    $sid = dvSid();
+    $this->actingAs($user)->withCookie(config('session.cookie'), $sid)->post($console.'/session/ping')->assertNoContent();
+    expect(dvDevices()->exists($user->id, SignedInDevices::keyOf($sid)))->toBeTrue();
+
+    if (! $operator) {
+        // the platform role taken away while signed in: still a session to end
+        app(PlatformAccess::class)->onPlatform(fn () => $user->removeRole('super_admin'));
+        app(PlatformAccess::class)->forgetMemo();
+    }
+
+    $this->actingAs($user->fresh() ?? $user)->withCookie(config('session.cookie'), $sid)->post($console.'/logout')
+        ->assertRedirect(route('platform.login'));
+
+    $this->assertGuest();
+    expect(dvDevices()->exists($user->id, SignedInDevices::keyOf($sid)))->toBeFalse();
+})->with(['an operator' => true, 'no platform role any more' => false]);
+
+it('sends a guest who posts the console sign-out to the sign-in, changing nothing', function (): void {
+    $console = 'http://'.config('tenancy.platform_host');
+    $member = dvMember();
+    $other = dvOtherDevice($member, DV_WINDOWS);
+    $writes = [];
+    DB::listen(function ($query) use (&$writes): void {
+        if (preg_match('/^\s*(insert|update|delete)\b/i', $query->sql) === 1) {
+            $writes[] = $query->sql;
+        }
+    });
+
+    $this->post($console.'/logout')->assertRedirect(route('platform.login'));
+
+    $this->assertGuest();
+    expect($writes)->toBe([])
+        ->and(dvDevices()->exists($member->id, SignedInDevices::keyOf($other)))->toBeTrue()
+        ->and(dvDevices()->ended($member->id, SignedInDevices::keyOf($other)))->toBeFalse()
+        ->and(dvAlive($other))->toBeTrue();
 });
 
 // ── the list ───────────────────────────────────────────────────────────────────────

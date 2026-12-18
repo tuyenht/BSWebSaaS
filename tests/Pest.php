@@ -172,7 +172,19 @@ function customPlanSetsDown(): void
             $tiers->down();
             $migration->down();
         };
-        DB::transactionLevel() > 0 ? $down() : DB::transaction($down);
+        if (DB::transactionLevel() > 0) {
+            $down();
+        } else {
+            try {
+                DB::transaction($down);
+            } catch (Throwable $e) {
+                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots
+                // taken back above, already committed, come back too: a later test in the same lane needs them
+                aiCreditLotsUp();
+
+                throw $e;
+            }
+        }
     } finally {
         DB::setDefaultConnection($default);
     }
