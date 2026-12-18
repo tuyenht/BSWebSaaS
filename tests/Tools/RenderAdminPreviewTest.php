@@ -470,14 +470,15 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
     $upsellWas = app(UpgradeInvitation::class)->isOn();
     $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
-    $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
-    app(UpgradeInvitation::class)->set(true);
-    $setCap = fn (int $cap) => $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
-    $setCap(50);
-    [$counted, $monthNo] = app(Tenancy::class)->enter(1, fn (): array => [app(TrialLeadMails::class)->thisMonth()['used'] ?? 0, app(SiteTime::class)->now()->month]);
-    expect($counted)->toBeLessThan(47);
-    $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 47 - $counted)));
+    $extra = [];
     try {
+        $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
+        app(UpgradeInvitation::class)->set(true);
+        $setCap = fn (int $cap) => $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+        $setCap(50);
+        [$counted, $monthNo] = app(Tenancy::class)->enter(1, fn (): array => [app(TrialLeadMails::class)->thisMonth()['used'] ?? 0, app(SiteTime::class)->now()->month]);
+        expect($counted)->toBeLessThan(47);
+        $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 47 - $counted)));
         foreach (['leads-trial-near' => [50, 'near', 'bg-admin-info/10', "Đã gửi 47/50 thư báo miễn phí của tháng {$monthNo}."], 'leads-trial-out' => [47, 'out', 'bg-admin-warning/10', "Đã dùng hết 47 thư báo miễn phí của tháng {$monthNo}."]] as $name => [$cap, $kind, $tone, $title]) {
             $setCap($cap);
             $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
