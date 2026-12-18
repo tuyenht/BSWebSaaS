@@ -2,7 +2,8 @@
 // - The placeholder is the longest of its shorter forms that fits the box, so it never clips.
 // - «Kết quả nhanh»: typing asks the server for the quick results (admin-search-quick.js, downloaded the
 //   first time the member reaches for the box). From 640px they drop down under the field; Esc closes
-//   the list and keeps the words, a click outside or Tab out of the box closes it too.
+//   the list and keeps the words, a click outside or Tab out of the box closes it too, except on the
+//   «Chưa tìm được» line, where Tab goes on to its «Thử lại» (which gives the cursor back to the field).
 // - Below 640px only the magnifier shows; it opens the full-screen search (the board's phone dialog, put
 //   at the end of the page so nothing of the page covers it). Esc or ← closes it and gives focus back to
 //   the magnifier; widening to 640px closes it too.
@@ -20,6 +21,7 @@ function bsTopSearch() {
         q: '',
         rows: [],
         status: 'idle',
+        wait: 0,
         active: -1,
         drop: false,
         kbdLabel: 'Ctrl K',
@@ -115,11 +117,50 @@ function bsTopSearch() {
 
         key(e) {
             if (e.key === 'Tab') {
-                this.drop = false;
+                // the error line's «Thử lại» is the next stop: the list stays open for it
+                if (!(this.status === 'error' && this.drop && !e.shiftKey && !this.open)) {
+                    this.drop = false;
+                }
 
                 return;
             }
             this.ctl?.key(e);
+        },
+
+        // What the lists' live region reads: how many rows came, that none did, or that the answer was lost.
+        said() {
+            const t = this.text;
+            if (this.status === 'done') {
+                return this.rows.length ? String(t.found || '').replace(':count', this.rows.length) : t.none || '';
+            }
+
+            return this.status === 'error' ? t.error || '' : '';
+        },
+
+        // The refused search's countdown line: one text for 1 second, one for the rest.
+        waitText() {
+            return String((this.text.wait || [])[this.wait === 1 ? 0 : 1] || '').replace('__N__', this.wait);
+        },
+
+        // «Thử lại» on the error line: the cursor goes back to the field and the same words are asked again
+        // (a lost download of the quick results' part is tried again).
+        retry() {
+            (this.open ? this.$refs.full : this.$refs.input)?.focus();
+            if (this.ctl) {
+                this.ctl.retry();
+            } else {
+                this.typed();
+            }
+        },
+
+        // Leaving «Thử lại» forward by Tab leaves the box: the list closes once the focus has moved on
+        // (closing it at once would hide the focused button before the browser takes the next stop).
+        retryTab(e) {
+            if (!e.shiftKey && !this.open) {
+                setTimeout(() => {
+                    this.drop = false;
+                }, 0);
+            }
         },
 
         // Esc: the phone dialog closes at once; from 640px the list closes and the words stay.
@@ -184,6 +225,7 @@ function bsTopSearch() {
                 return;
             }
             this.open = false;
+            this.drop = false;
             this.$nextTick(() => document.getElementById('admin-search-trigger')?.focus());
         },
     };

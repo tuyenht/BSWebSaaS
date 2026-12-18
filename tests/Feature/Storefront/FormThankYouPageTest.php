@@ -153,7 +153,10 @@ it('sends to a form with a thank-you page within its query budget', function ():
 
     $count = countQueries(fn () => tySend(['name' => 'Khách 2'])->assertStatus(303));
 
-    // the lead's search words are one more statement (LeadSearchTerms::write)
-    expect($count)->toBe(10);
+    // the lead's search words are one more statement (LeadSearchTerms::write); the lead's day on
+    // «Khách liên hệ · 7 ngày» adds three: the website's time zone (SiteTime, read once per request),
+    // the tenant-context check with the lock-wait bound in one statement at the commit, and the
+    // upsert of the day's row (SiteCounters::addAtCommit)
+    expect($count)->toBe(13);
     Queue::assertPushed(SendLeadWebhook::class, 1);
 });
