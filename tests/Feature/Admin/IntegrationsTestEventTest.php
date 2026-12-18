@@ -49,6 +49,7 @@ const ITE_META_OK = 'Meta Pixel (Facebook) đã nhận khóa gửi từ máy ch�
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

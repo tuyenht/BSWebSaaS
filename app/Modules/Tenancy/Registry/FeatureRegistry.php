@@ -126,7 +126,7 @@ final class FeatureRegistry
             // plan built from the sales catalog carries its included images (PlanComposition).
             'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
             // The features below are sold through the sales catalog (billing-catalog.json) and, all but
-            // forms.attachments, declared only: no code reads them yet. Customers from before
+            // forms.attachments and sections.legal_documents, declared only: no code reads them yet. Customers from before
             // them keep what they used freely (billing:keep-existing-features writes it for their plans
             // and for websites with no plan) before any code starts checking one.
             // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
@@ -137,6 +137,10 @@ final class FeatureRegistry
             'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.jobs' => ['name' => 'Mục Tuyển dụng', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.documents' => ['name' => 'Mục Thư viện tài liệu', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The «Văn bản» section (Cms LegalDocumentSection): off, it is hidden from the admin menu and its
+            // documents' facts take no new write, while every post and its facts stay stored. New, so no
+            // customer used it before and billing:keep-existing-features keeps nothing for it.
+            'sections.legal_documents' => ['name' => 'Mục Văn bản, quy định', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // The products module and the contact forms with their inbox, as sold (the modules' own keys in
             // ModuleCatalog still decide what the admin shows).
             'module.catalog' => ['name' => 'Sản phẩm', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],

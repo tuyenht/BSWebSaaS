@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
