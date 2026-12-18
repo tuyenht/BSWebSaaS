@@ -442,6 +442,8 @@
                         $status = $entry->status;
                         $isScheduled = $status === 'scheduled';
                         $trashed = $entry->trashed();
+                        // board 05's «Trang chủ» chip: the website's Home page in the pages list, never in the trash
+                        $homeChip = ! $isPost && ! $trashed && $isHome;
                         $title = $t?->title ?? __('entries.untitled');
                         $isSelected = in_array($entry->ulid, $selected, true);
                         $creator = $entry->author?->name;
@@ -526,7 +528,7 @@
                                 @endphp
                                 <div x-show="! editing">
                                     <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit"
-                                        :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}</x-bs-admin::list.name>
+                                        :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)
                                     <input type="text" x-show="editing" x-cloak x-model="value" class="list-in" x-ref="ti" data-t="{{ $t?->title ?? '' }}"
@@ -541,6 +543,10 @@
                                 @endif
 
                                 <x-bs-admin::list.meta>
+                                    {{-- the «Trang chủ» chip's copy for the phone card, where the title row's one is hidden (board 05) --}}
+                                    @if ($homeChip)
+                                        <span class="list-m" data-for="home"><span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span></span>
+                                    @endif
                                     <span class="list-m" x-show="vPath || slugEd">
                                         @if ($isHome)
                                             <span class="inline-flex items-center gap-1 font-mono text-caption" data-guide="row-path-home" title="{{ __('entries.home_locked') }}">{{ $path ?? '/' }} <x-bs-admin::icon name="ri-lock" class="size-3" /></span>

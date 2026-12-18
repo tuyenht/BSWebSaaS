@@ -24,27 +24,35 @@
           "media": "hero-1"
          },
          "heading": "CÔNG NGHỆ HIỆN ĐẠI - TIÊU CHUẨN TOÀN CẦU",
-         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm."
+         "subheading": "Hệ thống máy móc CNC, gia công đúng dung sai trên bản vẽ cho từng sản phẩm.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         },
         {
          "image_url": {
           "media": "hero-2"
          },
          "heading": "THIẾT KẾ & CHẾ TẠO JIG, ĐỒ GÁ",
-         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử."
+         "subheading": "Giải pháp tối ưu cho dây chuyền lắp ráp và kiểm tra sản phẩm trong ngành công nghiệp ô tô, điện tử.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         },
         {
          "image_url": {
           "media": "hero-3"
          },
          "heading": "SẢN XUẤT KHUÔN MẪU CHẤT LƯỢNG CAO",
-         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội."
+         "subheading": "Chuyên gia công khuôn dập, khuôn ép nhựa, khuôn đúc áp lực với độ bền và tuổi thọ vượt trội.",
+         "cta_label": "Yêu cầu báo giá",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem sản phẩm",
+         "cta2_url": "/san-pham"
         }
        ],
-       "cta_label": "Yêu cầu báo giá",
-       "cta_url": "/lien-he",
-       "cta2_label": "Xem sản phẩm",
-       "cta2_url": "/san-pham",
        "autoplay": 5,
        "overlay": 60
       }

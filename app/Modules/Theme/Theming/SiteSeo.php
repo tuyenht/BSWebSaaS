@@ -16,11 +16,13 @@ use Throwable;
  * What a site tells search engines (the `seo` site setting, key `config`, written by the admin
  * "Google & mạng xã hội" panel): per language a default Google title and description;
  * one title template for the pages without their own title; whether Google may find the site,
- * whether the sitemap is made, and an optional custom robots.txt.
+ * whether AI tools may read it (`ai_bots`: off keeps every AI crawler the AI check knows out through
+ * robots.txt, while Google's search crawler keeps its access), whether the sitemap is made, and an
+ * optional custom robots.txt.
  *
  * Stored shape (anything else reads as the defaults, which keep today's output):
  *   {titles: {locale: text}, descriptions: {locale: text}, template: text,
- *    indexable: bool (true), sitemap: bool (true), robots: text}
+ *    indexable: bool (true), sitemap: bool (true), robots: text, ai_bots: bool (true)}
  *
  * Read without a new query on every path that serves it. A page already loads the site's
  * settings in one query (StorefrontSettings, whose groups include `seo`); /robots.txt and
@@ -47,7 +49,7 @@ final class SiteSeo
     public const int ROBOTS_MAX = 10000;
 
     /** What a site without the setting has. */
-    public const array DEFAULTS = ['titles' => [], 'descriptions' => [], 'template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => ''];
+    public const array DEFAULTS = ['titles' => [], 'descriptions' => [], 'template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => '', 'ai_bots' => true];
 
     /** The meta robots value every page sends while the site is hidden from search engines. */
     public const string HIDDEN = 'noindex, nofollow';
@@ -55,10 +57,10 @@ final class SiteSeo
     /** The title template of a site that has not set one: the page's title, then the brand. */
     public const string DEFAULT_TEMPLATE = '%tieu-de% | %ten-website%';
 
-    /** @var array<int, array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}> */
+    /** @var array<int, array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}> */
     private array $memo = [];
 
-    /** @var array<int, array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}> */
+    /** @var array<int, array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}> */
     private array $pageMemo = [];
 
     public function __construct(
@@ -71,7 +73,7 @@ final class SiteSeo
     /**
      * The current site's settings in their checked shape; the defaults without a site.
      *
-     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}
+     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}
      */
     public function settings(): array
     {
@@ -87,7 +89,7 @@ final class SiteSeo
      * The settings a page reads: from the page's own site-settings query (StorefrontSettings,
      * fresh in this request), never from the shared copy that only /robots.txt and /sitemap.xml need.
      *
-     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}
+     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}
      */
     private function page(): array
     {
@@ -155,8 +157,12 @@ final class SiteSeo
 
     /**
      * The robots.txt body. Hidden from Google: everything is disallowed, whatever the custom text
-     * says. Otherwise the custom text, or the safe default (everything allowed); the sitemap's
-     * address is added while the sitemap is served and the text names none.
+     * says. Otherwise the custom text, or the safe default (everything allowed); with AI tools
+     * turned away, one group per AI crawler the AI check knows (AiCrawlerCheck::bots()) is added
+     * after it, each disallowing everything, so Google's search crawler is not touched; the
+     * sitemap's address is added while the sitemap is served and the text names none. Added the
+     * way the Sitemap line is: the custom text stays as written and comes first (a group it gives a
+     * bot of its own merges with the added one, RFC 9309, and an `Allow` there still wins a tie).
      */
     public function robotsTxt(string $sitemapUrl): string
     {
@@ -165,6 +171,9 @@ final class SiteSeo
             return "User-agent: *\nDisallow: /";
         }
         $body = $settings['robots'] !== '' ? $settings['robots'] : "User-agent: *\nDisallow:";
+        if (! $settings['ai_bots']) {
+            $body .= "\n\n".implode("\n\n", array_map(static fn (string $bot): string => "User-agent: {$bot}\nDisallow: /", AiCrawlerCheck::bots()));
+        }
         if (! $settings['sitemap']) {
             // The sitemap is off: a Sitemap line in the custom text would point at a 404.
             return trim(Cast::string(preg_replace('/^[ \t]*sitemap[ \t]*:.*(\n|$)/imu', '', $body)));
@@ -209,7 +218,7 @@ final class SiteSeo
     /**
      * Any stored value in the checked shape: unknown keys dropped, wrong types read as the defaults.
      *
-     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}
+     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}
      */
     public static function normalize(mixed $value): array
     {
@@ -232,6 +241,7 @@ final class SiteSeo
             'indexable' => Cast::bool($value['indexable'] ?? null, true),
             'sitemap' => Cast::bool($value['sitemap'] ?? null, true),
             'robots' => self::cleanRobots(Cast::string($value['robots'] ?? null)),
+            'ai_bots' => Cast::bool($value['ai_bots'] ?? null, true),
         ];
     }
 
@@ -239,7 +249,7 @@ final class SiteSeo
      * The website's settings as it is found: its own, with `indexable` off when its plan does not let
      * search engines find it. From the one settings read (StorefrontSettings).
      *
-     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string}
+     * @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}
      */
     private function read(): array
     {
@@ -249,7 +259,7 @@ final class SiteSeo
         return $settings;
     }
 
-    /** @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string} */
+    /** @return array{titles: array<string, string>, descriptions: array<string, string>, template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool} */
     private function load(int $siteId): array
     {
         $key = self::KEY.$siteId;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\AiUsageBook;
+use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Cache\Lock;
@@ -20,8 +21,9 @@ use Throwable;
  * The one road every AI call of a website takes (docs/notes/ai-platform.md §2.3, phase P0): which jobs
  * are on, how many parts of one website and of the whole platform may call at once, the units a
  * running part holds against the website's book, the pause after repeated failures, and the call
- * itself. P0 wraps the translation path that already exists: the provider and model still come from
- * `.env` (config/bs-ai.php, `Shared\Contracts\TextTranslator`); P1 moves them to the console's tables
+ * itself. P0 wraps the translation path that already exists and the suggestion of a Google title and
+ * description: the provider and model still come from `.env` (config/bs-ai.php,
+ * `Shared\Contracts\TextTranslator`, `Shared\Contracts\SeoSuggester`); P1 moves them to the console's tables
  * behind this same class.
  *
  * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
@@ -30,8 +32,8 @@ use Throwable;
  *
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
- *    across the platform (cache locks, held at most budget + 15 s). One website never takes every
- *    slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
+ *    across the platform (cache locks, held at most lockSeconds(): budget + timeout + 25 s). One
+ *    website never takes every slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
  *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
  *    moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
@@ -72,19 +74,33 @@ final readonly class AiGateway
 
     /**
      * Seconds a hold outlives the slot's locks: the settle needs at least 60 s of its hold left (so its
-     * request commits before the hold could stop counting), and the AI call ends within `budget`.
+     * request commits before the hold could stop counting), and the AI call ends within lockSeconds().
      */
     private const int HOLD_MARGIN = 120;
+
+    /**
+     * The longest laravel/ai waits before it sends a call again: a 429 or overloaded answer is retried
+     * once after its Retry-After, used only when it is at most 10 s
+     * (vendor/laravel/ai/src/Gateway/Concerns/HandlesFailoverErrors.php:28-33 retry(2, …) and :106).
+     */
+    private const int PROVIDER_RETRY_WAIT = 10;
+
+    /** Seconds the slot's locks outlast the AI calls, for the work around them (reading, settling). */
+    private const int LOCK_MARGIN = 15;
 
     /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
     private const array BUSY_STATES = ['55P03', '57014'];
 
-    public function __construct(private TextTranslator $translator, private AiUsageBook $book) {}
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book, private SeoSuggester $suggester) {}
 
-    /** Whether the job can run on this system (P0: translation, while its provider has a key). */
+    /** Whether the job can run on this system (P0: translation and the Google title and description, while their provider has a key). */
     public static function enabled(AiTask $task): bool
     {
-        return $task === AiTask::Translate && AnthropicTextTranslator::configured();
+        return match ($task) {
+            AiTask::Translate => AnthropicTextTranslator::configured(),
+            AiTask::SeoPair => AnthropicSeoSuggester::configured(),
+            default => false,
+        };
     }
 
     /**
@@ -111,10 +127,20 @@ final readonly class AiGateway
         return min(self::perSite($task), self::platform($task));
     }
 
-    /** How long a slot's locks and hold last when the part never lets them go. */
-    private static function lockSeconds(AiTask $task): int
+    /**
+     * How long a slot's locks last when the part never lets them go: longer than the part's calls can
+     * run. A call starts only while `budget` lasts and stops after `timeout`, but laravel/ai sends a 429
+     * or overloaded call once more after waiting up to PROVIDER_RETRY_WAIT, with the same `timeout`; so
+     * the last call may end `budget` + PROVIDER_RETRY_WAIT + `timeout` after the start, and LOCK_MARGIN
+     * more covers the rest of the part. A lock that ran out while a call still runs would let one more
+     * part past the platform's limit.
+     */
+    public static function lockSeconds(AiTask $task): int
     {
-        return max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25)) + 15;
+        $budget = max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25));
+        $timeout = max(1, Cast::int(config("bs-ai.{$task->value}.timeout"), 20));
+
+        return $budget + $timeout + self::PROVIDER_RETRY_WAIT + self::LOCK_MARGIN;
     }
 
     /** How long a part's hold on the book lasts when the part never settles nor lets it go (a dead worker). */
@@ -263,6 +289,16 @@ final readonly class AiGateway
     public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiSlot $slot = null): array
     {
         return $this->translator->translate($texts, $from, $to, $context, $slot?->usage);
+    }
+
+    /**
+     * A Google title and description for $source in $language (AiTask::SeoPair) with the configured
+     * provider and model; null when no accepted pair came back (Shared\Contracts\SeoSuggester). Every
+     * provider call is added to the running part's usage.
+     */
+    public function suggestSeo(SeoSource $source, string $language, AiSlot $slot): ?SeoPair
+    {
+        return $this->suggester->suggest($source, $language, $slot->usage);
     }
 
     /**
