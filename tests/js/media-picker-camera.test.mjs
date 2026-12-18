@@ -171,6 +171,10 @@ test('a failed hand-off keeps the photo to be used again; a used one joins «Ả
     await tick();
     assert.equal(state(), 'shot');
     assert.equal(at('use').disabled, false);
+    assert.equal(at('send-err').hidden, false); // one alert above the buttons, the photo still shown
+    assert.equal(at('send-err').getAttribute('role'), 'alert');
+    assert.ok(at('photo').getAttribute('src'));
+    assert.equal(document.activeElement, at('use'));
 
     ok = true;
     press('use');
@@ -178,6 +182,7 @@ test('a failed hand-off keeps the photo to be used again; a used one joins «Ả
     assert.equal(handed.length, 2);
     assert.equal(handed[1], handed[0]);
     assert.equal(handed[0].type, 'image/jpeg');
+    assert.equal(at('send-err').hidden, true); // cleared on the retry
     cam.destroy();
 
     const again = setup();
@@ -222,6 +227,32 @@ test('a blocked camera says so and «Thử lại» opens it once allowed; no cam
     const bare = createPickerCamera(p.el, async () => true);
     assert.equal(p.state(), 'denied');
     bare.destroy();
+});
+
+test('a camera held by another app has its own words; «Thử lại» opens it once it is free', async () => {
+    for (const name of ['NotReadableError', 'TrackStartError']) {
+        let free = false;
+        const { d, el, press, state, cam } = setup(async (stream) => (free ? stream() : refuse(name)()));
+        await tick();
+        assert.equal(state(), 'busy', name);
+        assert.ok(!el.querySelector('[data-cam-state="busy"]').textContent.includes('ổ khóa'));
+        const retry = el.querySelector('[data-cam-state="busy"] [data-cam-retry]');
+        retry.focus();
+        retry.click();
+        await tick();
+        assert.equal(state(), 'busy');
+        assert.equal(document.activeElement, retry);
+        free = true;
+        retry.click();
+        await tick();
+        assert.equal(state(), 'live');
+        assert.equal(d.live(), 1);
+        cam.destroy();
+    }
+    const other = setup(refuse('SecurityError')); // anything else is still the permission card
+    await tick();
+    assert.equal(other.state(), 'denied');
+    other.cam.destroy();
 });
 
 // ── the island in app.js ──────────────────────────────────────────────────────
