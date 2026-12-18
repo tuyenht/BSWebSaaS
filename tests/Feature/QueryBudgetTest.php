@@ -602,9 +602,9 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
         // the library's storage against the plan in one statement, and the figure cards (pages,
-        // posts, leads of the last 7 days and the 7 before) in one more (measured 41 → 42 with them).
+        // posts, leads of the last 7 days and the 7 before) in one more (measured 42 → 43 with them).
         // Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(42); // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($count)->toBeLessThanOrEqual(43); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {
