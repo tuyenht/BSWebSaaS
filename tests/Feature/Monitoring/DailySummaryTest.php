@@ -37,10 +37,44 @@ function monitoringScheduled(string $needle): ?ScheduledEvent
     return null;
 }
 
+/**
+ * Leads of a website, newest first, each $step minutes before $newest, with the given statuses
+ * (written past RLS so the test controls created_at).
+ *
+ * @param  list<string>  $statuses
+ */
+function spamLeads(int $site, array $statuses, Carbon $newest, int $step = 5): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $form = $admin->table('forms')->where('site_id', $site)->where('key', 'contact')->value('id')
+        ?? $admin->table('forms')->insertGetId(['site_id' => $site, 'ulid' => (string) Str::ulid(), 'key' => 'contact', 'name' => '{}', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+
+    foreach ($statuses as $i => $status) {
+        $at = $newest->copy()->subMinutes($i * $step);
+        $admin->table('form_submissions')->insert([
+            'site_id' => $site, 'ulid' => (string) Str::ulid(), 'form_id' => $form, 'status' => $status,
+            'is_spam' => $status === 'spam', 'created_at' => $at, 'updated_at' => $at,
+        ]);
+    }
+}
+
+/** The summary mail's text after running it at 08:00:30 Vietnam time on 10/10/2026, or null when none was sent. */
+function summaryTextAtMorning(): ?string
+{
+    test()->travelTo(Carbon::parse('2026-10-10 01:00:30', 'UTC'));
+    $before = count(monitoringMails());
+    test()->artisan('monitoring:summary')->assertSuccessful();
+    $mails = array_slice(monitoringMails(), $before);
+
+    return $mails === [] ? null : (string) $mails[0]->getTextBody();
+}
+
 beforeEach(function (): void {
+    seedTenancy();
     $this->monitoringPrefix = enableMonitoring();
     config(['monitoring.disk.warn_percent' => 101]); // the runner's own disk never decides a test; the disk tests set it
     DB::connection('pgsql_admin')->table('failed_jobs')->delete();
+    DB::connection('pgsql_admin')->statement('truncate form_submissions, forms restart identity cascade');
 });
 
 afterEach(function (): void {
@@ -155,4 +189,50 @@ it('says nothing about the disk while it is below the warning level', function (
     $this->artisan('monitoring:summary')->assertSuccessful();
 
     expect(monitoringMails())->toBe([]);
+});
+
+it('lists a website whose last 10 leads are all spam when the newest came in the closed day', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    $text = summaryTextAtMorning();
+
+    expect($text)->not->toBeNull()
+        ->and($text)->toContain('a.test')
+        ->toContain('09/10/2026')
+        ->toContain('10 khách liên hệ gần nhất');
+});
+
+it('does not list a website with a real lead among its last 10', function (): void {
+    spamLeads(1, ['new', ...array_fill(0, 9, 'spam')], Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toBeNull();
+});
+
+it('does not list a website with fewer than 10 leads', function (): void {
+    spamLeads(1, array_fill(0, 9, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toBeNull();
+});
+
+it('does not repeat a website whose newest spam lead is older than the closed day', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-08 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toBeNull();
+});
+
+it('lists only the website that is all spam, by its primary host', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    spamLeads(2, ['spam', 'read', ...array_fill(0, 8, 'spam')], Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    $text = summaryTextAtMorning();
+
+    expect($text)->toContain('a.test')->not->toContain('b.test');
+});
+
+it('ignores leads in the Trash when it takes a website\'s last 10', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    spamLeads(1, ['new'], Carbon::parse('2026-10-09 11:00:00', 'UTC'));
+    DB::connection('pgsql_admin')->table('form_submissions')->where('status', 'new')->update(['deleted_at' => now()]);
+
+    expect(summaryTextAtMorning())->toContain('a.test');
 });

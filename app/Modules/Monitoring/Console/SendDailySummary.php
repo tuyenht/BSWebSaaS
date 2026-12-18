@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Monitoring\Console;
 
+use App\Modules\Monitoring\Support\AllSpamSites;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Monitoring\Support\ErrorEvent;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -17,19 +19,21 @@ use Throwable;
 /**
  * The morning summary of the counting day that just closed (DayWindow): each fault with its count
  * and the sites it hit, the failed jobs still waiting per job class, the scheduled commands that
- * failed, and the server disk once it is fuller than monitoring.disk.warn_percent (dev and prod
+ * failed, the websites whose newest leads are all spam, and the server disk once it is fuller than monitoring.disk.warn_percent (dev and prod
  * share it; a deploy stops below 5 GB free). Sent only when there is something to say; a fault
  * lasting days so shows up every morning. Scheduled at monitoring.summary_at in monitoring.timezone (routes/console.php).
  */
 final class SendDailySummary extends Command
 {
+    private const int SPAM_SITE_LIMIT = 20;
+
     #[\Override]
     protected $signature = 'monitoring:summary';
 
     #[\Override]
     protected $description = 'Mail the operator a summary of yesterday\'s faults (only when there were any)';
 
-    public function handle(ErrorCounter $counter, DayWindow $days, NoticeMailer $mailer): int
+    public function handle(ErrorCounter $counter, DayWindow $days, NoticeMailer $mailer, AllSpamSites $allSpam): int
     {
         if (! NoticeMailer::enabled()) {
             return self::SUCCESS;
@@ -40,12 +44,13 @@ final class SendDailySummary extends Command
         $failedJobs = $this->failedJobsByClass();
 
         $disk = $this->fullDisk();
+        $start = $days->startOf($id);
+        $spamSites = $this->allSpamSites($allSpam, CarbonImmutable::instance($start));
 
-        if ($window['counts'] === [] && $window['commands'] === [] && $failedJobs === [] && $disk === null) {
+        if ($window['counts'] === [] && $window['commands'] === [] && $failedJobs === [] && $disk === null && $spamSites === []) {
             return self::SUCCESS;
         }
 
-        $start = $days->startOf($id);
         $lines = [$mailer->t('monitoring.mail.summary.intro', [
             'from' => $start->format('H:i d/m/Y'),
             'to' => $start->addDay()->format('H:i d/m/Y'),
@@ -88,6 +93,22 @@ final class SendDailySummary extends Command
             }
         }
 
+        if ($spamSites !== []) {
+            $lines[] = '';
+            $lines[] = $mailer->t('monitoring.mail.summary.all_spam', ['count' => (string) AllSpamSites::LAST]);
+
+            foreach (array_slice($spamSites, 0, self::SPAM_SITE_LIMIT) as $site) {
+                $lines[] = '- '.$mailer->t('monitoring.mail.summary.all_spam_line', [
+                    'site' => $site['label'],
+                    'date' => $site['newest']->setTimezone($start->getTimezone())->format('d/m/Y'),
+                ]);
+            }
+
+            if (count($spamSites) > self::SPAM_SITE_LIMIT) {
+                $lines[] = $mailer->t('monitoring.mail.summary.all_spam_more', ['count' => $mailer->number(count($spamSites) - self::SPAM_SITE_LIMIT)]);
+            }
+        }
+
         if ($disk !== null) {
             $lines[] = '';
             $lines[] = $mailer->t('monitoring.mail.summary.disk', [
@@ -99,6 +120,23 @@ final class SendDailySummary extends Command
         $mailer->sendSummary($mailer->t('monitoring.mail.summary.subject', ['date' => $start->format('d/m/Y')]), implode("\n", $lines));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Websites whose newest leads are all spam, the newest filed since the day began. Never fails
+     * the summary: a fault reading them is logged and the section is left out.
+     *
+     * @return list<array{site: int, label: string, newest: CarbonImmutable}>
+     */
+    private function allSpamSites(AllSpamSites $allSpam, CarbonImmutable $since): array
+    {
+        try {
+            return $allSpam->since($since);
+        } catch (Throwable $e) {
+            Log::warning('monitoring: spam-only websites not read for the summary', ['exception_class' => $e::class]);
+
+            return [];
+        }
     }
 
     /**
