@@ -210,9 +210,9 @@ final readonly class MoveEntryToSection
     }
 
     /**
-     * The target workflow's send-for-review move: from its first stage to one that is neither the first
-     * nor a live one, needing no note, that the member's role holds (whether they may send THIS post is
-     * judged again by the workflow road once it is filed there).
+     * The target workflow's send-for-review move: the first one, in the workflow's order, from its first
+     * stage to one that is neither the first nor a live one, needing no note, that the member's role
+     * holds (whether they may send THIS post is judged again by the workflow road once it is filed there).
      *
      * @throws EntryMoveRejectedException
      */
@@ -224,8 +224,9 @@ final readonly class MoveEntryToSection
             $to = $workflow->states->firstWhere('key', $transition->to_state);
             if ($initial !== null && $transition->from_state === $initial->key && $to !== null
                 && ! $to->is_initial && ! $to->is_published && ! $transition->requires_note) {
+                // another send move further down may be one the member's role holds
                 if (! $actor->can($transition->required_permission)) {
-                    break;
+                    continue;
                 }
 
                 return $transition;

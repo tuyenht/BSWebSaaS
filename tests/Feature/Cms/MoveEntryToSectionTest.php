@@ -256,6 +256,27 @@ it('refuses a member who may not send for review into a section with an approval
     });
 });
 
+it('sends for review by the first send move the member\'s role holds, even when an earlier one is not theirs', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        // the bundled send move needs entries.submit; a later one into the same stage needs entries.review
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true)->transitions()->create([
+            'key' => 'to_editor', 'label' => 'Gửi biên tập', 'from_state' => 'draft', 'to_state' => 'pending', 'required_permission' => 'entries.review',
+        ]);
+        $publisher = mtsPublisher();
+        $editor = mtsMember('entries.view', 'entries.edit.any', 'entries.publish', 'entries.review');
+        $post = mtsPublish(mtsPost([$news], $publisher), $publisher);
+
+        $moved = mtsMove($post, 'tuyen-dung', $jobs, $editor);
+
+        expect($moved)->toMatchArray(['status' => 'pending', 'submitted' => true])
+            ->and(Entry::query()->findOrFail($post->id)->workflow_state)->toBe('pending')
+            ->and(WorkflowLog::query()->where('entry_id', $post->id)->pluck('transition_key')->all())->toBe(['to_editor'])
+            ->and(mtsCategories($post))->toBe([$jobs->id]);
+    });
+});
+
 it('keeps a member limited to some categories inside them: the target category and every category the post leaves', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $newsRoot = mtsSection('tin-tuc');

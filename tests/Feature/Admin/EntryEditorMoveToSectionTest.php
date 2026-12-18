@@ -2,7 +2,9 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -41,12 +43,12 @@ function emsCategory(string $slug, ?Taxonomy $parent = null, int $site = 1): Tax
     });
 }
 
-function emsSection(string $key, int $order = 1, int $site = 1): Taxonomy
+function emsSection(string $key, int $order = 1, int $site = 1, ?string $type = 'post'): Taxonomy
 {
     $root = emsCategory($key, null, $site);
-    app(Tenancy::class)->enter($site, function () use ($key, $order, $root): void {
+    app(Tenancy::class)->enter($site, function () use ($key, $order, $root, $type): void {
         ContentSection::query()->create([
-            'key' => $key, 'label' => Str::headline($key), 'entry_type' => 'post', 'taxonomy_id' => $root->id,
+            'key' => $key, 'label' => Str::headline($key), 'entry_type' => $type, 'taxonomy_id' => $root->id,
             'permission_prefix' => 'entries', 'sort_order' => $order,
         ]);
         SiteSetting::query()->create(['group_name' => 'permalinks', 'key' => $key, 'value' => ['pattern' => 'category']]);
@@ -63,11 +65,11 @@ function emsMember(string ...$rights): User
     return $user->fresh() ?? $user;
 }
 
-function emsPost(Taxonomy $category): Entry
+function emsPost(Taxonomy $category, string $slug = 'may-tien-moi'): Entry
 {
-    return app(Tenancy::class)->enter(1, function () use ($category): Entry {
+    return app(Tenancy::class)->enter(1, function () use ($category, $slug): Entry {
         $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
-        $post->translations()->create(['locale' => 'vi', 'title' => 'Máy tiện mới', 'slug' => 'may-tien-moi', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Máy tiện mới', 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
         $post->assignCategories([$category->id]);
 
         return $post->fresh() ?? $post;
@@ -110,8 +112,8 @@ it('draws the editor with the same queries however many sections there are, and 
 
         expect(array_column($targets, 'key'))->toBe(['du-an', 'dich-vu', 'tuyen-dung', 'van-hoa'])
             ->and($targets[0]['categories'])->toBe([
-                ['id' => $projects->id, 'label' => 'Du An', 'root' => true],
-                ['id' => $factories->id, 'label' => 'Nha May', 'root' => false],
+                ['ulid' => $projects->ulid, 'label' => 'Du An', 'root' => true],
+                ['ulid' => $factories->ulid, 'label' => 'Nha May', 'root' => false],
             ]);
     });
 });
@@ -124,7 +126,7 @@ it('moves the post and opens its editor again, saying where it went', function (
 
     app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
         $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->call('moveToSection', 'du-an', $factories->id)
+            ->call('moveToSection', 'du-an', $factories->ulid)
             ->assertHasNoErrors();
 
         // a draft has no address yet, so the toast says only where it went
@@ -149,16 +151,16 @@ it('judges the move on the server: no edit right, another website\'s category, a
         $open = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid]);
 
         $this->actingAs($viewer);
-        $open->call('moveToSection', 'du-an', $factories->id)->assertForbidden();
+        $open->call('moveToSection', 'du-an', $factories->ulid)->assertForbidden();
 
         $this->actingAs($editor);
         Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
-            ->call('moveToSection', 'du-an', $theirs->id)
+            ->call('moveToSection', 'du-an', $theirs->ulid)
             ->assertHasErrors(['move'])
             ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_category_invalid')));
 
         Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
-            ->call('moveToSection', 'tuyen-dung', $jobs->id)
+            ->call('moveToSection', 'tuyen-dung', $jobs->ulid)
             ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_target_forbidden', ['section' => 'Tuyen Dung'])));
     });
 
@@ -174,7 +176,7 @@ it('keeps a form left open before the move from filing the post back where it wa
     app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
         $old = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid]);
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->call('moveToSection', 'du-an', $factories->id)->assertHasNoErrors();
+            ->call('moveToSection', 'du-an', $factories->ulid)->assertHasNoErrors();
 
         // the old tab saves: asked first (the main category changed), then «Giữ bản của tôi» is refused
         $old->set('title', 'Máy tiện mới nhất')->call('save');
@@ -184,4 +186,126 @@ it('keeps a form left open before the move from filing the post back where it wa
     });
 
     expect(emsCategories($post))->toBe([$factories->id]);
+});
+
+it('sends the dialog category keys only, and refuses an id sent in place of a key, nothing moved', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $factories = emsCategory('nha-may', emsSection('du-an', 2));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
+        $targets = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        foreach ($targets as $target) {
+            foreach ($target['categories'] as $category) {
+                expect(array_keys($category))->toBe(['ulid', 'label', 'root'])
+                    ->and($category['ulid'])->toBeString()->not->toBeNumeric();
+            }
+        }
+        expect($targets)->not->toBe([])->and(json_encode($targets))->not->toContain('"id"');
+
+        foreach ([$factories->id, (string) $factories->id] as $id) {
+            Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+                ->call('moveToSection', 'du-an', $id)
+                ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_category_invalid')));
+        }
+    });
+
+    expect(emsCategories($post))->toBe([$events->id]);
+});
+
+it('offers only the sections the move takes a post into, and a limited member only the categories inside their limits', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $projects = emsSection('du-an', 2);
+    $factories = emsCategory('nha-may', $projects);
+    emsCategory('kho', $projects);
+    emsCategory('ky-thuat', emsSection('tuyen-dung', 3));
+    // a section with no entry type: the move never takes a post there
+    emsCategory('mau', emsSection('tai-lieu', 4, type: null));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $limited = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.submit');
+    app(Tenancy::class)->enter(1, function () use ($limited, $events, $factories): void {
+        foreach ([$events, $factories] as $inside) {
+            MemberCategoryScope::query()->create(['user_id' => $limited->id, 'taxonomy_id' => $inside->id]);
+        }
+        app(CategoryScopes::class)->forget();
+    });
+    $post = emsPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $limited, $post, $factories): void {
+        $all = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        expect(array_column($all, 'key'))->toBe(['du-an', 'tuyen-dung']);
+
+        $mine = Livewire::actingAs($limited)->test(Editor::class, ['ulid' => $post->ulid])->instance()->moveChoices();
+        expect($mine)->toBe([['key' => 'du-an', 'label' => 'Du An', 'categories' => [['ulid' => $factories->ulid, 'label' => 'Nha May', 'root' => false]]]]);
+
+        // what it offers goes through
+        Livewire::actingAs($limited)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('moveToSection', 'du-an', $factories->ulid)->assertHasNoErrors();
+    });
+
+    expect(emsCategories($post))->toBe([$factories->id]);
+});
+
+it('keeps a form opened on a post under no section from filing it back once it was moved into the section it is listed under', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $loose = emsCategory('rieng');
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($loose);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $events): void {
+        $old = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid]);
+        expect($old->get('looseHome'))->toBeTrue()->and($old->get('sectionKey'))->toBe('tin-tuc');
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('moveToSection', 'tin-tuc', $events->ulid)->assertHasNoErrors();
+
+        $old->set('title', 'Máy tiện mới nhất')->call('save');
+        expect($old->get('stale'))->not->toBeNull();
+        $old->call('keepMine');
+        expect($old->errors()->first('categoryId'))->toBe(__('entries.move.err_moved_elsewhere'));
+    });
+
+    expect(emsCategories($post))->toBe([$events->id]);
+});
+
+it('saves a post under no section again after the form filed it under the section it is listed under', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $loose = emsCategory('rieng');
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($loose);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $events): void {
+        $form = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('toggleCategory', $events->ulid)
+            ->call('setMainCategory', $events->ulid)
+            ->call('save')
+            ->assertHasNoErrors();
+        expect($form->get('looseHome'))->toBeFalse();
+
+        $form->set('title', 'Máy tiện mới nhất')->call('save')->assertHasNoErrors();
+    });
+
+    expect(emsCategories($post)[0])->toBe($events->id);
+});
+
+it('never refuses a save because of a section with no entry type: a post under one is filed into the listed section by its form', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $sample = emsCategory('mau', emsSection('tai-lieu', 2, type: null));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($sample);
+    $other = emsPost($events, 'bai-khac');
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $other, $events): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $other->ulid])
+            ->set('title', 'Bài khác')->call('save')->assertHasNoErrors();
+
+        $form = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid]);
+        expect($form->get('sectionKey'))->toBe('tin-tuc');
+        $form->call('toggleCategory', $events->ulid)
+            ->call('setMainCategory', $events->ulid)
+            ->call('save')
+            ->assertHasNoErrors();
+    });
+
+    expect(emsCategories($post)[0])->toBe($events->id);
 });

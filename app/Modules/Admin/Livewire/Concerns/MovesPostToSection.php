@@ -10,8 +10,10 @@ use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -29,10 +31,12 @@ use Illuminate\Validation\ValidationException;
 trait MovesPostToSection
 {
     /**
-     * The sections a post may move to (all post sections of the website but its own and the hidden
-     * ones), each with the categories it may be filed under there. Empty for a page or a post not saved yet.
+     * The sections a post may move to — the ones the move itself takes a post into (the website's post
+     * sections it shows now) but its own — each with the categories it may be filed under there, by key,
+     * and for a member limited to some categories only those inside their limits. Empty for a page or a
+     * post not saved yet.
      *
-     * @return list<array{key: string, label: string, categories: list<array{id: int, label: string, root: bool}>}>
+     * @return list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>
      */
     public function moveChoices(): array
     {
@@ -45,16 +49,23 @@ trait MovesPostToSection
             return [];
         }
         $legal = app(LegalDocumentSection::class);
+        $posts = array_flip(app(ContentSections::class)->postSectionKeys());
+        $user = $this->user();
+        $scopes = app(CategoryScopes::class);
+        // the same answers the move gives: MoveEntryToSection's target check, and fileUnder category by category
+        $offered = static fn (string $key): bool => isset($posts[$key]) && ! $legal->hides($key);
+        $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
-        return $this->choices()->moveTargets(app(SectionResolver::class)->forEntry($entry)['key'] ?? null, $legal->hides(...));
+        return $this->choices()->moveTargets(app(SectionResolver::class)->forEntry($entry)['key'] ?? null, $offered, $inside);
     }
 
     /**
-     * Move the saved post to the section with key $section, filed under $categoryId as its main
-     * category. Both are client-sent: the action judges them against the website's own sections and
-     * categories, and the member's rights at the post and at the target, under the post's row lock.
+     * Move the saved post to the section with key $section, filed under the category with key $category
+     * as its main one (a key moveChoices gave; an id is never taken). Both are client-sent: the action
+     * judges them against the website's own sections and categories, and the member's rights at the
+     * post and at the target, under the post's row lock.
      */
-    public function moveToSection(string $section, int $categoryId): void
+    public function moveToSection(string $section, string $category): void
     {
         $this->resetErrorBag('move');
         if ($this->ulid === null) {
@@ -77,16 +88,17 @@ trait MovesPostToSection
 
             return;
         }
-        // another website's category is never found here (BelongsToSite + RLS)
-        $category = $categoryId > 0 ? Taxonomy::query()->whereKey($categoryId)->where('vocabulary', 'post_cat')->first() : null;
-        if (! $category instanceof Taxonomy) {
+        // a key of this website's post categories only: another website's key, or anything else, is never found
+        $id = $choices->idOf($category);
+        $target = $id !== null ? Taxonomy::query()->whereKey($id)->where('vocabulary', 'post_cat')->first() : null;
+        if (! $target instanceof Taxonomy) {
             $this->refuseMove(Cast::string(__('entries.move.err_category_invalid')));
 
             return;
         }
 
         try {
-            $moved = app(MoveEntryToSection::class)->handle($entry, $section, $category, $this->user(), $this->locale);
+            $moved = app(MoveEntryToSection::class)->handle($entry, $section, $target, $this->user(), $this->locale);
         } catch (EntryMoveRejectedException $e) {
             $this->refuseMove($this->moveRefusal($e, $choices, $from, $section));
 

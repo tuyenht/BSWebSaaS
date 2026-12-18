@@ -88,6 +88,7 @@ use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -997,9 +998,11 @@ final class Editor extends Component
      * The post is still in the section this form opened it in: moved to another one since (another tab,
      * another member, «Chuyển sang mục khác…»), a save of this form would file it back under the old
      * section's categories, keeping them over the move even after the overwrite question. Refused instead,
-     * with the sentence that says to open it again. A post whose main category no section is built on
-     * is judged by nothing here (no move leaves a post there). Judged by the stored row and the locked
-     * section only: the form's own category list is the client's.
+     * with the sentence that says to open it again. A form opened on a post under a category no section
+     * is built on (looseHome) is refused once the post is stored under any section: a move into the
+     * section it is listed under leaves the same key behind. A section with no entry type is no move's
+     * target, so a post stored under one is judged by the rules on its field only. Judged by the stored
+     * row and the locked section and looseHome only: the form's own category list is the client's.
      *
      * @param  list<int>  $stored  the post's categories as stored now, the main one first
      *
@@ -1012,7 +1015,12 @@ final class Editor extends Component
             return;
         }
         $section = $this->sectionKeyOf($choices, $main);
-        if (is_string($section) && $section !== $this->sectionKey) {
+        if (! is_string($section)) {
+            return;
+        }
+        // read only when the stored section is not the form's: an ordinary save asks nothing more
+        $moved = $this->looseHome || ($section !== $this->sectionKey && in_array($section, app(ContentSections::class)->postSectionKeys(), true));
+        if ($moved) {
             throw ValidationException::withMessages(['categoryId' => Cast::string(__('entries.move.err_moved_elsewhere'))]);
         }
     }
@@ -5092,6 +5100,10 @@ final class Editor extends Component
                 $this->choicesMemo = null;
                 // a main category in another section moves the post there: its list and crumb follow
                 $this->placeInList($this->sectionOf($this->categoryId !== null ? Taxonomy::query()->find($this->categoryId) : null));
+                // filed under a section now, the post is no longer under a category no section is built on
+                if ($this->looseHome && $this->categoryId !== null && is_string($this->sectionKeyOf($this->choices(), $this->categoryId))) {
+                    $this->looseHome = false;
+                }
             }
             // «Thẻ»: only what this form added or took out since it read the tags, filed onto the tags stored
             // now; the card then shows them as stored (one another save added among them)
