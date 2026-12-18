@@ -269,6 +269,7 @@ it('judges a status change on the post as it is now, not as the list loaded it',
 it('opens the editor for a new post but saves it only inside the limits, saying where', function (): void {
     [$jobs, $it, $news] = cwTree();
     cwSection('tin-tuc', $news);
+    cwSection('tuyen-dung', $jobs);
     $lan = cwMember('editor');
     cwLimit($lan, $jobs);
     app()->setLocale('vi');
@@ -284,7 +285,16 @@ it('opens the editor for a new post but saves it only inside the limits, saying 
         expect($editor->errors()->first('categoryId'))->toBe('Bạn chỉ được viết bài trong: Tuyển dụng.')
             ->and(Entry::query()->count())->toBe(0);
 
-        $editor->set('categoryId', $it->id)->call('save')->assertHasNoErrors();
+        // a category inside the limits but of another section is not a way out of this one
+        $editor->set('categoryId', $it->id)->call('save')->assertHasErrors(['categoryId']);
+        expect(Entry::query()->count())->toBe(0);
+
+        Livewire::actingAs($lan)->test(Editor::class, ['section' => 'tuyen-dung'])
+            ->set('title', 'Tuyển kỹ sư')
+            ->set('slug', 'tuyen-ky-su')
+            ->set('categoryId', $it->id)
+            ->call('save')
+            ->assertHasNoErrors();
         expect(Entry::query()->sole()->primaryCategory()?->id)->toBe($it->id);
     });
 });

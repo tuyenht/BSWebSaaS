@@ -5,6 +5,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
@@ -12,6 +13,7 @@ use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Services\WorkflowEngine;
@@ -45,6 +47,7 @@ final readonly class ApplyEntryWorkflowTransition
         private RecordEntryRevision $revisions,
         private CategoryPublicCounts $publicCounts,
         private EntryDraftFolder $folder,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -53,6 +56,7 @@ final readonly class ApplyEntryWorkflowTransition
      * @throws EntryNotGovernedException no workflow governs this entry (the caller should use tier-1)
      * @throws InvalidTransitionException not a move of this flow from where the entry stands, or a missing required note
      * @throws AuthorizationException the actor lacks the move's permission, or sends an entry they may not edit
+     * @throws IncompleteLegalDocumentException a move that publishes an official document lacking something it needs on the website
      */
     public function handle(
         Entry $entry,
@@ -90,6 +94,7 @@ final readonly class ApplyEntryWorkflowTransition
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            $entry->loadMissing('taxonomies');   // read once for the checks and the address below
 
             // An entry created before the workflow was switched on carries no state yet: live
             // content stands at the published stage, anything else at the initial one — never
@@ -106,6 +111,7 @@ final readonly class ApplyEntryWorkflowTransition
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
+                $this->documents->guard($entry, $locale);   // nor an official document before its facts are complete
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;

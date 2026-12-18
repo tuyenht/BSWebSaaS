@@ -426,9 +426,9 @@ final readonly class SignupController
     }
 
     /**
-     * The session's sign-up waiting for its code, or, when that one has no code out, the sign-up of
-     * the same person from this session that holds the mailed code (two presses of «Tiếp tục» whose
-     * answers came back in the other order).
+     * The session's sign-up waiting for its code, or, when that one has no code out and was not proved,
+     * the sign-up of the same person from this session that holds the mailed code (two presses of
+     * «Tiếp tục» whose answers came back in the other order).
      */
     private function current(Session $session): ?string
     {
