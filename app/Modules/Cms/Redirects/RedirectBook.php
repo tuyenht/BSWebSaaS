@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Admin\Support\Redirects;
+namespace App\Modules\Cms\Redirects;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\Redirect;
