@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Security;
 
 use App\Modules\Identity\Models\User;
-use App\Modules\Shared\Support\Cast;
-use Illuminate\Contracts\Encryption\DecryptException;
 
 /**
  * Where a member's account stands on the three security steps, from data already on hand: whether
@@ -26,26 +24,15 @@ final readonly class SecurityCheck
         public int $codesLeft,
     ) {}
 
-    /** The member's state, given whether they hold a passkey on this address (the only fact read elsewhere). */
+    /**
+     * The member's state, given whether they hold a passkey on this address (the only fact read
+     * elsewhere). Recovery codes that can no longer be read count as none (User::recoveryCodes()).
+     */
     public static function of(User $user, bool $hasPasskey): self
     {
         $appOn = $user->two_factor_confirmed_at !== null;
 
-        return new self($hasPasskey, $appOn, $appOn ? self::codesLeft($user) : 0);
-    }
-
-    /**
-     * Recovery codes left. A stored set that no longer decrypts (an app key changed without the old
-     * one kept) counts as none: those codes cannot be used, so a new set is the right advice, and the
-     * reminder every admin page draws must never turn that into an error page.
-     */
-    private static function codesLeft(User $user): int
-    {
-        try {
-            return count(Cast::strings($user->two_factor_recovery_codes));
-        } catch (DecryptException) {
-            return 0;
-        }
+        return new self($hasPasskey, $appOn, $appOn ? count($user->recoveryCodes()) : 0);
     }
 
     /**
