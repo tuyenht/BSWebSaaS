@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -385,6 +386,18 @@ it('offers nothing to move when the only other section has no entry type, as the
     });
 
     app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertDontSeeHtml('data-move-ask');
+    });
+});
+
+it('offers nothing to move when the only other section is the legal documents one while its feature is off', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection(LegalDocumentSection::KEY, 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        expect(app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY))->toBeTrue();
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertDontSeeHtml('data-move-ask');
     });
 });

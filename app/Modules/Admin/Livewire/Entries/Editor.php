@@ -77,6 +77,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
@@ -4433,7 +4434,11 @@ final class Editor extends Component
      */
     public static function offerableSections(EloquentCollection $rows): array
     {
+        $legal = app(LegalDocumentSection::class);
+
+        // the legal documents section counts only where its feature is on (the dialog skips it otherwise)
         return array_values($rows->filter(static fn (ContentSection $row): bool => $row->entry_type === 'post'
+            && ! $legal->hides($row->key)
             && CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')))->all());
     }
 
@@ -4448,7 +4453,8 @@ final class Editor extends Component
         if (count($offer) !== 1) {
             return count($offer) > 1;
         }
-        $own = $this->categoryId !== null ? $this->sectionKeyOf($this->choices(), $this->categoryId) : null;
+        // a stored post under no section (looseHome, from its stored categories even while a pending change is open) has none
+        $own = ! $this->looseHome && $this->categoryId !== null ? $this->sectionKeyOf($this->choices(), $this->categoryId) : null;
 
         return ! is_string($own) || $own !== $offer[0]->key;
     }
