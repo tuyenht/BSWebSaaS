@@ -23,15 +23,19 @@ use Illuminate\Support\Facades\DB;
  * thank-you, and only the email to the form's addresses is not sent (SubmitForm). A limit of 0 mails no lead;
  * a negative one is read as 0.
  *
- * What counts: the leads received in the lead's calendar month in the website's time zone that are not spam,
- * in the Trash too (moving leads there gives no mail back). A lead the owner later marks as spam stops
- * counting. Counted, never past the limit, on the leads indexes that lead with site_id: the kept ones on
+ * What counts: the leads received in the lead's calendar month in the website's time zone (from its first
+ * moment, before the next month's) that are not spam, in the Trash too (moving leads there gives no mail
+ * back). A lead the owner later marks as spam stops counting. Counted, never past the limit, on the leads indexes that lead with site_id: the kept ones on
  * (site_id, status, created_at) WHERE deleted_at IS NULL, the trashed ones on (site_id, deleted_at) WHERE
  * deleted_at IS NOT NULL (a lead trashed this month was received in it or before), at most limit rows each.
  *
  * Two leads at once: allows() takes the limit's lock for the website (TrialRules::hasRoom) before it counts,
  * held to the end of the request's transaction, so the second one counts the first once it has committed and
  * two leads never both take the last mail.
+ *
+ * The count reads the live rows, so the owner lowers it by marking leads as spam, erasing them or deleting
+ * a form. Accepted: on the trial the mail goes only to the website's own verified members (NotifyRecipients::
+ * narrow), so he can only mail himself more. A monthly counter would close it; that is schema work.
  */
 final readonly class TrialLeadMails
 {
@@ -47,11 +51,13 @@ final readonly class TrialLeadMails
      */
     public function allows(FormSubmission $lead): bool
     {
-        $created = $lead->created_at ?? CarbonImmutable::now();
+        $month = $this->monthOf($lead->created_at ?? CarbonImmutable::now());
 
+        // The lock comes after the lead's insert (hasRoom() asks for it before the write), and cannot deadlock:
+        // its key is taken only here, and the new row stays unseen by the others until this transaction commits.
         return $this->trial->hasRoom(
             TrialRules::FORM_LEADS,
-            fn (int $limit): int => $this->received($this->monthOf($created), $limit, $lead->id),
+            fn (int $limit): int => $this->received($month, $limit, $lead->id),
         );
     }
 
@@ -69,22 +75,34 @@ final readonly class TrialLeadMails
         return $this->received($this->monthOf(CarbonImmutable::now()), $limit, null) >= max(0, $limit);
     }
 
-    /** The first moment (UTC) of $at's calendar month in the website's time zone. */
-    private function monthOf(DateTimeInterface $at): CarbonImmutable
+    /**
+     * $at's calendar month in the website's time zone: its first moment and the next month's (UTC).
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable}
+     */
+    private function monthOf(DateTimeInterface $at): array
     {
-        return CarbonImmutable::instance($at)->setTimezone($this->time->zone())->startOfMonth()->utc();
+        $start = CarbonImmutable::instance($at)->setTimezone($this->time->zone())->startOfMonth();
+
+        return [$start->utc(), $start->addMonthNoOverflow()->utc()];
     }
 
-    /** The leads received from $since that count, $except left out, counted up to $limit at most. */
-    private function received(CarbonImmutable $since, int $limit, ?int $except): int
+    /**
+     * The leads received in $month that count, $except left out, counted up to $limit at most.
+     *
+     * @param  array{0: CarbonImmutable, 1: CarbonImmutable}  $month
+     */
+    private function received(array $month, int $limit, ?int $except): int
     {
         $limit = max(0, $limit);
         if ($limit === 0) {
             return 0;
         }
+        [$since, $until] = $month;
         $kept = $this->upTo($this->counted($except)
             ->whereNull('deleted_at')
-            ->where('created_at', '>=', $since), $limit);
+            ->where('created_at', '>=', $since)
+            ->where('created_at', '<', $until), $limit);
         if ($kept >= $limit) {
             return $kept;
         }
@@ -92,7 +110,8 @@ final readonly class TrialLeadMails
         return $kept + $this->upTo($this->counted($except)
             ->whereNotNull('deleted_at')
             ->where('deleted_at', '>=', $since)
-            ->where('created_at', '>=', $since), $limit - $kept);
+            ->where('created_at', '>=', $since)
+            ->where('created_at', '<', $until), $limit - $kept);
     }
 
     /** How many rows $rows holds, counted up to $limit at most (one statement: a count over a limited read). */

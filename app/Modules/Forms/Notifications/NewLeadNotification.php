@@ -121,7 +121,15 @@ final class NewLeadNotification extends Notification implements ShouldQueue
             return;
         }
 
-        $record = fn () => app(MailFailureRecorder::class)->mailFailed(self::class, $e, $this->recipients);
+        // only the addresses the mail was going to (on the trial, the website's verified members: narrow());
+        // none left, no mail was going out and nothing is recorded
+        $record = function () use ($e): void {
+            $to = app(NotifyRecipients::class)->allowed($this->recipients);
+            if ($to === [] && $this->recipients !== []) {
+                return;
+            }
+            app(MailFailureRecorder::class)->mailFailed(self::class, $e, $to);
+        };
 
         try {
             $current = app(CurrentSite::class);

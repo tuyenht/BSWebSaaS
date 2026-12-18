@@ -44,6 +44,23 @@ final readonly class NotifyRecipients
     }
 
     /**
+     * The ones of $emails the current website may send its lead notices to, in their order: all of them on
+     * a paid plan, only verified emails of its members on the trial (narrow()'s rule, for a notice that
+     * failed to record only the addresses it was going to).
+     *
+     * @param  list<string>  $emails
+     * @return list<string>
+     */
+    public function allowed(array $emails): array
+    {
+        if ($emails === [] || ! $this->trial->isTrial()) {
+            return $emails;
+        }
+
+        return $this->members($emails)['allowed'];
+    }
+
+    /**
      * Narrows a lead notice's mail addresses ($notifiable's on-demand `mail` route) to the ones the current
      * website may send to, as firstRefused() decides; false when none is left, so nothing is sent. Every
      * other plan keeps the route as it is. A notifiable that is not an on-demand one is refused on the

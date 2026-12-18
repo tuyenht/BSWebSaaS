@@ -7,6 +7,7 @@ use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
@@ -14,6 +15,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Notifications\SendQueuedNotifications;
+use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -142,6 +144,53 @@ it('emails the owner for the trial\'s leads up to the month\'s limit, then keeps
     expect(tlmMails())->toBe(1)
         ->and(tlmLeadCount(1))->toBe(4)
         ->and(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->where('status', 'new')->where('is_spam', false)->count()))->toBe(4);
+});
+
+it('emails the trial\'s 50th lead of the month and keeps the 51st without its email', function (): void {
+    Queue::fake();
+    tlmPlan(1, 50);
+    // 49 leads received earlier this month, written in one statement
+    DB::connection('pgsql_admin')->statement(<<<'SQL'
+        insert into form_submissions (site_id, ulid, form_id, name, status, created_at, updated_at)
+        select f.site_id, lpad(f.site_id::text || 'm' || g::text, 26, '0'), f.id, 'Khách ' || g, 'new', ?, ?
+        from forms f cross join generate_series(1, 49) g where f.site_id = 1
+    SQL, [now(), now()]);
+    expect(tlmUsedUp(1))->toBeFalse();
+
+    tlmPost(); // the 50th: emailed
+    expect(tlmMails())->toBe(1)->and(tlmUsedUp(1))->toBeTrue();
+
+    tlmPost(); // the 51st: kept, not emailed
+    expect(tlmMails())->toBe(1)->and(tlmLeadCount(1))->toBe(51);
+});
+
+it('keeps every lead and emails none with a negative limit', function (): void {
+    Queue::fake();
+    tlmPlan(1, -5);
+    expect(tlmUsedUp(1))->toBeTrue();
+
+    tlmPost();
+    expect(tlmMails())->toBe(0)->and(tlmLeadCount(1))->toBe(1);
+});
+
+it('counts a lead at the month\'s last second in that month, and starts afresh at the next month\'s first', function (): void {
+    Queue::fake();
+    tlmPlan(1, 2);
+    // a lead already stamped at December's first second (Hồ Chí Minh) is December's, never November's
+    tlmLeads(1, 1, CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Ho_Chi_Minh')->utc());
+
+    $this->travelTo(CarbonImmutable::parse('2026-11-30 23:59:59', 'Asia/Ho_Chi_Minh'));
+    tlmPost(); // November's first two: emailed
+    tlmPost();
+    expect(tlmMails())->toBe(2);
+    tlmPost(); // November's third, at its last second: past the limit
+    expect(tlmMails())->toBe(2);
+
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Ho_Chi_Minh'));
+    tlmPost(); // December's second (the stamped one first): emailed, November's three left behind
+    expect(tlmMails())->toBe(3);
+    tlmPost();
+    expect(tlmMails())->toBe(3);
 });
 
 it('counts each website\'s leads apart', function (): void {
@@ -279,6 +328,61 @@ it('reads the plan when the queued email is sent, not when the lead came in', fu
     $to = (new AnonymousNotifiable)->route('mail', $copy->recipients);
     expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeTrue()
         ->and($to->routes['mail'])->toBe([$member->email]);
+});
+
+it('narrows the trial\'s lead email in the queue worker, inside the website its job re-enters', function (): void {
+    Queue::fake();
+    Event::fake([NotificationSent::class]); // before the first notice: the notification sender keeps the dispatcher it starts with
+    tlmPlan(1, null, free: false);
+    $member = tlmMember(1);
+    tlmStoreAddresses(['khach.la@example.test', $member->email]);
+    tlmPost();
+    $job = Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof NewLeadNotification)->first();
+    expect($job)->toBeInstanceOf(SendQueuedNotifications::class);
+
+    // the website moved to the trial before the worker reached the email
+    tlmPlan(1, null);
+    expect(app(CurrentSite::class)->hasId())->toBeFalse();
+    // a worker's run: the job serialized, read back by CallQueuedHandler and run through its middleware
+    // (WithinSite), from outside any website
+    $worker = new SyncQueue;
+    $worker->setContainer(app());
+    $worker->setConnectionName('sync');
+    $worker->push($job);
+
+    $sent = Event::dispatched(NotificationSent::class, fn (NotificationSent $sent): bool => $sent->notification instanceof NewLeadNotification);
+    expect($sent)->toHaveCount(1)->and($sent->first()[0]->notifiable->routes['mail'])->toBe([$member->email]);
+    expect(app(CurrentSite::class)->hasId())->toBeFalse();
+});
+
+it('records a trial website\'s failed lead email only for the addresses it was going to', function (): void {
+    tlmPlan(1, null);
+    $member = tlmMember(1);
+    tlmLeads(1, 1, now());
+    $notices = app(Tenancy::class)->enter(1, function () use ($member): array {
+        $lead = FormSubmission::query()->firstOrFail();
+        $form = Form::query()->firstOrFail();
+        $to = ['khach.la@example.test', $member->email];
+
+        return [
+            (new NewLeadNotification($lead, $form))->forCurrentSite($to),
+            (new LeadsHeldNotification('http://a.test/admin/forms'))->forCurrentSite($to),
+            (new NewLeadNotification($lead, $form))->forCurrentSite(['khach.la@example.test']), // was going to nobody
+        ];
+    });
+    $logged = fn () => DB::connection('pgsql_admin')->table('mail_logs')->where('site_id', 1)->orderBy('id')
+        ->get(['to_first', 'recipient_count'])->map(fn (object $row): array => [$row->to_first, (int) $row->recipient_count])->all();
+
+    // failed for good: the worker calls failed() outside the website
+    foreach ($notices as $notice) {
+        $notice->failed(new RuntimeException('SMTP refused'));
+    }
+    expect($logged())->toBe([[$member->email, 1], [$member->email, 1]]);
+
+    // a paid plan's mail was going to every stored address
+    tlmPlan(1, null, free: false);
+    $notices[0]->failed(new RuntimeException('SMTP refused'));
+    expect($logged()[2] ?? null)->toBe(['khach.la@example.test', 2]);
 });
 
 it('sends the hour\'s held-leads email of a trial website only to its verified members', function (): void {
