@@ -17,8 +17,8 @@
 //      remembers no page to come back to, so the next person to sign in starts at the first page.
 //      When the server cannot say (no answer within 8 seconds counts as none), or still says signed in
 //      after the sign-out, nothing is cleared and the dialog stays, so the member never believes they
-//      left while still signed in: a screen reader is told so on every try, and the red button is
-//      busy while it waits. Esc while asking goes back a step.
+//      left while still signed in: a red line above the two buttons says so (role="alert", on every
+//      try), and the red button is busy while it waits. Esc while asking goes back a step.
 //      Tab stays inside the dialog; focus goes back where it was when it closes.
 //      The end is only what this browser can see, so for the dialog it gives way to anything newer:
 //      activity from another tab (signed in again there, or used the admin) closes the ended dialog
@@ -30,9 +30,10 @@
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
-//    until the wait is over, and "Sao chép mã" for the fault's reference.
+//    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
+//    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
 
-import { clearAll as clearKept, hasAny as hasKept } from './admin-kept-keys.js';
+import { clearAll as clearKept, hasAny as hasKept, keys as keptKeys, when as keptWhen } from './admin-kept-keys.js';
 
 const ACTIVITY_KEY = 'bs-admin-activity';
 // How long the exit waits for each answer before it counts as none (a request that hangs).
@@ -103,11 +104,13 @@ function expiredUrl(base, signIn = false) {
 
 // Whether this host's session is still signed in to this admin, asked at the moment of the exit:
 // { signedIn, token } (the token only when signed in), or null when the server gave no usable answer.
-// A plain read, not activity: the countdown does not start over for it.
+// A plain read, not activity: the countdown does not start over for it. It says it is the exit
+// (X-Bs-Exit): a "signed out" answer then also makes the server forget the page to come back to
+// (SessionController::state), so the next person to sign in here starts at the first page.
 export async function serverState(url) {
     try {
         const response = await fetch(url, {
-            headers: { Accept: 'application/json' },
+            headers: { Accept: 'application/json', 'X-Bs-Exit': '1' },
             credentials: 'same-origin',
             cache: 'no-store',
             redirect: 'manual',
@@ -149,6 +152,44 @@ export async function signOut(url, token) {
     }
 }
 
+// «Xoá và thoát» once the session ended, in the session dialog and on the "Phiên đã hết hạn" page: this
+// browser's countdown ended, but only the server knows whether the session did, so it asks first.
+//  - signed out: a sign-out request would only be refused; the kept text goes;
+//  - still signed in: the normal sign-out request with the token that answer carries, then it asks again
+//    and the text goes only once the server says signed out;
+//  - no answer within EXIT_WAIT_MS (no network, a server fault, a request that hangs), a sign-out that
+//    did not go through, or a server that still says signed in after it: nothing is cleared.
+// `here()` is asked after each wait: false (the member went back, the dialog closed) stops the exit
+// there, after the request in flight, with nothing more sent or cleared.
+// 'wiped' (the text went, and the sign-in of this tab says so once), 'failed' or 'left'.
+export async function exitWiping({ state, logout }, here) {
+    let answer = await serverState(state);
+    if (!here()) {
+        return 'left';
+    }
+    if (answer?.signedIn) {
+        const sent = await signOut(logout, answer.token);
+        if (!here()) {
+            return 'left';
+        }
+        answer = sent ? await serverState(state) : null;
+        if (!here()) {
+            return 'left';
+        }
+    }
+    if (answer === null || answer.signedIn) {
+        return 'failed';
+    }
+    clearKept();
+    try {
+        window.sessionStorage.setItem(WIPED_KEY, '1');
+    } catch {
+        // storage blocked: the sign-in opens without the notice
+    }
+
+    return 'wiped';
+}
+
 function focusables(root) {
     return Array.from(
         root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'),
@@ -163,6 +204,8 @@ export function sessionGuard(cfg) {
         asking: false,
         // «Xoá và thoát» is waiting for the server (the red button is aria-busy, repeat clicks do nothing)
         exiting: false,
+        // the last «Xoá và thoát» could not get the server's word: the red line above the two buttons
+        exitFailed: false,
         clock: '2:00',
         net: 'none',
         live: '',
@@ -283,6 +326,7 @@ export function sessionGuard(cfg) {
             this._returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             this.kept = hasKept();
             this.asking = false;
+            this.exitFailed = false;
             this.open = true;
             this.focusFirst();
         },
@@ -300,6 +344,7 @@ export function sessionGuard(cfg) {
             this.open = false;
             this.ended = false;
             this.asking = false;
+            this.exitFailed = false;
             const back = this._returnFocus;
             this._returnFocus = null;
             this.$nextTick(() => back?.isConnected && back.focus());
@@ -363,6 +408,7 @@ export function sessionGuard(cfg) {
         secondary() {
             this._exitRun++;
             this.exiting = false;
+            this.exitFailed = false;
             if (this.ended && this.caughtUp()) {
                 return;
             }
@@ -385,6 +431,7 @@ export function sessionGuard(cfg) {
         back() {
             this._exitRun++;
             this.exiting = false;
+            this.exitFailed = false;
             this.asking = false;
             this.focusFirst();
         },
@@ -394,20 +441,16 @@ export function sessionGuard(cfg) {
             return this._wipeRun !== 0 && this._wipeRun === this._exitRun;
         },
 
-        // «Xoá và đăng xuất» signs out as before (the form clears the kept text). «Xoá và thoát»: this
-        // tab's countdown ended, but only the server knows whether the session did, so it asks first.
-        //  - signed out: a sign-out request would only be refused; the text goes and the sign-in opens;
-        //  - still signed in: the normal sign-out request with the token that answer carries, then the same;
-        //  - no answer within EXIT_WAIT_MS (no network, a server fault, a request that hangs), a sign-out
-        //    that did not go through, or a server that still says signed in after it: nothing is cleared
-        //    and the dialog stays on this step («Xoá và thoát» tries again), with the line the frame
-        //    shows for a lost connection and the reason said to a screen reader on every try.
-        //  - activity from another tab while it waits (the dialog closed, the clock started over), or the
-        //    member going back a step («Quay lại», Esc): it stops there, after the request in flight,
-        //    and nothing more is sent, cleared or opened. The last choice wins.
-        // The sign-in says once that the text was cleared. No page to come back to: whoever signs in
-        // next on this device starts at the first page, not on the last member's screen, and Back
-        // does not return to this one.
+        // «Xoá và đăng xuất» signs out as before (the form clears the kept text). «Xoá và thoát»: the
+        // exit that asks the server first (exitWiping). When the server cannot say, nothing is cleared
+        // and the dialog stays on this step with the red line above its two buttons (role="alert", so a
+        // screen reader says it on every try: it goes while the next try waits); «Xoá và thoát» tries
+        // again, «Quay lại» or Esc goes back and the line goes with it. The frame's lost-connection
+        // strip shows too. Activity from another tab while it waits (the dialog closed, the clock started
+        // over), or the member going back a step: it stops there; the last choice wins.
+        // Wiped: the sign-in opens and says once that the text was cleared. No page to come back to:
+        // whoever signs in next on this device starts at the first page, not on the last member's
+        // screen, and Back does not return to this one.
         async wipe() {
             if (!this.ended) {
                 this.announce(cfg.words?.logoutWiped);
@@ -424,34 +467,16 @@ export function sessionGuard(cfg) {
             const run = ++this._exitRun;
             this._wipeRun = run;
             this.exiting = true;
+            this.exitFailed = false;
             const here = () => run === this._exitRun && this.open && this.ended && this.asking;
             try {
-                let state = await serverState(cfg.state);
-                if (!here()) {
-                    return;
-                }
-                if (state?.signedIn) {
-                    const sent = await signOut(cfg.logout, state.token);
-                    if (!here()) {
-                        return;
-                    }
-                    state = sent ? await serverState(cfg.state) : null;
-                    if (!here()) {
-                        return;
-                    }
-                }
-                if (state === null || state.signedIn) {
+                const result = await exitWiping(cfg, here);
+                if (result === 'failed') {
                     this.offline();
-                    this.announce(cfg.words?.exitFailed);
-                    return;
+                    this.exitFailed = true;
+                } else if (result === 'wiped') {
+                    this.go(`${cfg.expired}?signin=1`, true);
                 }
-                clearKept();
-                try {
-                    window.sessionStorage.setItem(WIPED_KEY, '1');
-                } catch {
-                    // storage blocked: the sign-in opens without the notice
-                }
-                this.go(`${cfg.expired}?signin=1`, true);
             } finally {
                 if (this._wipeRun === run) {
                     this._wipeRun = 0;
@@ -727,6 +752,136 @@ async function copyCode(button) {
     sayOnPage(text);
 }
 
+// The newest time this device kept unsaved text at (admin-kept.js writes { at, values }), or null.
+function keptSince() {
+    let newest = null;
+    keptKeys().forEach((key) => {
+        try {
+            const at = Date.parse(JSON.parse(window.localStorage.getItem(key) ?? '')?.at);
+            if (Number.isFinite(at) && (newest === null || at > newest)) {
+                newest = at;
+            }
+        } catch {
+            // not a record the editor wrote
+        }
+    });
+
+    return newest;
+}
+
+// "Phiên đã hết hạn" (419) with the dialog's states (design board 25). Only this device knows whether it
+// keeps unsaved text, so the server draws the page as for none («Đăng nhập lại» only) with the other
+// states hidden, and this shows them when there is some: the line for kept text, «Xoá chữ và thoát»
+// and the preview of «Khôi phục». «Xoá chữ và thoát» asks first in place of the buttons, focus on
+// «Quay lại» (which goes back, focus on «Xoá chữ và thoát»); «Xoá và thoát» reads «Đang xoá…» and is
+// aria-busy while it asks the server (exitWiping, as the dialog), repeat clicks do nothing. Wiped: the
+// line says so, «Mở màn đăng nhập» takes the main button's place and the focus, with the preview of
+// the sign-in's one-time notice. The server could not say: nothing cleared, this step stays with the
+// red line (role="alert", inserted from its <template> so it is announced, as the dialog's x-if) above
+// its two buttons; «Xoá và thoát» tries again, «Quay lại» drops it. The «Khôi phục» preview's time is
+// the editor's: the site's zone and day format (data-te-kept-zone, data-te-kept-format).
+// Nothing is asked of the server before «Xoá và thoát».
+export function expiredExit(view) {
+    const pick = (name) => view.querySelector(`[data-te-${name}]`);
+    const line = view.querySelector('[data-te-line]');
+    const login = pick('login');
+    const acts = login?.closest('.te-acts');
+    const open = pick('open-login');
+    const leave = pick('exit-ask');
+    const ask = pick('ask');
+    const back = pick('ask-back');
+    const go = pick('ask-go');
+    const err = pick('ask-err');
+    const wiped = pick('wiped');
+    const restore = pick('restore');
+    const cfg = { state: view.dataset.teExitState, logout: view.dataset.teExitLogout };
+    let step = 'idle';
+    let run = 0;
+    if (!hasKept() || !line || !acts || !open || !leave || !ask || !back || !go || !err?.content || !wiped) {
+        return;
+    }
+
+    // the newest kept time as the editor's «Khôi phục» band will show it: the site's zone and day format
+    const since = keptSince();
+    const stamp = since === null ? '' : keptWhen(since, { zone: view.dataset.teKeptZone, format: view.dataset.teKeptFormat, lang: document.documentElement.lang });
+    const restoreLine = restore?.querySelector('[data-te-restore-line]');
+    if (restoreLine && stamp !== '') {
+        restoreLine.textContent = (restoreLine.dataset.teTpl ?? '').replace('__T__', stamp);
+    }
+    // the red line, inserted from its <template> when the server could not say and removed otherwise
+    let failLine = null;
+    const goLabel = go.querySelector('[data-te-go-label]');
+
+    const draw = () => {
+        const asking = step === 'ask' || step === 'busy' || step === 'fail';
+        const done = step === 'done';
+        line.textContent = (done ? view.dataset.teLineWiped : view.dataset.teLineKept) ?? line.textContent;
+        acts.hidden = asking;
+        login.hidden = done;
+        open.hidden = !done;
+        leave.hidden = done;
+        ask.hidden = !asking;
+        if (step === 'fail' && failLine === null) {
+            failLine = err.content.firstElementChild?.cloneNode(true) ?? null;
+            if (failLine) {
+                err.after(failLine);
+            }
+        } else if (step !== 'fail' && failLine !== null) {
+            failLine.remove();
+            failLine = null;
+        }
+        if (step === 'busy') {
+            go.setAttribute('aria-busy', 'true');
+        } else {
+            go.removeAttribute('aria-busy');
+        }
+        go.querySelector('[data-te-go-idle]')?.toggleAttribute('hidden', step === 'busy');
+        go.querySelector('[data-te-go-busy]')?.toggleAttribute('hidden', step !== 'busy');
+        if (goLabel) {
+            goLabel.textContent = (step === 'busy' ? goLabel.dataset.teBusy : goLabel.dataset.teIdle) ?? goLabel.textContent;
+        }
+        wiped.hidden = !done;
+        if (restore) {
+            restore.hidden = done || stamp === '';
+        }
+    };
+
+    leave.addEventListener('click', (event) => {
+        event.preventDefault();
+        step = 'ask';
+        draw();
+        back.focus();
+    });
+    back.addEventListener('click', (event) => {
+        event.preventDefault();
+        run += 1;
+        step = 'idle';
+        draw();
+        leave.focus();
+    });
+    go.addEventListener('click', async (event) => {
+        event.preventDefault();
+        if (step === 'busy') {
+            return;
+        }
+        const mine = ++run;
+        step = 'busy';
+        draw();
+        const result = await exitWiping(cfg, () => mine === run && step === 'busy');
+        if (result === 'left') {
+            return;
+        }
+        step = result === 'wiped' ? 'done' : 'fail';
+        draw();
+        if (step === 'done') {
+            open.focus();
+            sayOnPage(view.dataset.teLineWiped);
+        }
+    });
+
+    draw();
+}
+
 function initErrorPages() {
     document.querySelectorAll('[data-te-page]').forEach((view) => {
         if (view.dataset.teReady === '1') {
@@ -736,6 +891,9 @@ function initErrorPages() {
 
         if (view.dataset.teRetry !== undefined) {
             startCountdown(view);
+        }
+        if (view.dataset.teExitState !== undefined) {
+            expiredExit(view);
         }
 
         view.addEventListener('click', (event) => {
