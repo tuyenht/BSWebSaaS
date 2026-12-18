@@ -552,7 +552,7 @@ final class Planner
         $skip = null;
         if ($draftPending) {
             $skip = [PlanItem::SKIP_DRAFT, 'a staff draft is waiting; overwriting would make it stale'];
-        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current), ...self::bandButtonHashes($current, $ledger, $desired)], true)) {
+        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true) && ! self::bandButtonMatches($current, $ledger, $desired)) {
             $skip = [PlanItem::SKIP_EDITED, 'edited by staff since the last load'];
         } elseif ($ledger === null && $evidence !== null) {
             $skip = [PlanItem::SKIP_EDITED, $evidence];
@@ -628,20 +628,32 @@ final class Planner
     }
 
     /**
-     * The hashes a ledger line may hold for a state whose «Băng chuyển ảnh» buttons sit on each slide:
-     * the state with them on the band, as a load recorded it before cms:slider-slide-buttons moved a
-     * stored body's buttons onto the slides (the move is not a staff edit). None when no slider changes.
+     * Whether the ledger line holds the hash of a state whose «Băng chuyển ảnh» buttons sat on the band, as
+     * a load recorded it before cms:slider-slide-buttons moved a stored body's buttons onto the slides (the
+     * move is not a staff edit). Each distinct button value among the slides is tried as the band's (a
+     * slider has at most five slides); only a hash equal to the stored one counts. Not recoverable, so
+     * planned skip:edited (`--force-item` loads the item anyway): a slide that held its own value equal to
+     * the band's, and a band dropped because every slide had its own.
      *
      * @param  array<string, mixed>  $current
      * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
      * @param  array<string, mixed>|null  $desired
-     * @return list<string>
      */
-    private static function bandButtonHashes(array $current, array $ledger, ?array $desired): array
+    private static function bandButtonMatches(array $current, array $ledger, ?array $desired): bool
     {
-        $lifted = SlideButtons::liftToBand($current);
+        $tried = [];
+        for ($rank = 0; $rank < 5; $rank++) {
+            $lifted = SlideButtons::liftToBand($current, $rank);
+            if (! is_array($lifted) || $lifted === $current || in_array($lifted, $tried, true)) {
+                continue;
+            }
+            $tried[] = $lifted;
+            if (in_array($ledger['hash'], self::ledgerHashes(Cast::arr($lifted), $ledger, $desired), true)) {
+                return true;
+            }
+        }
 
-        return is_array($lifted) && $lifted !== $current ? self::ledgerHashes(Cast::arr($lifted), $ledger, $desired) : [];
+        return false;
     }
 
     /**

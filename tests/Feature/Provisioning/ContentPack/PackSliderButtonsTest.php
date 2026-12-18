@@ -115,3 +115,38 @@ it('plans a newer pack version over a body moved by cms:slider-slide-buttons, an
     [, $edited] = ContentPacks::run();
     expect(ContentPacks::verdict($edited, $key))->toBe('skip:edited');
 });
+
+it('plans a newer pack version over a moved body whose own-buttons slide comes first, and still skips a staff edit', function (): void {
+    $key = 'setting:storefront.layout_blocks';
+    $slots = fn (string $heading): array => ['before_list' => ['vi' => ['blocks' => [['type' => 'hero_slider', 'props' => [
+        'slides' => [['heading' => 'Hai', 'cta_label' => 'Riêng', 'cta_url' => '/rieng'], ['heading' => $heading]],
+        'cta_label' => 'Báo giá', 'cta_url' => '/lien-he',
+    ]]]]]];
+    ContentPacks::edit($this->folder, 'settings.json', fn (array $data): array => ['items' => [...$data['items'], ['key' => $key, 'value' => $slots('Một')]]]);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+
+    psbBandLedger($this->siteId, $key, $slots('Một'));
+
+    ContentPacks::edit($this->folder, 'settings.json', function (array $data) use ($key, $slots): array {
+        foreach ($data['items'] as $i => $item) {
+            if ($item['key'] === $key) {
+                $data['items'][$i]['value'] = $slots('Mới');
+            }
+        }
+
+        return $data;
+    });
+    [, $plan] = ContentPacks::run();
+    expect(ContentPacks::verdict($plan, $key))->toBe('update');
+
+    ContentPacks::in($this->siteId, function (): void {
+        $row = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'layout_blocks')->firstOrFail();
+        $value = $row->value;
+        $value['before_list']['vi']['blocks'][0]['props']['slides'][1]['cta_label'] = 'Nhân viên sửa';
+        $row->value = $value;
+        $row->save();
+    });
+    [, $edited] = ContentPacks::run();
+    expect(ContentPacks::verdict($edited, $key))->toBe('skip:edited');
+});

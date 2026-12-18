@@ -92,16 +92,18 @@ final class SlideButtons
     /**
      * $value with every slider's buttons lifted back onto the band, as a body saved before they moved to
      * the slides held them: per button group the value most slides hold (the first on a tie) becomes the
-     * band's and leaves the slides that hold it. Anything that is no slider comes back as it was. Only
-     * used to recognise a stored content-pack hash taken in that older shape.
+     * band's and leaves the slides that hold it. $rank picks the next most common distinct value instead
+     * (0 = the most common; past the last one, the last), so a caller can try every value a slide holds.
+     * Anything that is no slider comes back as it was. Only used to recognise a stored content-pack hash
+     * taken in that older shape.
      */
-    public static function liftToBand(mixed $value): mixed
+    public static function liftToBand(mixed $value, int $rank = 0): mixed
     {
         if (! is_array($value)) {
             return $value;
         }
         foreach ($value as $key => $child) {
-            $value[$key] = self::liftToBand($child);
+            $value[$key] = self::liftToBand($child, $rank);
         }
         if (($value['type'] ?? null) !== self::TYPE || ! is_array($value['props'] ?? null) || ! is_array($value['props']['slides'] ?? null)) {
             return $value;
@@ -125,7 +127,8 @@ final class SlideButtons
                 continue;
             }
             arsort($tally);
-            $band = $first[array_key_first($tally)];
+            $ids = array_keys($tally);
+            $band = $first[$ids[min($rank, count($ids) - 1)]];
             foreach ($slides as $n => $slide) {
                 if (is_array($slide) && self::holdsAny($slide, $group) && array_intersect_key($slide, array_flip($group)) === $band) {
                     $slides[$n] = array_diff_key($slide, $band);
