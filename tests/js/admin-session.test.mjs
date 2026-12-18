@@ -261,7 +261,7 @@ function heard(g) {
 
 const FAILED = 'Could not reach the server, nothing cleared, try again';
 
-test('«Xoá và thoát» whose question hangs gives up after EXIT_WAIT_MS: nothing cleared, no sign-out, the reason said, the red button busy only while it waits and a repeat click ignored', async () => {
+test('«Xoá và thoát» whose question hangs gives up after EXIT_WAIT_MS: nothing cleared, no sign-out, the red line shown, the red button busy only while it waits and a repeat click ignored', async () => {
     const timers = quickTimeouts();
     try {
         store.clear();
@@ -285,14 +285,15 @@ test('«Xoá và thoát» whose question hangs gives up after EXIT_WAIT_MS: noth
         assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
         assert.equal(g.open && g.ended && g.asking, true);
         assert.equal(g.exiting, false);
-        assert.deepEqual(said, [FAILED]);
-        assert.equal(g.live, FAILED);
+        // the red line above the two buttons says it (role="alert"); the live region says nothing more
+        assert.equal(g.exitFailed, true);
+        assert.deepEqual(said, []);
     } finally {
         timers.restore();
     }
 });
 
-test('«Xoá và thoát» whose sign-out hangs gives up after EXIT_WAIT_MS: nothing cleared, the reason said', async () => {
+test('«Xoá và thoát» whose sign-out hangs gives up after EXIT_WAIT_MS: nothing cleared, the red line shown', async () => {
     const timers = quickTimeouts();
     try {
         store.clear();
@@ -309,29 +310,57 @@ test('«Xoá và thoát» whose sign-out hangs gives up after EXIT_WAIT_MS: noth
         assert.equal(store.getItem(KEPT), '{}');
         assert.deepEqual(log.went, []);
         assert.equal(g.asking && g.exiting === false, true);
-        assert.deepEqual(said, [FAILED]);
+        assert.equal(g.exitFailed, true);
+        assert.deepEqual(said, []);
     } finally {
         timers.restore();
     }
 });
 
-test('every failed try of «Xoá và thoát» says the reason again', async () => {
+test('every failed try of «Xoá và thoát» shows the red line again: it goes while the next try waits', async () => {
     store.clear();
     store.setItem(KEPT, '{}');
-    const { g, log } = guard({ answers: { [STATE]: () => answer({ status: 500 }) }, words: { exitFailed: FAILED } });
-    const said = heard(g);
+    let seen = null;
+    const { g, log } = guard({ answers: { [STATE]: () => ((seen = g.exitFailed), answer({ status: 500 })) } });
     ended(g);
     g.secondary();
-    // what the live region is given: emptied first each time, so the same words are a new announcement
-    const live = [];
-    let text = g.live;
-    Object.defineProperty(g, 'live', { get: () => text, set: (v) => live.push((text = v)), configurable: true });
     await g.wipe();
+    assert.equal(seen, false);
+    assert.equal(g.exitFailed, true);
     await g.wipe();
-    assert.deepEqual(said, [FAILED, FAILED]);
-    assert.deepEqual(live, ['', FAILED, '', FAILED]);
+    // hidden while the second try asked, so the line that comes back is a new alert
+    assert.equal(seen, false);
+    assert.equal(g.exitFailed, true);
     assert.deepEqual(log.fetch.map((f) => f.url), [STATE, STATE]);
     assert.equal(store.getItem(KEPT), '{}');
+});
+
+test('«Quay lại», Esc and asking again drop the red line; a successful try never shows it', async () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g } = guard({ answers: { [STATE]: () => answer({ status: 500 }) } });
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(g.exitFailed, true);
+    g.back();
+    assert.equal(g.exitFailed, false);
+    g.secondary();
+    await g.wipe();
+    assert.equal(g.exitFailed, true);
+    g.onKey({ key: 'Escape', preventDefault() {} });
+    assert.equal(g.asking, false);
+    assert.equal(g.exitFailed, false);
+    g.secondary();
+    await g.wipe();
+    g.secondary(); // the second button again (the step re-asked) starts clean
+    assert.equal(g.exitFailed, false);
+
+    const ok = guard();
+    ended(ok.g);
+    ok.g.secondary();
+    await ok.g.wipe();
+    assert.equal(ok.g.exitFailed, false);
 });
 
 test('a sign-out answered by a redirect while the server still says signed in is a failed exit', async () => {
@@ -349,7 +378,8 @@ test('a sign-out answered by a redirect while the server still says signed in is
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
     assert.equal(g.open && g.ended && g.asking, true);
     assert.equal(g.net, 'off');
-    assert.deepEqual(said, [FAILED]);
+    assert.equal(g.exitFailed, true);
+    assert.deepEqual(said, []);
 });
 
 test('activity from another tab while «Xoá và thoát» waits stops it where the dialog closed', async () => {

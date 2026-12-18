@@ -81,6 +81,7 @@ it('keeps the post editor within its page weight', function (): void {
         // 1,446 with board 01's other states in both search lists (icon, words and «Thử lại» per state, about
         // 18 elements a list, none per row); 1,466 with «Gợi ý tiêu đề & mô tả» (20 more, above); 1,494 with the
         // session-expired dialog of board 25 on every admin page: the line for kept text, «Xoá chữ và thoát», and
-        // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1498);
+        // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row); 1,499 with its red
+        // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1503);
 });
