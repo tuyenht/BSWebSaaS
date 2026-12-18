@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
 use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
+use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
@@ -90,6 +91,7 @@ use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -162,6 +164,7 @@ final class Editor extends Component
     use EditsJobCard;
     use EditsPageOrder;
     use EditsPendingChange;
+    use MovesPostToSection;
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
@@ -995,6 +998,37 @@ final class Editor extends Component
         }
     }
 
+    /**
+     * The post is still in the section this form opened it in: moved to another one since (another tab,
+     * another member, «Chuyển sang mục khác…»), a save of this form would file it back under the old
+     * section's categories, keeping them over the move even after the overwrite question. Refused instead,
+     * with the sentence that says to open it again. A form opened on a post under a category no section
+     * is built on (looseHome) is refused once the post is stored under any section: a move into the
+     * section it is listed under leaves the same key behind. A section with no entry type is no move's
+     * target, so a post stored under one is judged by the rules on its field only. Judged by the stored
+     * row and the locked section and looseHome only: the form's own category list is the client's.
+     *
+     * @param  list<int>  $stored  the post's categories as stored now, the main one first
+     *
+     * @throws ValidationException
+     */
+    private function assertStillInSection(PostCategoryChoices $choices, array $stored): void
+    {
+        $main = $stored[0] ?? null;
+        if ($main === null) {
+            return;
+        }
+        $section = $this->sectionKeyOf($choices, $main);
+        if (! is_string($section)) {
+            return;
+        }
+        // read only when the stored section is not the form's: an ordinary save asks nothing more
+        $moved = $this->looseHome || ($section !== $this->sectionKey && in_array($section, app(ContentSections::class)->postSectionKeys(), true));
+        if ($moved) {
+            throw ValidationException::withMessages(['categoryId' => Cast::string(__('entries.move.err_moved_elsewhere'))]);
+        }
+    }
+
     /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
     private function ownCategory(PostCategoryChoices $choices, int $id): bool
     {
@@ -1249,6 +1283,7 @@ final class Editor extends Component
         // only the post's own section may be newly filed under; a category of another section the
         // post is stored under now stays (and can be taken out), the main one never leads there
         $stored = $this->storedCategories($entry);
+        $this->assertStillInSection($choices, $stored);
         $this->assertOwnSection($choices, $ids, $stored);
         if ($this->homeGoverned()) {
             // while an approval workflow governs the post's section, its categories in other
@@ -5128,6 +5163,10 @@ final class Editor extends Component
                 $this->choicesMemo = null;
                 // a main category in another section moves the post there: its list and crumb follow
                 $this->placeInList($this->sectionOf($this->categoryId !== null ? Taxonomy::query()->find($this->categoryId) : null));
+                // filed under a section now, the post is no longer under a category no section is built on
+                if ($this->looseHome && $this->categoryId !== null && is_string($this->sectionKeyOf($this->choices(), $this->categoryId))) {
+                    $this->looseHome = false;
+                }
             }
             // «Thẻ»: only what this form added or took out since it read the tags, filed onto the tags stored
             // now; the card then shows them as stored (one another save added among them)
