@@ -41,6 +41,7 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy(); // sites 1 (a.test) / 2 (b.test), Vietnamese default
+    enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');

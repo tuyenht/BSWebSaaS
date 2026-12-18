@@ -58,6 +58,42 @@ return [
         // storefront.edge_cache.s_maxage.
         'zone_id' => env('CLOUDFLARE_ZONE_ID'),
         'purge_token' => env('CLOUDFLARE_PURGE_TOKEN'),
+        // Cloudflare's edge addresses (https://www.cloudflare.com/ips/, the same list as `trusted_proxies`
+        // in docker/caddy/Caddyfile: change both together). On a customer's own domain the app sees the
+        // TCP peer; when that peer is one of these, the customer proxies the domain through their own
+        // Cloudflare and the visitor's address is unknown (Shared\Support\ClientAddress::isCloudflareEdge).
+        'edge_ranges' => [
+            '173.245.48.0/20',
+            '103.21.244.0/22',
+            '103.22.200.0/22',
+            '103.31.4.0/22',
+            '141.101.64.0/18',
+            '108.162.192.0/18',
+            '190.93.240.0/20',
+            '188.114.96.0/20',
+            '197.234.240.0/22',
+            '198.41.128.0/17',
+            '162.158.0.0/15',
+            '104.16.0.0/13',
+            '104.24.0.0/14',
+            '172.64.0.0/13',
+            '131.0.72.0/22',
+            '2400:cb00::/32',
+            '2606:4700::/32',
+            '2803:f800::/32',
+            '2405:b500::/32',
+            '2405:8100::/32',
+            '2a06:98c0::/29',
+            '2c0f:f248::/32',
+        ],
+    ],
+
+    // IndexNow: tells Bing, Yandex and others which public pages of a website on its own domain
+    // changed (Storefront\IndexNow). On in production only, so a test or a local copy never announces a
+    // page; INDEXNOW_ENABLED overrides. The protocol takes at most 10,000 addresses a call.
+    'indexnow' => [
+        'enabled' => (bool) env('INDEXNOW_ENABLED', env('APP_ENV', 'production') === 'production'),
+        'urls_per_call' => 10000,
     ],
 
     // Meta's Graph API, for a website's leads sent to the Conversions API (Storefront Tracking\Leads).

@@ -670,10 +670,10 @@ it('draws the drawer\'s languages as the board does: pills, «+N» with the pane
     // the shared language chip (board 10 .lc) beside the six fields written per language — name, address,
     // the bands' heading, description and the two Google fields — each following the drawer's language
     expect(substr_count($html, 'data-lang-chip'))->toBe(6)
-        ->and(substr_count($html, 'x-text="String(cur).toUpperCase()"'))->toBe(6);
+        ->and(substr_count($html, '[String(cur)] ?? String(cur).toUpperCase()"'))->toBe(6);
 
     // before Alpine starts, each chip already reads the drawer's first language (the main one)
-    expect(preg_match_all('/x-text="String\(cur\)\.toUpperCase\(\)"\s*>VI<\/span>/', $html))->toBe(6)
+    expect(preg_match_all('/\?\? String\(cur\)\.toUpperCase\(\)"\s*>Việt<\/span>/u', $html))->toBe(6)
         ->and($html)->not->toContain(e(__('admin.lb.no_result')), 'no search below six languages, so no «no result» line');
 
     $owner = cxUser(['taxonomies.manage', 'entries.view', 'settings.manage']);

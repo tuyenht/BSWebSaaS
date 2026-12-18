@@ -6,27 +6,52 @@ use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Notifications\LeadMailCeiling;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
+use App\Modules\Forms\Support\LeadCounts;
+use App\Modules\Forms\Support\LeadSpamReview;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
  * Lead-capture pipeline (design.md §16/§23/§27). Anti-spam runs BEFORE the lead is trusted:
  * a filled honeypot OR a failed Turnstile check marks the submission as spam — it is still
  * stored (status='spam', is_spam=true) so the operator can review false positives, but the
- * notify_emails recipients are NOT emailed. A clean lead is stored 'new', its typed columns
- * (name/email/phone) are graduated for the inbox, and recipients are notified best-effort
- * (a mail failure must never lose the captured lead). site_id is stamped by BelongsToSite
- * from the current tenant context (RLS).
+ * notify_emails recipients are NOT emailed. Turnstile is asked only on a host the platform's
+ * widget serves (TurnstileHosts), with the token bound to that host; a customer's own domain asks
+ * for none. A clean lead is stored 'new', its typed columns (name/email/phone) are graduated for
+ * the inbox, and recipients are notified best-effort (a mail failure must never lose the captured
+ * lead), up to the website's hourly mail ceiling (LeadMailCeiling: past it the lead is kept and
+ * listed, only the email is held back). The website's hourly submission ceiling
+ * (`forms.lead_ceilings.submissions_per_site_per_hour`, per site_id) counts only a lead that passed
+ * the honeypot and the bot check, weighed by $ceilingWeight plus each file kept with it (at most the
+ * field's «Số tệp tối đa» per field, whatever the sender sends; a refused file is given back), so
+ * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
+ * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
+ * controller's cross-site check). A lead past the ceiling is never refused: it is stored 'new' with
+ * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
+ * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
+ * hour, or, on a form that mails nobody, one bell notice for the hour (LeadMailCeiling::heldBack).
+ * On a plan that limits the leads a month that email the owner (the free trial's
+ * `trial.form_submissions_monthly`, TrialLeadMails), a lead past it is kept, listed and rung in the
+ * bell as any other, and the visitor sees the usual thank-you; only its email is not sent (and takes
+ * none of the hour's mails). Who the email may go to is checked again when it is sent
+ * (NotifyRecipients::narrow, in the notice).
+ * site_id is stamped by BelongsToSite from the current
+ * tenant context (RLS).
  *
  * Files sent with a clean lead («Tệp đính kèm») are kept once the lead row exists, field by field:
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
@@ -37,12 +62,17 @@ use Throwable;
  */
 final readonly class SubmitForm
 {
+    private const int CEILING_SECONDS = 3600;
+
     public function __construct(private TurnstileVerifier $turnstile, private StoreLeadFile $storeFile) {}
 
     /**
      * @param  array<string, mixed>  $data  validated field values (no honeypot / token, no files)
      * @param  array{ip?: string|null, user_agent?: string|null, source_url?: string|null}  $meta
      * @param  array<string, list<UploadedFile>>  $files  the files sent, by file field key
+     * @param  string|null  $host  the host the form was posted to; null (no request) checks the token unbound
+     * @param  int  $ceilingWeight  what the lead itself weighs on the website's hourly submission ceiling (1 from a
+     *                              request; each file kept with it adds one); 0 counts nothing (no request: an import, a test)
      */
     public function handle(
         Form $form,
@@ -51,10 +81,16 @@ final readonly class SubmitForm
         ?string $turnstileToken = null,
         array $meta = [],
         array $files = [],
+        ?string $host = null,
+        int $ceilingWeight = 0,
     ): FormSubmission {
         $ip = $meta['ip'] ?? null;
         $data = $this->recordConsent($form, $data);
-        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip);
+        $isSpam = $this->isSpam($honeypot, $turnstileToken, $ip, $host);
+        // Each file counts up to its field's number (the most that can be kept): what the sender sends
+        // past it weighs nothing; the files then not kept are given back below.
+        $fileWeight = $ceilingWeight > 0 ? $this->keepableFiles($form, $files) : 0;
+        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight + $fileWeight);
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -69,12 +105,23 @@ final readonly class SubmitForm
             'ip_address' => $ip,
             'user_agent' => $meta['user_agent'] ?? null,
             'status' => $isSpam ? 'spam' : 'new',
-            'is_spam' => $isSpam,
+            'is_spam' => $isSpam || $overCeiling,
         ]);
+        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day. Recorded now,
+        // written when the request's transaction commits (SiteCounterBatch), after the files and notices
+        app(LeadCounts::class)->received($submission);
+        // «Thư rác chưa xem lại» on Khách liên hệ: a lead the filter filed as spam raises the website's
+        // number, in this same transaction (written at its commit, like the day count above)
+        app(LeadSpamReview::class)->received($submission);
 
-        $submission->setRelation('files', new Collection($isSpam ? [] : $this->keepFiles($form, $submission, $files)));
-
+        $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
         if (! $isSpam) {
+            $this->giveBack($form, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+        }
+
+        if ($overCeiling) {
+            LeadMailCeiling::heldBack($form, $submission);
+        } elseif (! $isSpam) {
             $this->notify($form, $submission);
 
             // In-app: everyone on the site who may read leads sees a new one in their bell.
@@ -151,6 +198,56 @@ final readonly class SubmitForm
         return $rows;
     }
 
+    /**
+     * How many of the files sent the form could keep: per file field, at most its «Số tệp tối đa».
+     *
+     * @param  array<string, list<UploadedFile>>  $files
+     */
+    private function keepableFiles(Form $form, array $files): int
+    {
+        $count = 0;
+        foreach ($form->fields as $field) {
+            if ($field->type === FormFieldTypes::FILE && FormFieldTypes::isCollectable($field)) {
+                $count += min(count($files[$field->key] ?? []), FormFieldTypes::maxFiles($field));
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Takes the files counted but not kept (refused, not written, or a lead past the ceiling) off the
+     * website's hour. A counter store that fails keeps the higher count: reported, never thrown.
+     */
+    private function giveBack(Form $form, int $files): void
+    {
+        if ($files <= 0) {
+            return;
+        }
+        try {
+            // One atomic step: the hour may have ended between the count and this give-back (an expired
+            // counter stays expired), and another lead may be counting at this moment (its count stays);
+            // the counter never goes below zero.
+            LimiterGiveBack::apply('lead-site:'.Cast::int($form->site_id), $files);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * Counts a lead that passed the checks toward the website's hour; true once the hour is used up.
+     * A counter store that fails throws: no lead is taken unchecked.
+     */
+    private function overCeiling(Form $form, int $weight): bool
+    {
+        if ($weight <= 0) {
+            return false;
+        }
+
+        return RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $weight)
+            > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
+    }
+
     /** Narrow to a non-empty string capped to $limit characters (the column width), else null. */
     private function cap(mixed $value, int $limit): ?string
     {
@@ -161,21 +258,35 @@ final readonly class SubmitForm
         return mb_substr($value, 0, $limit);
     }
 
-    private function isSpam(?string $honeypot, ?string $token, ?string $ip): bool
+    private function isSpam(?string $honeypot, ?string $token, ?string $ip, ?string $host): bool
     {
         // A bot filled the hidden honeypot field — a human never sees it.
         if ($honeypot !== null && trim($honeypot) !== '') {
             return true;
         }
 
+        // A host the platform's widget does not serve shows no widget, so no token is asked there.
+        if ($host !== null && ! TurnstileHosts::covers($host)) {
+            return false;
+        }
+
         // Turnstile fails closed when a secret IS configured; skipped (passes) in dev.
-        return ! $this->turnstile->verify($token, $ip);
+        return ! $this->turnstile->verify($token, $ip, hostname: $host !== null ? rtrim($host, '.') : null);
     }
 
     private function notify(Form $form, FormSubmission $submission): void
     {
         $recipients = Cast::strings($form->notify_emails);
         if ($recipients === []) {
+            return;
+        }
+        // Past the plan's leads a month that email the owner: kept and listed, not emailed.
+        if (! app(TrialLeadMails::class)->allows($submission)) {
+            return;
+        }
+        if (! LeadMailCeiling::take($form)) {
+            LeadMailCeiling::heldBack($form, $submission);
+
             return;
         }
 

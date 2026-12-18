@@ -52,8 +52,8 @@ it('storefront response carries the allow-list Content-Security-Policy', functio
         ->toContain("style-src 'self' 'unsafe-inline'")
         // Cloudflare Turnstile (lead-form anti-spam, §23/R20) loads a script + iframe from
         // challenges.cloudflare.com → both directives must allow that one trusted origin.
-        // plus the hash of the one inline script (the text-size boot) and no 'unsafe-inline'.
-        ->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com')
+        // plus the hashes of the two inline scripts (the text-size boot and the consent bar's) and no 'unsafe-inline'.
+        ->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.StorefrontChrome::consentBarBootHash().' https://challenges.cloudflare.com')
         ->not->toMatch("/script-src[^;]*'unsafe-inline'/")
         // Maps + Turnstile, and the two video players a visitor starts by pressing play (the
         // click-to-load façade builds the iframe only then) — exactly these, nothing wider.

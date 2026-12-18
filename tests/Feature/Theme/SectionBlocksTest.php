@@ -193,7 +193,7 @@ it('registers the contact block with url-typed phone/email/map sinks', function 
     expect($contact['map_embed']['type'])->toBe('url');
 });
 
-it('renders the contact block with click-to-call/mail and a lazy map iframe', function (): void {
+it('renders the contact block with click-to-call/mail and a map that loads on press', function (): void {
     $props = [
         'heading' => 'Liên hệ An Vinh',
         'address' => 'Khu CN, Hải Phòng',
@@ -208,7 +208,7 @@ it('renders the contact block with click-to-call/mail and a lazy map iframe', fu
         ->toContain('Liên hệ An Vinh')->toContain('Khu CN, Hải Phòng')
         ->toContain('href="tel:0901234567"')
         ->toContain('href="mailto:lienhe@anvinh.test"')
-        ->toContain('src="https://maps.example/embed?x=1"')->toContain('loading="lazy"');
+        ->toContain('data-src="https://maps.example/embed?x=1"')->not->toContain('<iframe');
 });
 
 it('omits contact link/iframe markup for empty fields', function (): void {
@@ -217,7 +217,7 @@ it('omits contact link/iframe markup for empty fields', function (): void {
     expect($html)->toContain('Liên hệ')->not->toContain('<a ')->not->toContain('<iframe');
 });
 
-it('sandboxes the contact map iframe and names it even when the heading is empty', function (): void {
+it('names the contact map frame even when the heading is empty', function (): void {
     app()->setLocale('vi');   // the storefront renders in the page's language
     $html = View::make('theme::sections.contact', ['props' => [
         'heading' => '',   // empty (not null) → title must still carry an accessible name
@@ -225,20 +225,19 @@ it('sandboxes the contact map iframe and names it even when the heading is empty
     ]])->render();
 
     expect($html)
-        ->toContain('sandbox="allow-scripts allow-same-origin allow-popups"')   // no top-nav / forms
-        ->toContain('title="Bản đồ"')->not->toContain('title=""');              // a11y fallback name
+        ->toContain('data-title="Bản đồ"')->not->toContain('data-title=""');    // a11y fallback name (the sandbox is set by sf-map.js)
 });
 
 it('embeds a contact map only from an allowed web link', function (): void {
     $render = fn (string $url): string => View::make('theme::sections.contact', ['props' => ['map_embed' => $url]])->render();
 
-    expect($render('//evil.example/e'))->not->toContain('<iframe')
-        ->and($render('javascript:alert(1)'))->not->toContain('<iframe')
-        ->and($render('https://maps.example/e?a=1&b=2'))->toContain('src="https://maps.example/e?a=1&amp;b=2"');   // no host list: any web link
+    expect($render('//evil.example/e'))->not->toContain('data-sf-map')
+        ->and($render('javascript:alert(1)'))->not->toContain('data-sf-map')
+        ->and($render('https://maps.example/e?a=1&b=2'))->toContain('data-src="https://maps.example/e?a=1&amp;b=2"');   // no host list: any web link
 
     config(['cms.map_hosts' => ['google.com']]);
-    expect($render('https://www.google.com/maps/embed?pb=1'))->toContain('src="https://www.google.com/maps/embed?pb=1"')
-        ->and($render('https://maps.example/e'))->not->toContain('<iframe');
+    expect($render('https://www.google.com/maps/embed?pb=1'))->toContain('data-src="https://www.google.com/maps/embed?pb=1"')
+        ->and($render('https://maps.example/e'))->not->toContain('data-sf-map');
 });
 
 it('does not link a partner logo that has a url but no name (a11y: no name-less link)', function (): void {

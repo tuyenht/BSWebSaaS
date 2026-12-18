@@ -48,3 +48,36 @@ export function moveInlineStyles(html, doc = globalThis.document) {
 
     return tpl.innerHTML;
 }
+
+const PLAYER_SRC = /^https:\/\/(?:www\.youtube-nocookie\.com\/embed\/|player\.vimeo\.com\/video\/)/;
+
+/**
+ * A video that starts on its own keeps its bar (the storefront rebuilds it that way), but frames saved
+ * before that rule can hold autoplay together with `controls=0`. The editor shows them as the storefront
+ * does: the `controls=0` option is dropped from such a player's address. Nothing else changes, and the
+ * stored text is not rewritten (this runs on what the editor loads or is handed).
+ */
+export function showBarOnAutoplay(html, doc = globalThis.document) {
+    if (typeof html !== 'string' || !/<iframe\b/i.test(html) || !/controls=0/.test(html) || !/autoplay=1/.test(html)) {
+        return html;
+    }
+    const tpl = doc.createElement('template');
+    tpl.innerHTML = html;
+    let changed = false;
+    for (const frame of tpl.content.querySelectorAll('iframe[src]')) {
+        const src = frame.getAttribute('src');
+        const [base, query = ''] = src.split('?');
+        if (!PLAYER_SRC.test(base)) {
+            continue;
+        }
+        const options = query.split('&');
+        if (!options.includes('autoplay=1') || !options.includes('controls=0')) {
+            continue;
+        }
+        const kept = options.filter((option) => option !== 'controls=0');
+        frame.setAttribute('src', `${base}?${kept.join('&')}`);
+        changed = true;
+    }
+
+    return changed ? tpl.innerHTML : html;
+}

@@ -106,6 +106,8 @@
                             @include('admin::partials.media-picker-url-pane')
                         @elseif ($pickerSource === 'device')
                             @include('admin::partials.media-picker-device-pane')
+                        @elseif ($pickerSource === 'camera')
+                            @include('admin::partials.media-picker-camera-pane')
                         @else
                             @include('admin::partials.media-picker-sources')
                         @endif

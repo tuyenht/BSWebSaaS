@@ -13,6 +13,7 @@ use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Request;
@@ -33,6 +34,7 @@ use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     seedHomepage(1, 'Trang chủ Ánh Kim Hà');
@@ -86,9 +88,76 @@ it('prints the bar, the dialog and the footer link where the website asks for co
     expect($switches[1])->toBe(['true', 'false', 'false'])
         ->and($switches[0][0])->toContain(' disabled');
 
-    // the bar comes after the content (the island moves it up for keyboard users)
-    expect(strpos($html, 'data-sf-consent='))->toBeGreaterThan(strpos($html, 'Trang chủ Ánh Kim Hà'));
+    // the dialog comes after the content; the bar before it, right after the skip link (the next stop for Tab)
+    expect(strpos($html, 'data-sf-consent='))->toBeGreaterThan(strpos($html, 'Trang chủ Ánh Kim Hà'))
+        ->and(strpos($html, 'data-sf-consent-bar'))->toBeLessThan(strpos($html, '<main'));
 })->with(['mode', 'strict']);
+
+it('prints the bar hidden right after the skip link, then the fixed script that shows it early, allowed by its CSP hash', function (): void {
+    cgOn(1, 'gads', 'AW-123456789');
+
+    $response = cgGet($this, 'http://a.test/')->assertOk();
+    $html = (string) $response->getContent();
+    $version = ConsentNotices::defaultVersion('vi', ['ads' => ['Google Ads']]);
+    // the page's notice and the platform-subdomain mark ride attributes, so the script's bytes never change
+    $boot = '<script data-sf-consent-boot="vi:'.$version.'" data-s>'.StorefrontChrome::CONSENT_BAR_BOOT.'</script>';
+
+    expect($html)->toMatch('#<a class="sf-skip" href="\#noi-dung"[^>]*>[^<]*</a>\n<div class="sf-cookie" role="region" aria-label="Thông báo cookie" data-sf-consent-bar hidden>\n.*?</div>\n</div>\n'.preg_quote($boot, '#').'\n#s')
+        ->and(substr_count($html, 'data-sf-consent-bar'))->toBe(1)
+        ->and(substr_count($html, 'data-sf-consent-boot='))->toBe(1)
+        // the rest of the banner still follows the footer
+        ->and(strpos($html, '<div class="sf-cookie-room" hidden></div>'))->toBeGreaterThan(strpos($html, '</footer>'))
+        ->and(strpos($html, '<dialog class="sf-cookie-dlg"'))->toBeGreaterThan(strpos($html, '</footer>'));
+
+    // its hash is the sha256 of the constant, and the policy lists it
+    $hash = "'sha256-".base64_encode(hash('sha256', StorefrontChrome::CONSENT_BAR_BOOT, true))."'";
+    $csp = (string) $response->headers->get('Content-Security-Policy');
+    expect(StorefrontChrome::consentBarBootHash())->toBe($hash)
+        ->and($csp)->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' '.$hash.' ')
+        ->and($csp)->not->toMatch("/script-src[^;]*'unsafe-inline'/");
+
+    // every inline script on the page runs under the policy: an edit to a script that forgets its hash fails here
+    preg_match_all('/<script(?![^>]*\ssrc=)(?![^>]*\stype="application\/ld\+json")[^>]*>(.*?)<\/script>/s', $html, $inline);
+    expect($inline[1])->toContain(StorefrontChrome::CONSENT_BAR_BOOT);
+    foreach ($inline[1] as $code) {
+        expect($csp)->toContain("'sha256-".base64_encode(hash('sha256', $code, true))."'");
+    }
+});
+
+it('marks a platform subdomain on the bar’s script, never a customer’s own domain', function (): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    $bar = function (string $host, bool $platform): string {
+        $request = Request::create("https://{$host}/");
+        $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, $platform, true, $host));
+        app()->instance('request', $request);
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn () => view('theme::partials.consent-bar', ['lang' => 'vi'])->render());
+    };
+    $version = ConsentNotices::defaultVersion('vi', ['analytics' => ['Google Analytics 4']]);
+
+    expect($bar('av1.baoson.net', true))->toContain('<script data-sf-consent-boot="vi:'.$version.'" data-s>'.StorefrontChrome::CONSENT_BAR_BOOT.'</script>')
+        ->and($bar('www.x.vn', false))->toContain('<script data-sf-consent-boot="vi:'.$version.'">'.StorefrontChrome::CONSENT_BAR_BOOT.'</script>');
+});
+
+it('has every storefront layout print the bar right after its skip link, through the one shared partial', function (): void {
+    $views = [...glob(base_path('themes/*/layouts/*.blade.php')), ...glob(base_path('themes/*/partials/*.blade.php'))];
+    $skips = 0;
+    foreach ($views as $view) {
+        $lines = file($view, FILE_IGNORE_NEW_LINES);
+        foreach ($lines as $i => $line) {
+            if (str_contains($line, 'class="sf-skip"')) {
+                $skips++;
+                expect($lines[$i + 1] ?? null)->toBe("@include('theme::partials.consent-bar')", $view);
+            }
+        }
+        // the bar's markup lives in that partial alone
+        if (! str_ends_with($view, 'consent-bar.blade.php')) {
+            expect(file_get_contents($view))->not->toContain('data-sf-consent-bar', $view);
+        }
+    }
+    expect($skips)->toBe(10);
+});
 
 it('names only the groups the website’s tools need, with no Advertising line or GPC note for Analytics alone', function (): void {
     cgOn(1, 'clarity', 'abcdef1234');
@@ -131,7 +200,7 @@ it('gives a visitor with a session the dialog and the footer link, never the bar
     $session = cgGet($this->withCookie((string) config('session.cookie'), 'member'), 'http://a.test/')->assertOk();
     $html = (string) $session->getContent();
     expect($html)->toContain('<dialog class="sf-cookie-dlg"')->toContain('data-sf-consent="')->toContain('data-sf-consent-open')
-        ->not->toContain('data-sf-consent-bar')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
+        ->not->toContain('data-sf-consent-bar')->not->toContain('data-sf-consent-boot')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
         // its own copy: the edge never keeps it, so no visitor gets a page without the bar from it
         ->and((string) $session->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
 });

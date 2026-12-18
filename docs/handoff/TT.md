@@ -47,3 +47,13 @@ Làm issue #1487. Bước 1 COUNCIL: comment đề xuất lược đồ + 1 khuy
 ```
 Canvas bản 1797094423-2ea5 đổi luật Dùng thử: «Mỗi người 1 website dùng thử, xác minh email» (en: «One trial website per person, email verified») trong project/ai-quota.js (PACKS free.rules/rulesEn) và câu hỏi đáp trên project/c-bang-gia-cong-khai.dc.html. Khi port Bảng giá, câu hỏi đáp hoặc chữ gói Dùng thử, dùng chữ mới; lang/*.json giữ đủ khóa theo en.json. Luồng đăng ký là TT3 Việc 10, không làm ở đây.
 ```
+
+## Việc 5. Port các bảng canvas vẽ ngày 18/12 (owner 18/12/2026 17:06)
+
+- **Issue:** #1816, #1784, #1796, #1820 (báo cáo bằng comment vào từng issue)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`).
+- **Xong khi:** mỗi issue có PR đã merge theo đúng tầng, hoặc comment ghi rõ đang chờ gì.
+
+```
+Thứ tự: 1) #1816 — PR #1817 đang mở (chấm chuyển ảnh ≥ 3:1, website khách + trình dựng; session tier): cập nhật theo main, CI xanh, merge. 2) #1784 + #1796 — gộp vào PR #1785 (hết phiên: «Xoá chữ và thoát», bước hỏi lại, trạng thái «không hỏi được máy chủ», thông báo errors.warn.wiped trên màn đăng nhập); §2 → tầng owner (Opus + Fable 5.2). 3) #1820 — dải gói Dùng thử ở bảng 16 (đã hết 50/50; mức 45/50 cần TrialLeadMails trả số đã gửi). Thứ tự dải ở đầu danh sách: dải gói trên, dải Thư rác (#1818, phòng TT3) dưới.
+```

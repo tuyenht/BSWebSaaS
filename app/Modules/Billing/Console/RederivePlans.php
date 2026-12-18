@@ -23,6 +23,11 @@ use Illuminate\Support\Facades\DB;
  * know yet), and one whose new table would lower what the customers on it have (rederive refuses it: that
  * needs staff and a rule, billing-pricing-spec §12.10). A plan the catalog did not compose is never read.
  *
+ * `--lower=KEY` (repeatable) is the release's way through for a key whose lowering already follows the rule
+ * of §12.10 (what the customers stored is kept, hidden from the website, and may still be switched off,
+ * never deleted): a plan whose customers would lose only such keys is written as well. Only the keys of
+ * LOWERABLE are taken; any other stops the run before anything is read.
+ *
  * One short transaction per plan, locked as a catalog save locks it (the plan row, then its item), the
  * derivation read again under the locks. `--dry-run` writes nothing and ends with one line: the number of
  * plans a real run would write (0 after a real run). A real run ends with the number it wrote. A plan
@@ -34,7 +39,16 @@ use Illuminate\Support\Facades\DB;
 final class RederivePlans extends Command
 {
     #[\Override]
-    protected $signature = 'billing:rederive-plans {--dry-run : Count the plans that would be written and write nothing}';
+    protected $signature = 'billing:rederive-plans
+        {--dry-run : Count the plans that would be written and write nothing}
+        {--lower=* : Also write a plan whose customers would lose only these keys (LOWERABLE)}';
+
+    /**
+     * The keys whose lowering keeps what the customers stored (billing-pricing-spec §12.10):
+     * `tracking.integrations` — without it the tools and the extra embed code are kept, never printed, and
+     * may only be switched off (SiteIntegrations, SiteEmbedCode).
+     */
+    public const array LOWERABLE = ['tracking.integrations'];
 
     #[\Override]
     protected $description = 'Write again every composed plan whose features are not what its components derive (safe to re-run)';
@@ -42,6 +56,13 @@ final class RederivePlans extends Command
     public function handle(): int
     {
         $dry = (bool) $this->option('dry-run');
+        $lower = array_values(array_map(static fn (mixed $key): string => Cast::string($key), (array) $this->option('lower')));
+        $notLowerable = array_diff($lower, self::LOWERABLE);
+        if ($notLowerable !== []) {
+            $this->error('Not a key that may be lowered: '.implode(', ', $notLowerable).'. Keys that may: '.implode(', ', self::LOWERABLE).'.');
+
+            return self::FAILURE;
+        }
 
         /** @var list<object{id: int|string, code: string, plan_id: int|string}> $items */
         $items = DB::select(
@@ -67,7 +88,7 @@ final class RederivePlans extends Command
             if ($table === $stored) {
                 continue;
             }
-            $lost = PlanComposition::lost($stored, $table);
+            $lost = array_values(array_diff(PlanComposition::lost($stored, $table), $lower));
             if ($lost !== [] && Catalog::withCustomers([$itemId]) !== []) {
                 $this->line(sprintf('%s: left as it is, its customers would lose %s.', $code, implode(', ', $lost)));
 
@@ -87,11 +108,11 @@ final class RederivePlans extends Command
         $refused = 0;
         foreach ($due as $plan) {
             try {
-                $written += Cast::int(DB::transaction(static function () use ($plan): int {
+                $written += Cast::int(DB::transaction(static function () use ($plan, $lower): int {
                     Catalog::lockPlans([$plan['plan']]);
                     Catalog::lockItemIds([$plan['id']]);
 
-                    return PlanComposition::rederive([$plan['id']]);
+                    return PlanComposition::rederive([$plan['id']], $lower);
                 }));
             } catch (CatalogChangeRejected $e) {
                 $refused++;

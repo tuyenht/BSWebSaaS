@@ -28,6 +28,7 @@ use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -967,7 +968,8 @@ final class Index extends Component
                 }
                 $before = $product->status;
                 try {
-                    app(ChangeProductStatus::class)->handle($product, $to);
+                    // a batch of its own: a row that fails is rolled back with its category totals
+                    app(CategoryItemCounts::class)->batch(fn (): Product => app(ChangeProductStatus::class)->handle($product, $to));
                 } catch (RouteConflictException) {
                     $failed++;   // an address taken: this row only
 
@@ -1037,7 +1039,8 @@ final class Index extends Component
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                         try {
-                            app(ChangeProductStatus::class)->handle($product, $status);
+                            // a batch of its own: a row that fails is rolled back with its category totals
+                            app(CategoryItemCounts::class)->batch(fn (): Product => app(ChangeProductStatus::class)->handle($product, $status));
                             $back++;
                         } catch (RouteConflictException) {
                             $blocked++;
@@ -1733,29 +1736,14 @@ final class Index extends Component
     }
 
     /**
-     * Keep this member's Cột / Hiện trên thẻ choice and their last filters (not the sale one) in their own preferences, nobody else's. One UPDATE
-     * writes just this list's entry inside preferences.lists, so whatever else was saved since the screen
-     * opened (the theme, another list's choice, from another tab) is kept rather than overwritten.
+     * Keep this member's Cột / Hiện trên thẻ choice and their last filters (not the sale one) in their own
+     * preferences, nobody else's. Only this list's entry inside preferences.lists is written, so whatever else
+     * was saved since the screen opened (the theme, another list's choice, from another tab) is kept rather
+     * than overwritten. In a support session nothing is saved: the account belongs to the customer.
      */
     private function saveView(): void
     {
-        $user = $this->actingUser();
-
-        DB::connection($user->getConnectionName())->update(<<<SQL
-            update {$user->getTable()} set preferences = jsonb_set(
-                jsonb_set(
-                    case when jsonb_typeof(preferences) = 'object' then preferences else '{}'::jsonb end,
-                    '{lists}',
-                    case when jsonb_typeof(preferences->'lists') = 'object' then preferences->'lists' else '{}'::jsonb end,
-                    true
-                ),
-                array['lists', ?]::text[],
-                ?::jsonb,
-                true
-            ) where id = ?
-            SQL,
-            [self::VIEW_KEY, json_encode(['cols' => $this->cols, 'card' => $this->card, 'cat' => $this->catF, 'tr' => $this->transF, 'tag' => $this->tagF, 'stock' => $this->stockF], JSON_THROW_ON_ERROR), $user->getKey()],
-        );
+        UserPreferences::set($this->actingUser(), ['lists', self::VIEW_KEY], ['cols' => $this->cols, 'card' => $this->card, 'cat' => $this->catF, 'tr' => $this->transF, 'tag' => $this->tagF, 'stock' => $this->stockF]);
     }
 
     /**

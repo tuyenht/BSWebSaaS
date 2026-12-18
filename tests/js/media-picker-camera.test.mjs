@@ -1,0 +1,350 @@
+// The picker's «Chụp ảnh» pane: resources/js/media-picker-camera.js and the `pickerCamera` island of
+// resources/js/app.js, on the pane's own Blade markup: `node --test tests/js/media-picker-camera.test.mjs`.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+// app.js pulls every admin part in; here only the camera module is real, the others are nothing
+register(
+    'data:text/javascript,' +
+        encodeURIComponent(`export async function resolve(spec, ctx, next) {
+            return ctx.parentURL?.endsWith('/resources/js/app.js') && spec !== './media-picker-camera.js'
+                ? { url: 'data:text/javascript,', shortCircuit: true } : next(spec, ctx);
+        }`),
+);
+
+const blade = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/media-picker-camera-pane.blade.php', import.meta.url), 'utf8')
+    .replace(/\{\{--[\s\S]*?--\}\}/g, '')
+    .replace(/\{\{[\s\S]*?\}\}/g, '')
+    .replace(/<x-bs-admin::icon[^>]*\/>/g, '')
+    .replace(/<(\/?)x-bs-admin::button/g, '<$1button');
+
+const { window } = new JSDOM('<!doctype html><body></body>', { url: 'https://a.test/admin', pretendToBeVisual: true });
+const { document } = window;
+Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement, localStorage: window.localStorage });
+window.HTMLMediaElement.prototype.play = async () => {};
+Object.defineProperty(window.HTMLVideoElement.prototype, 'videoWidth', { value: 640 });
+Object.defineProperty(window.HTMLVideoElement.prototype, 'videoHeight', { value: 480 });
+window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,AAEC';
+
+const urls = new Set(); // object URLs not revoked yet
+let made = 0;
+URL.createObjectURL = () => { const u = `blob:${++made}`; urls.add(u); return u; };
+URL.revokeObjectURL = (u) => urls.delete(u);
+
+const { createPickerCamera } = await import('../../resources/js/media-picker-camera.js');
+
+const parts = {};
+window.Alpine = { data: (name, make) => { parts[name] = make; }, store: () => ({ retryPending() {} }), magic() {}, directive() {} };
+await import('../../resources/js/app.js');
+document.dispatchEvent(new window.Event('alpine:init'));
+
+const tick = async () => { for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 0)); } };
+const refuse = (name) => async () => { throw new window.DOMException('x', name); };
+
+/** A device whose camera gives a new stream per request; `tracks` holds every track ever given. */
+function device(getUserMedia) {
+    const tracks = [];
+    const stream = () => {
+        const t = { readyState: 'live', stop() { this.readyState = 'ended'; } };
+        tracks.push(t);
+
+        return { getTracks: () => [t] };
+    };
+    const media = {
+        getUserMedia: getUserMedia ? () => getUserMedia(stream) : async () => stream(),
+        enumerateDevices: async () => [{ kind: 'videoinput' }, { kind: 'videoinput' }],
+    };
+    Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: media }, configurable: true });
+
+    return { tracks, media, live: () => tracks.filter((t) => t.readyState === 'live').length };
+}
+
+function pane() {
+    document.body.innerHTML = blade;
+    const el = document.querySelector('[data-picker-camera]');
+
+    return {
+        el,
+        at: (name) => el.querySelector(`[data-cam-${name}]`),
+        press: (name) => el.querySelector(`[data-cam-${name}]`).click(),
+        state: () => [...el.querySelectorAll('[data-cam-state]')].filter((s) => !s.hidden).map((s) => s.dataset.camState).join(),
+    };
+}
+
+function setup(getUserMedia, handOff = async () => true) {
+    const d = device(getUserMedia);
+    const p = pane();
+    const handed = [];
+    const cam = createPickerCamera(p.el, (files) => { handed.push(...files); return handOff(files); });
+
+    return { d, ...p, handed, cam };
+}
+
+// ── the camera module ─────────────────────────────────────────────────────────
+
+test('overlapping start calls leave one live track and stop the overtaken stream', async () => {
+    const answers = [];
+    const { d, at, press, cam } = setup((stream) => new Promise((res) => answers.push(() => res(stream()))));
+    at('switch').disabled = false; // an enabled button racing the pending start
+    press('switch');
+    answers.forEach((a) => a());
+    await tick();
+    assert.equal(d.tracks.length, 2);
+    assert.equal(d.live(), 1);
+    assert.equal(d.tracks[0].readyState, 'ended');
+    cam.destroy();
+    assert.equal(d.live(), 0);
+});
+
+test('destroy ends a stream that arrives after it', async () => {
+    let answer;
+    const { d, cam } = setup((stream) => new Promise((res) => { answer = () => res(stream()); }));
+    cam.destroy();
+    answer();
+    await tick();
+    assert.deepEqual(d.tracks.map((t) => t.readyState), ['ended']);
+});
+
+test('«Đổi camera» is off while a camera is starting, on once it runs', async () => {
+    const answers = [];
+    const { at, press, cam } = setup((stream) => new Promise((res) => answers.push(() => res(stream()))));
+    at('switch').disabled = false;
+    press('switch');
+    assert.equal(at('switch').disabled, true);
+    answers.forEach((a) => a());
+    await tick();
+    assert.equal(at('switch').disabled, false);
+    press('switch');
+    assert.equal(at('switch').disabled, true);
+    cam.destroy();
+});
+
+test('a shot turns the camera off and is shown; «Chụp lại» drops it and opens the camera again', async () => {
+    const before = urls.size;
+    const { d, at, press, state, handed, cam } = setup();
+    press('shoot');
+    assert.equal(state(), 'live'); // still opening: nothing to take
+    await tick();
+    at('shoot').focus();
+    press('shoot');
+    assert.equal(state(), 'shot');
+    assert.equal(d.live(), 0);
+    assert.ok(urls.has(at('photo').getAttribute('src')));
+    assert.equal(document.activeElement, at('use')); // the keyboard goes on from the new state
+
+    press('retake');
+    assert.equal(state(), 'live');
+    assert.equal(urls.size, before);
+    assert.equal(at('photo').hasAttribute('src'), false);
+    assert.equal(document.activeElement, at('shoot'));
+    await tick();
+    assert.equal(d.live(), 1);
+    assert.equal(handed.length, 0);
+    cam.destroy();
+    assert.equal(d.live(), 0);
+});
+
+test('leaving from the photo just taken keeps neither its object URL nor the camera', async () => {
+    const before = urls.size;
+    const { d, press, cam } = setup();
+    await tick();
+    press('shoot');
+    assert.equal(urls.size, before + 1);
+    cam.destroy();
+    assert.equal(urls.size, before);
+    assert.equal(d.live(), 0);
+});
+
+test('a failed hand-off keeps the photo to be used again; a used one joins «Ảnh đã chụp» until the next page', async () => {
+    let ok = false;
+    const { press, at, state, handed, cam } = setup(undefined, async () => ok);
+    await tick();
+    press('shoot');
+    press('use');
+    press('use'); // a second press while the first is on its way
+    assert.equal(handed.length, 1);
+    assert.equal(at('retake').disabled, true);
+    await tick();
+    assert.equal(state(), 'shot');
+    assert.equal(at('use').disabled, false);
+    assert.equal(at('send-err').hidden, false); // one alert above the buttons, the photo still shown
+    assert.equal(at('send-err').getAttribute('role'), 'alert');
+    assert.ok(at('photo').getAttribute('src'));
+    assert.equal(document.activeElement, at('use'));
+
+    ok = true;
+    press('use');
+    await tick();
+    assert.equal(handed.length, 2);
+    assert.equal(handed[1], handed[0]);
+    assert.equal(handed[0].type, 'image/jpeg');
+    assert.equal(at('send-err').hidden, true); // cleared on the retry
+    cam.destroy();
+
+    const again = setup();
+    assert.equal(again.at('shots').hidden, false);
+    assert.equal(again.at('row').querySelectorAll('img').length, 1);
+    await tick();
+    again.press('add'); // «Chụp thêm ảnh» takes one like the shutter
+    assert.equal(again.state(), 'shot');
+    again.cam.destroy();
+    document.dispatchEvent(new window.Event('livewire:navigating'));
+    assert.equal(urls.size, 0);
+
+    const next = setup();
+    assert.equal(next.at('shots').hidden, true);
+    next.cam.destroy();
+});
+
+test('a blocked camera says so and «Thử lại» opens it once allowed; no camera is its own state', async () => {
+    let allowed = false;
+    const { d, at, press, state, cam } = setup(async (stream) => (allowed ? stream() : refuse('NotAllowedError')()));
+    await tick();
+    assert.equal(state(), 'denied');
+    at('retry').focus();
+    press('retry');
+    await tick();
+    assert.equal(state(), 'denied');
+    assert.equal(document.activeElement, at('retry'));
+    allowed = true;
+    press('retry');
+    await tick();
+    assert.equal(state(), 'live');
+    assert.equal(d.live(), 1);
+    cam.destroy();
+
+    const none = setup(refuse('NotFoundError'));
+    await tick();
+    assert.equal(none.state(), 'none');
+    none.cam.destroy();
+
+    Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true }); // not a secure page
+    const p = pane();
+    const bare = createPickerCamera(p.el, async () => true);
+    assert.equal(p.state(), 'denied');
+    bare.destroy();
+});
+
+test('a camera held by another app has its own words; «Thử lại» opens it once it is free', async () => {
+    for (const name of ['NotReadableError', 'TrackStartError']) {
+        let free = false;
+        const { d, el, press, state, cam } = setup(async (stream) => (free ? stream() : refuse(name)()));
+        await tick();
+        assert.equal(state(), 'busy', name);
+        assert.ok(!el.querySelector('[data-cam-state="busy"]').textContent.includes('ổ khóa'));
+        const retry = el.querySelector('[data-cam-state="busy"] [data-cam-retry]');
+        retry.focus();
+        retry.click();
+        await tick();
+        assert.equal(state(), 'busy');
+        assert.equal(document.activeElement, retry);
+        free = true;
+        retry.click();
+        await tick();
+        assert.equal(state(), 'live');
+        assert.equal(d.live(), 1);
+        cam.destroy();
+    }
+    const other = setup(refuse('SecurityError')); // anything else is still the permission card
+    await tick();
+    assert.equal(other.state(), 'denied');
+    other.cam.destroy();
+});
+
+// ── the island in app.js ──────────────────────────────────────────────────────
+
+/** The island as Alpine runs it inside the picker: `shut` comes from the picker root and is watched. */
+function island(openPickerSource = async () => {}) {
+    const p = pane();
+    const watchers = [];
+    let shut = false;
+    const self = parts.pickerCamera();
+    self.$el = p.el;
+    self.$wire = { openPickerSource };
+    self.$watch = (key, fn) => { assert.equal(key, 'shut'); watchers.push(fn); };
+    Object.defineProperty(self, 'shut', { get: () => shut, set: (v) => { shut = v; watchers.forEach((fn) => fn(v)); } });
+
+    return { ...p, self };
+}
+
+test('closing the picker turns the camera off', async () => {
+    const d = device();
+    const { self } = island();
+    await self.init();
+    await tick();
+    assert.equal(d.live(), 1);
+    self.shut = true;
+    assert.equal(d.live(), 0);
+    self.destroy();
+});
+
+test('leaving the page turns the camera off', async () => {
+    const d = device();
+    const { self } = island();
+    await self.init();
+    await tick();
+    assert.equal(d.live(), 1);
+    document.dispatchEvent(new window.Event('livewire:navigating'));
+    assert.equal(d.live(), 0);
+    self.destroy();
+});
+
+test('a picker closed, or a page left, while the camera module is loading never turns the camera on', async () => {
+    for (const leave of [(s) => { s.shut = true; }, () => document.dispatchEvent(new window.Event('livewire:navigating'))]) {
+        const d = device();
+        const { self } = island();
+        const loading = self.init();
+        leave(self);
+        await loading;
+        await tick();
+        assert.equal(d.live(), 0);
+        assert.equal(d.tracks.length, 0);
+        self.destroy();
+    }
+});
+
+test('«Dùng ảnh này» adds the photo to files still waiting; when the uploader does not open only that photo leaves', async () => {
+    device();
+    let open;
+    const asked = [];
+    const { self, press, state } = island((source) => { asked.push(source); return new Promise((res, rej) => { open = { res, rej }; }); });
+    await self.init();
+    await tick();
+    const other = new File(['x'], 'khac.jpg', { type: 'image/jpeg' });
+    window.__pendingPickerFiles = [other];
+    press('shoot');
+    press('use');
+    assert.deepEqual(asked, ['device']);
+    assert.equal(window.__pendingPickerFiles.length, 2);
+    assert.equal(window.__pendingPickerFiles[0], other);
+    open.rej(new Error('offline'));
+    await tick();
+    assert.deepEqual(window.__pendingPickerFiles, [other]);
+    assert.equal(state(), 'shot');
+
+    window.__pendingPickerFiles = null;
+    press('use');
+    open.rej(new Error('offline'));
+    await tick();
+    assert.equal(window.__pendingPickerFiles, null);
+    self.destroy();
+});
+
+test('a drop whose uploader does not open takes back only its own files', async () => {
+    const other = new File(['x'], 'khac.jpg', { type: 'image/jpeg' });
+    const dropped = new File(['y'], 'tha.jpg', { type: 'image/jpeg' });
+    const self = parts.pickerQuickUpload();
+    let fail;
+    self.$wire = { openPickerSource: () => new Promise((_, rej) => { fail = rej; }) };
+    self.onDrop({ dataTransfer: { files: [dropped] } });
+    assert.deepEqual(window.__pendingPickerFiles, [dropped]);
+    window.bsStagePickerFiles([other], 'image/', true);
+    fail(new Error('offline'));
+    await tick();
+    assert.deepEqual(window.__pendingPickerFiles, [other]);
+    window.__pendingPickerFiles = null;
+});

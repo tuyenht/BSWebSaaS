@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -120,6 +121,29 @@ final readonly class SiteDirectory
     }
 
     /**
+     * The address a running website is read at right now: its primary, and whether that is the
+     * customer's own domain (then verified, still pointing here, with HTTPS on) or a platform subdomain.
+     * Null for a website that is not open or is gone, and while its own domain is not in service. Read
+     * from the database, for a caller outside any tenant context.
+     *
+     * @return array{host: string, own: bool}|null
+     */
+    public function addressInService(int $siteId): ?array
+    {
+        $domain = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('is_primary', true)
+            ->where('is_redirect', false)
+            ->where(fn (EloquentBuilder $query) => $query->where('kind', 'subdomain')
+                ->orWhere(fn (EloquentBuilder $own) => $own->where('kind', 'custom')->where('ssl_status', 'active')
+                    ->whereNotNull('verified_at')->whereNull('failing_since')))
+            ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
+            ->first(['hostname', 'kind']);
+
+        return $domain === null ? null : ['host' => strtolower($domain->hostname), 'own' => $domain->kind === 'custom'];
+    }
+
+    /**
      * Every host name of the site that $host resolves to (SiteResolver: a live name, also one that
      * only redirects), or [] when it resolves to none.
      *
@@ -130,6 +154,23 @@ final readonly class SiteDirectory
         $resolved = $this->sites->resolve($host);
 
         return $resolved === null ? [] : $this->hostsOf($resolved->siteId);
+    }
+
+    /**
+     * The website's own domain that is its primary one, by the rule it is served on
+     * (SiteResolver::primaryOf: verified and not failing); null when there is none, or when the
+     * primary is the platform subdomain. Read from the database.
+     */
+    public function ownPrimaryOf(int $siteId): ?string
+    {
+        $primary = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('is_primary', true)
+            ->whereNotNull('verified_at')
+            ->whereNull('failing_since')
+            ->first(['hostname', 'kind']);
+
+        return $primary !== null && $primary->kind !== 'subdomain' ? $primary->hostname : null;
     }
 
     /**

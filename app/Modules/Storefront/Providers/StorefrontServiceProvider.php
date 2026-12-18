@@ -12,12 +12,15 @@ use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
+use App\Modules\Storefront\Console\ReconcileConsentChoices;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
+use App\Modules\Storefront\IndexNow\IndexNowNotices;
 use App\Modules\Storefront\Support\DrawerProducts;
+use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
 use App\Modules\Storefront\Tracking\GoogleTag;
@@ -34,7 +37,8 @@ use Illuminate\Support\ServiceProvider;
 
 /**
  * The edge cache in front of the public pages: which driver purges it, and the hook that purges a
- * site after a committed change to what it shows.
+ * site after a committed change to what it shows. The same hook queues the announcement of the
+ * change to search engines (IndexNow).
  */
 final class StorefrontServiceProvider extends ServiceProvider
 {
@@ -51,6 +55,8 @@ final class StorefrontServiceProvider extends ServiceProvider
 
         // Per request or job (Octane-safe): what this operation has marked for a purge.
         $this->app->scoped(EdgeCachePurges::class);
+        // Per request or job: what this operation has marked to announce to search engines.
+        $this->app->scoped(IndexNowNotices::class);
         // Per request or job too: work running inside EdgeCachePause::during() purges nothing.
         $this->app->scoped(EdgeCachePause::class);
         // Holds the scoped product-list lookup, so it lives per request too.
@@ -61,6 +67,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(GoogleTag::class);
         // Per request: the consent banner this page shows, decided once for the bar and the footer link.
         $this->app->scoped(ConsentBanner::class);
+        // Per request: the privacy page each language links, looked up once for the bar and the forms.
+        $this->app->scoped(PrivacyPolicyLink::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
         // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
@@ -70,18 +78,22 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.
         DB::listen(static function (QueryExecuted $query): void {
             if (EdgeCachePurges::writesPublicTable($query->sql)) {
                 app(EdgeCachePurges::class)->written();
+                app(IndexNowNotices::class)->written();
             }
         });
         Event::listen(TransactionRolledBack::class, static function (): void {
             if (app()->resolved(EdgeCachePurges::class)) {
                 app(EdgeCachePurges::class)->rolledBack();
+            }
+            if (app()->resolved(IndexNowNotices::class)) {
+                app(IndexNowNotices::class)->rolledBack();
             }
         });
 
@@ -89,5 +101,7 @@ final class StorefrontServiceProvider extends ServiceProvider
         Event::listen(PublicSiteChanged::class, [PurgeOnPublicChange::class, 'site']);
         Event::listen(PlanGrantsChanged::class, [PurgeOnPublicChange::class, 'plan']);
         Event::listen(DomainNeedsAttention::class, [PurgeOnPublicChange::class, 'domain']);
+        Event::listen(PublicSiteChanged::class, [IndexNowNotices::class, 'site']);
+        Event::listen(DomainNeedsAttention::class, [IndexNowNotices::class, 'domain']);
     }
 }

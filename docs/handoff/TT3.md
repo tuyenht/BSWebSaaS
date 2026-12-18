@@ -78,14 +78,27 @@ Báo cáo #1388 mục 7. Khuyến nghị của phiên điều phối (không ph�
 
 ## Việc 8. Mục «Văn bản»
 
-- **Issue:** #1381 (báo cáo bằng comment vào đây)
-- **Điều kiện bắt đầu:** `git grep -lqi "CREATE TABLE public.billing_items" origin/main -- database/migrations` thành công (PR 1 của #1312 đã merge, tránh trùng số tầng migration).
-- **Xong khi:** PR migration + test xanh đã merge (owner merge); màn hình ghi «⏸ chờ owner thiết kế».
+- **Issue:** #1381 (báo cáo bằng comment vào đây). Quyết định cuối của owner: 17/12/2026 21:50 (bình luận chốt trong #1381).
+- **Bản vẽ:** canvas 1797519124-a7d9, vẽ trong Admin Shell: bảng 01 (menu `legal_documents`), 05 (danh sách, `contentType=legal_documents`), 07 (trình soạn, `kind=legal_documents`), 10 (Loại văn bản, `section=legal_documents`); trang website ở `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5g. Port 1:1, không tự dựng UI khác.
+- **Xong khi:** đủ 3 PR dưới đây đã merge, guardrails + CI xanh.
 
 ```
-Nhiệm vụ: làm phần dữ liệu + chức năng của issue #1381: bảng phụ legal_document_details (entry_id PK/FK CASCADE, site_id + RLS FORCE fail-closed, doc_number citext, issued_on date, issuer citext, timestamptz), index (site_id, issued_on DESC, entry_id), (site_id, issuer, issued_on DESC, entry_id), UNIQUE (site_id, issuer, doc_number, năm của issued_on) — dùng biểu thức hoặc cột sinh issued_year; kiểm bằng test migration rằng biểu thức IMMUTABLE trên PostgreSQL 17 — báo trùng bằng lời thường «Đã có văn bản số … của … ban hành năm …»; số hiệu vào entry_search_words; mục nội dung riêng «Văn bản» (content_section) bật/tắt theo khóa sections.legal_documents (nếu prompt 1 chưa đăng ký khóa này thì đăng ký trong PR này và báo lại để tránh trùng); Policy theo quyền mục; tắt khóa thì ẩn mục, giữ dữ liệu.
-Kiểm thử: RLS cô lập A/B, Query Budget danh sách (keyset), trùng số hiệu cùng/khác năm, tìm số hiệu có/không dấu, tắt khóa.
-Màn hình: chưa có bảng thiết kế → «⏸ chờ owner thiết kế», không tự dựng UI. Merge tier: owner (migration).
+PR 1 — sửa PR #1729 (migration 2139 chưa phát hành, sửa thẳng; tầng owner: review Opus + Fable 5.2):
+  a) doc_number, issued_on, issuer cho NULL (bản nháp chưa đủ); khoá duy nhất giữ nguyên (NULL tự bỏ qua).
+  b) validity CHECK IN ('in_force','partial','expired'); «Chưa có hiệu lực» không lưu, suy ra khi effective_on > hôm nay theo SiteTime.
+  c) Chuẩn hoá khi lưu: btrim + gộp khoảng trắng liên tiếp cho số hiệu, cơ quan; thêm CHECK không có hai khoảng trắng liền.
+  d) Kiểm trùng ở MỌI lần lưu (cả nháp), gồm văn bản ở Thùng rác; câu báo có «… đang ở Thùng rác».
+  e) Bắt buộc đủ loại, số hiệu, ngày ban hành, cơ quan, trích yếu ở CẢ 3 đường lên website: Đăng, hẹn giờ (PublishDueEntries — thiếu thì không đăng, báo người soạn), duyệt qua quy trình (đích is_published). Test cho từng đường. Khi #1176 (PublishChecklist) merge thì chuyển luật này vào đó.
+  f) issued_on không sau hôm nay (SiteTime); effective_on trước issued_on được phép (hồi tố).
+PR 2 — màn quản trị theo bảng 01/05/07/10:
+  - Menu Văn bản → Thêm mới · Danh sách · Loại văn bản; tắt sections.legal_documents = ẩn hẳn, vào thẳng địa chỉ như không tồn tại.
+  - Chữ «chuyên mục» → «loại văn bản» trong mục này bằng khoá ngôn ngữ theo mục (sections.legal_documents.taxonomy*), không thêm cột/meta.
+  - Loại có sẵn (seeder idempotent, chỉ khi mục chưa có loại): Luật, Nghị định, Thông tư, Nghị quyết, Quyết định, Chỉ thị, Kế hoạch, Công văn, Thông báo, Quy chế, Điều lệ.
+  - Danh sách: hàng lọc tối đa 4 nút (thứ tự FPRI ở bảng 05) + «Lọc thêm», áp chung mọi danh sách; lọc Năm/Cơ quan/Hiệu lực KHÔNG có số đếm (ADR-18); Loại giữ số đếm (taxonomies.items_count); sắp mặc định ngày ban hành mới trước, keyset (site_id, issued_on DESC, entry_id); ô tìm: chữ đầu là tên loại → lọc loại + phần còn lại tìm trong từ của số hiệu và trích yếu.
+  - Trình soạn: thẻ «Thông tin văn bản» + «Tệp văn bản» (mediables collection riêng, sort_order: tệp chính rồi phụ lục); chỉ PDF và ảnh (JPG/PNG/WebP) ≤ 10 MB — dùng đúng đường tải tệp hiện có, KHÔNG mở DOCX/XLSX; đủ các trạng thái tệp trên bảng 07 (Tweak «Văn bản: trạng thái tải tệp»).
+  - Loại văn bản: không chuyển sang mục khác; xoá loại còn văn bản thì phải chuyển sang loại khác (không «Bỏ gắn»).
+PR 3 — trang website theo mục 5a–5g: form lọc GET không cần JS; trang lọc/tìm noindex,follow + canonical; PDF xem bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline chỉ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; bộ nhớ đệm hết hạn lúc 0 giờ (SiteTime); dán số Lighthouse/axe (§6).
+Kiểm thử: như cũ + nháp thiếu trường, partial, trùng với văn bản ở Thùng rác, 3 đường đăng, ẩn theo gói, tìm «Quyết định số 15» / «QĐ 15/2026».
 ```
 
 ## Việc 9. Dung lượng lưu trữ tính cả nội dung
@@ -117,4 +130,20 @@ Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797094423-2ea5): proje
  - Website đầu tiên: tên miền con tự gợi ý từ tên website, kiểm trùng (citext), chép giao diện mẫu; tạo website chạy trong hàng đợi, màn tiến độ (mục 4a), lỗi giữa chừng giữ tài khoản và cho thử lại (4c), idempotent.
  - Test: luồng đầy đủ trial + trả phí, email trùng, email hoặc số đã dùng thử, email dùng một lần, Gmail có dấu chấm/+, mã sai/hết hạn/khóa, tên miền con trùng, cô lập A/B, Query Budget.
 Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
+```
+
+## Việc 11. Port các bảng canvas vẽ ngày 18/12 (owner 18/12/2026 17:06)
+
+- **Issue:** #1783, #1818, #1809, #1810, #1804, #1822 (báo cáo bằng comment vào từng issue)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`).
+- **Xong khi:** mỗi issue có PR đã merge theo đúng tầng, hoặc comment ghi rõ đang chờ gì.
+
+```
+Thứ tự (lỗi mất dữ liệu và mất khách trước):
+1) #1783 — LỖI MẤT CHỮ trong code đã gộp (#1798): chuyển bài xong, bsLeaveTo bỏ cờ chưa lưu rồi mở lại trang → chữ đang gõ mất không hỏi. Sửa: khoá nút «Chuyển bài» khi còn chữ chưa lưu (giao diện) + máy từ chối moveToSection khi form chưa lưu. Câu lỗi lấy nguyên văn entries.move.err_* (bảng đã khớp).
+2) #1818 — số «thư rác chưa xem lại» (bộ đếm theo website + mốc đã xem theo thành viên, không COUNT sống), dải báo ở tab «Tất cả» và «Mới», nhãn «Mới vào» khi mở tab Thư rác, báo động nền tảng khi 10 liên hệ gần nhất của một website đều vào thư rác. Liên hệ «Bị giữ lại» tính vào số này khi cờ của TT2 (#1760) có trên main; trước đó chỉ tính thư rác do bộ lọc.
+3) #1809 — thời hạn giữ CV (bắt buộc, lưu theo từng liên hệ lúc nhận, tự xoá, chặn ở máy chủ khi ô CV chưa có thời hạn); căn cứ Luật 91/2025/QH15 Điều 25 khoản 1 điểm c đã ghi trên bảng.
+4) #1804 — chép khối «18/12 (#1804)» cuối project/auth.css vào public/assets/css/auth.css (nút đăng nhập nhanh tự xuống hàng, lề phải ô 48px, hàng ngôn ngữ 44px chữ trắng đặc); đo lại 320/390 đủ 4 mức cỡ chữ; thêm cặp màu hàng ngôn ngữ vào scripts/contrast-check.mjs.
+5) #1810 — phân trang Văn bản chỉ «← Trang trước / Trang sau →»; câu «hết hiệu lực một phần» khi bài không có nội dung.
+6) #1822 — «Sau khi khách gửi» ở bảng 15.
 ```

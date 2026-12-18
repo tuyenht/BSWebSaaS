@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -205,4 +206,19 @@ it('keeps a theme saved meanwhile when a list choice is written, and the other w
         'theme' => ['scheme' => 'dark'],
         'lists' => ['platform.customers' => ['per' => 50]],
     ]);
+});
+
+it('keeps saving choices made on purpose, and other members\' looks, in a support session', function (): void {
+    $member = prefMember();
+    $other = prefMember();
+    request()->setLaravelSession(app('session')->driver());
+    auth()->login($member);
+    app(SupportSession::class)->start($member, $member, 1, 'Kiểm tra', now()->addMinutes(30));
+
+    UserPreferences::set($member, ['lists', 'users', 'per'], 50);
+    UserPreferences::set($member, ['start', 'hidden'], true);
+    UserPreferences::set($other, ['theme', 'scheme'], 'dark');
+
+    expect($member->fresh()->preferences)->toBe(['start' => ['hidden' => true]])
+        ->and($other->fresh()->preferences['theme'])->toBe(['scheme' => 'dark']);
 });
