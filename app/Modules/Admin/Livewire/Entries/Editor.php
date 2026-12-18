@@ -558,9 +558,6 @@ final class Editor extends Component
     #[Locked]
     public ?string $sectionKey = null;
 
-    /** The section the resolver files this post under, null when it files it under none (not sent to the browser; set by sectionOf in the request that asks). */
-    private ?string $resolvedSectionKey = null;
-
     /**
      * A stored post whose main category no section is built on: it is listed under the site's first
      * post section (sectionKey), and the categories no section is built on count as its own too, so
@@ -3801,8 +3798,6 @@ final class Editor extends Component
     {
         $posts = $this->sectionRows()->filter(static fn (ContentSection $row): bool => $row->entry_type === 'post');
         $key = $category instanceof Taxonomy ? app(SectionResolver::class)->forCategory($category)['key'] ?? null : null;
-        // the section the resolver names, not the first-section fallback below: a post in none can go to any
-        $this->resolvedSectionKey = $key;
         if ($key !== null) {
             $found = $posts->firstWhere('key', $key);
             if ($found instanceof ContentSection) {
@@ -3823,7 +3818,17 @@ final class Editor extends Component
      */
     private function sectionRows(): EloquentCollection
     {
-        return $this->sectionRowsMemo ??= ContentSection::query()
+        return $this->sectionRowsMemo ??= self::nonPageSections();
+    }
+
+    /**
+     * The website's sections that are not pages sections, with `root_covered` (one query).
+     *
+     * @return EloquentCollection<int, ContentSection>
+     */
+    public static function nonPageSections(): EloquentCollection
+    {
+        return ContentSection::query()
             ->where(fn ($query) => $query->whereNull('entry_type')->orWhere('entry_type', '!=', 'page'))
             ->orderBy('sort_order')->orderBy('id')
             ->select(['id', 'key', 'label', 'entry_type', 'taxonomy_id'])
@@ -4419,12 +4424,33 @@ final class Editor extends Component
         return $entry;
     }
 
-    /** Another section than this post's own could take it: the same sections the move dialog offers (CategorySections::isPostSection). */
+    /**
+     * The post sections the move dialog can offer among these rows (CategorySections::isPostSection, and an
+     * entry type of post: a section with no type is not a target).
+     *
+     * @param  EloquentCollection<int, ContentSection>  $rows
+     * @return list<ContentSection>
+     */
+    public static function offerableSections(EloquentCollection $rows): array
+    {
+        return array_values($rows->filter(static fn (ContentSection $row): bool => $row->entry_type === 'post'
+            && CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')))->all());
+    }
+
+    /**
+     * Another section than this post's own could take it. With two or more offerable sections one is always
+     * left whichever the post is in; with one, the post must sit in none or in another (the resolver's key for
+     * its main category, read only then).
+     */
     private function hasOtherPostSection(): bool
     {
-        return $this->sectionRows()->contains(fn (ContentSection $row): bool => $row->entry_type === 'post'
-            && $row->key !== $this->resolvedSectionKey
-            && CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')));
+        $offer = self::offerableSections($this->sectionRows());
+        if (count($offer) !== 1) {
+            return count($offer) > 1;
+        }
+        $own = $this->categoryId !== null ? $this->sectionKeyOf($this->choices(), $this->categoryId) : null;
+
+        return ! is_string($own) || $own !== $offer[0]->key;
     }
 
     /** What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether it is the Home page. */
@@ -4998,7 +5024,7 @@ final class Editor extends Component
             }
         }
         $wasNew = $this->ulid === null;
-        $sectionMoved = false;
+        $categoriesChanged = false;
         $current = null;
         $filing = $this->categoryIds;
         $orderRefused = false;
@@ -5278,11 +5304,10 @@ final class Editor extends Component
             $this->categoryIds = app(EntryCategoryWriter::class)->assign($entry, $filing, $this->user());
             $this->categoryId = $this->categoryIds[0] ?? null;
             if ($before !== json_encode($this->categoryIds)) {
-                $sectionWas = $this->sectionKey;
+                $categoriesChanged = true;
                 $this->choicesMemo = null;
                 // a main category in another section moves the post there: its list and crumb follow
                 $this->placeInList($this->sectionOf($this->categoryId !== null ? Taxonomy::query()->find($this->categoryId) : null));
-                $sectionMoved = $sectionWas !== $this->sectionKey;
                 // filed under a section now, the post is no longer under a category no section is built on
                 if ($this->looseHome && $this->categoryId !== null && is_string($this->sectionKeyOf($this->choices(), $this->categoryId))) {
                     $this->looseHome = false;
@@ -5319,7 +5344,7 @@ final class Editor extends Component
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);
         $this->mayPublish = $this->user()->can('publish', $entry);
-        if ($wasNew || $sectionMoved) {
+        if ($wasNew || $categoriesChanged) {
             $this->frameRights($entry);
         }
         $this->kindSaved();

@@ -426,12 +426,37 @@ it('reads a content section as a post section the same way in PHP and in SQL', f
 
     app(Tenancy::class)->enter(1, function (): void {
         $viaSql = array_column(app(CategorySections::class)->postSections(), 'key');
-        $viaPhp = ContentSection::query()
-            ->selectRaw('content_sections.*, exists (select 1 from content_section_categories as csc where csc.content_section_id = content_sections.id and csc.site_id = content_sections.site_id and csc.taxonomy_id = content_sections.taxonomy_id) as root_covered')
-            ->orderBy('sort_order')->get()
-            ->filter(fn (ContentSection $row): bool => CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')))
-            ->pluck('key')->all();
+        // the editor's own rows and rule; `untyped` (no entry type) is in the SQL list but is not a target
+        $viaPhp = array_map(static fn (ContentSection $row): string => $row->key, Editor::offerableSections(Editor::nonPageSections()));
 
-        expect($viaSql)->toBe($viaPhp)->and($viaSql)->toBe(['normal', 'untyped']);
+        expect($viaSql)->toBe(['normal', 'untyped'])->and($viaPhp)->toBe(['normal']);
+    });
+});
+
+it('does not offer the move on a new post opened from the only post section, before or after its first save', function (): void {
+    emdSection('tin-tuc');
+    $member = emdMember(...emdRights());
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(Editor::class, ['section' => 'tin-tuc'])
+            ->assertDontSeeHtml('data-move-ask')
+            ->set('title', 'Hội thảo')->set('slug', 'hoi-thao')->call('save')->assertHasNoErrors()
+            ->assertDontSeeHtml('data-move-ask');
+    });
+});
+
+it('hides the move item once a save files a post under the only section, and keeps it hidden while it stays there', function (): void {
+    $child = emdCategory('su-kien', emdSection('tin-tuc'));
+    $loose = emdCategory('ngoai-muc');
+    $member = emdMember(...emdRights());
+    $post = emdPost($loose);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $child): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSeeHtml('data-move-ask')
+            ->call('toggleCategory', $child->ulid)->call('setMainCategory', $child->ulid)->call('save')->assertHasNoErrors()
+            ->assertDontSeeHtml('data-move-ask')
+            ->call('toggleCategory', $child->ulid)->call('save')->assertHasNoErrors()
+            ->assertDontSeeHtml('data-move-ask');
     });
 });
