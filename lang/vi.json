@@ -11678,5 +11678,8 @@
     "admin.int.cn.shares_empty": "Chưa có khách nào chọn trong 30 ngày qua. Số liệu hiện khi khách bấm Đồng ý, Từ chối hoặc Tùy chọn trên thanh cookie.",
     "admin.int.cn.shares_loading": "Đang tải số lượt chọn",
     "admin.int.cn.shares_error": "Chưa tải được số lượt chọn. Phần sửa câu chữ vẫn dùng bình thường.",
-    "admin.int.cn.reload": "Tải lại"
+    "admin.int.cn.reload": "Tải lại",
+    "admin.int.cn.nothing": "Chưa có thay đổi nào để xuất bản.",
+    "admin.int.cn.publish_failed": "Chưa xuất bản được lúc này: ngôn ngữ của website vừa thay đổi hoặc có người xuất bản cùng lúc. Tải lại trang trong vòng 10 phút (chữ bạn đã sửa vẫn được giữ) rồi xuất bản lại.",
+    "admin.int.cn.ai_too_long": "Bản :lang có ô quá dài — sửa ô đó trước khi dịch. Không trừ từ AI nào."
 }

@@ -11678,5 +11678,8 @@
     "admin.int.cn.shares_empty": "No visitor has chosen in the last 30 days. Numbers appear once visitors press Accept, Reject or Options on the cookie bar.",
     "admin.int.cn.shares_loading": "Loading the choices",
     "admin.int.cn.shares_error": "Could not load the choices. Editing the words still works as usual.",
-    "admin.int.cn.reload": "Reload"
+    "admin.int.cn.reload": "Reload",
+    "admin.int.cn.nothing": "There are no changes to publish yet.",
+    "admin.int.cn.publish_failed": "Could not publish right now: the website’s languages just changed, or someone published at the same moment. Reload the page within 10 minutes (the words you changed are kept), then publish again.",
+    "admin.int.cn.ai_too_long": "The :lang version has a field that is too long — shorten it before translating. No AI words were used."
 }

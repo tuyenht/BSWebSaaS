@@ -23,7 +23,8 @@
     $defaults = ConsentNotices::defaultText($tab);
     $dirtyNames = implode(', ', array_map(fn (string $l): string => Locales::label($l), $dirty));
 @endphp
-<section class="{{ $card }} @container/cn" aria-labelledby="cn-title"
+{{-- data-unsaved-skip: the block guards its own words (bsConsentLeave); the page's save bar around it does not count them --}}
+<section class="{{ $card }} @container/cn" aria-labelledby="cn-title" data-unsaved-skip
          x-data
          x-on:cn-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())">
     {{-- leave guard: lazy part, reads the redrawn [data-cn-dirty] span --}}
@@ -54,6 +55,11 @@
                 <button type="button" class="{{ $btnOutline }} mt-2" wire:click="reloadLatest" wire:loading.attr="aria-busy" wire:target="reloadLatest">
                     <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ __('admin.int.cn.reload_latest') }}
                 </button>
+            @endif
+            @if ($failed !== '')
+                <div class="{{ $alertErr }} mt-2" role="alert">
+                    <x-bs-admin::icon name="ri-error-warning" class="{{ $small }} mt-0.5" /><span>{{ $failed }}</span>
+                </div>
             @endif
             @if ($invalid > 0 && $errors->any())
                 <div class="{{ $alertErr }} mt-2" role="alert">
@@ -148,11 +154,23 @@
                         <x-bs-admin::icon name="ri-loader-4" class="{{ $small }}" />{{ __('admin.int.cn.ai_busy') }}
                     </span>
                 @endif
-                <button type="button" class="{{ $btnPrimary }}" wire:loading.attr="aria-busy" wire:target="publish"
-                        x-on:click="$bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: @js(__('admin.int.cn.confirm_ok', ['n' => $next])), cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' }).then(ok => ok && $wire.publish())">
-                    <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
-                </button>
+                @if ($dirty === [])
+                    {{-- board 5b: a locked button points at the one line that says why --}}
+                    <button type="button" wire:key="cn-publish-locked" class="{{ $btnLocked }}" aria-disabled="true" aria-describedby="cn-publish-why">
+                        <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
+                    </button>
+                @else
+                    <button type="button" wire:key="cn-publish" class="{{ $btnPrimary }}" wire:loading.attr="aria-busy" wire:target="publish"
+                            x-on:click="$bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: @js(__('admin.int.cn.confirm_ok', ['n' => $next])), cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' }).then(ok => ok && $wire.publish())">
+                        <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
+                    </button>
+                @endif
             </div>
+            @if ($dirty === [])
+                <p id="cn-publish-why" class="{{ $why }}">
+                    <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ __('admin.int.cn.nothing') }}</span>
+                </p>
+            @endif
             @if ($multi && $tab !== $langs[0])
                 <div wire:loading.flex wire:target="translate" class="{{ $why }}" role="status">
                     <x-bs-admin::icon name="ri-sparkling-2" class="{{ $small }} mt-0.5" /><span>{{ __('admin.int.cn.ai_doing', ['lang' => $tabName]) }}</span>

@@ -25,6 +25,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use InvalidArgumentException;
 use Livewire\Attributes\Authorize;
@@ -41,9 +42,13 @@ use Throwable;
  *
  * The words typed are kept per language in the form and as the member's draft (ConsentNoticeDraft, for
  * the preview) until published; switching languages loses nothing. A blank field is valid: the bar
- * shows the platform's words for it. Every request needs settings.manage (boot()); publishing, the
- * privacy page and the AI are refused to a support session (read only). Publishing names the number the
- * member confirmed: another publish meanwhile is refused with its author and time, the typed words kept.
+ * shows the platform's words for it. The published words and the typed ones are held in one shape, the
+ * member's own words (own()): a blank part, or one holding the platform's own words, reads as ''. So
+ * comparing, reloading, publishing and the AI all read the same truth, and the platform's words a
+ * snapshot stores for a blank part never come back as typed text. Every request needs settings.manage
+ * (boot()); publishing, the privacy page and the AI are refused to a support session (read only).
+ * Publishing names the number the member confirmed: another publish meanwhile is refused with its
+ * author and time, the typed words kept; with nothing changed it is refused and its button locked.
  */
 final class ConsentNoticeSettings extends Component
 {
@@ -63,6 +68,8 @@ final class ConsentNoticeSettings extends Component
     #[Locked]
     public string $source = '';
 
+    /** The open language: set by selectTab() only. */
+    #[Locked]
     public string $tab = '';
 
     /** @var array<string, array<string, string>> the words typed, by language then part */
@@ -84,6 +91,10 @@ final class ConsentNoticeSettings extends Component
 
     #[Locked]
     public string $done = '';
+
+    /** The plain-language line of a publish the website refused for another reason than a conflict. */
+    #[Locked]
+    public string $failed = '';
 
     /** How many fields refused the last publish (the red strip). */
     #[Locked]
@@ -136,16 +147,42 @@ final class ConsentNoticeSettings extends Component
         }
     }
 
+    /**
+     * Before the words change: only text, in the shape of the form (every language's words, one
+     * language's, or one field's), else a field error and nothing changed.
+     *
+     * @throws ValidationException words that are not text
+     */
+    public function updatingText(mixed $value, ?string $key = null): void
+    {
+        $depth = $key === null ? 0 : count(explode('.', $key));
+        $fits = match ($depth) {
+            // the whole form at once: every language's words
+            0 => is_array($value) && array_diff($this->langs, array_keys($value)) === [] && array_all($value, self::isWords(...)),
+            1 => self::isWords($value),
+            2 => is_string($value),
+            default => false,
+        };
+        if (! $fits) {
+            [$locale, $part] = array_pad(explode('.', (string) $key, 2), 2, '');
+            throw ValidationException::withMessages([
+                rtrim('text.'.$key, '.') => Cast::string(__('validation.string', [
+                    'attribute' => __(array_key_exists($part, self::FIELDS) ? 'admin.int.cn.f_'.$part : 'admin.int.cn.title'),
+                ])),
+            ]);
+        }
+    }
+
     /** A field left: checked, and the language's words kept as the member's draft (the preview reads it). */
     public function updatedText(mixed $value, ?string $key = null): void
     {
         [$locale, $part] = array_pad(explode('.', (string) $key, 2), 2, '');
         if (! in_array($locale, $this->langs, true)) {
-            unset($this->text[$locale]);
+            $this->text = $this->cleanText();
 
             return;
         }
-        $this->text[$locale] = self::fields($this->text[$locale]);
+        $this->text[$locale] = self::fields(is_array($this->text[$locale] ?? null) ? $this->text[$locale] : []);
         if (! array_key_exists($part, self::FIELDS)) {
             return;
         }
@@ -183,15 +220,18 @@ final class ConsentNoticeSettings extends Component
     }
 
     /**
-     * «Xuất bản bản N» (after the confirmation): every changed language — every language when none
-     * changed — under the number the member confirmed. Refused, nothing written, when a field is too
-     * long (the first one gets the focus) or another publish came first (its author and time shown).
+     * «Xuất bản bản N» (after the confirmation): only the languages whose words changed, under the
+     * number the member confirmed. Refused, nothing written: when nothing changed (the button is locked
+     * with its reason), when a field is too long (the first one gets the focus), when another publish
+     * came first (its author and time shown), or when the website refuses it otherwise (a language
+     * switched off meanwhile: a plain line). The typed words stay in every refusal.
      */
     #[Authorize('settings.manage')]
     public function publish(): void
     {
         app(SupportSession::class)->forbid();
         $this->done = '';
+        $this->failed = '';
         $this->conflict = null;
         $this->text = $this->cleanText();
         $this->resetErrorBag();
@@ -212,15 +252,24 @@ final class ConsentNoticeSettings extends Component
             return;
         }
 
-        $changed = array_values(array_filter($this->langs, fn (string $l): bool => $this->changed($l)));
         $byLocale = [];
-        foreach ($changed === [] ? $this->langs : $changed as $locale) {
-            $byLocale[$locale] = $this->text[$locale];
+        foreach ($this->langs as $locale) {
+            if ($this->changed($locale)) {
+                $byLocale[$locale] = self::own($locale, $this->text[$locale]);
+            }
+        }
+        if ($byLocale === []) {
+            return;   // nothing to publish: the locked button says so (render)
         }
         try {
             $version = app(ConsentNotices::class)->publishAll($byLocale, $this->next);
         } catch (ConsentNoticeConflict $e) {
             $this->conflict = ['version' => $e->version, 'time' => $this->clock($e->at), 'author' => $e->author ?? ''];
+
+            return;
+        } catch (InvalidArgumentException $e) {
+            report($e);
+            $this->failed = Cast::string(__('admin.int.cn.publish_failed'));
 
             return;
         }
@@ -229,16 +278,43 @@ final class ConsentNoticeSettings extends Component
             $drafts->forget($locale);
         }
         $this->readPublished();
+        foreach (array_keys($byLocale) as $locale) {
+            $this->text[$locale] = $this->published[$locale];
+        }
         $this->done = Cast::string(__('admin.int.cn.published', ['n' => $version]));
         $this->dispatch('cn-clean');
     }
 
-    /** «Tải lại bản mới nhất»: the newest versions and number; the words typed stay in the fields. */
+    /**
+     * «Tải lại bản mới nhất»: the newest versions and number. A field the member changed keeps the words
+     * typed; every other field takes the newest published words, so publishing next never writes the
+     * words read before over a colleague's.
+     */
     #[Authorize('settings.manage')]
     public function reloadLatest(): void
     {
         $this->conflict = null;
+        $this->failed = '';
+        $before = $this->published;
         $this->readPublished();
+        $drafts = app(ConsentNoticeDraft::class);
+        foreach ($this->langs as $locale) {
+            $typed = self::fields($this->text[$locale] ?? []);
+            $own = self::own($locale, $typed);
+            $was = $before[$locale] ?? self::fields([]);
+            foreach (array_keys(self::FIELDS) as $part) {
+                if ($own[$part] === $was[$part]) {
+                    $typed[$part] = $this->published[$locale][$part];
+                    $this->resetErrorBag('text.'.$locale.'.'.$part);
+                }
+            }
+            $this->text[$locale] = $typed;
+            if ($this->changed($locale)) {
+                $this->keepDraft($locale);
+            } else {
+                $drafts->forget($locale);
+            }
+        }
     }
 
     /** «Bỏ thay đổi» of the leave dialog: the published words back, the drafts dropped. */
@@ -252,11 +328,13 @@ final class ConsentNoticeSettings extends Component
         }
         $this->resetErrorBag();
         $this->invalid = 0;
+        $this->failed = '';
     }
 
     /**
-     * «Dịch từ <ngôn ngữ mặc định> (AI)» on another language's tab: the default language's words, for
-     * that language's blank fields only (ConsentNoticeAiRun). Nothing is published.
+     * «Dịch từ <ngôn ngữ mặc định> (AI)» on another language's tab: the default language's own words
+     * (never the platform's), for that language's blank fields only (ConsentNoticeAiRun). Refused, nothing
+     * sent or charged, while a field to send is over its length. Nothing is published.
      */
     #[Authorize('settings.manage')]
     public function translate(): void
@@ -268,11 +346,21 @@ final class ConsentNoticeSettings extends Component
             return;
         }
         $this->text = $this->cleanText();
+        $target = self::own($to, $this->text[$to]);
         $source = [];
-        foreach ($this->text[$this->source] as $part => $value) {
-            if (trim($value) !== '' && trim($this->text[$to][$part] ?? '') === '') {
+        foreach (self::own($this->source, $this->text[$this->source]) as $part => $value) {
+            if ($value !== '' && $target[$part] === '') {
                 $source[$part] = $value;
             }
+        }
+        $fits = true;
+        foreach (array_keys($source) as $part) {
+            $fits = $this->checkField($this->source, $part) && $fits;
+        }
+        if (! $fits) {
+            $this->aiNote = Cast::string(__('admin.int.cn.ai_too_long', ['lang' => Locales::label($this->source)]));
+
+            return;
         }
         $result = app(ConsentNoticeAiRun::class)->run($source, $this->source, $to);
         if ($result['left'] !== null) {
@@ -284,7 +372,7 @@ final class ConsentNoticeSettings extends Component
             return;
         }
         foreach ($result['texts'] as $part => $value) {
-            if (trim($this->text[$to][$part] ?? '') === '') {
+            if (array_key_exists($part, $target) && $target[$part] === '') {
                 $this->text[$to][$part] = $value;
                 $this->checkField($to, $part);
             }
@@ -319,10 +407,10 @@ final class ConsentNoticeSettings extends Component
         ]);
     }
 
-    /** Whether the words of $locale differ from its newest published ones. */
+    /** Whether the member's own words of $locale differ from its newest published ones. */
     private function changed(string $locale): bool
     {
-        return self::fields($this->text[$locale] ?? []) !== ($this->published[$locale] ?? self::fields([]));
+        return self::own($locale, $this->text[$locale] ?? []) !== ($this->published[$locale] ?? self::fields([]));
     }
 
     /** The AI button's state: off · paused · out of words · ready (null). */
@@ -371,14 +459,16 @@ final class ConsentNoticeSettings extends Component
         return $pages;
     }
 
-    /** Reads the newest published words of every language and the next number. */
+    /**
+     * Reads the newest published words of every language, as the member's own words (own(): the
+     * platform's words the snapshot holds for a blank part read as ''), and the next number.
+     */
     private function readPublished(): void
     {
         $notices = app(ConsentNotices::class);
         $current = $notices->currentMany($this->langs);
         foreach ($this->langs as $locale) {
-            $this->published[$locale] = self::fields(isset($current[$locale]) ? $current[$locale]->text : []);
-            $this->text[$locale] ??= $this->published[$locale];
+            $this->published[$locale] = self::own($locale, isset($current[$locale]) ? $current[$locale]->text : []);
         }
         $this->next = $notices->nextVersion();
     }
@@ -414,10 +504,36 @@ final class ConsentNoticeSettings extends Component
     {
         $clean = [];
         foreach ($this->langs as $locale) {
-            $clean[$locale] = self::fields($this->text[$locale] ?? []);
+            $clean[$locale] = self::fields(is_array($this->text[$locale] ?? null) ? $this->text[$locale] : []);
         }
 
         return $clean;
+    }
+
+    /**
+     * The member's own words of $locale in $text: exactly the edited parts, '' for a part that is blank
+     * or holds the platform's own words for it (the bar shows those words either way).
+     *
+     * @param  array<mixed>  $text
+     * @return array<string, string>
+     */
+    private static function own(string $locale, array $text): array
+    {
+        $defaults = ConsentNotices::defaultText($locale);
+        $own = self::fields($text);
+        foreach ($own as $part => $value) {
+            if (trim($value) === '' || $value === ($defaults[$part] ?? null)) {
+                $own[$part] = '';
+            }
+        }
+
+        return $own;
+    }
+
+    /** Whether $value is one language's words: named parts of text. */
+    private static function isWords(mixed $value): bool
+    {
+        return is_array($value) && array_all($value, fn (mixed $v, int|string $k): bool => is_string($k) && is_string($v));
     }
 
     /**

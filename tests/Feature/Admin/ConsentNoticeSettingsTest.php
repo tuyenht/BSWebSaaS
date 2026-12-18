@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\ConsentNoticeSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -14,9 +15,11 @@ use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -65,6 +68,50 @@ function cnsetOpen(User $admin, Closure $run): mixed
     });
 }
 
+/**
+ * Turns the AI on with 1,000 words for the month and a translator that answers $answer (by default
+ * «EN: » before each text); every list of texts sent is kept in $GLOBALS['cnset_asked'].
+ *
+ * @param  (Closure(list<string>): array<string, mixed>)|null  $answer
+ */
+function cnsetAi(?Closure $answer = null): void
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    aiWordsPlan(1000);
+    $GLOBALS['cnset_asked'] = [];
+    $answer ??= fn (array $texts): array => ['translations' => array_map(fn (string $t): string => 'EN: '.$t, $texts)];
+    TextTranslationAgent::fake(function (string $prompt) use ($answer): array {
+        $texts = json_decode($prompt, true);
+        $GLOBALS['cnset_asked'][] = $texts;
+
+        return $answer($texts);
+    });
+}
+
+/** The ledger as the open transaction sees it, or as committed outside one. */
+function cnsetBook(): Connection
+{
+    return DB::connection(DB::transactionLevel() > 0 ? null : 'pgsql_admin');
+}
+
+function cnsetUsed(int $tenant = 1): int
+{
+    return (int) cnsetBook()->table('ai_usage_monthly')->where('tenant_id', $tenant)->sum('words_used');
+}
+
+function cnsetHolds(): int
+{
+    return cnsetBook()->table('ai_usage_holds')->count();
+}
+
+/** @return list<array<string, mixed>> */
+function cnsetEvents(): array
+{
+    return cnsetBook()->table('ai_usage_events')->orderBy('id')
+        ->get(['site_id', 'task', 'status', 'error_code', 'units_charged'])
+        ->map(fn (object $row): array => (array) $row)->all();
+}
+
 /** @return list<object> */
 function cnsetRows(): array
 {
@@ -90,9 +137,11 @@ it('starts on the platform default: «Mặc định nền tảng · Đang dùng�
         $c->assertSee('Thông báo cookie')
             ->assertSee('Mặc định nền tảng · câu chung cho mọi website')
             ->assertSee('Website chưa xuất bản bản riêng nào.')
-            ->assertSee('Xuất bản bản 2')
+            ->assertSet('next', '2')
             ->assertSeeHtml('role="tablist"')
             ->assertSee('English');
+        // the confirmation names the number once there is something to publish
+        $c->set('text.vi.title', 'Tiêu đề riêng')->assertSee('Xuất bản bản 2');
     });
 });
 
@@ -120,27 +169,136 @@ it('keeps each language’s words across tabs, marks a changed tab and keeps the
 it('publishes the changed languages under the confirmed number, clears the drafts and lists the new version', function (): void {
     cnsetEnglish();
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {
-        $c->set('text.vi.title', 'Website dùng cookie')->call('publish')
+        $c->set('text.vi.title', 'Website dùng cookie riêng')->call('publish')
             ->assertHasNoErrors()
             ->assertSee('Đã xuất bản bản 2. Khách sẽ được hỏi lại từ lần ghé tiếp theo.')
             ->assertSee('Bản 2 · ')
             ->assertSee('Nguyễn Văn An')
             ->assertSee('Đang dùng')
             ->assertSee('Bản 1 · Mặc định nền tảng')
-            ->assertSee('Xuất bản bản 3');
+            ->assertSet('next', '3');
         expect(app(ConsentNoticeDraft::class)->get('vi'))->toBeNull();
     });
     $rows = cnsetRows();
     expect($rows)->toHaveCount(1)
         ->and($rows[0]->locale)->toBe('vi')
         ->and($rows[0]->version)->toBe('2')
-        ->and(json_decode($rows[0]->text, true)['title'])->toBe('Website dùng cookie');
+        ->and(json_decode($rows[0]->text, true)['title'])->toBe('Website dùng cookie riêng');
 });
 
-it('publishes every language when none changed', function (): void {
+it('reads a published language with blank fields as unchanged, right after publishing and on a fresh open', function (): void {
     cnsetEnglish();
-    cnsetOpen(cnsetAdmin(), fn (Testable $c) => $c->call('publish')->assertHasNoErrors());
-    expect(array_map(fn (object $r): string => $r->locale.':'.$r->version, cnsetRows()))->toBe(['vi:2', 'en:2']);
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->set('text.vi.title', 'Website riêng của tôi')->call('publish')
+            ->assertHasNoErrors()
+            ->assertDontSee('(có thay đổi chưa xuất bản)')
+            ->assertSeeHtml('data-cn-dirty="0"')
+            ->assertSet('text.vi.body', '')
+            ->assertSet('published.vi.body', '');
+        // a second click finds nothing to publish: no version with the same words again
+        $c->call('publish')->assertSee('Chưa có thay đổi nào để xuất bản.');
+    });
+    expect(array_map(fn (object $r): string => $r->locale.':'.$r->version, cnsetRows()))->toBe(['vi:2']);
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->assertSet('text.vi.title', 'Website riêng của tôi')
+            ->assertSet('text.vi.body', '')
+            ->assertSet('text.vi.accept', '')
+            ->assertSeeHtml('data-cn-dirty="0"');
+    });
+});
+
+it('counts the platform\'s own words typed into a field as no change', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', __('storefront.cookie.title', [], 'vi'))
+            ->assertDontSee('(có thay đổi chưa xuất bản)')
+            ->assertSeeHtml('data-cn-dirty="0"');
+    });
+});
+
+it('refuses a publish with nothing changed and locks the button with its reason', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->assertSee('Chưa có thay đổi nào để xuất bản.')
+            ->assertSeeHtml('aria-describedby="cn-publish-why"')
+            ->call('publish')
+            ->assertSet('done', '');
+    });
+    expect(cnsetRows())->toBe([]);
+});
+
+it('after «Tải lại bản mới nhất» takes a colleague\'s words into the fields the member did not touch, and publishes only what the member changed', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.en.title', 'My English title');
+        test()->actingAs($other);
+        app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'Chữ của người khác']]);
+        test()->actingAs($me);
+
+        $c->call('publish')->assertSee('Trần Thị Bích Ngọc');
+        $c->call('reloadLatest')
+            ->assertSet('text.vi.title', 'Chữ của người khác')
+            ->assertSet('text.en.title', 'My English title')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertSee('Đã xuất bản bản 3.');
+    });
+    $rows = array_map(fn (object $r): string => $r->locale.':'.$r->version.':'.json_decode($r->text, true)['title'], cnsetRows());
+    expect($rows)->toBe(['vi:2:Chữ của người khác', 'en:3:My English title']);
+});
+
+it('says plainly that publishing failed when a language was switched off meanwhile, keeping the words', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.en.title', 'My English title');
+        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
+        app(SiteLanguages::class)->forget();
+        $c->call('publish')
+            ->assertSee('Chưa xuất bản được lúc này')
+            ->assertSet('text.en.title', 'My English title')
+            ->assertSet('done', '');
+    });
+    expect(cnsetRows())->toBe([]);
+});
+
+it('keeps another member\'s draft when one member publishes', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Bản nháp của Ngọc'));
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Chữ của tôi')->call('publish')->assertHasNoErrors());
+    app(Tenancy::class)->enter(1, function () use ($other): void {
+        test()->actingAs($other);
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toMatchArray(['title' => 'Bản nháp của Ngọc']);
+    });
+});
+
+it('takes the open language only from its own tab button', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), fn (Testable $c) => $c->set('tab', '../../composer'));
+})->throws(CannotUpdateLockedPropertyException::class);
+
+it('answers words that are not text with a field error, not a failure', function (string $path, mixed $value): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c) use ($path, $value): void {
+        $c->set($path, $value)->assertHasErrors()->assertStatus(200);
+        expect($c->get('text'))->toBeArray()->and($c->get('text.vi'))->toBeArray()->and($c->get('text.vi.title'))->toBeString();
+    });
+})->with([
+    'a language as a scalar' => ['text.vi', 'x'],
+    'a field as a list' => ['text.vi.title', ['x']],
+]);
+
+it('refuses all the words replaced by a scalar, without a failure, the words kept', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->set('text', 'x')->assertStatus(419);
+    });
+    cnsetOpen($admin, fn (Testable $c) => $c->assertSet('text.vi.title', 'Tiêu đề riêng'));   // the draft kept
 });
 
 it('refuses a publish when someone else published meanwhile, naming them, writing nothing and keeping the words', function (): void {
@@ -246,22 +404,173 @@ it('locks the AI button with its reason when the AI is off, paused or out of wor
 
 it('translates the default language’s words into the blank fields of the open language only, charging the words', function (): void {
     cnsetEnglish();
-    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
-    TextTranslationAgent::fake(fn (string $prompt): array => ['translations' => array_map(fn (string $t): string => 'EN: '.$t, json_decode($prompt, true))]);
-    aiWordsPlan(1000);
+    cnsetAi();
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {
-        $c->set('text.vi.title', 'Website dùng cookie')
-            ->set('text.vi.accept', 'Đồng ý')
+        $c->set('text.vi.title', 'Tiêu đề riêng')
+            ->set('text.vi.accept', 'Đồng ý hết')
             ->call('selectTab', 'en')
             ->set('text.en.accept', 'OK');
         $c->assertSee('Dịch từ Tiếng Việt (AI)')
             ->call('translate')
-            ->assertSet('text.en.title', 'EN: Website dùng cookie')
+            ->assertSet('text.en.title', 'EN: Tiêu đề riêng')
             ->assertSet('text.en.accept', 'OK');
-        expect(app(ConsentNoticeDraft::class)->get('en'))->toMatchArray(['title' => 'EN: Website dùng cookie']);
+        expect(app(ConsentNoticeDraft::class)->get('en'))->toMatchArray(['title' => 'EN: Tiêu đề riêng']);
     });
-    expect((int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used'))->toBeGreaterThan(0)
+    // only the title was sent (the accept field of English is the member's own): its 3 words
+    expect(cnsetUsed())->toBe(3)
+        ->and(cnsetUsed(2))->toBe(0)
+        ->and(cnsetHolds())->toBe(0)
+        ->and(cnsetEvents())->toHaveCount(1)
+        ->and(cnsetEvents()[0])->toMatchArray(['site_id' => 1, 'status' => 'ok', 'units_charged' => 3])
         ->and(cnsetRows())->toBe([]);   // nothing published
+});
+
+it('charges only the words of the parts the AI brought back', function (): void {
+    cnsetEnglish();
+    cnsetAi(fn (array $texts): array => ['translations' => ['EN title', '']]);   // the body comes back blank
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')
+            ->set('text.vi.body', 'Một hai ba bốn năm sáu bảy tám chín mười')
+            ->call('selectTab', 'en')
+            ->call('translate')
+            ->assertSet('text.en.title', 'EN title')
+            ->assertSet('text.en.body', '');
+    });
+    expect(cnsetUsed())->toBe(3)->and(cnsetHolds())->toBe(0)->and(cnsetEvents()[0]['units_charged'])->toBe(3);
+});
+
+it('fills the blank fields of a language published before', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề riêng')->set('text.en.accept', 'OK')->call('publish')->assertHasNoErrors());
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->assertSet('text.en.title', '')
+            ->call('selectTab', 'en')
+            ->call('translate')
+            ->assertSet('aiNote', '')
+            ->assertSet('text.en.title', 'EN: Tiêu đề riêng')
+            ->assertSet('text.en.accept', 'OK');
+    });
+    expect(cnsetUsed())->toBe(3);
+});
+
+it('names the default language when it has no words of its own to translate', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->call('selectTab', 'en')->call('translate')
+            ->assertSet('aiNote', 'Không có ô nào để dịch: các ô của bản này đã có chữ, hoặc bản Tiếng Việt chưa có câu riêng.');
+    });
+    expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetEvents())->toBe([]);
+});
+
+it('sends nothing and charges nothing while a field of the default language is over its length', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', str_repeat('cookie ', 30000))
+            ->set('text.vi.accept', 'Đồng ý hết')
+            ->call('selectTab', 'en')
+            ->call('translate')
+            ->assertSet('text.en.accept', '')
+            ->assertSee('Bản Tiếng Việt có ô quá dài');
+    });
+    expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([])->and(cnsetHolds())->toBe(0);
+});
+
+it('refuses in the run itself, sending nothing, words over what the block\'s fields hold', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    expect(array_sum(ConsentNoticeSettings::FIELDS))->toBeLessThanOrEqual(ConsentNoticeAiRun::MAX_CHARS);
+    $result = app(Tenancy::class)->enter(1, function (): array {
+        test()->actingAs(cnsetAdmin());
+
+        return app(ConsentNoticeAiRun::class)->run(['body' => str_repeat('a ', ConsentNoticeAiRun::MAX_CHARS)], 'vi', 'en');
+    });
+    expect($result['texts'])->toBe([])->and($result['failed'])->toBeFalse()->and($result['message'])->not->toBe('')
+        ->and($GLOBALS['cnset_asked'])->toBe([])->and(cnsetEvents())->toBe([]);
+});
+
+it('charges nothing when the AI brings nothing back, releases the hold and counts toward the pause', function (): void {
+    cnsetEnglish();
+    cnsetAi(fn (array $texts): array => ['translations' => []]);
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSet('aiNote', 'Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.');
+    });
+    expect(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0)
+        ->and(cnsetEvents())->toHaveCount(1)
+        ->and(cnsetEvents()[0])->toMatchArray(['status' => 'failed', 'error_code' => 'no_answer', 'units_charged' => 0]);
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $ignored) {
+        expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+        $ai->failed(AiTask::Translate, 1);
+    }
+    expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0);
+});
+
+it('refuses before the call, sending nothing, when too few words are left or the language is already being translated', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    aiWordsPlan(2);
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSee('Đã hết từ AI trong tháng này');
+    });
+    aiWordsPlan(1000);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $running = app(AiGateway::class)->acquire(AiTask::Translate, 1, 'consent-notice:en');
+        test()->actingAs($admin);
+        Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)
+            ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSet('aiNote', 'AI đang tạm dừng — thử lại sau ít phút. Không trừ từ AI nào.');
+        $running?->release();
+    });
+    expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([]);
+});
+
+it('charges nothing when the hold ran out while the AI worked', function (): void {
+    cnsetEnglish();
+    cnsetAi(function (array $texts): array {
+        DB::connection('pgsql_admin')->table('ai_usage_holds')->delete();
+
+        return ['translations' => array_map(fn (string $t): string => 'EN: '.$t, $texts)];
+    });
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('text.en.title', '')
+            ->assertSet('aiNote', 'Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.');
+    });
+    expect(cnsetUsed())->toBe(0)->and(cnsetEvents()[0])->toMatchArray(['status' => 'skipped', 'error_code' => 'expired', 'units_charged' => 0]);
+});
+
+it('takes the charge back when the transaction that holds it is rolled back', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    $admin = cnsetAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        test()->actingAs($admin);
+        $c = Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en');
+        try {
+            DB::transaction(function () use ($c): void {
+                $c->call('translate');
+                throw new RuntimeException('roll the transaction back');
+            });
+        } catch (RuntimeException) {
+        }
+    });
+    expect(cnsetUsed())->toBe(0)->and(cnsetEvents())->toBe([])->and(cnsetHolds())->toBe(0);
+    $ai = app(AiGateway::class);
+    foreach (range(1, 4) as $ignored) {
+        expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+        $ai->failed(AiTask::Translate, 1);
+    }
+    expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0);
 });
 
 it('refuses publishing, the privacy page and the AI to a support session', function (): void {

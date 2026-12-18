@@ -11678,5 +11678,8 @@
     "admin.int.cn.shares_empty": "过去 30 天内没有访客做出选择。访客在 Cookie 栏点击同意、拒绝或选项后会显示数据。",
     "admin.int.cn.shares_loading": "正在加载选择数据",
     "admin.int.cn.shares_error": "无法加载选择数据。编辑文字仍可正常使用。",
-    "admin.int.cn.reload": "重新加载"
+    "admin.int.cn.reload": "重新加载",
+    "admin.int.cn.nothing": "还没有可发布的更改。",
+    "admin.int.cn.publish_failed": "暂时无法发布:网站的语言刚有变动,或有人同时发布。请在 10 分钟内重新加载页面(你修改的文字会保留),然后再发布。",
+    "admin.int.cn.ai_too_long": ":lang版本有一栏太长 — 请先缩短再翻译。未扣除任何 AI 字数。"
 }

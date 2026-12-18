@@ -20,9 +20,9 @@ use Throwable;
  * published: the words go into the form, as the member's own typing would.
  *
  * The words are held and charged as AiSeoRun's are (AiTask::Translate, one slot per language as a job):
- *  - refused with nothing sent and nothing charged: AI off, nothing to translate, fewer words left this
- *    month than the call sends, paused after repeated failures, every slot taken or the same language
- *    already running;
+ *  - refused with nothing sent and nothing charged: AI off, nothing to translate, more characters than
+ *    the block's fields hold (MAX_CHARS), fewer words left this month than the call sends, paused after
+ *    repeated failures, every slot taken or the same language already running;
  *  - the source words sent are held (AiGateway::reserve) and the words of the texts that came back
  *    are charged (never more than were held) in a savepoint of the request's transaction; a call that
  *    brings nothing back charges nothing, is recorded with its cost and counts toward the pause;
@@ -35,6 +35,12 @@ use Throwable;
  */
 final readonly class ConsentNoticeAiRun
 {
+    /**
+     * The most characters one call sends: what the block's five fields hold together (60 + 280 + 3 × 20,
+     * ConsentNoticeSettings::FIELDS), so a caller that skipped their lengths still sends no more.
+     */
+    public const int MAX_CHARS = 400;
+
     public function __construct(private AiGateway $ai, private AiWordQuota $quota) {}
 
     /**
@@ -47,10 +53,13 @@ final readonly class ConsentNoticeAiRun
             return self::refuse(__('admin.int.cn.ai_off', ['lang' => Cast::string(Locales::label($to))]));
         }
         if ($source === []) {
-            return self::refuse(__('admin.int.cn.ai_nothing'));
+            return self::refuse(__('admin.int.cn.ai_nothing', ['lang' => Cast::string(Locales::label($from))]));
         }
         $parts = array_keys($source);
         $texts = array_values($source);
+        if (array_sum(array_map(mb_strlen(...), $texts)) > self::MAX_CHARS) {
+            return self::refuse(__('admin.int.cn.ai_too_long', ['lang' => Cast::string(Locales::label($from))]));
+        }
         $units = max(1, AiWordQuota::words($texts));
         $state = $this->quota->state($this->ai->period());
         if ($state['left'] < $units) {

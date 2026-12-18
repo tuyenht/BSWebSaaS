@@ -11678,5 +11678,8 @@
     "admin.int.cn.shares_empty": "過去 30 日間に選択した訪問者はいません。訪問者が Cookie バーで同意・拒否・設定を押すと数値が表示されます。",
     "admin.int.cn.shares_loading": "選択数を読み込み中",
     "admin.int.cn.shares_error": "選択数を読み込めませんでした。文の編集はそのまま使えます。",
-    "admin.int.cn.reload": "再読み込み"
+    "admin.int.cn.reload": "再読み込み",
+    "admin.int.cn.nothing": "公開する変更はまだありません。",
+    "admin.int.cn.publish_failed": "今は公開できませんでした。Web サイトの言語が変わったか、同時に誰かが公開しました。10 分以内にページを再読み込みして(編集した文字は残ります)、もう一度公開してください。",
+    "admin.int.cn.ai_too_long": ":lang 版に長すぎる欄があります。翻訳の前に短くしてください。AI の語数は消費されていません。"
 }

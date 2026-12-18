@@ -14,7 +14,9 @@
 //    bar's "switch to another version") is asked about in those words.
 // Text typed into a field that reaches the server only when the field is left (wire:model.blur)
 // counts as a change until a round trip has carried it. Before asking, the field is left and the
-// draft sent, so the dialog opens only when the server's count says something is unsaved.
+// draft sent, so the dialog opens only when the server's count says something is unsaved. A part of
+// the page marked [data-unsaved-skip] (a block embedded in the page that guards its own words) is not
+// counted: its typing is never this page's change.
 
 import { guardLeave } from './admin-leave.js';
 
@@ -189,8 +191,12 @@ export function unsavedDialog(cfg) {
     // field only sends when it is left, so it stays changed while it holds the focus.
     const onInput = (e) => {
         const m = modelOf(e.target);
-        // a dialog scoped to part of the page (a drawer's words) counts only the fields typed in there
+        // a dialog scoped to part of the page (a drawer's words) counts only the fields typed in there;
+        // a block that guards its own words ([data-unsaved-skip]) is never counted
         if (!m || (cfg.scope && !(e.target.closest && e.target.closest(cfg.scope)))) {
+            return;
+        }
+        if (e.target.closest && e.target.closest('[data-unsaved-skip]')) {
             return;
         }
         seq += 1;
