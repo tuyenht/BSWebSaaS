@@ -260,3 +260,52 @@ it('labels each option with the title and the address in the main language', fun
             ->set('afterPage', true)->assertSee('Cảm ơn — '.$slug);
     });
 });
+
+it('ties the error and the hint to the picker only when they show', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    $page = tpEntry(1);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form, $page): void {
+        $editor = Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid])->set('afterPage', true);
+        expect($editor->html())->not->toContain('aria-describedby=" "')->not->toMatch('/id="bm-thp"[^>]*aria-describedby/');
+        $editor->call('touchThanksPage')
+            ->assertSee(trans('form_builder.thanks_page_error', [], 'en'))
+            ->assertSeeHtml('aria-describedby="bm-thp-e"');
+        $editor->set('thanksPage', $page)->assertSeeHtml('aria-describedby="bm-thp-h"')->assertSeeHtml('id="bm-thp-h"');
+    });
+});
+
+it('puts a saved page that is no longer published first, right after the prompt', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    $stale = tpEntry(1, status: 'draft', title: 'Trang cũ');
+    tpEntry(1, title: 'Trang mới');
+    app(Tenancy::class)->enter(1, fn () => $form->update(['settings' => ['redirect_entry' => $stale]]));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form): void {
+        Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSeeInOrder([
+                trans('form_builder.thanks_page_choose', [], 'en'),
+                trans('form_builder.thanks_page_off_option', ['title' => 'Trang cũ'], 'en'),
+                'Trang mới — /cam-on-',
+            ]);
+    });
+});
+
+it('names each page in the main language while another language is open', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    $page = tpEntry(1, title: 'Trang cảm ơn');
+    app(Tenancy::class)->enter(1, function () use ($form, $page): void {
+        $form->update(['settings' => ['redirect_entry' => $page]]);
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        Entry::query()->where('ulid', $page)->firstOrFail()->translations()->create(['locale' => 'en', 'title' => 'Thank you', 'slug' => 'thank-you-'.strtolower(bin2hex(random_bytes(4))), 'status' => 'published', 'body' => ['blocks' => []]]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form): void {
+        Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid, 'locale' => 'en'])
+            ->assertSee('Trang cảm ơn — /cam-on-')
+            ->assertDontSee('Thank you — ');
+    });
+});

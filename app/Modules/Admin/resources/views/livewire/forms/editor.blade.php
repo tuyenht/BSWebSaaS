@@ -258,7 +258,7 @@
                         <div>
                             <label for="bm-thp" class="{{ $lab }}">{{ __('form_builder.thanks_page_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
                             <select id="bm-thp" class="{{ $in }} min-h-hit disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
-                                aria-describedby="@if ($err('redirect'))bm-thp-e @endif @if ($thanks['state'] === 'live' && $thanks['path'] !== null)bm-thp-h @endif"
+                                @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
                                 @if ($err('redirect')) aria-invalid="true" @endif>
                                 <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
                                 @foreach ($thanks['options'] as $page)
