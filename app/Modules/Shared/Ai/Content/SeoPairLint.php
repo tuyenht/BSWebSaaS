@@ -30,7 +30,7 @@ final class SeoPairLint
      * no answer: it gets the repair call, then the suggestion fails (charged nothing, counted toward the
      * pause). A page's own text can tell the AI to answer one letter; accepted, that pair would cost a full
      * call yet charge a word or two and never count toward the pause. 20 characters hold a page's name and
-     * the brand («Liên hệ | Cơ khí An Vinh» has 24); 70 is the least a translated description is given
+     * the brand («Liên hệ | Cơ khí ABC» has 20); 70 is the least a translated description is given
      * (TranslationRules::DESCRIPTION_RANGE). Both sit well under what the prompt asks (30 and 110), so a
      * real answer for a page with little text still passes. Japanese, Chinese and Korean say as much in
      * about half the characters: their minimums are halved, as the prompt's ranges are
