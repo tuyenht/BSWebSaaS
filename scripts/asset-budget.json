@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 62039
+      "css": 64252
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -195,7 +195,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 37822,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
