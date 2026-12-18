@@ -104,6 +104,14 @@
                         @endforeach
                     </div>
                 </div>
+                {{-- a choice the dialog does not offer (only a tampered request sends one): named in the same warning tone --}}
+                @foreach (['videoRatio', 'videoAutoplay', 'videoLoop', 'videoControls'] as $optionField)
+                    @error($optionField)
+                        <p role="alert" class="m-0 flex items-center gap-1.5 text-caption text-warning-text">
+                            <x-bs-admin::icon name="ri-error-warning" class="size-[1em] shrink-0" />{{ $message }}
+                        </p>
+                    @enderror
+                @endforeach
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">
