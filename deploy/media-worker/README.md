@@ -7,6 +7,7 @@ with wrangler, never by the app's deploy engine: `docs/runbooks/media-worker-dep
 |---|---|
 | `GET/HEAD /{key}` | the raw object, Content-Type from the extension only; Range, If-* |
 | `GET /{key}?w=320` (320/640/960/1280/1600/2048) | cf.image resize to avif/webp/jpeg from Accept; another width is 400 |
+| `GET /{key}.svg` or `.pdf`, with or without `?w=` | the raw object (a vector picture needs no resize; a pdf is a download) |
 | first segment starting with `_`, unknown extension | 404 |
 | `/{old folder}/…/{file}` listed in `vars.LEGACY_PREFIXES` | 301 to `/{code}/{file}` (query kept) when that copy holds the same bytes; else the old object |
 

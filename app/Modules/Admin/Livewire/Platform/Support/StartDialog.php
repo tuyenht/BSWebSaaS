@@ -32,7 +32,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * «Đăng nhập dưới tên khách hàng» (design 20, the start box), opened from the website list and the
+ * «Đăng nhập hỗ trợ» (design 20, the start box), opened from the website list and the
  * website page (design 04): the staff member picks one of the website's members, writes a reason and
  * a duration, and the browser goes to the website's own admin through a single-use link
  * (SupportSignIn). One component on both pages; a page opens it with

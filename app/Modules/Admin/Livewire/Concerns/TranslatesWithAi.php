@@ -174,7 +174,7 @@ trait TranslatesWithAi
                 'lang' => LangBar::name($code),
                 'words' => number_format($result['words'], 0, ',', '.'),
                 'left' => number_format(Cast::int($result['left']), 0, ',', '.'),   // null only in a refused result
-            ])).$this->aiAgainNote(true);
+            ])).$this->aiAgainNote(true, $this->aiAgainEffect($code));
         }
         $this->dispatch('bs-toast', text: $result['message']);
         if ($code === $this->locale) {
@@ -261,7 +261,8 @@ trait TranslatesWithAi
             $label = Cast::string(__($current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
         }
         $replace = ! $current['source'] && $current['kind'] !== 'empty';
-        $note = $replace ? $this->aiAgainNote(false, $owner) : '';
+        $effect = $replace ? $this->aiAgainEffect($current['code'], $owner) : '';
+        $note = $replace ? $this->aiAgainNote(false, $effect) : '';
 
         $why = null;
         $quota = null;
@@ -315,10 +316,10 @@ trait TranslatesWithAi
             'ask' => $replace ? [
                 'title' => Cast::string(__('entries.ai.again_title', ['lang' => $current['label']])),
                 'text' => Cast::string(__('entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
-                // the line under it (board 09: a product's draft; board 07: a member who may not publish)
+                // the line under it (board 09: a product's draft; board 07: a change waiting for approval, or visitors seeing it at once)
                 'note' => $note,
                 // drawn beside the line when the editor's confirmation carries it on its own line (board 07)
-                'noteIcon' => $note === '' ? '' : $this->aiAgainNoteIcon(),
+                'noteIcon' => $note === '' ? '' : $this->aiAgainNoteIcon($effect),
                 // board 09: the shared `.sx-ud` dialog; board 07: the editor's confirmation
                 'panel' => $this->aiLockable(),
                 'ok' => Cast::string(__('entries.ai.again_ok')),
@@ -342,13 +343,21 @@ trait TranslatesWithAi
     }
 
     /**
-     * The extra line of «Dịch lại bản X»: what a version translated again becomes for this member. In the
-     * confirmation it stands alone; after the run it follows the done notice (a leading space).
+     * What the version in $code becomes when this member translates it again: `pending` a change waiting for
+     * approval, `live` on the website at once, `draft` a product's draft; '' none of these (not on the website).
+     *
+     * @return 'pending'|'live'|'draft'|''
      */
-    abstract private function aiAgainNote(bool $done, ?Model $item = null): string;
+    abstract private function aiAgainEffect(string $code, ?Model $item = null): string;
+
+    /**
+     * The extra line of «Dịch lại bản X» for that effect. In the confirmation it stands alone; after the
+     * run it follows the done notice (a leading space).
+     */
+    abstract private function aiAgainNote(bool $done, string $effect): string;
 
     /** The icon beside that line in the editor's confirmation; empty where the line is drawn another way. */
-    abstract private function aiAgainNoteIcon(): string;
+    abstract private function aiAgainNoteIcon(string $effect): string;
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;

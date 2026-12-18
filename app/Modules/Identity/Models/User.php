@@ -3,10 +3,12 @@
 namespace App\Modules\Identity\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -14,6 +16,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Spatie\Permission\Traits\HasRoles;
 
@@ -90,6 +94,66 @@ class User extends Authenticatable implements MustVerifyEmail
     public function passkeys(): HasMany
     {
         return $this->hasMany(Passkey::class);
+    }
+
+    /**
+     * The member's unused recovery codes: the one way to read the column. A stored set that no
+     * longer decrypts (the app key changed without the old one kept) or is not a list reads as
+     * empty: none of its codes can be checked, so none is ever accepted and a new set is due.
+     *
+     * @return list<string>
+     */
+    public function recoveryCodes(): array
+    {
+        try {
+            return Cast::strings($this->two_factor_recovery_codes);
+        } catch (DecryptException) {
+            $this->reportUnreadable('two_factor_recovery_codes');
+
+            return [];
+        }
+    }
+
+    /**
+     * The authenticator app's secret to check a code against: '' when the account has none, null
+     * when it has one that no longer decrypts. Either way no code can be right.
+     */
+    public function authenticatorSecret(): ?string
+    {
+        try {
+            return Cast::string($this->two_factor_secret);
+        } catch (DecryptException) {
+            $this->reportUnreadable('two_factor_secret');
+
+            return null;
+        }
+    }
+
+    /**
+     * Tells the operator, at most once an hour per column, that stored values no longer decrypt: the
+     * members only see a wrong-code line, and a lost app key would otherwise go unnoticed.
+     */
+    private function reportUnreadable(string $column): void
+    {
+        if (Cache::add('users.unreadable:'.$column, true, now()->addHour())) {
+            Log::warning('A stored '.$column.' could not be decrypted; its codes are refused. Check APP_KEY and APP_PREVIOUS_KEYS.');
+        }
+    }
+
+    /**
+     * Saving compares an encrypted column with what was loaded by decrypting both. A loaded value
+     * that no longer decrypts differs from any new one, so writing a new value over it goes through.
+     *
+     * @param  string  $key
+     */
+    #[\Override]
+    public function originalIsEquivalent($key): bool
+    {
+        try {
+            return parent::originalIsEquivalent($key);
+        } catch (DecryptException) {
+            return false;
+        }
     }
 
     /**

@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Workflow\Models\Workflow;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -302,6 +303,67 @@ it('keeps the text it replaced and the new one in the history of a live page, as
             ->and(end($titles))->toBe('EN: Giới thiệu công ty');
         $newest = EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'en')->orderByDesc('id')->firstOrFail();
         expect($newest->created_by)->toBe($member->id);
+    });
+});
+
+it('says visitors see the new text at once when the version translated again is on the website', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $live = 'Bản Tiếng Anh đang công khai — người xem thấy chữ mới ngay khi dịch xong.';
+
+        $page = artPage($member, $member);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'en')->update(['status' => 'published']);
+        $c = artOpen($member, $page);
+        expect($c->get('aiBar')['ask']['note'])->toBe($live)
+            ->and($c->get('aiBar')['ask']['noteIcon'])->toContain('<svg')->not->toContain(Blade::render('<x-bs-admin::icon name="doc" class="size-5" />'));
+        artConfirm($c);
+        expect(artReturned($c)['message'])->toEndWith(' Người xem đã thấy chữ mới.');
+
+        // the language itself is not open to visitors, the version is a draft, or the page is: nobody sees it yet
+        SiteLocale::query()->where('locale', 'en')->update(['is_public' => false]);
+        app(SiteLanguages::class)->forget();
+        expect(artOpen($member, $page)->get('aiBar')['ask']['note'])->toBe('');
+        artEnglish();
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'en')->update(['status' => 'draft']);
+        expect(artOpen($member, $page)->get('aiBar')['ask']['note'])->toBe('');
+    });
+    // its own request: the run above settles its words in the transaction it was called in
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $c = artOpen($member, artPage($member));
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        artConfirm($c);
+        expect(artReturned($c)['message'])->toEndWith(' từ.');
+    });
+});
+
+it('says the new text goes live at once right after «Đăng» put that version on the website', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $c = artOpen($member, artPage($member));
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        $c->call('publish')->assertHasNoErrors()->assertSet('status', 'published');
+        expect($c->get('aiBar')['ask']['note'])->toBe(__('entries.ai.again_live', ['lang' => 'Tiếng Anh']));
+    });
+});
+
+it('says the new text goes live at once when «Hủy hẹn giờ» finds the post already on the website', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $page->update(['status' => 'scheduled', 'published_at' => now()->addMinute()]);
+        EntryTranslation::query()->where('entry_id', $page->id)->update(['status' => 'published']);
+
+        $c = artOpen($member, $page);
+        expect($c->get('aiBar')['ask']['note'])->toBe('');
+        Entry::query()->whereKey($page->id)->update(['status' => 'published', 'published_at' => now()]);
+        $c->call('unschedule')->assertSet('status', 'published');
+        expect($c->get('aiBar')['ask']['note'])->toBe(__('entries.ai.again_live', ['lang' => 'Tiếng Anh']));
     });
 });
 

@@ -82,7 +82,7 @@ it('reports a website whose recount fails and still reconciles the others', func
             return ['test.things'];
         }
 
-        public function count(int $chunk): array
+        public function count(int $chunk, int $subject = 0): array
         {
             if (app(CurrentSite::class)->id() === 1) {
                 throw new RuntimeException('recount broke');
@@ -91,7 +91,7 @@ it('reports a website whose recount fails and still reconciles the others', func
             return ['test.things' => 0];
         }
 
-        public function recount(): array
+        public function recount(int $subject = 0): array
         {
             return ['SELECT 0 AS m0', []];
         }
