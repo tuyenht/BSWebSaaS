@@ -144,6 +144,10 @@
     --color-info-soft: color-mix(in oklab, var(--color-info-base) 10%, transparent);
     --color-warning-soft: color-mix(in oklab, var(--color-warning-base) 10%, transparent);
     --color-danger-soft: color-mix(in oklab, var(--color-danger-base) 10%, transparent);
+    /* «Cần xem lại» (board 16, «Khách liên hệ»): the count of spam not yet looked at and the «Mới vào»
+       label, a deep amber fill under white text (5.0:1) — the same in both schemes. */
+    --color-review: #b45309;
+    --color-on-review: #ffffff;
     --color-secondary: #2f69d4;                   /* fill under white text: white 5.14:1 */
     --color-secondary-text: #2f69d4;              /* text/soft/outline · 4.65 page · 4.55 soft tint (dark step in admin-chrome) */
 

@@ -16,6 +16,9 @@ use Illuminate\Support\Carbon;
  * readable in site B's context. Typed name/email/phone are "graduated" for the inbox;
  * `data` JSONB keeps the full payload. Its search words (LeadSearchTerms) are written here, in
  * the transaction of the save that stores or changes the name, email or phone.
+ * Every write a member makes sets updated_at on purpose, raw updates included: a lead still filed by
+ * the spam filter is one whose updated_at equals its created_at (LeadSpamReview::filed()), and the
+ * spam waiting count relies on that.
  *
  * @property int $site_id
  * @property string $ulid

@@ -349,6 +349,7 @@ const ROWS = [
         { item: 'Màu ngữ nghĩa', role: `${hue} solid — chữ trắng (nút, badge${hue === 'danger' ? ', số đếm sidebar' : ''})`, fg: WHITE, bg: [`--color-${hue}`], min: 4.5 }
     )),
     { item: 'Màu ngữ nghĩa', role: 'warning solid — chữ (nút, badge)', fg: '--color-on-warning', bg: ['--color-warning'], min: 4.5 },
+    { item: 'Màu ngữ nghĩa', role: 'cần xem lại — chữ trắng (số thư rác chưa xem lại, nhãn «Mới vào»)', fg: '--color-on-review', bg: ['--color-review'], min: 4.5 },
     // The editor's «Trạng thái duyệt» panel (on the editor's card): its warning notes sit on a 15% tint, not the 10% soft one.
     { item: 'Màu ngữ nghĩa', role: 'warning — ghi chú nền 15% trên thẻ (khung Trạng thái duyệt)', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-base', 0.15]], min: 4.5 },
 
@@ -598,6 +599,23 @@ if (!passes(authWorst, 4.5)) failures++;
 lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên dải gradient `.auth-bg` của `auth.css`; 101 điểm, báo điểm kém nhất).', '');
 lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
 lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
+
+// The language row on the same gradient: its buttons' text over the pill's see-through slate. Only
+// rules outside @media count (parseRules flattens media blocks), and the last such rule for each
+// selector is the one that applies (auth.css adds the large-text block at its end).
+const authBaseRules = parseRules(read('public/assets/css/auth.css').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ''));
+const authDeclLast = (selector, property) => authBaseRules.findLast((rule) => rule.selector === selector && rule.declarations[property] !== undefined)?.declarations[property];
+const pillBg = parseColor(authDeclLast('.auth-lang-pill', 'background'), {});
+const langText = parseColor(authDeclLast('.auth-lang-btn', 'color'), {});
+const langSamples = Array.from({ length: 101 }, (_, k) => {
+    const bg = over(pillBg, authPoint(k / 100));
+    return { value: ratio(over(langText, bg), bg), bg: hex(bg) };
+});
+const langWorst = langSamples.reduce((low, sample) => (sample.value < low.value ? sample : low));
+if (!passes(langWorst, 4.5)) failures++;
+lines.push('', '**Màn đăng nhập — hàng ngôn ngữ** (chữ `.auth-lang-btn` trên viên thuốc `.auth-lang-pill` phủ dải `.auth-bg`; 101 điểm, báo điểm kém nhất).', '');
+lines.push('| Chữ | Nền viên thuốc | Điểm kém nhất | Ngưỡng |', '|---|---|---|---|');
+lines.push(`| \`${authDeclLast('.auth-lang-btn', 'color')}\` | \`${authDeclLast('.auth-lang-pill', 'background')}\` | ${shown(langWorst.value)}:1 trên \`${langWorst.bg}\` ${passes(langWorst, 4.5) ? '✅' : '❌'} | 4.5 |`);
 
 // Slider dots (sf-slider.css, board 27): a dot sits on any photo or background, so the dot is read on
 // every grey from black to white. A control reaches 3:1 (WCAG 1.4.11) when its fill or its ring does

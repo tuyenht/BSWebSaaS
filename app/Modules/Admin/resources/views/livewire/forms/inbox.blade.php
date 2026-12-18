@@ -37,11 +37,23 @@
     // never in "Khác". As board 16 draws the row: «Tất cả» without a number, «Mới» always in the row
     // with its number filled in the accent while new leads wait (none while there are none). The Filter
     // sheet's «Trạng thái» names every group with its number.
+    // While spam the filter filed waits to be looked at (board 16, «Thư rác chưa xem lại»), «Thư rác» moves
+    // up right after «Mới» and its number is that count, filled in deep amber; the Filter sheet stays as it is.
     $groups = [];
     $sheetGroups = [];
+    $rowTabs = $spamUnread > 0 ? ['all', 'new', 'spam', ...array_values(array_diff(LeadListQuery::TABS, ['all', 'new', 'spam']))] : LeadListQuery::TABS;
     foreach (LeadListQuery::TABS as $key) {
+        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($counts[$key] ?? 0)];
+    }
+    foreach ($rowTabs as $key) {
         $n = $counts[$key] ?? 0;
-        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($n)];
+        if ($key === 'spam' && $spamUnread > 0) {
+            $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key), 'count' => $spamUnread, 'review' => true,
+                'count_title' => __('leads.spam_unread_title', ['n' => $num($spamUnread)]),
+                'menu_count' => __('leads.spam_unread_menu', ['n' => $num($spamUnread)]), 'count_sr' => __('leads.spam_unread_sr')];
+
+            continue;
+        }
         $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key),
             'count' => match (true) { $key === 'all', $key === 'new' && $n === 0 => null, default => $countOf($n) },
             'pin' => $key === 'new', 'hot' => $key === 'new' && $n > 0];
@@ -354,6 +366,19 @@
                 </x-bs-admin::list.bulk>
             @endif
 
+            {{-- «Tất cả» and «Mới»: spam the filter filed since this member last opened «Thư rác» (board 16) --}}
+            @if ($spamUnread > 0 && in_array($tab, ['all', 'new'], true))
+                <x-bs-admin::alert color="warning" role="status" class="mx-3 my-2" data-state="spam-unread">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                        <x-bs-admin::icon name="ri-spam-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                        <span class="min-w-0 flex-[1_1_150px] [overflow-wrap:anywhere]">{{ __('leads.spam_unread_band', ['n' => $num($spamUnread)]) }}</span>
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" class="shrink-0" wire:click="$set('tab', 'spam')">
+                            {{ __('leads.spam_unread_go') }} <x-bs-admin::icon name="ri-arrow-right" class="size-4" />
+                        </x-bs-admin::button>
+                    </div>
+                </x-bs-admin::alert>
+            @endif
+
             <div wire:loading.delay.class="opacity-60" class="flex min-w-0 flex-col">
                 @forelse ($rows as $lead)
                     @php
@@ -384,6 +409,9 @@
                             <span class="text-small text-text [overflow-wrap:anywhere]">{{ $contact !== [] ? implode(' · ', $contact) : __('leads.no_contact') }}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
                                 <span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span>
+                                @if ($isFresh($lead))
+                                    <span data-fresh class="inline-flex items-center whitespace-nowrap rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review" title="{{ __('leads.spam_fresh_title') }}">{{ __('leads.spam_fresh') }}</span>
+                                @endif
                                 @if ($left !== null)
                                     <span class="whitespace-nowrap">{{ $left > 0 ? __('leads.trash_days_left', ['n' => $num($left)]) : __('leads.trash_goes_today') }}</span>
                                 @endif
