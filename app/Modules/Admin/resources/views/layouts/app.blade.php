@@ -244,13 +244,16 @@
             @php
                 $searchText = ['status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
                     ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all(),
-                    'post' => __('admin.search_quick_post')];
+                    'post' => __('admin.search_quick_post'),
+                    // the refused search's countdown line (one text for 1 second, one for the rest), read by both lists
+                    'wait' => [trans_choice('admin.search_quick_limit_text', 1, ['seconds' => 1]), trans_choice('admin.search_quick_limit_text', 2, ['seconds' => '__N__'])]];
                 $searchAll = \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '';
-                // The rows' tile glyphs, drawn once for the drop-down and the phone list (<use>): each shared icon as a <symbol>.
-                $searchGlyphs = collect(['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'post' => 'ri-article', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3'])
+                // The rows' tile glyphs and the states' icons, drawn once for the drop-down and the phone list (<use>): each shared icon as a <symbol>.
+                $searchGlyphs = collect(['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'post' => 'ri-article', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3',
+                    'loading' => 'ri-loader-4', 'offline' => 'ri-wifi-off', 'retry' => 'ri-refresh', 'wait' => 'ri-timer'])
                     ->map(fn (string $icon, string $kind): string => (string) preg_replace(
-                        ['/^\s*<svg\b/', '/\sclass="[^"]*"/', '/<\/svg>\s*$/'],
-                        ['<symbol id="admin-search-ic-'.$kind.'"', '', '</symbol>'],
+                        ['/^\s*<svg\b/', '/\s(?:class|aria-hidden)="[^"]*"/', '/<\/svg>\s*$/', '/>\s+</'],
+                        ['<symbol id="admin-search-ic-'.$kind.'"', '', '</symbol>', '><'],
                         \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]),
                     ))->implode('');
             @endphp
