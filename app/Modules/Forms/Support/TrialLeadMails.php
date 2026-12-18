@@ -64,17 +64,75 @@ final readonly class TrialLeadMails
     }
 
     /**
-     * Whether this month's lead emails are used up: the next lead would be kept without its email. For the
-     * admin to tell the owner (no screen shows it yet). False on every plan without a cap.
+     * Whether this month's lead emails are used up: the next lead would be kept without its email. False on
+     * every plan without a cap.
      */
     public function usedUp(): bool
     {
-        $limit = $this->trial->formLeadsMonthly();
-        if ($limit >= FeatureRegistry::LIMIT_MAX) {
-            return false;
+        $month = $this->thisMonth();
+
+        return $month !== null && $month['used'] >= $month['cap'];
+    }
+
+    /**
+     * This month's lead emails, for the notice on «Khách liên hệ»: the leads counted so far exactly as allows()
+     * counts them (never past the cap, so `used` equals `cap` once the next lead would go without its email),
+     * the cap (a negative one read as 0), and the month's first moment and the next month's, in the website's
+     * time zone. Null on every plan without a cap. One query for the cap, then at most two bounded counts.
+     *
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    public function thisMonth(): ?array
+    {
+        return $this->monthUnder($this->trial->formLeadsMonthly());
+    }
+
+    /**
+     * What the trial's notice on «Khách liên hệ» needs, as SQL for a screen that reads it inside a statement it
+     * runs anyway: the cap (TrialRules::formLeadsMonthlyExpression), then whether the website is on the free trial
+     * (TrialRules::onTrialExpression). noticeFrom() takes what they yielded, in that order.
+     *
+     * @return list<array{0: string, 1: list<int|string>}>
+     */
+    public function noticeExpressions(): array
+    {
+        return [$this->trial->formLeadsMonthlyExpression(), $this->trial->onTrialExpression()];
+    }
+
+    /**
+     * thisMonth() for the notice, from what noticeExpressions() yielded: null off the free trial (its words name
+     * the free emails; a paid plan with a cap of its own says nothing here) and on every plan without a cap, so
+     * neither costs a query. Otherwise at most two counts, each stopped at the cap (received()).
+     *
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    public function noticeFrom(mixed $storedCap, mixed $onTrial): ?array
+    {
+        if ($onTrial !== true) {
+            return null;
         }
 
-        return $this->received($this->monthOf(CarbonImmutable::now()), $limit, null) >= max(0, $limit);
+        return $this->monthUnder($this->trial->formLeadsMonthlyFrom($storedCap));
+    }
+
+    /**
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    private function monthUnder(int $limit): ?array
+    {
+        if ($limit >= FeatureRegistry::LIMIT_MAX) {
+            return null;
+        }
+        $cap = max(0, $limit);
+        $month = $this->monthOf(CarbonImmutable::now());
+        $zone = $this->time->zone();
+
+        return [
+            'used' => $this->received($month, $cap, null),
+            'cap' => $cap,
+            'from' => $month[0]->setTimezone($zone),
+            'until' => $month[1]->setTimezone($zone),
+        ];
     }
 
     /**

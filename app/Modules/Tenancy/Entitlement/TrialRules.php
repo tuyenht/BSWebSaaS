@@ -93,6 +93,38 @@ final readonly class TrialRules
         return $this->limit(self::FORM_LEADS);
     }
 
+    /**
+     * formLeadsMonthly() as SQL, for a screen that reads it inside a statement it runs anyway (no round trip of
+     * its own); formLeadsMonthlyFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function formLeadsMonthlyExpression(): array
+    {
+        return $this->entitlement->featureValueExpression(self::FORM_LEADS);
+    }
+
+    /**
+     * isTrial() as SQL, for a screen that reads it inside a statement it runs anyway: true on the free trial, false
+     * or NULL otherwise (no plan, a website in the trash). Without a site context, false.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function onTrialExpression(): array
+    {
+        if (! $this->current->hasId()) {
+            return ['select false', []];
+        }
+
+        return ['select '.self::ON_FREE_PLAN.' from sites s where s.id = ? and s.deleted_at is null', [$this->current->id()]];
+    }
+
+    /** formLeadsMonthly() from what formLeadsMonthlyExpression() yielded. */
+    public function formLeadsMonthlyFrom(mixed $stored): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, self::FORM_LEADS));
+    }
+
     /** Whether the website's plan lets search engines find it (the website's own «Cho Google tìm thấy» setting comes on top, SiteSeo). */
     public function indexable(): bool
     {

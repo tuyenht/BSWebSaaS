@@ -168,7 +168,7 @@
                                          reference screenshot, 12px lands the same visual arrow size. --}}
                                     {{-- The server draws the open group as Alpine will (arrow down, links shown), so the
                                          first paint already has its final shape: nothing below it moves when Alpine starts. --}}
-                                    <x-bs-admin::icon name="arrow-right-s" :class="'sidebar-label size-3 shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="(openGroup === '{{ $item->key }}' || {{ $item->active ? 'true' : 'false' }}) && 'rotate-90'" />
+                                    <x-bs-admin::icon name="arrow-right-s" :class="'sidebar-label size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="(openGroup === '{{ $item->key }}' || {{ $item->active ? 'true' : 'false' }}) && 'rotate-90'" />
                                 </button>
                                 <ul x-show="openGroup === '{{ $item->key }}'" @if ($item->key !== $activeGroup) x-cloak @endif class="mt-1 space-y-0.5 ps-4">
                                     @foreach ($item->children as $child)
