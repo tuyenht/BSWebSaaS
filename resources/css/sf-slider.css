@@ -340,13 +340,7 @@
         background: rgb(0 0 0 / 0.6);
     }
 
-    .sf-slider__dot:hover .sf-slider__dot-mark {
-        background: #fff;
-    }
-
-    .sf-slider__dot[aria-current="true"]:hover .sf-slider__dot-mark {
-        background: var(--color-primary);
-    }
+    /* the dots keep their look on hover (board 27 draws none): the hand pointer and the 44px target remain */
 }
 
 /* Touch screens: the new controls reach 44px. */

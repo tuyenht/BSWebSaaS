@@ -611,6 +611,14 @@ const dotLayers = {
     'chấm chưa chọn': [parseColor(sliderDecl(dotMark, 'background'), {}), ringColor(sliderDecl(dotMark, 'border'))],
     'chấm đang chọn (viền ngoài)': [ringColor(sliderDecl(dotCurrent, 'border')), ringColor(sliderDecl(dotCurrent, 'box-shadow'))],
 };
+// The builder preview draws its own copy of the dots (.pbx-sl-dot, scaled with the frame): it must keep
+// the same fill and ring colours, so a change on one side only fails here.
+const bridge = stripComments(read('resources/css/sf-builder-bridge.css'));
+const bridgeDot = bridge.slice(bridge.indexOf('.pbx-sl-dot {'), bridge.indexOf('\n}', bridge.indexOf('.pbx-sl-dot {')));
+const ringText = (value) => value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, '');
+const dotColours = [sliderDecl(dotMark, 'background'), ringText(sliderDecl(dotMark, 'border')), ringText(sliderDecl(dotCurrent, 'border')), ringText(sliderDecl(dotCurrent, 'box-shadow'))];
+const missingInBridge = dotColours.filter((colour) => bridgeDot === '' || !bridgeDot.includes(colour));
+if (missingInBridge.length > 0) failures++;
 lines.push('', '**Storefront — chấm chuyển ảnh** (`sf-slider.css`, bảng 27; đo trên 256 mức xám từ đen tới trắng, đạt khi ruột hoặc viền ≥ 3:1).', '');
 lines.push('| Chấm | Mức xám kém nhất | Ngưỡng |', '|---|---|---|');
 for (const [name, layers] of Object.entries(dotLayers)) {
@@ -621,6 +629,9 @@ for (const [name, layers] of Object.entries(dotLayers)) {
     if (!passes(worst, 3)) failures++;
     lines.push(`| ${name} | ${shown(worst.value)}:1 trên \`${worst.bg}\` ${passes(worst, 3) ? '✅' : '❌'} | 3 |`);
 }
+lines.push('', missingInBridge.length === 0
+    ? 'Bản xem trước trong trình dựng (`.pbx-sl-dot`, `sf-builder-bridge.css`) dùng đúng các màu đó. ✅'
+    : `Bản xem trước trong trình dựng (\`.pbx-sl-dot\`) thiếu màu: ${missingInBridge.join(' · ')} ❌`);
 
 lines.push('', failures === 0 ? '**Kết quả:** mọi cặp được gác đều đạt ngưỡng.' : `**Kết quả:** ${failures} cặp được gác chưa đạt.`);
 console.log(lines.join('\n'));
