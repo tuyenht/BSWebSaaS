@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
+use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Models\Entry;
@@ -40,7 +41,10 @@ final class Dashboard extends Component
      * The cards that read the database, each retried on its own, with the id the focus goes to once
      * it reads: its heading, or the card itself for a figure card (it has no heading).
      */
-    private const array CARDS = ['todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec'];
+    private const array CARDS = [
+        'todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'pages' => 'tq-m-pages', 'posts' => 'tq-m-posts', 'catalog' => 'tq-m-catalog',
+        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec',
+    ];
 
     public string $toastMsg = '';
 
@@ -53,6 +57,9 @@ final class Dashboard extends Component
 
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
+
+    /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
+    private ?bool $invites = null;
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).
@@ -128,6 +135,10 @@ final class Dashboard extends Component
         // A link to the library only for those who may open it.
         $storage = $user->can('settings.manage') ? $this->storage(in_array('media', $modules, true), $user->can('media.view')) : null;
 
+        // Trang · Bài viết · Sản phẩm · Khách liên hệ · 7 ngày: the figure cards the member may open,
+        // locked while the website lacks the module, their totals read in one statement (StatCards).
+        $stats = $this->stats($user, $modules);
+
         // 3 · Duyệt bài / Bài của tôi / Nội dung gần đây
         $review = $isReviewer && $workflowOn ? $this->read(fn (): array => $reader->review($user)) : null;
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
@@ -137,7 +148,8 @@ final class Dashboard extends Component
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
 
-        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent], $editor);
+        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent]
+            + array_fill_keys(array_column(array_filter($stats['cards'], fn (array $c): bool => ! $c['locked']), 'key'), $stats['read']), $editor);
 
         $view = view('admin::livewire.dashboard', [
             'siteName' => $site instanceof Site ? $site->name : '',
@@ -146,6 +158,8 @@ final class Dashboard extends Component
             'start' => $start,
             'startHidden' => $site instanceof Site && $this->startHidden($user, $site->ulid),
             'storage' => $storage,
+            'stats' => $stats,
+            'postSections' => $stats['read'] !== null && $user->can('entries.view') ? $reader->postSectionNames() : [],
             'review' => $review,
             'mine' => $mine,
             'workflowOn' => $workflowOn,
@@ -194,9 +208,7 @@ final class Dashboard extends Component
     private function storage(bool $mediaOn, bool $link): array
     {
         if (! $mediaOn) {
-            $invite = $this->read(fn (): bool => app(UpgradeInvitation::class)->isOn());
-
-            return ['locked' => true, 'upsell' => $invite['data'] === true, 'link' => false, 'read' => null];
+            return ['locked' => true, 'upsell' => $this->invites(), 'link' => false, 'read' => null];
         }
         $locale = app()->getLocale();
 
@@ -205,6 +217,47 @@ final class Dashboard extends Component
 
             return StorageCard::figures($usage['used'], $usage['limit'], $locale);
         })];
+    }
+
+    /**
+     * Whether a locked card offers the plans: while the platform invites upgrades, read once in a
+     * savepoint (when it cannot be read, the lock offers nothing).
+     */
+    private function invites(): bool
+    {
+        return $this->invites ??= $this->read(fn (): bool => app(UpgradeInvitation::class)->isOn())['data'] === true;
+    }
+
+    /**
+     * The figure cards, in the board's order, each only for a member with the permission of the list
+     * it opens: «Trang» and «Bài viết» (entries.view), «Sản phẩm» (catalog.view; locked while the
+     * website has no catalog), «Khách liên hệ · 7 ngày» (forms.view; locked while it has no contacts
+     * module). The totals of the open ones are read in one statement, in a savepoint like every card,
+     * so a failed read shows «Thử lại» on each of them; null when every card is locked or hidden.
+     *
+     * @param  list<string>  $modules
+     * @return array{cards: list<array{key: string, locked: bool}>, upsell: bool, read: array{ok: bool, data: array<string, int>|null}|null}
+     */
+    private function stats(User $user, array $modules): array
+    {
+        $cards = [];
+        if ($user->can('entries.view')) {
+            $cards[] = ['key' => 'pages', 'locked' => false];
+            $cards[] = ['key' => 'posts', 'locked' => false];
+        }
+        if ($user->can('catalog.view')) {
+            $cards[] = ['key' => 'catalog', 'locked' => ! in_array('catalog', $modules, true)];
+        }
+        if ($user->can('forms.view')) {
+            $cards[] = ['key' => 'contacts', 'locked' => ! in_array('contacts', $modules, true)];
+        }
+        $open = array_column(array_filter($cards, fn (array $card): bool => ! $card['locked']), 'key');
+        $read = $open === [] ? null : $this->read(fn (): array => app(StatCards::class)->read(
+            in_array('pages', $open, true), in_array('catalog', $open, true), in_array('contacts', $open, true),
+        ));
+        $locked = count($open) < count($cards);
+
+        return ['cards' => $cards, 'upsell' => $locked && $this->invites(), 'read' => $read];
     }
 
     /**
@@ -255,6 +308,10 @@ final class Dashboard extends Component
             'todo' => __('dash.todo_title'),
             'start' => __('dash.start_title'),
             'storage' => __('dash.st_label'),
+            'pages' => __('dash.m_pages'),
+            'posts' => __('dash.m_posts'),
+            'catalog' => __('dash.m_prod'),
+            'contacts' => __('dash.m_ct'),
             'review' => __('dash.rev_title'),
             'mine' => __('dash.wr_title'),
             default => __($editor ? 'dash.rec_title_edit' : 'dash.rec_title_view'),

@@ -10,6 +10,7 @@ use App\Modules\Forms\Notifications\LeadMailCeiling;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
@@ -99,6 +100,9 @@ final readonly class SubmitForm
             'status' => $isSpam ? 'spam' : 'new',
             'is_spam' => $isSpam || $overCeiling,
         ]);
+        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day. Recorded now,
+        // written when the request's transaction commits (SiteCounterBatch), after the files and notices
+        app(LeadCounts::class)->received($submission);
 
         $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
         if (! $isSpam) {

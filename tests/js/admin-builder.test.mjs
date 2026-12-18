@@ -2060,3 +2060,187 @@ test('a member\'s own toggle is kept until the next click on the page; a click w
     assert.equal((await markHint(panel, 1, { text: 'Gia công cơ khí chính xác', img: '' }))?.textContent.trim(), 'Tiêu đề');
     assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
 });
+
+// «Soạn thảo»: the builder's side of the writing areas (proseAreas itself needs Jodit and a browser)
+function proseRig(t) {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { activeElement: null, dispatchEvent: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const log = [];
+    const pv = {
+        sync: () => log.push('sync'),
+        flush: () => log.push('flush'),
+        destroy: () => log.push('destroy'),
+        focus: (i) => log.push(['focus', i]),
+    };
+    b.$nextTick = (f) => f();
+    b.$refs = { prose: {}, h1fo: { focus: () => log.push('h1fo') } };
+    b.$root = { querySelector: () => null };
+    b.$wire = { $commit: async () => log.push('commit') };
+    b.liveCount = () => 3;
+    b.fitFrame = () => {};
+    b.load = () => log.push('load');
+    b.pvWait = Promise.resolve(pv);
+    b.closeDrawer = () => {};
+
+    return { b, log, pv };
+}
+
+test('«Soạn thảo» opens on the writing areas with the caret in the block asked, and closes sending what was written first', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    await b.openProse(1);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pv, pv);
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [['focus', 1]]);
+
+    log.length = 0;
+    await b.pvSync();
+    assert.deepEqual(log, ['sync'], 'a second sync follows the cards the editor drew');
+
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+    assert.ok(log.indexOf('flush') < log.indexOf('destroy'), 'the areas are flushed before they go');
+    assert.equal(b.sel, 2);
+    assert.equal(b.showNext, true);
+});
+
+test('«Soạn thảo» is not opened twice, and a close with nothing open does nothing', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    const was = b.pv;
+    await b.openProse(0);
+    assert.equal(b.pv, was);
+    b.writing = false;
+    log.length = 0;
+    await b.closeProse();
+    assert.deepEqual(log, []);
+});
+
+test('leaving the builder while «Soạn thảo» is open flushes and destroys the writing areas', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    log.length = 0;
+    globalThis.window.removeEventListener = () => {};
+    globalThis.document.documentElement = { classList: { remove: () => {} } };
+    const asks = [];
+    b.pace = { stop: () => log.push('stop'), ask: (ms) => asks.push(ms) };
+    // the last flush fires the field's input, as a writing area with unsent text does
+    b.pv.flush = () => {
+        log.push('flush');
+        b.typed({ target: { closest: () => null } });
+    };
+    b.open = true;
+    b.destroy();
+    assert.deepEqual(log, ['flush', 'destroy', 'stop']);
+    assert.equal(b.open, false);
+    assert.deepEqual(asks, []);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+});
+
+test('a writing area that finished loading after «Soạn thảo» closed is destroyed, not kept', async (t) => {
+    const { b, log } = proseRig(t);
+    b.writing = true;
+    const p = b.pvSync();
+    b.writing = false;
+    await p;
+    assert.equal(b.pv ?? null, null);
+    assert.deepEqual(log, ['destroy']);
+});
+
+test('typing in a writing area of «Soạn thảo» sends nothing and marks nothing; elsewhere it does', (t) => {
+    const { b } = proseRig(t);
+    const asks = [];
+    b.pace = { ask: (ms) => asks.push(ms) };
+    b.open = true;
+    b.writing = true;
+    const inArea = { target: { closest: (s) => (s === '[data-pv-area]' ? {} : null) } };
+    b.dirty = false;
+    b.typed(inArea);
+    assert.equal(b.dirty, false);
+    assert.deepEqual(asks, []);
+
+    const field = { target: { closest: () => null } };
+    b.typed(field);
+    assert.equal(b.dirty, true);
+    assert.deepEqual(asks, [], 'while writing no preview call follows');
+    b.writing = false;
+    b.typed(field);
+    assert.equal(asks.length, 1);
+});
+
+test('Escape in «Soạn thảo» steps back to the page', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    b.code = false;
+    b.menu = false;
+    b.drawer = null;
+    b.escape();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, false);
+    assert.ok(log.includes('flush'));
+});
+
+test('«Soạn thảo» keeps the writing engine it waited for, even read back through a wrapper as Alpine does', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    let kept = null;
+    Object.defineProperty(b, 'pv', {
+        configurable: true,
+        get: () => (kept ? new Proxy(kept, {}) : null),
+        set: (v) => {
+            kept = v;
+        },
+    });
+    b.writing = true;
+    await Promise.all([b.pvSync(), b.pvSync()]);
+    assert.equal(kept, pv);
+    assert.ok(!log.includes('destroy'));
+});
+
+test('the bar\'s «Soạn thảo» opens the writing areas with no block in context and the focus left on it; «Trình dựng» closes', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const btn = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+    const prose = btn('prose-tab');
+    const layout = btn('builder-tab');
+
+    await b.mode(false, layout);
+    assert.equal(b.writing, false, '«Trình dựng» while the layout shows does nothing');
+
+    await b.mode(true, prose);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pvCtx, false, 'no block in context: «Quay lại bố cục» stays hidden, the pair shows');
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [], 'no writing area takes the caret');
+
+    log.length = 0;
+    await b.mode(false, layout);
+    assert.equal(b.writing, false);
+    assert.equal(log.at(-1), 'builder-tab', 'the focus stays on the button pressed');
+});
+
+test('«Soạn thảo» opened from a block is in that block\'s context until it closes; from the bar a layout card focuses its block', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+
+    await b.openProse(1, el('panel'));
+    assert.equal(b.pvCtx, true);
+    await b.closeProse();
+    assert.equal(b.pvCtx, false);
+    assert.equal(log.at(-1), 'panel', 'back on «Mở trình soạn đầy đủ»');
+
+    b.$root = { querySelector: (q) => (q === '[data-pb-pick="2"]' ? el('pick-2') : null) };
+    await b.mode(true, el('prose-tab'));
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.sel, 2);
+    assert.equal(log.at(-1), 'pick-2');
+});
