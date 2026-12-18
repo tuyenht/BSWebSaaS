@@ -94,19 +94,22 @@ function nameOrderPlannedScans(array $plan): array
 }
 
 /**
- * The sorting nodes in a plan that sort an unbounded input: a Sort or Incremental Sort with a scan of a
- * table its sort key names below it and no Limit in between. None means the index itself provides the order. A sort above a Limit
+ * The sorting nodes in a plan that sort an unbounded input: a Sort or Incremental Sort with a scan of one
+ * of the list's own $tables below it and no Limit in between. The tables are named by the test, not read
+ * from the Sort Key: Postgres leaves the key unprefixed for a one-table statement and renames an inner
+ * table read under the same alias (tenants_1), while a scan's Relation Name is always the real table. None means the index itself provides the order. A sort above a Limit
  * (the page's 21 picked rows re-ordered after the owner join, or the merge of two limited branches)
  * handles a page's worth of rows and says nothing about the index.
  *
  * @param  array<string, mixed>  $plan
+ * @param  list<string>  $tables
  * @return list<string>
  */
-function nameOrderSortNodes(array $plan): array
+function nameOrderSortNodes(array $plan, array $tables): array
 {
-    // a scan of a sorted table reached without passing a Limit; the joined owner rows (users) are read
-    // whole by a hash join and do not count, as the sort key does not name them
-    $unbounded = function (array $node, array $tables) use (&$unbounded): bool {
+    // a scan of a listed table reached without passing a Limit; the joined owner rows (users) may be read
+    // whole by a hash join and do not count
+    $unbounded = function (array $node) use (&$unbounded, $tables): bool {
         if (($node['Node Type'] ?? '') === 'Limit') {
             return false;
         }
@@ -114,7 +117,7 @@ function nameOrderSortNodes(array $plan): array
             return true;
         }
         foreach ($node['Plans'] ?? [] as $child) {
-            if ($unbounded($child, $tables)) {
+            if ($unbounded($child)) {
                 return true;
             }
         }
@@ -123,10 +126,8 @@ function nameOrderSortNodes(array $plan): array
     };
     $found = [];
     $walk = function (array $node) use (&$walk, &$found, $unbounded): void {
-        $key = implode(', ', array_map(strval(...), (array) ($node['Sort Key'] ?? [])));
-        preg_match_all('/\b([a-z_]+)\./', $key, $named);
-        if (in_array($node['Node Type'] ?? '', ['Sort', 'Incremental Sort'], true) && $unbounded($node, array_unique($named[1]))) {
-            $found[] = (string) $node['Node Type'].' on '.$key;
+        if (in_array($node['Node Type'] ?? '', ['Sort', 'Incremental Sort'], true) && $unbounded($node)) {
+            $found[] = (string) $node['Node Type'].' on '.implode(', ', array_map(strval(...), (array) ($node['Sort Key'] ?? [])));
         }
         foreach ($node['Plans'] ?? [] as $child) {
             $walk($child);
@@ -156,6 +157,22 @@ function nameOrderAnchor(string $table): string
     return trim((string) DB::table($table)->whereNull('deleted_at')->orderBy('id')->skip(700)->value('ulid'));
 }
 
+it('counts a sort over a whole scan of a listed table, and not the re-sort of a page above its Limit', function (): void {
+    $scan = static fn (string $table, string $alias): array => ['Node Type' => 'Index Scan', 'Relation Name' => $table, 'Alias' => $alias, 'Index Name' => 'x'];
+    // the whole customers table sorted under the page's Limit, read under the subquery's alias (tenants_1),
+    // its key unprefixed as for a one-table statement
+    $whole = ['Node Type' => 'Limit', 'Plans' => [['Node Type' => 'Sort', 'Sort Key' => ['name COLLATE "vi-VN-x-icu"', 'id'], 'Plans' => [$scan('tenants', 'tenants_1')]]]];
+    // what CI planned: the 21 picked rows hash-joined to their owners and sorted again above the Limit
+    $page = ['Node Type' => 'Sort', 'Sort Key' => ['tenants.name'], 'Plans' => [['Node Type' => 'Hash Join', 'Plans' => [
+        ['Node Type' => 'Subquery Scan', 'Plans' => [['Node Type' => 'Limit', 'Plans' => [$scan('tenants', 'tenants_1')]]]],
+        ['Node Type' => 'Hash', 'Plans' => [['Node Type' => 'Seq Scan', 'Relation Name' => 'users', 'Alias' => 'users']]],
+    ]]]];
+
+    expect(nameOrderSortNodes($whole, ['tenants']))->toBe(['Sort on name COLLATE "vi-VN-x-icu", id'])
+        ->and(nameOrderSortNodes($whole, ['sites']))->toBe([])
+        ->and(nameOrderSortNodes($page, ['tenants']))->toBe([]);
+});
+
 it('defines each order index as the lists write their order', function (string $index, string $definition): void {
     $row = DB::selectOne('select pg_get_indexdef(indexrelid) as def, indisvalid as valid from pg_index where indexrelid = to_regclass(?)', [$index]);
 
@@ -182,7 +199,7 @@ it('plans each customer order on its index, the first page and a later one', fun
     if ($later) {
         expectSeekInIndexCond($scans, $index);
     } else {
-        expect(nameOrderSortNodes($plan))->toBe([], 'The first page sorts: the index does not provide the order.');
+        expect(nameOrderSortNodes($plan, ['tenants']))->toBe([], 'The first page sorts: the index does not provide the order.');
     }
 })->with([
     'name A → Z' => [CustomerDirectory::SORT_AZ, 'tenants_name_vi_order_index'],
@@ -208,7 +225,7 @@ it('plans each website order on its indexes, the first page and a later one', fu
     } else {
         // by customer, the customers come in order from their index and the websites of one customer are
         // ordered within it (an Incremental Sort on the key the index already delivered); a full Sort is never allowed
-        $sorts = nameOrderSortNodes($plan);
+        $sorts = nameOrderSortNodes($plan, ['sites', 'tenants']);
         if ($sort === SiteDirectory::SORT_CUSTOMER) {
             $sorts = array_values(array_filter($sorts, static fn (string $node): bool => ! str_starts_with($node, 'Incremental Sort')));
         }
