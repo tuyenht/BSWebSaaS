@@ -6,6 +6,8 @@
     // button, named `label` ("Việc khác") instead of after a record
     'head' => false,
     'label' => null,
+    // an id for the ⋮ itself, for a dialog one of its items opens to give the focus back to by id
+    'moreId' => null,
 ])
 @php
     // The buttons of one record: the row buttons (<x-bs-admin::button size="sm" variant="soft">,
@@ -55,7 +57,7 @@
                 destroy() { this.sheet && this.lock(false) } }"
             x-on:click.outside="open = false; sheet && lock(false)" x-on:keydown.escape.prevent.stop="close(true)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))"
             x-on:resize.window="sheet && $refs.menu && getComputedStyle($refs.menu).getPropertyValue('--list-sheet').trim() !== '1' && lock(false)">
-            <x-bs-admin::button :size="$head ? 'md' : 'sm'" :variant="$head ? 'outline' : 'ghost'" :color="$head ? 'neutral' : 'primary'" icon x-ref="more" data-guide="{{ $head ? 'more' : 'row-more' }}"
+            <x-bs-admin::button :size="$head ? 'md' : 'sm'" :variant="$head ? 'outline' : 'ghost'" :color="$head ? 'neutral' : 'primary'" icon x-ref="more" :id="$moreId" data-guide="{{ $head ? 'more' : 'row-more' }}"
                 aria-label="{{ $label ?? __('admin.list.more_for', ['name' => $name]) }}" title="{{ $label ?? __('admin.list.more') }}"
                 {{ $attributes->only([])->merge($boundLabel ? ['x-bind:aria-label' => $boundLabel] : []) }}
                 aria-haspopup="menu" ::aria-expanded="open.toString()"

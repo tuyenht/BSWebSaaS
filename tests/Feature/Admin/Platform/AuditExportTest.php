@@ -1,0 +1,331 @@
+<?php
+
+use App\Modules\Admin\Http\Controllers\AuditExportController;
+use App\Modules\Admin\Livewire\Platform\Audit\Index;
+use App\Modules\Admin\Support\AuditCsvExport;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Models\Site;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+
+/*
+ * «Tải về bảng tính (CSV)» of the operator audit log: the rows the screen's search and filters select,
+ * in its order, for whoever may read the log, never during a support session. A UTF-8 file with a
+ * byte-order mark, the board's eight columns, times in the platform's zone, no database id, no cell
+ * a spreadsheet would run as a formula; read by keyset a chunk at a time; audited.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    app()->setLocale('vi'); // Livewire::test renders outside the locale middleware
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['ulid' => (string) Str::ulid(), 'name' => 'Nha khoa Tâm Đức']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['ulid' => (string) Str::ulid(), 'name' => 'Cơ khí An Vinh']);
+});
+
+function auditCsvOperator(string $role): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/**
+ * @param  array<string, mixed>  $attributes
+ */
+function auditCsvRow(string $action, array $attributes = []): AuditLog
+{
+    return AuditLog::query()->create($attributes + ['action' => $action, 'actor_label' => 'x@example.test', 'meta' => []]);
+}
+
+/** @param  array<string, mixed>  $query */
+function auditCsvUrl(array $query = []): string
+{
+    return 'http://'.config('tenancy.platform_host').'/audit/export'.($query === [] ? '' : '?'.http_build_query($query));
+}
+
+/**
+ * The file's lines as cells, the byte-order mark checked and taken off.
+ *
+ * @return list<list<string>>
+ */
+function auditCsvLines(string $file): array
+{
+    expect(str_starts_with($file, "\xEF\xBB\xBF"))->toBeTrue();
+    $body = substr($file, 3);
+    $handle = fopen('php://memory', 'w+b');
+    fwrite($handle, $body);
+    rewind($handle);
+    $lines = [];
+    while (($cells = fgetcsv($handle, null, ',', '"', '')) !== false) {
+        $lines[] = array_map(fn (mixed $c): string => (string) $c, $cells);
+    }
+    fclose($handle);
+
+    return $lines;
+}
+
+/** @return list<string> */
+function auditCsvActions(string $action): array
+{
+    return AuditLog::query()->where('action', $action)->orderBy('id')->pluck('meta')->map(fn ($m): string => json_encode($m))->all();
+}
+
+it('lets whoever may read the log take the file, with the board\'s columns, a dated name and a BOM', function (string $role): void {
+    $member = User::factory()->create(['name' => 'Nguyễn Ngọc Anh']);
+    auditCsvRow('rbac.role.assigned', ['actor_id' => $member->id, 'actor_label' => $member->email, 'site_id' => 1, 'ip_address' => '14.232.18.90',
+        'user_agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+        'meta' => ['role' => 'Biên tập viên'], 'created_at' => '2026-07-10 07:30:00']);
+
+    $response = $this->actingAs(auditCsvOperator($role))->get(auditCsvUrl());
+    $response->assertOk()
+        ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
+        ->assertHeader('Content-Disposition', 'attachment; filename="nhat-ky-he-thong-'.CarbonImmutable::now('Asia/Ho_Chi_Minh')->format('d-m-Y').'.csv"');
+    $lines = auditCsvLines($response->streamedContent());
+
+    expect($lines)->toBe([
+        ['Thời điểm', 'Việc', 'Đối tượng', 'Người làm', 'Thao tác hỗ trợ', 'Website', 'Địa chỉ IP', 'Thiết bị'],
+        // 07:30 UTC is 14:30 in the platform's zone, as the list shows it
+        ['10/07/2026 14:30', 'Thêm nhóm quyền cho thành viên', 'Biên tập viên', 'Nguyễn Ngọc Anh', 'Không', 'Nha khoa Tâm Đức', '14.232.18.90', 'Chrome · Windows'],
+    ]);
+})->with(['super_admin', 'support']);
+
+it('refuses the file to staff who may not read the log', function (): void {
+    auditCsvRow('cms.menu.saved');
+
+    $this->actingAs(auditCsvOperator('billing'))->get(auditCsvUrl())->assertForbidden();
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
+});
+
+it('refuses a guest', function (): void {
+    $this->get(auditCsvUrl())->assertRedirect();
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
+});
+
+it('refuses the file during a support session, with the plain reason, and locks the button', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $staff = auditCsvOperator('super_admin');
+
+    $this->actingAs($staff)
+        ->withSession(['support_session' => ['staff_id' => $staff->id, 'staff_label' => 'Phúc', 'member_id' => $staff->id, 'reason' => 'Kiểm tra',
+            'site_id' => 1, 'expires_at' => now()->addMinutes(30)->getTimestamp(), 'session_ulid' => null]])
+        ->get(auditCsvUrl())
+        ->assertForbidden();
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
+
+    // the refusal says why in plain words (the same line the locked button shows)
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($staff);
+    app(SupportSession::class)->start($staff, $staff, 1, 'Kiểm tra', now()->addMinutes(30));
+    expect(fn () => app()->call(AuditExportController::class))->toThrow(AuthorizationException::class, 'Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.');
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
+    auth()->logout();
+
+    $page = $this->actingAs($staff)
+        ->withSession(['support_session' => ['staff_id' => $staff->id, 'staff_label' => 'Phúc', 'member_id' => $staff->id, 'reason' => 'Kiểm tra',
+            'site_id' => 1, 'expires_at' => now()->addMinutes(30)->getTimestamp(), 'session_ulid' => null]])
+        ->get('http://'.config('tenancy.platform_host').'/audit')->assertOk();
+    $html = $page->getContent();
+    expect($html)->toMatch('/<button[^>]*id="audit-export"[^>]*aria-disabled="true"[^>]*aria-describedby="audit-export-why"/s')
+        ->and($html)->toContain('id="audit-export-why"')
+        ->and($html)->toContain('Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
+        ->and($html)->not->toContain('/audit/export');
+});
+
+it('shows the main button as a link to the rows the filters select, its short word and its title', function (): void {
+    auditCsvRow('cms.menu.saved', ['site_id' => 1, 'meta' => ['name' => 'menu chính']]);
+    $site = (string) Site::query()->whereKey(1)->value('ulid');
+
+    $test = Livewire::actingAs(auditCsvOperator('support'))->test(Index::class)
+        ->set('q', 'menu')->set('sites', [$site])->set('when', '30')->call('setSort', Index::SORT_OLD);
+    $html = $test->html();
+
+    expect($html)->toContain('Tải về bảng tính (CSV)')
+        ->and($html)->toContain('Tải về các dòng đang lọc')
+        ->and($html)->toContain('>Tải về<')
+        ->and($html)->not->toContain('id="audit-export-why"');
+    preg_match('/<a href="([^"]+)"[^>]*id="audit-export"/s', $html, $m);
+    $url = html_entity_decode($m[1] ?? '');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+    expect(parse_url($url, PHP_URL_PATH))->toBe('/audit/export')
+        ->and($query)->toBe(['q' => 'menu', 'sites' => [$site], 'when' => '30', 'sort' => 'old']);
+});
+
+it('locks the button with why when no row is selected', function (): void {
+    $html = Livewire::actingAs(auditCsvOperator('support'))->test(Index::class)->html();
+
+    expect($html)->toMatch('/<button[^>]*id="audit-export"[^>]*aria-disabled="true"[^>]*aria-describedby="audit-export-why"/s')
+        ->and($html)->toContain('Chưa có dòng nào để tải về.')
+        ->and($html)->not->toContain('/audit/export');
+});
+
+it('writes only the head line for a filter that selects nothing, and says so in the closing audit row', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+
+    $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl(['q' => 'không có dòng nào khớp']))->assertOk()->streamedContent();
+
+    expect(auditCsvLines($file))->toHaveCount(1)
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => 0, 'complete' => true]);
+});
+
+it('holds the rows the list shows for the same filters, in the same order', function (string $sort): void {
+    $person = User::factory()->create(['name' => 'Trần Thu Hà']);
+    $start = CarbonImmutable::now()->subDays(3);
+    foreach (range(1, 12) as $n) {
+        auditCsvRow($n % 3 === 0 ? 'auth.login.succeeded' : 'cms.menu.saved', [
+            'site_id' => $n % 2 === 0 ? 1 : 2, 'actor_id' => $n % 4 === 0 ? $person->id : null,
+            'meta' => ['name' => sprintf('dòng-%02d', $n)],
+            // two rows share a time: the id decides between them, in the list and in the file
+            'created_at' => $start->addMinutes(intdiv($n, 2)),
+        ]);
+    }
+    auditCsvRow('cms.menu.saved', ['site_id' => 1, 'meta' => ['name' => 'too-old'], 'created_at' => CarbonImmutable::now()->subDays(60)]);
+    $site = (string) Site::query()->whereKey(1)->value('ulid');
+    $operator = auditCsvOperator('support');
+
+    $list = Livewire::actingAs($operator)->test(Index::class)
+        ->set('per', 50)->set('groups', ['menus'])->set('sites', [$site, Index::NO_SITE])->set('when', '30')->set('q', 'dòng')
+        ->call('setSort', $sort);
+    $shown = collect($list->viewData('rows'))->map(fn (AuditLog $row): string => (string) $row->meta['name'])->all();
+
+    $file = $this->actingAs($operator)->get(auditCsvUrl(['groups' => ['menus'], 'sites' => [$site, Index::NO_SITE], 'when' => '30', 'q' => 'dòng', 'sort' => $sort]))
+        ->assertOk()->streamedContent();
+    $written = array_column(array_slice(auditCsvLines($file), 1), 2);
+
+    expect($shown)->not->toBe([])
+        ->and($shown)->not->toContain('too-old')
+        ->and($written)->toBe($shown);
+})->with([Index::SORT_NEW, Index::SORT_OLD]);
+
+it('keeps every cell from being read as a formula', function (): void {
+    auditCsvRow('cms.menu.saved', [
+        'actor_label' => '+SUM(1,2)', 'ip_address' => null, 'site_id' => null,
+        'meta' => ['name' => '=HYPERLINK("http://evil.test","bấm")'],
+    ]);
+    auditCsvRow('cms.menu.saved', ['actor_label' => '@cmd', 'meta' => ['name' => '-2+3']]);
+    auditCsvRow('cms.menu.saved', ['actor_label' => "\tTab", 'meta' => ['name' => "\rCR"]]);
+
+    $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl(['sort' => 'old']))->assertOk()->streamedContent();
+    $rows = array_slice(auditCsvLines($file), 1);
+
+    expect(array_map(fn (array $r): array => [$r[2], $r[3]], $rows))->toBe([
+        ["'=HYPERLINK(\"http://evil.test\",\"bấm\")", "'+SUM(1,2)"],
+        ["'-2+3", "'@cmd"],
+        ["'\rCR", "'\tTab"],
+    ])->and($rows[0][5])->toBe('Nền tảng')
+        ->and(AuditCsvExport::cell('Bình thường'))->toBe('Bình thường')
+        ->and(AuditCsvExport::cell(''))->toBe('');
+});
+
+it('reads a big log a chunk at a time by keyset, every row once, in order', function (): void {
+    $count = AuditCsvExport::CHUNK * 2 + 5;
+    $base = CarbonImmutable::now()->subDays(2)->startOfMinute();
+    $at = $base->addHour()->toDateTimeString();
+    $rows = [];
+    foreach (range(1, $count) as $n) {
+        // half of the rows share one time, so the chunks meet inside a run of equal times
+        $rows[] = ['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'actor_label' => 'x@example.test',
+            'meta' => json_encode(['name' => sprintf('r%05d', $n)]), 'created_at' => $n % 2 === 0 ? $at : $base->addSeconds($n)->toDateTimeString()];
+    }
+    foreach (array_chunk($rows, 500) as $part) {
+        AuditLog::query()->insert($part);
+    }
+
+    $expected = AuditLog::query()->orderBy('created_at')->orderBy('id')->get(['meta'])->map(fn (AuditLog $r): string => (string) $r->meta['name'])->all();
+    $queries = 0;
+    DB::listen(function ($query) use (&$queries): void {
+        if (str_contains($query->sql, 'from "audit_logs"')) {
+            $queries++;
+        }
+    });
+    $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl(['sort' => 'old']))->assertOk()->streamedContent();
+    $names = array_column(array_slice(auditCsvLines($file), 1), 2);
+
+    expect($names)->toHaveCount($count)
+        ->and($names)->toBe($expected)
+        // three chunk reads (1000, 1000, 5): never the whole log at once
+        ->and($queries)->toBe(3)
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => $count, 'complete' => true]);
+});
+
+it('reads a chunk on a flat query budget, whatever the number of rows, people and websites', function (): void {
+    $operator = auditCsvOperator('support');
+    $seed = function (int $from, int $to): void {
+        foreach (range($from, $to) as $n) {
+            $person = User::factory()->create(['name' => "Người {$n}"]);
+            auditCsvRow('cms.menu.saved', ['actor_id' => $person->id, 'site_id' => $n % 2 === 0 ? 1 : 2, 'meta' => ['name' => "m{$n}"]]);
+        }
+    };
+    $count = function () use ($operator): int {
+        $n = 0;
+        DB::listen(function () use (&$n): void {
+            $n++;
+        });
+        $this->actingAs($operator)->get(auditCsvUrl())->assertOk()->streamedContent();
+
+        return $n;
+    };
+
+    $seed(1, 3);
+    $count(); // warm what a first request reads once (the permission cache)
+    $few = $count();
+    $seed(4, 12);
+    $many = $count();
+
+    expect($many)->toBe($few);
+});
+
+it('writes an audit row before the file, with the filters but never the search text', function (): void {
+    auditCsvRow('cms.menu.saved', ['site_id' => 1, 'meta' => ['name' => 'menu-a']]);
+    $site = (string) Site::query()->whereKey(1)->value('ulid');
+    $operator = auditCsvOperator('support');
+
+    $this->actingAs($operator)->get(auditCsvUrl(['q' => 'bí mật', 'groups' => ['menus'], 'sites' => [$site], 'when' => '7']))->assertOk()->streamedContent();
+
+    $row = AuditLog::query()->where('action', AuditExportController::EXPORTED)->firstOrFail();
+    expect($row->actor_id)->toBe($operator->id)
+        ->and($row->meta)->toEqual(['groups' => ['menus'], 'sites' => 1, 'people' => 0, 'when' => '7', 'from' => '', 'to' => '', 'support' => false, 'session' => false, 'search' => true, 'sort' => 'new'])
+        ->and(json_encode($row->meta))->not->toContain('bí mật');
+});
+
+it('takes no unknown value from the link: a bad filter is dropped, as the screen drops it', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+
+    $file = $this->actingAs(auditCsvOperator('support'))
+        ->get(auditCsvUrl(['groups' => ['nope'], 'sites' => ['1'], 'people' => ['42'], 'when' => '999', 'from' => '2026-13-45', 'session' => '7', 'sort' => 'sideways', 'q' => ['x']]))
+        ->assertOk()->streamedContent();
+
+    expect(array_column(array_slice(auditCsvLines($file), 1), 2))->toBe(['menu-a']);
+});
+
+it('puts «Dọn nhật ký» in the head\'s ⋮ for the super-admin only, and leaves the filter row to search and filters', function (string $role, bool $shown): void {
+    auditCsvRow('cms.menu.saved');
+    $html = Livewire::actingAs(auditCsvOperator($role))->test(Index::class)->html();
+
+    if ($shown) {
+        expect($html)->toMatch('/id="audit-cleanup-open"[^>]*aria-haspopup="menu"/s')
+            ->and($html)->toMatch('/role="menuitem"[^>]*aria-haspopup="dialog"[^>]*>.*?Dọn nhật ký/s')
+            ->and($html)->toContain('Việc khác');
+    } else {
+        expect($html)->not->toContain('Dọn nhật ký')->and($html)->not->toContain('audit-cleanup-open');
+    }
+    // the main button is there for both
+    expect($html)->toContain('id="audit-export"');
+})->with([
+    'super-admin' => ['super_admin', true],
+    'support staff' => ['support', false],
+]);
