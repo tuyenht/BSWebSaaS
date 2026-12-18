@@ -21,6 +21,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -419,6 +420,14 @@ final class AdvancedSettings extends Component
         $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
+        // asked before the confirm dialog, and again under the lock below
+        if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape(app(SettingsRepository::class)->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
+            $this->askCode = false;
+            $this->codeAsked = false;
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
+            return false;
+        }
         if (! $confirmed && $codeTouched && $this->codeOn && SiteEmbedCode::hasCode($this->draftCode()) && ! $this->codeAcknowledged) {
             $this->askCode = true;
             $this->codeAsked = true;
@@ -432,6 +441,10 @@ final class AdvancedSettings extends Component
             // language not shown here) nor miscounted (each switch's audit compares with its row)
             $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart): array {
                 $repository = app(SettingsRepository::class);
+                // before any part is written: a refused code part saves nothing
+                if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
+                    throw new SettingsChangeRejected('plan', 'code');
+                }
 
                 // a touched part is written only when it differs from its row (a part never saved
                 // compares as its empty value), so saving one part leaves the other's row, stamp and audit alone
@@ -487,6 +500,13 @@ final class AdvancedSettings extends Component
                 ];
             });
         } catch (SettingsChangeRejected $e) {
+            if ($e->reason === 'plan') {
+                $this->askCode = false;
+                $this->codeAsked = false;
+                $this->notify(__('admin.int.tools_locked'), 'error');
+
+                return false;
+            }
             if ($e->reason !== 'busy') {
                 throw $e;
             }
@@ -775,6 +795,32 @@ final class AdvancedSettings extends Component
     }
 
     /**
+     * Whether this save's embed code is refused by the website's plan: without `tracking.integrations`
+     * (the free trial; the tools' key, SiteIntegrations::allowed) the code may only be switched off or
+     * emptied. Code already saved is kept as it is and never printed (SiteEmbedCode); none is added or
+     * changed, and none is switched on.
+     *
+     * @param  array{on: bool, code: array<string, string>, acknowledged_at: CarbonImmutable|null, acknowledged_by: int|null}  $saved
+     */
+    private function codeRefused(array $saved): bool
+    {
+        if (SiteIntegrations::allowed()) {
+            return false;
+        }
+        $draft = $this->draftCode();
+        if ($this->codeOn && SiteEmbedCode::hasCode($draft)) {
+            return true;
+        }
+        foreach (SiteEmbedCode::SLOTS as $slot) {
+            if ($draft[$slot] !== '' && $draft[$slot] !== ($saved['code'][$slot] ?? '')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The code of each place as it would be kept: a box of spaces only is empty.
      *
      * @return array{head: string, body_top: string, body_end: string, foot: string}
@@ -945,7 +991,8 @@ final class AdvancedSettings extends Component
         $code = SiteEmbedCode::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SiteEmbedCode::GROUP && $row->key === SiteEmbedCode::KEY)?->value);
         $this->codeOn = $code['on'];
         $this->code = $code['code'];
-        $this->codeRunning = $code['on'] && SiteEmbedCode::hasCode($code['code']);
+        // the storefront prints the code only where the tools' key allows it (the free trial keeps it unprinted)
+        $this->codeRunning = $code['on'] && SiteEmbedCode::hasCode($code['code']) && SiteIntegrations::allowed();
         $this->codeAcknowledged = $code['acknowledged_at'] !== null;
 
         $ip = AdminAddressLimit::shape($rows->first(static fn (SiteSetting $row): bool => $row->group_name === AdminAddressLimit::GROUP && $row->key === AdminAddressLimit::KEY)?->value);

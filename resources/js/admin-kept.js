@@ -74,7 +74,14 @@ export function prune(now = Date.now()) {
 
 /** What a save would send, read from the form's $wire (same fields «Khôi phục» puts back). */
 export function valuesOf(w) {
-    const values = { title: w.title, slug: w.slug, excerpt: w.excerpt, seoTitle: w.seoTitle, seoDescription: w.seoDescription, focusKeyword: w.focusKeyword, coverUlid: w.coverUlid, coverAlt: w.coverAlt, categoryId: w.categoryId };
+    const values = { title: w.title, slug: w.slug, excerpt: w.excerpt, seoTitle: w.seoTitle, seoDescription: w.seoDescription, focusKeyword: w.focusKeyword, coverUlid: w.coverUlid, coverAlt: w.coverAlt, shareUlid: w.shareUlid, categoryId: w.categoryId };
+    // whether this form changed the two pictures: one it left alone, or took off and put back, is not
+    // put back over what is stored by then
+    const saved = w.saved || {};
+    Object.assign(values, {
+        coverTouched: w.coverTouched === true && w.coverUlid !== saved.coverUlid,
+        shareTouched: w.shareTouched === true && w.shareUlid !== saved.shareUlid,
+    });
     if (Array.isArray(w.categoryIds)) {
         values.categoryIds = [...w.categoryIds];
     }

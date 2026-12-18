@@ -2896,14 +2896,20 @@ final class Editor extends Component
         return true;
     }
 
+    /** A product is always saved as its draft: visitors see it once the member presses «Đăng». */
+    private function aiAgainEffect(string $code, ?Model $item = null): string
+    {
+        return 'draft';
+    }
+
     /** A product's version translated again is saved as its draft: the line is in the confirmation, the done notice says it itself. */
-    private function aiAgainNote(bool $done, ?Model $item = null): string
+    private function aiAgainNote(bool $done, string $effect): string
     {
         return $done ? '' : Cast::string(__('catalog.ai.again_draft'));
     }
 
     /** The product's line sits in its own dialog (board 09), which draws no icon. */
-    private function aiAgainNoteIcon(): string
+    private function aiAgainNoteIcon(string $effect): string
     {
         return '';
     }
