@@ -86,7 +86,8 @@ it('renders the storefront home with the site’s search settings within the sam
 });
 
 it('renders the storefront home with its extra embed code on within the same budget', function (): void {
-    $budget = 11; // the embed code rides the one site-settings query the page already makes
+    $budget = 11; // the embed code, and the plan's tracking.integrations it needs, ride the one site-settings query the page already makes
+    enableTrackingIntegrations(1);
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'embed_code', 'value' => [
         'on' => true, 'code' => ['head' => '', 'body_top' => '', 'body_end' => '', 'foot' => '<script>window.qbEmbed = 1;</script>'], 'acknowledged_at' => '2026-11-22T03:00:00Z', 'acknowledged_by' => null,
     ]]));

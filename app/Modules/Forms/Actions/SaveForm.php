@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Forms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileKinds;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -33,12 +35,19 @@ use InvalidArgumentException;
  * config('forms.file_kinds'), the plan's forms.attachments whatever config('forms.attachments_by_plan')
  * says) is refused unless the field already had it.
  *
+ * On the free trial every address the form's lead notices go to must be a verified email of a member of
+ * the website (NotifyRecipients), checked in the transaction that writes them; a refused one throws
+ * NotifyEmailRefused and nothing is written. Every other plan takes any well-formed address.
+ *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
  */
 final readonly class SaveForm
 {
-    public function __construct(private EnsureContactForm $consent) {}
+    public function __construct(
+        private EnsureContactForm $consent,
+        private NotifyRecipients $recipients,
+    ) {}
 
     /**
      * @param  Draft  $draft
@@ -49,6 +58,10 @@ final readonly class SaveForm
 
         return DB::transaction(function () use ($form, $draft, $locale): Form {
             $created = $form === null;
+            $refused = $this->recipients->firstRefused($draft['emails']);
+            if ($refused !== null) {
+                throw new NotifyEmailRefused($refused);
+            }
             if ($form === null) {
                 if (Form::query()->count() >= FormDraft::MAX_FORMS) {
                     throw new InvalidArgumentException('The site holds the most forms it may.');
