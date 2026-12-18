@@ -71,6 +71,9 @@ services:
     container_name: bsweb_prod_scheduler
     restart: unless-stopped
     command: php artisan schedule:work
+    # schedule:work is PID 1 here; a runInBackground task's process is orphaned to it when schedule:run
+    # exits, and php never reaps it (one zombie a minute). A tiny init as PID 1 reaps them.
+    init: true
     volumes:
       - ./:/app
     env_file:
