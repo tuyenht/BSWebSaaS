@@ -135,8 +135,12 @@
             <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" data-guide="filter" :sections="$sections" :label="__('admin.list.filter')"
                 :active="$chosen" :active-narrow="$chosen + ($tab !== 'all' ? 1 : 0)"
                 :results="__('admin.psites.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+            {{-- Sắp xếp (board 04 .wn-sortw): beside Lọc below 900, from 900 at the row's end before Cột; in a card
+                 under 310px (19.37rem) the icon alone (its name and tooltip still say the order) --}}
+            <x-bs-admin::sort-menu class="min-[900px]:ms-auto @max-[19.37rem]/ws:[&>button]:w-control @max-[19.37rem]/ws:[&>button]:px-0 @max-[19.37rem]/ws:[&_[data-sort-text]]:hidden" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.psites.sort_'.$k)], SiteDirectory::SORTS)"
+                :active="$sort" :lit="$sort !== SiteDirectory::SORTS[0]" set="setSort" />
             {{-- Cột (from 900): Website, Trạng thái and Thao tác always show --}}
-            <x-bs-admin::cols-menu class="hidden shrink-0 min-[900px]:ms-auto min-[900px]:block" id="sites-cols" :options="$colLabels" :selected="array_values(array_intersect(Index::COLS, $cols))"
+            <x-bs-admin::cols-menu class="hidden shrink-0 min-[900px]:block" id="sites-cols" :options="$colLabels" :selected="array_values(array_intersect(Index::COLS, $cols))"
                 :locked="[__('admin.psites.col_site'), __('admin.psites.col_status'), __('admin.actions')]" />
         </div>
 
