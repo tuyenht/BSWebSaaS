@@ -242,12 +242,30 @@ final class LeadListQuery
      */
     public function tabCounts(array $also = []): array
     {
+        [$counts, $values] = $this->tabCountsAnd($also);
+        foreach ($values as $key => $value) {
+            $counts[(string) $key] = Cast::int($value ?? 0);
+        }
+
+        return $counts;
+    }
+
+    /**
+     * The group counts as tabCounts() gives them, and the raw value of each scalar SQL expression of $also
+     * (its SQL and bindings) under its own key, read in the same statement, so a screen adds no round trip
+     * for a value that may be null or not a number (the trial's lead-email strip on «Khách liên hệ»).
+     *
+     * @param  array<array-key, array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: array<array-key, mixed>}
+     */
+    public function tabCountsAnd(array $also): array
+    {
         $parts = [];
         foreach ([...self::TABS, self::TRASH] as $tab) {
             $parts[$tab] = $this->group($tab);
         }
 
-        return $this->bounded($parts, $also);
+        return $this->boundedAnd($parts, $also);
     }
 
     /** The group's count with no search and no condition ("Tìm thấy N trong M liên hệ"). */
@@ -589,13 +607,30 @@ final class LeadListQuery
     }
 
     /**
-     * One statement: each query counted up to CAP + 1, and each scalar of $also beside them.
+     * One statement: each query counted up to CAP + 1, and each scalar of $also beside them as a whole number.
      *
      * @param  array<string, Builder<FormSubmission>>  $parts
      * @param  array<string, array{0: string, 1: list<int|string>}>  $also
      * @return array<string, int>
      */
     private function bounded(array $parts, array $also = []): array
+    {
+        [$out, $values] = $this->boundedAnd($parts, $also);
+        foreach ($values as $key => $value) {
+            $out[(string) $key] = Cast::int($value ?? 0);
+        }
+
+        return $out;
+    }
+
+    /**
+     * bounded()'s counts, and each scalar of $also as the database returned it, under its own key.
+     *
+     * @param  array<string, Builder<FormSubmission>>  $parts
+     * @param  array<array-key, array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: array<array-key, mixed>}
+     */
+    private function boundedAnd(array $parts, array $also): array
     {
         $select = [];
         $bindings = [];
@@ -615,10 +650,11 @@ final class LeadListQuery
         foreach ($keys as $i => $key) {
             $out[$key] = Cast::int($row["c{$i}"] ?? 0);
         }
+        $values = [];
         foreach ($alsoKeys as $i => $key) {
-            $out[$key] = Cast::int($row["a{$i}"] ?? 0);
+            $values[$key] = $row["a{$i}"] ?? null;
         }
 
-        return $out;
+        return [$out, $values];
     }
 }

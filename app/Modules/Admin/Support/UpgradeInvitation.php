@@ -24,6 +24,23 @@ final readonly class UpgradeInvitation
         return ($this->settings->get(self::GROUP)['upgrade_invitation'] ?? false) === true;
     }
 
+    /**
+     * isOn() as SQL, for a screen that reads it inside a statement it runs anyway (no round trip of its own);
+     * isOnFrom() reads what it yielded.
+     *
+     * @return array{0: string, 1: list<string>} the SQL and its bindings
+     */
+    public static function expression(): array
+    {
+        return ["select value -> 'upgrade_invitation' = 'true'::jsonb from platform_settings where group_name = ? and key = ?", [self::GROUP, 'config']];
+    }
+
+    /** isOn() from what expression() yielded: on only for a stored true. */
+    public static function isOnFrom(mixed $stored): bool
+    {
+        return $stored === true;
+    }
+
     public function set(bool $on): void
     {
         $this->settings->put(self::GROUP, 'config', ['upgrade_invitation' => $on] + ($this->settings->get(self::GROUP) ?? []));
