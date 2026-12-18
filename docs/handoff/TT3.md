@@ -131,3 +131,19 @@ Bảng thiết kế (owner yêu cầu vẽ, canvas bản 1797094423-2ea5): proje
  - Test: luồng đầy đủ trial + trả phí, email trùng, email hoặc số đã dùng thử, email dùng một lần, Gmail có dấu chấm/+, mã sai/hết hạn/khóa, tên miền con trùng, cô lập A/B, Query Budget.
 Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
 ```
+
+## Việc 11. Port các bảng canvas vẽ ngày 18/12 (owner 18/12/2026 17:06)
+
+- **Issue:** #1783, #1818, #1809, #1810, #1804, #1822 (báo cáo bằng comment vào từng issue)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`).
+- **Xong khi:** mỗi issue có PR đã merge theo đúng tầng, hoặc comment ghi rõ đang chờ gì.
+
+```
+Thứ tự (lỗi mất dữ liệu và mất khách trước):
+1) #1783 — LỖI MẤT CHỮ trong code đã gộp (#1798): chuyển bài xong, bsLeaveTo bỏ cờ chưa lưu rồi mở lại trang → chữ đang gõ mất không hỏi. Sửa: khoá nút «Chuyển bài» khi còn chữ chưa lưu (giao diện) + máy từ chối moveToSection khi form chưa lưu. Câu lỗi lấy nguyên văn entries.move.err_* (bảng đã khớp).
+2) #1818 — số «thư rác chưa xem lại» (bộ đếm theo website + mốc đã xem theo thành viên, không COUNT sống), dải báo ở tab «Tất cả» và «Mới», nhãn «Mới vào» khi mở tab Thư rác, báo động nền tảng khi 10 liên hệ gần nhất của một website đều vào thư rác. Liên hệ «Bị giữ lại» tính vào số này khi cờ của TT2 (#1760) có trên main; trước đó chỉ tính thư rác do bộ lọc.
+3) #1809 — thời hạn giữ CV (bắt buộc, lưu theo từng liên hệ lúc nhận, tự xoá, chặn ở máy chủ khi ô CV chưa có thời hạn); căn cứ Luật 91/2025/QH15 Điều 25 khoản 1 điểm c đã ghi trên bảng.
+4) #1804 — chép khối «18/12 (#1804)» cuối project/auth.css vào public/assets/css/auth.css (nút đăng nhập nhanh tự xuống hàng, lề phải ô 48px, hàng ngôn ngữ 44px chữ trắng đặc); đo lại 320/390 đủ 4 mức cỡ chữ; thêm cặp màu hàng ngôn ngữ vào scripts/contrast-check.mjs.
+5) #1810 — phân trang Văn bản chỉ «← Trang trước / Trang sau →»; câu «hết hiệu lực một phần» khi bài không có nội dung.
+6) #1822 — «Sau khi khách gửi» ở bảng 15.
+```

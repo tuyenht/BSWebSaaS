@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\Consent\ConsentRecord;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -36,7 +37,8 @@ use Symfony\Component\HttpFoundation\Response;
  *    granted), any earlier notice of that language, so a page opened before a newer notice can
  *    still take consent back. The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
- *    within DEDUPE_SECONDS stores nothing; any other is one new row.
+ *    within DEDUPE_SECONDS stores nothing; any other is one new row, counted in the website's daily
+ *    tally (ConsentChoiceTally) in the same transaction.
  * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
  * resolves to no website and answers 404 (SetCurrentSite) before this runs.
  */
@@ -64,7 +66,7 @@ final readonly class RecordConsent
     private const array FIELDS = ['choices', 'gpc', 'locale', 'source', 'version', 'visitor_key'];
 
     /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
-    public function __invoke(Request $request, CurrentSite $site, ConsentNotices $notices): Response
+    public function __invoke(Request $request, CurrentSite $site, ConsentNotices $notices, ConsentChoiceTally $tally): Response
     {
         $address = $request->ip() ?? 'unknown';
         $throttles = [
@@ -99,13 +101,15 @@ final readonly class RecordConsent
         // one visitor's choices are taken one at a time, so two equal requests sent together store once
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
-            ConsentRecord::query()->create([
+            $record = ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],
                 'notice_id' => $notice->id,
                 'choices' => $choice['choices'],
                 'gpc' => $choice['gpc'],
                 'source' => $choice['source'],
             ]);
+            // counted in the same transaction, so the record and its count commit or roll back together
+            $tally->record($record->id);
         }
 
         return response()->noContent();

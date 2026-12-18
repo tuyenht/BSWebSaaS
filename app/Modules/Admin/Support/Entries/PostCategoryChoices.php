@@ -264,6 +264,45 @@ final class PostCategoryChoices
     }
 
     /**
+     * «Chuyển sang mục khác…» (board 07): every section but $except that the move takes a post into
+     * ($offered: a post section of the website it shows now), in menu order, each with the categories a
+     * post of it may be filed under there — its own category first (a post filed there shows on the
+     * section's page), then its tree in card order, each named with the names above it — keys only, and
+     * for a member limited to some categories only those inside their limits. A section left with no
+     * such category is not offered. One pass over the categories already read; no query.
+     *
+     * @param  callable(string): bool  $offered  whether the move takes a post into the section with this key now
+     * @param  (callable(int): bool)|null  $inside  whether the member may file a post under a category, null when not limited
+     * @return list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>
+     */
+    public function moveTargets(?string $except, callable $offered, ?callable $inside = null): array
+    {
+        $fits = fn (int $id): bool => $this->nodes[$id]['ulid'] !== null && ($inside === null || $inside($id));
+        $targets = [];
+        foreach ($this->sections as $key => $section) {
+            if ($key === $except || ! $offered($key)) {
+                continue;
+            }
+            $root = $section['root'];
+            $targets[$key] = ['key' => $key, 'label' => $section['label'], 'categories' => []];
+            if (isset($this->nodes[$root]) && $this->sectionOf($root) === $key && $fits($root)) {
+                $targets[$key]['categories'][] = ['ulid' => (string) $this->nodes[$root]['ulid'], 'label' => $section['label'], 'root' => true];
+            }
+        }
+        foreach ($this->ordered(null) as [$id]) {
+            $key = $this->sectionOf($id);
+            if ($key === null || ! isset($targets[$key]) || ! $fits($id)) {
+                continue;
+            }
+            $above = $this->nodes[$id]['parent'];
+            $path = $above === null || isset($this->homeRoot[$above]) ? '' : $this->pathOf($above).' › ';
+            $targets[$key]['categories'][] = ['ulid' => (string) $this->nodes[$id]['ulid'], 'label' => $path.$this->nodes[$id]['name'], 'root' => false];
+        }
+
+        return array_values(array_filter($targets, static fn (array $target): bool => $target['categories'] !== []));
+    }
+
+    /**
      * Every category in card order with its depth below its section's own category: the home
      * section, the other sections in menu order, then the categories no section is built on.
      *

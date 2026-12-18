@@ -348,7 +348,10 @@ final class AdminErrorPages
         $retry = $headers['Retry-After'] ?? null;
         $seconds = is_numeric($retry) ? max(1, (int) $retry) : 30;
 
-        return self::page('rate', __('errors.rate.title'), __('errors.rate.wait', ['seconds' => $seconds]), [
+        // one download at a time per person: the same page, saying why in one sentence
+        $line = $e instanceof ExportAlreadyRunning ? __($e->lineKey) : __('errors.rate.wait', ['seconds' => $seconds]);
+
+        return self::page('rate', __('errors.rate.title'), $line, [
             'tone' => 'warn', 'icon' => 'ri-timer', 'inShell' => true, 'retryAfter' => $seconds,
             'primary' => self::action(__('errors.retry'), 'ri-refresh', null, 'retry'),
             'why' => __('errors.rate.why'),

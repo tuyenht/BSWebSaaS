@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
@@ -90,6 +91,7 @@ use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
+use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
@@ -222,6 +224,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
+        // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
+        // controller asks platform.audit.view and "not a support session" itself.
+        Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
@@ -411,6 +416,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
         Route::get('/settings/catalog', CatalogSettings::class)->middleware('can:settings.manage')->name('admin.settings.catalog');
         Route::get('/settings/integrations', IntegrationsSettings::class)->middleware('can:settings.manage')->name('admin.settings.integrations');
+        // «Xem trước trên website» of the cookie notice: the home page with the bar in the member's unsaved
+        // words, inert (no choice sent or kept). settings.manage, like the words themselves.
+        Route::get('/settings/integrations/consent-preview', ConsentNoticePreviewController::class)->middleware('can:settings.manage')->name('admin.settings.integrations.consent-preview');
         Route::get('/settings/floating-contact', FloatingContactSettings::class)->middleware('can:settings.manage')->name('admin.settings.floating-contact');
         // Maintenance mode and the other owner-only switches: every holder of settings.manage may open
         // it, only the website's owner may change it (the component checks that on every action).
