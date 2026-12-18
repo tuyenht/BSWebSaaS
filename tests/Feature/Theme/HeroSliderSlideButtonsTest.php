@@ -138,6 +138,22 @@ it('draws nothing in the builder preview for a list with nothing in any slide, a
     expect(trim(ownButtonsSlider([['heading' => ''], ['heading' => '', 'subheading' => 'Dòng']])))->toBe('');
 });
 
+it('shows in the builder the same five slides a visitor sees, with the empty ones among them', function (): void {
+    $slides = [['heading' => 'A'], ['heading' => ''], ['heading' => 'C'], ['heading' => 'D'], ['heading' => 'E'], ['heading' => 'F']];
+    expect(substr_count(ownButtonsSlider($slides), 'data-sf-dot='))->toBe(5);
+
+    BuilderPreview::enable(request(), str_repeat('a', 32));
+    $html = ownButtonsSlider($slides);
+    // the sixth slide is the visitor's fifth, so the builder draws it too, with the empty second one
+    expect($html)->toContain('data-pb-slide="1"')
+        ->and($html)->toContain('data-pb-slide="5"')
+        ->and(substr_count($html, 'data-sf-dot='))->toBe(6);
+
+    // five empty slides before the one that holds something: still a slider, not nothing
+    $late = ownButtonsSlider([['heading' => ''], ['heading' => ''], ['heading' => ''], ['heading' => ''], ['heading' => ''], ['heading' => 'F']]);
+    expect($late)->toContain('data-pb-slide="5"')->and(substr_count($late, 'data-sf-dot='))->toBe(6);
+});
+
 it('keeps turning on a visitor page, with no builder marks', function (): void {
     $html = ownButtonsSlider([['heading' => 'Một'], ['heading' => 'Hai']], ['autoplay' => 6]);
 

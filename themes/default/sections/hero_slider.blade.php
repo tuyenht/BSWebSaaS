@@ -20,13 +20,17 @@
 --}}
 @php
     $sfSlides = [];
+    $sfShown = 0;
     $sfBuilder = \App\Modules\Shared\Support\BuilderPreview::on();
     foreach ((array) ($props['slides'] ?? []) as $sfAt => $sfSlide) {
         $sfSlide = (array) $sfSlide;
         $sfRaw = is_string($sfSlide['image_url'] ?? null) ? $sfSlide['image_url'] : null;
         $sfImage = \App\Modules\Shared\Support\SafeLink::href($sfRaw);
         $sfHeading = \App\Modules\Theme\Components\SectionProps::text($sfSlide, 'heading');
-        if ($sfImage === null && $sfHeading === '' && ! $sfBuilder) {
+        // the visitor's slides are the first five that hold something; the builder draws those same five
+        // and any empty slide among them, so a card chosen in «Nội dung» is never one the page leaves out
+        $sfFilled = $sfImage !== null || $sfHeading !== '';
+        if (! $sfFilled && ! $sfBuilder) {
             continue;
         }
         $sfSlides[] = [
@@ -37,11 +41,11 @@
             'buttons' => \App\Modules\Theme\Components\SlideButtons::forSlide($sfSlide, (array) $props),
             'at' => $sfAt,
         ];
-        if (count($sfSlides) === 5) {
+        if ($sfFilled && ++$sfShown === 5) {
             break;
         }
     }
-    if ($sfBuilder && array_filter($sfSlides, static fn (array $s): bool => $s['image'] !== null || $s['heading'] !== '') === []) {
+    if ($sfShown === 0) {
         $sfSlides = [];
     }
     $sfCount = count($sfSlides);
