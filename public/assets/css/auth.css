@@ -1348,6 +1348,14 @@ label.text-base {
   /* blue-900 */
 }
 
+/* The last recovery code left (board «Bước 2 khi đăng nhập»): between the info and the error level. */
+.auth-alert--warn {
+  background: #fffbeb;
+  /* amber-50 */
+  color: #92400e;
+  /* amber-800 */
+}
+
 .auth-alert--icon {
   display: flex;
   align-items: flex-start;
