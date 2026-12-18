@@ -281,12 +281,12 @@ TRACKING_PAID_AT_RISK_SQL="select count(*) from sites s join tenants t on t.id =
 # websites with no plan (neither their own nor their customer's) holding no value of the key: 0 after one-off 1
 TRACKING_PLANLESS_NO_VALUE_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'tracking.integrations')"
 # The one plan rederive-plans cannot derive on prod before and after this release (seen 18/12 by the owner's dry run
-# at da130b88): plan.shop, on no website (step 0 checks it), was seeded from the catalog with the order keys that no shipped module
+# at da130b88): plan.shop, on no website and no customer (step 0 checks both), was seeded from the catalog with the order keys that no shipped module
 # registers yet (billing-catalog.json:479,499). The line is taken as it is printed, its two keys in either order
 # (the query that lists them has no order); any other plan left alone or not derived still stops the run.
 REDERIVE_KNOWN='plan.shop: cannot be derived yet (unknown_feature: module.orders, orders.coupons).'
 REDERIVE_KNOWN_SWAPPED='plan.shop: cannot be derived yet (unknown_feature: orders.coupons, module.orders).'
-PLAN_SHOP_SITES_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id join billing_items b on b.plan_id = coalesce(s.plan_id, t.plan_id) where b.code = 'plan.shop'"
+PLAN_SHOP_SITES_SQL="select (select count(*) from sites s join billing_items b on b.plan_id = s.plan_id where b.code = 'plan.shop') + (select count(*) from tenants t join billing_items b on b.plan_id = t.plan_id where b.code = 'plan.shop')"
 rederive_left() { grep -E 'left as it is|cannot be derived' | grep -vxF -e "$REDERIVE_KNOWN" -e "$REDERIVE_KNOWN_SWAPPED" || true; }
 # the trial item without its own tracking.integrations grant: 1 before one-off 2, 0 after
 TRIAL_GRANT_MISSING_SQL="select count(*) from billing_items i where i.code = 'plan.free' and not exists (select 1 from billing_item_grants g where g.item_id = i.id and g.feature_key = 'tracking.integrations')"
