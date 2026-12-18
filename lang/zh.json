@@ -10156,6 +10156,8 @@
     "admin.psites.card_customer_is": "客户：:name",
     "admin.psites.open_site": "打开网站",
     "admin.psites.open_site_aria": "打开网站 :name（新标签页）",
+    "admin.psites.support_aria": "支持登录 :name",
+    "admin.psites.support_hint": "登录客户的管理后台提供支持（支持会话会被记录）",
     "admin.psites.row_menu_title": "“:name”的操作",
     "admin.psites.more_for": "“:name”的更多操作",
     "admin.psites.view_detail": "查看详情",

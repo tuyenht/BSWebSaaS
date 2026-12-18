@@ -10156,6 +10156,8 @@
     "admin.psites.card_customer_is": "Customer: :name",
     "admin.psites.open_site": "Open website",
     "admin.psites.open_site_aria": "Open website :name (new tab)",
+    "admin.psites.support_aria": "Support sign-in to :name",
+    "admin.psites.support_hint": "Sign in to the customer's admin to help them (support sessions are logged)",
     "admin.psites.row_menu_title": "Actions for “:name”",
     "admin.psites.more_for": "More actions for “:name”",
     "admin.psites.view_detail": "View details",

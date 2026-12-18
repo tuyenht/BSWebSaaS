@@ -10156,6 +10156,8 @@
     "admin.psites.card_customer_is": "Khách: :name",
     "admin.psites.open_site": "Mở website",
     "admin.psites.open_site_aria": "Mở website :name (thẻ mới)",
+    "admin.psites.support_aria": "Đăng nhập hỗ trợ vào :name",
+    "admin.psites.support_hint": "Đăng nhập vào trang quản trị của khách để hỗ trợ (phiên hỗ trợ có ghi nhật ký)",
     "admin.psites.row_menu_title": "Thao tác cho “:name”",
     "admin.psites.more_for": "Thao tác khác cho “:name”",
     "admin.psites.view_detail": "Xem chi tiết",
