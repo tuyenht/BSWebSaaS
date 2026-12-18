@@ -816,3 +816,80 @@ it('draws the list\'s tool row as the board does: the search across the row, «L
         ->and((string) $filters->getAttribute('class'))->not->toContain('[&_');
     expect($leads->querySelector('svg path')->getAttribute('d'))->toBe($lf->querySelector('svg path')->getAttribute('d'));
 });
+
+/** @return list<string> the names the list shows, top to bottom, for the given order */
+function builderOrder(User $manager, ?string $sort = null): array
+{
+    return app(Tenancy::class)->enter(1, function () use ($manager, $sort): array {
+        $test = Livewire::actingAs($manager)->test(FormList::class);
+        if ($sort !== null) {
+            $test->set('sort', $sort);
+        }
+
+        return array_column($test->viewData('rows'), 'name');
+    });
+}
+
+it('orders the list by creation, newest, name with Vietnamese letters, or most contacts, and falls back on a wrong value', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'zalo', 'Zalo');
+    $service = seedBuilderForm(1, 'dich-vu', 'Dịch vụ');
+    $signup = seedBuilderForm(1, 'dang-ky', 'Đăng ký');
+    $other = seedBuilderForm(1, 'dich-vu-2', 'Dịch vụ');
+    app(Tenancy::class)->enter(1, function () use ($service, $signup, $other): void {
+        foreach ([[$signup, 3], [$service, 1], [$other, 1]] as [$form, $n]) {
+            for ($i = 0; $i < $n; $i++) {
+                FormSubmission::query()->create(['form_id' => $form->id, 'data' => [], 'status' => 'new']);
+            }
+        }
+    });
+
+    expect(builderOrder($manager))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ'])
+        ->and(builderOrder($manager, 'old'))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ'])
+        ->and(builderOrder($manager, 'new'))->toBe(['Dịch vụ', 'Đăng ký', 'Dịch vụ', 'Zalo'])
+        ->and(builderOrder($manager, 'az'))->toBe(['Dịch vụ', 'Dịch vụ', 'Đăng ký', 'Zalo'])
+        ->and(builderOrder($manager, 'leads'))->toBe(['Đăng ký', 'Dịch vụ', 'Dịch vụ', 'Zalo'])
+        ->and(builderOrder($manager, 'nonsense'))->toBe(['Zalo', 'Dịch vụ', 'Đăng ký', 'Dịch vụ']);
+
+    // equal names keep creation order: the first «Dịch vụ» is the one with its own key
+    app(Tenancy::class)->enter(1, function () use ($manager, $service): void {
+        $rows = Livewire::actingAs($manager)->test(FormList::class)->set('sort', 'az')->viewData('rows');
+        expect($rows[0]['ulid'])->toBe($service->ulid);
+    });
+});
+
+it('shows the sort control with its four orders and applies a pick', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'a', 'Alpha');
+    seedBuilderForm(1, 'b', 'Beta');
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        Livewire::actingAs($manager)->test(FormList::class)
+            ->assertSee('Oldest first')->assertSee('Newest first')->assertSee('Name A → Z')->assertSee('Most contacts first')
+            ->call('setSort', 'new')->assertSet('sort', 'new')
+            ->call('setSort', 'bogus')->assertSet('sort', 'old');
+    });
+});
+
+it('reads the same number of queries whatever the sort and the number of forms', function (): void {
+    $manager = builderManager();
+    $count = function (string $sort) use ($manager): int {
+        return app(Tenancy::class)->enter(1, function () use ($manager, $sort): int {
+            $test = Livewire::actingAs($manager)->test(FormList::class)->set('sort', $sort);
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $test->call('$refresh');
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $n;
+        });
+    };
+    seedBuilderForm(1, 'q1', 'Một');
+    $few = $count('leads');
+    foreach (['q2' => 'Hai', 'q3' => 'Ba', 'q4' => 'Bốn', 'q5' => 'Năm'] as $key => $name) {
+        seedBuilderForm(1, $key, $name);
+    }
+
+    expect($count('leads'))->toBe($few)->and($count('az'))->toBe($few)->and($count('new'))->toBe($few);
+});
