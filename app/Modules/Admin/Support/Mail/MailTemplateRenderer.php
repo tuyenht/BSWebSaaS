@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Mail;
 
+use App\Modules\Admin\Support\MailBrand;
+use App\Modules\Admin\Support\MailButton;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Theming\ReadableColor;
 use DOMDocument;
@@ -62,11 +64,12 @@ final class MailTemplateRenderer
     }
 
     /**
-     * The mail's body as one line of HTML.
+     * The mail's body as one line of HTML. $color is the website's colour: links take it deepened to read
+     * on white, a button its fill with white words (MailBrand::buttonFill).
      *
      * @param  array<string, string>  $values  `{name}` → value (plain text)
      */
-    public function html(string $body, array $values, string $color, string $ink): string
+    public function html(string $body, array $values, string $color): string
     {
         $dom = new DOMDocument;
         $previous = libxml_use_internal_errors(true);
@@ -114,7 +117,7 @@ final class MailTemplateRenderer
 
         foreach (self::nodes($xpath, './/p', $root) as $p) {
             if ($p instanceof DOMElement) {
-                self::button($dom, $p, $color, $ink);
+                self::button($dom, $p, $color);
             }
         }
 
@@ -324,7 +327,7 @@ final class MailTemplateRenderer
     }
 
     /** A paragraph holding only one link: the mail's button, aligned as the paragraph was. */
-    private static function button(DOMDocument $dom, DOMElement $p, string $color, string $ink): void
+    private static function button(DOMDocument $dom, DOMElement $p, string $color): void
     {
         $links = [];
         foreach ($p->childNodes as $child) {
@@ -353,20 +356,27 @@ final class MailTemplateRenderer
         foreach (['border' => '0', 'cellpadding' => '0', 'cellspacing' => '0', 'role' => 'presentation'] as $k => $v) {
             $inner->setAttribute($k, $v);
         }
+        // the frame's own button (MailButton): white words on a fill they read on, Outlook's VML beside it
+        $fill = MailBrand::buttonFill($color);
         $face = $dom->createElement('td');
-        $face->setAttribute('style', 'border-radius:4px;background-color:'.$color.';');
+        $face->setAttribute('bgcolor', $fill);
+        $face->setAttribute('style', MailButton::cellStyle($fill));
         $a = $dom->createElement('a');
         $a->appendChild($dom->createTextNode(trim($link->textContent)));
         $a->setAttribute('href', $link->getAttribute('href'));
+        $a->setAttribute('class', 'button');
         $a->setAttribute('target', '_blank');
         $a->setAttribute('rel', 'noopener');
-        $a->setAttribute('style', 'display:inline-block;border-radius:4px;background-color:'.$color.';border:8px solid '.$color.';border-left-width:18px;border-right-width:18px;color:'.$ink.';font-weight:600;text-decoration:none;');
+        $a->setAttribute('style', MailButton::linkStyle($fill));
 
         $face->appendChild($a);
         $innerRow = $dom->createElement('tr');
         $innerRow->appendChild($face);
         $inner->appendChild($innerRow);
+        $cell->appendChild($dom->createComment(MailButton::vml($link->getAttribute('href'), trim($link->textContent), $fill)));
+        $cell->appendChild($dom->createComment('[if !mso]><!'));
         $cell->appendChild($inner);
+        $cell->appendChild($dom->createComment('<![endif]'));
         $outerRow = $dom->createElement('tr');
         $outerRow->appendChild($cell);
         $outer->appendChild($outerRow);

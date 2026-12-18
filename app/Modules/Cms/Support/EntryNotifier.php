@@ -130,15 +130,18 @@ final class EntryNotifier
     }
 
     /**
-     * The time came and the post could not go live because $path, an address its publication writes
-     * (its own, or a sub-page's that moves with it), is used by other content: the author and whoever
-     * scheduled it learn it, once, and how to fix it. $sentence: `failed_address` (a draft again, to be
-     * scheduled again), `failed_address_draft` (a draft at the flow's start, to be sent for review) or
-     * `failed_address_review` (waiting for review again). Nobody made this move, so nobody is left out.
+     * A post that could not go live at its time, for a reason that stays until someone changes the post:
+     * an address it needs is taken (`failed_address`, with its `path`), or it is an official document whose
+     * facts are not complete (`failed_document`). The author and whoever scheduled it learn it, once, and
+     * how to fix it. $sentence: the name alone (a draft again, to be scheduled again), with `_draft` (a
+     * draft at the flow's start, to be sent for review) or with `_review` (waiting for review again).
+     * Nobody made this move, so nobody is left out.
+     *
+     * @param  array<string, mixed>  $facts  what the sentence says besides the post
      */
-    public function scheduleAddressTaken(Entry $entry, string $locale, ?int $schedulerId, string $sentence, string $path): void
+    public function scheduleImpossible(Entry $entry, string $locale, ?int $schedulerId, string $sentence, array $facts): void
     {
-        $data = [...$this->plainFacts($entry, $locale), 'sentence' => $sentence, 'path' => $path];
+        $data = [...$this->plainFacts($entry, $locale), 'sentence' => $sentence, ...$facts];
 
         foreach (array_unique(array_filter([$entry->author_id, $schedulerId], is_int(...))) as $userId) {
             Notify::user($userId, 'workflow.scheduled', $data);
