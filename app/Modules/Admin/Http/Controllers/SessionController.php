@@ -28,9 +28,10 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  *    `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS covers it.
  *    The one thing it changes: when the exit itself asks (header X-Bs-Exit: 1) and the answer is
  *    "signed out", the page to come back to after signing in (url.intended, which the "Phiên đã hết
- *    hạn" page keeps) is forgotten, since that answer is what lets the exit clear the kept text: the
- *    next person to sign in on this device starts at the first page, whether or not «Mở màn đăng
- *    nhập» is opened. A signed-in session loses it to the sign-out anyway. Another website cannot
+ *    hạn" page keeps) is forgotten, since that answer is what lets the exit clear the kept text (if
+ *    the member pressed «Quay lại» while it asked, the text stays and only that page is forgotten):
+ *    the next person to sign in on this device starts at the first page, whether or not «Mở màn
+ *    đăng nhập» is opened, and the page drops ?to= from its address so a reload keeps nothing again. A signed-in session loses it to the sign-out anyway. Another website cannot
  *    send that header (a request carrying it needs a CORS answer, which none gives), and a link or
  *    a form cannot either.
  *  - expired: the "Phiên làm việc đã hết" page a Livewire request refused with 419 opens. It

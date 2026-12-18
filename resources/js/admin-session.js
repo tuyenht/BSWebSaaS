@@ -874,6 +874,9 @@ export function expiredExit(view) {
         step = result === 'wiped' ? 'done' : 'fail';
         draw();
         if (step === 'done') {
+            // The address still names the page to come back to (?to=…): a reload, or Back from the
+            // sign-in, would ask the server to keep it again for whoever signs in next on this device.
+            window.history?.replaceState?.(window.history.state, '', window.location.pathname);
             open.focus();
             sayOnPage(view.dataset.teLineWiped);
         }

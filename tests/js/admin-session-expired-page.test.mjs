@@ -153,6 +153,7 @@ test('«Xoá chữ và thoát» asks in place of the buttons, focus on «Quay l�
 
 test('«Xoá và thoát» over a session the server says is over: «Đang xoá…» while it asks, one question, the kept records go, the wiped state with «Mở màn đăng nhập»', async () => {
     keep();
+    dom.reconfigure({ url: 'https://a.test/admin/session-expired?to=%2Fadmin%2Fposts' });
     let release;
     const { $, log } = page({ answers: { [STATE]: () => new Promise((r) => (release = () => r(reply({ signedIn: false, token: null })))) } });
     await click($('leave'));
@@ -179,6 +180,8 @@ test('«Xoá và thoát» over a session the server says is over: «Đang xoá�
     assert.equal($('wiped').hidden, false);
     assert.equal($('restore').hidden, true);
     assert.equal($('go').hasAttribute('aria-busy'), false);
+    // the address no longer names the page to come back to: a reload or Back keeps nothing again
+    assert.equal(window.location.href, 'https://a.test/admin/session-expired');
 });
 
 test('«Xoá và thoát» over a session still signed in: the normal sign-out with the token the answer carries, then the same exit once the server says signed out', async () => {
