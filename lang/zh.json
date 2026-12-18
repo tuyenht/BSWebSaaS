@@ -4391,6 +4391,7 @@
     "entries.move.err_trashed": "文章在回收站中。请先恢复，再移动。",
     "entries.move.err_approved_later": "文章已批准并定时发布。请先点击“取消定时”，再移动。",
     "entries.move.err_change_open": "文章有等待发布的修改。请先发布或放弃该修改，再移动。",
+    "entries.move.err_unsaved": "您有尚未保存的文字。请先保存文章再移动——移动会在新栏目中重新打开文章，未保存的文字不会保留。",
     "entries.move.err_source_governed": ":section 栏目有审核流程，因此其中的文章暂时不能移到其他栏目。",
     "entries.move.err_target_forbidden": "您还没有在 :section 栏目撰写文章的权限。请联系网站所有者或管理员授权，或请他们代为移动。",
     "entries.move.err_languages_live": ":section 栏目在发布前审核文章，而这篇文章仍有语言版本标记为已发布或待审核，因此文章尚未移动。请先将文章改为“草稿”（或“从网站下架”），再逐个打开各语言版本并保存，然后重新移动。",
