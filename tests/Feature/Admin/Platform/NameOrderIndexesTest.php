@@ -94,17 +94,39 @@ function nameOrderPlannedScans(array $plan): array
 }
 
 /**
- * The sorting nodes in a plan (Sort, Incremental Sort): none means the index itself provides the order.
+ * The sorting nodes in a plan that sort an unbounded input: a Sort or Incremental Sort with a scan of a
+ * table its sort key names below it and no Limit in between. None means the index itself provides the order. A sort above a Limit
+ * (the page's 21 picked rows re-ordered after the owner join, or the merge of two limited branches)
+ * handles a page's worth of rows and says nothing about the index.
  *
  * @param  array<string, mixed>  $plan
  * @return list<string>
  */
 function nameOrderSortNodes(array $plan): array
 {
+    // a scan of a sorted table reached without passing a Limit; the joined owner rows (users) are read
+    // whole by a hash join and do not count, as the sort key does not name them
+    $unbounded = function (array $node, array $tables) use (&$unbounded): bool {
+        if (($node['Node Type'] ?? '') === 'Limit') {
+            return false;
+        }
+        if (str_ends_with((string) ($node['Node Type'] ?? ''), 'Scan') && in_array($node['Relation Name'] ?? null, $tables, true)) {
+            return true;
+        }
+        foreach ($node['Plans'] ?? [] as $child) {
+            if ($unbounded($child, $tables)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     $found = [];
-    $walk = function (array $node) use (&$walk, &$found): void {
-        if (in_array($node['Node Type'] ?? '', ['Sort', 'Incremental Sort'], true)) {
-            $found[] = (string) $node['Node Type'];
+    $walk = function (array $node) use (&$walk, &$found, $unbounded): void {
+        $key = implode(', ', array_map(strval(...), (array) ($node['Sort Key'] ?? [])));
+        preg_match_all('/\b([a-z_]+)\./', $key, $named);
+        if (in_array($node['Node Type'] ?? '', ['Sort', 'Incremental Sort'], true) && $unbounded($node, array_unique($named[1]))) {
+            $found[] = (string) $node['Node Type'].' on '.$key;
         }
         foreach ($node['Plans'] ?? [] as $child) {
             $walk($child);
@@ -186,8 +208,11 @@ it('plans each website order on its indexes, the first page and a later one', fu
     } else {
         // by customer, the customers come in order from their index and the websites of one customer are
         // ordered within it (an Incremental Sort on the key the index already delivered); a full Sort is never allowed
-        $allowed = $sort === SiteDirectory::SORT_CUSTOMER ? ['Incremental Sort'] : [];
-        expect(array_values(array_diff(nameOrderSortNodes($plan), $allowed)))->toBe([], 'The first page sorts: the index does not provide the order.');
+        $sorts = nameOrderSortNodes($plan);
+        if ($sort === SiteDirectory::SORT_CUSTOMER) {
+            $sorts = array_values(array_filter($sorts, static fn (string $node): bool => ! str_starts_with($node, 'Incremental Sort')));
+        }
+        expect($sorts)->toBe([], 'The first page sorts: the index does not provide the order.');
     }
 })->with([
     'name A → Z' => [SiteDirectory::SORT_AZ, ['sites_name_vi_order_index']],
