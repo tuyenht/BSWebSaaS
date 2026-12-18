@@ -85,7 +85,10 @@ trait MovesPostToSection
         }
         $this->authorize('update', $entry);
         // the move opens the post's editor again, so text not saved yet would be lost: every field the
-        // browser's unsaved count watches (changeCount) must match the stored post first
+        // browser's unsaved count watches (changeCount) must match the stored post first. Block text typed
+        // in the builder arrives with this very request, and the blocks flag is otherwise worked out only
+        // when the editor draws, so it is worked out again here.
+        $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
         if ($this->changeCount() > 0) {
             $this->refuseMove(Cast::string(__('entries.move.err_unsaved')));
 

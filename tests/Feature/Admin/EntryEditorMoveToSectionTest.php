@@ -139,6 +139,22 @@ it('moves the post and opens its editor again, saying where it went', function (
     expect(emsCategories($post))->toBe([$factories->id]);
 });
 
+it('refuses to move while the builder holds block text that is not saved', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $factories = emsCategory('nha-may', emsSection('du-an', 2));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->set('blocks', [['type' => 'hero', 'props' => ['heading' => 'Typed in a block, not saved yet']]])
+            ->call('moveToSection', 'du-an', $factories->ulid)
+            ->assertHasErrors(['move']);
+    });
+
+    expect(emsCategories($post))->toBe([$events->id]);
+});
+
 it('refuses to move while the form holds text that is not saved, and moves once it is saved', function (): void {
     $events = emsCategory('su-kien', emsSection('tin-tuc'));
     $factories = emsCategory('nha-may', emsSection('du-an', 2));
