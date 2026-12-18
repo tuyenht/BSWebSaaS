@@ -189,6 +189,19 @@ it('refuses a platform account that is not in a support session', function (): v
     fromIp($this, '198.51.100.8')->actingAs($operator->fresh())->get('http://a.test/admin')->assertForbidden();
 });
 
+it('lets a signed-in member sign out from an address the limit refuses, and opens nothing else from there', function (): void {
+    ipLimit(['203.0.113.0/24']);
+    $owner = blockLibraryUser(1, 'owner');
+    fromIp($this, '198.51.100.8')->actingAs($owner)->get('http://a.test/admin')->assertForbidden();
+
+    fromIp($this, '198.51.100.8')->actingAs($owner)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+
+    $this->assertGuest();
+    // signed out, the admin only points to its sign-in, which stays shut to that address
+    fromIp($this, '198.51.100.8')->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+    fromIp($this, '198.51.100.8')->get('http://a.test/admin/login')->assertForbidden();
+});
+
 // ── support ─────────────────────────────────────────────────────────────────────────
 
 it('lets platform support in from anywhere during a live support session only', function (): void {
