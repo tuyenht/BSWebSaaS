@@ -52,6 +52,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -83,6 +84,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadTrash;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\UserPreferences;
@@ -101,6 +103,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
@@ -459,15 +462,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="form-off"');
     file_put_contents($dir.'/leads-form-off.html', $html);
     app(Tenancy::class)->enter(1, fn () => $contact->update(['status' => 'active']));
-    // The trial strip (board 16): nine of the month's lead emails counted, near a cap of 10 and used up at 9.
-    $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 7)));
-    foreach (['leads-trial-near' => 10, 'leads-trial-out' => 9] as $name => $cap) {
-        DB::connection('pgsql_admin')->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
-        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
-        expect($html)->toContain('data-state="trial-mail"');
+    // The trial strip (board 16) on the free trial with the upgrade invitation on: 47 of the month's 50 lead emails
+    // sent («Sắp hết», info), then a cap of 47 («Đã hết», warning). The leads above that count this month (the
+    // trashed one only while its day is in this month) are read first and topped up to 47, so every day of the
+    // month renders the same two strips.
+    $admin = DB::connection('pgsql_admin');
+    $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
+    app(UpgradeInvitation::class)->set(true);
+    $setCap = fn (int $cap) => $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+    $setCap(50);
+    [$counted, $monthNo] = app(Tenancy::class)->enter(1, fn (): array => [app(TrialLeadMails::class)->thisMonth()['used'] ?? 0, app(SiteTime::class)->now()->month]);
+    expect($counted)->toBeLessThan(47);
+    $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 47 - $counted)));
+    foreach (['leads-trial-near' => [50, 'near', 'bg-admin-info/10', "Đã gửi 47/50 thư báo miễn phí của tháng {$monthNo}."], 'leads-trial-out' => [47, 'out', 'bg-admin-warning/10', "Đã dùng hết 47 thư báo miễn phí của tháng {$monthNo}."]] as $name => [$cap, $kind, $tone, $title]) {
+        $setCap($cap);
+        $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
+        expect(preg_match('/<div[^>]*data-state="trial-mail"[^>]*>/', $html, $strip))->toBe(1)
+            ->and($strip[0])->toContain('data-k="'.$kind.'"', $tone)
+            ->and($html)->toContain($title, 'data-plan-lock-cta');
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
-    DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+    $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
+    $admin->table('plans')->where('id', $trialPlan)->delete();
+    app(UpgradeInvitation::class)->set($upsellWas);
     app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereIn('id', $extra)->delete());
 
     // Khối dùng chung: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.

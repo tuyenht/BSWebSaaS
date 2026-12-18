@@ -88,23 +88,30 @@ final readonly class TrialLeadMails
     }
 
     /**
-     * The cap as SQL, for a screen that reads it inside a statement it runs anyway, so a plan without a cap
-     * costs that screen no query (TrialRules::formLeadsMonthlyExpression); thisMonthFrom() takes what it yielded.
+     * What the trial's notice on «Khách liên hệ» needs, as SQL for a screen that reads it inside a statement it
+     * runs anyway: the cap (TrialRules::formLeadsMonthlyExpression), then whether the website is on the free trial
+     * (TrialRules::onTrialExpression). noticeFrom() takes what they yielded, in that order.
      *
-     * @return array{0: string, 1: list<int|string>}
+     * @return list<array{0: string, 1: list<int|string>}>
      */
-    public function capExpression(): array
+    public function noticeExpressions(): array
     {
-        return $this->trial->formLeadsMonthlyExpression();
+        return [$this->trial->formLeadsMonthlyExpression(), $this->trial->onTrialExpression()];
     }
 
     /**
-     * thisMonth() with the cap already read through capExpression(): no query on a plan without a cap.
+     * thisMonth() for the notice, from what noticeExpressions() yielded: null off the free trial (its words name
+     * the free emails; a paid plan with a cap of its own says nothing here) and on every plan without a cap, so
+     * neither costs a query. Otherwise at most two counts, each stopped at the cap (received()).
      *
      * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
      */
-    public function thisMonthFrom(mixed $storedCap): ?array
+    public function noticeFrom(mixed $storedCap, mixed $onTrial): ?array
     {
+        if ($onTrial !== true) {
+            return null;
+        }
+
         return $this->monthUnder($this->trial->formLeadsMonthlyFrom($storedCap));
     }
 

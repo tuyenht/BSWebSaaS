@@ -250,8 +250,9 @@
 
     {{-- Board 16's trial strip: the month's free lead emails near their cap (info) or used up (warning). New
          leads are still kept and listed; only the email stops until the next month's first day. The website's
-         owner gets «Xem gói nâng cấp» (the plan lock's way to a higher plan), any other member the line asking
-         the owner. Not on the error card. --}}
+         owner gets «Xem gói nâng cấp» (the plan lock's way to a higher plan) when the locked card would offer it
+         (upgrade invitation on, a support address), else nothing more; any other member the line asking the
+         owner. Not on the error card. --}}
     @if ($trialMail !== null)
         <x-bs-admin::alert :color="$trialMail['out'] ? 'warning' : 'info'" role="status" data-state="trial-mail" :data-k="$trialMail['out'] ? 'out' : 'near'">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -261,7 +262,9 @@
                     {{ __($trialMail['out'] ? 'leads.trial_out_text' : 'leads.trial_near_text', ['left' => $trialMail['left'], 'date' => $trialMail['next']]) }}
                 </span>
                 @if ($trialMail['owner'])
-                    <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" />
+                    @if ($trialMail['upgrade'] !== '')
+                        <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" :href="$trialMail['upgrade']" />
+                    @endif
                 @else
                     <span>{{ __('leads.trial_ask') }}</span>
                 @endif

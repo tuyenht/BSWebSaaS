@@ -240,17 +240,18 @@ final class LeadListQuery
      */
     public function tabCounts(): array
     {
-        return $this->tabCountsAnd(null)[0];
+        return $this->tabCountsAnd([])[0];
     }
 
     /**
-     * tabCounts(), and the value of the scalar SQL $also (its SQL and bindings) read in the same statement, so a
-     * screen adds no round trip for it (the trial's lead-email cap on «Khách liên hệ»).
+     * tabCounts(), and the values of the scalar SQL expressions $also (each its SQL and bindings), in their order,
+     * read in the same statement, so a screen adds no round trip for them (the trial's lead-email strip on
+     * «Khách liên hệ»).
      *
-     * @param  array{0: string, 1: list<int|string>}|null  $also
-     * @return array{0: array<string, int>, 1: mixed}
+     * @param  list<array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: list<mixed>}
      */
-    public function tabCountsAnd(?array $also): array
+    public function tabCountsAnd(array $also): array
     {
         $parts = [];
         foreach ([...self::TABS, self::TRASH] as $tab) {
@@ -606,17 +607,17 @@ final class LeadListQuery
      */
     private function bounded(array $parts): array
     {
-        return $this->boundedAnd($parts, null)[0];
+        return $this->boundedAnd($parts, [])[0];
     }
 
     /**
-     * bounded(), and the scalar SQL $also read in the same statement.
+     * bounded(), and the scalar SQL expressions $also read in the same statement, in their order.
      *
      * @param  array<string, Builder<FormSubmission>>  $parts
-     * @param  array{0: string, 1: list<int|string>}|null  $also
-     * @return array{0: array<string, int>, 1: mixed}
+     * @param  list<array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: list<mixed>}
      */
-    private function boundedAnd(array $parts, ?array $also): array
+    private function boundedAnd(array $parts, array $also): array
     {
         $select = [];
         $bindings = [];
@@ -626,9 +627,9 @@ final class LeadListQuery
             $select[] = '(select count(*) from ('.$rows->toSql().") as bounded) as c{$i}";
             $bindings = [...$bindings, ...$rows->getBindings()];
         }
-        if ($also !== null) {
-            $select[] = "({$also[0]}) as also_value";
-            $bindings = [...$bindings, ...$also[1]];
+        foreach ($also as $j => [$sql, $values]) {
+            $select[] = "({$sql}) as also{$j}";
+            $bindings = [...$bindings, ...$values];
         }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
         $out = [];
@@ -636,6 +637,6 @@ final class LeadListQuery
             $out[$key] = Cast::int($row["c{$i}"] ?? 0);
         }
 
-        return [$out, $row['also_value'] ?? null];
+        return [$out, array_map(fn (int $j): mixed => $row["also{$j}"] ?? null, array_keys($also))];
     }
 }

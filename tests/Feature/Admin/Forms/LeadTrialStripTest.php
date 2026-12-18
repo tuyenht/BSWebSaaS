@@ -1,11 +1,13 @@
 <?php
 
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,9 @@ use Illuminate\Support\Str;
  * Board 16's trial strip on «Khách liên hệ»: on a plan that caps the month's lead emails (the trial's 50), an
  * info strip from 45 of 50 («Sắp hết») and a warning once the next lead would go without its email («Đã hết»).
  * Counted exactly as the lead email counts (TrialLeadMails): the website's month in its time zone, the Trash
- * included, spam left out. The website's owner gets «Xem gói nâng cấp», any other member a line asking the owner.
+ * included, spam left out. Only on the free trial (its words name the free emails). The website's owner gets
+ * «Xem gói nâng cấp» as the page's locked card offers it (the platform's upgrade invitation on, a support address),
+ * any other member a line asking the owner.
  */
 
 beforeEach(function (): void {
@@ -32,6 +36,8 @@ beforeEach(function (): void {
         ['site_id' => 2, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
     app(Tenancy::class)->enter(1, fn () => Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active']));
+    config(['support.mailbox' => 'hotro@example.test']);
+    app(UpgradeInvitation::class)->set(true);
     $this->travelTo(CarbonImmutable::parse('2026-12-18 10:00', 'Asia/Ho_Chi_Minh'));
 });
 
@@ -64,6 +70,15 @@ function ltsLeads(int $n, DateTimeInterface $at, bool $spam = false, bool $trash
         select f.site_id, lpad(? || 'z' || g::text, 26, '0'), f.id, 'Khách ' || g, ?, ?, ?, ?, ?
         from forms f cross join generate_series(1, ?) g where f.site_id = 1 and f.key = 'contact'
     SQL, [(string) $batch, $spam ? 'spam' : 'new', $spam, $at, $at, $trashed ? $at : null, $n]);
+}
+
+/** Website 1's own value of the monthly lead limit, over its plan's. */
+function ltsOverride(int $limit): void
+{
+    DB::connection('pgsql_admin')->table('site_features')->updateOrInsert(
+        ['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'],
+        ['value' => json_encode($limit), 'created_at' => now(), 'updated_at' => now()],
+    );
 }
 
 /** A member of website 1: the website's owner, or an editor who may see the leads. */
@@ -105,7 +120,7 @@ it('shows the near strip from 45 of 50 with «Xem gói nâng cấp» for the own
     $owner = ltsPage(ltsMember(true));
     expect($owner)->toContain('data-state="trial-mail"', 'data-k="near"', 'data-plan-lock-cta', e(__('admin.plan_lock.cta')),
         e(__('leads.trial_near_title', ['used' => $sent, 'cap' => 50, 'month' => 12])),
-        e(__('leads.trial_near_text', ['left' => 50 - $sent, 'date' => '01/01'])))
+        e(__('leads.trial_near_text', ['left' => 50 - $sent, 'date' => '01/01/2027'])))
         ->not->toContain(e(__('leads.trial_ask')));
 
     $editor = ltsPage(ltsMember(false));
@@ -119,7 +134,7 @@ it('says the board\'s words at 45 of 50 in December', function (): void {
 
     expect(ltsPage(ltsMember(true)))
         ->toContain('Đã gửi 45/50 thư báo miễn phí của tháng 12.')
-        ->toContain('Còn 5 thư. Khi hết, khách liên hệ mới vẫn được lưu và hiện ở đây, chỉ thư báo về email tạm dừng đến ngày 01/01.');
+        ->toContain('Còn 5 thư. Khi hết, khách liên hệ mới vẫn được lưu và hiện ở đây, chỉ thư báo về email tạm dừng đến ngày 01/01/2027.');
 });
 
 it('shows the used-up warning at 50 of 50 for the owner and for another member', function (): void {
@@ -129,7 +144,7 @@ it('shows the used-up warning at 50 of 50 for the owner and for another member',
     $owner = ltsPage(ltsMember(true));
     expect($owner)->toContain('data-state="trial-mail"', 'data-k="out"', 'data-plan-lock-cta',
         'Đã dùng hết 50 thư báo miễn phí của tháng 12.',
-        'Khách liên hệ mới vẫn được lưu đủ và hiện ở danh sách này, chỉ thư báo về email tạm dừng đến ngày 01/01. Ghé đây thường xuyên để không bỏ sót khách.')
+        'Khách liên hệ mới vẫn được lưu đủ và hiện ở danh sách này, chỉ thư báo về email tạm dừng đến ngày 01/01/2027. Ghé đây thường xuyên để không bỏ sót khách.')
         ->not->toContain('data-k="near"');
 
     $editor = ltsPage(ltsMember(false));
@@ -162,10 +177,10 @@ it('counts the month in the website\'s time zone and starts afresh at its next m
     ltsLeads(45, CarbonImmutable::parse('2026-12-01 00:00', 'Asia/Ho_Chi_Minh')->utc());
 
     $this->travelTo(CarbonImmutable::parse('2026-11-30 23:59:59', 'Asia/Ho_Chi_Minh'));
-    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 11.', 'tạm dừng đến ngày 01/12.');
+    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 11.', 'tạm dừng đến ngày 01/12/2026.');
 
     $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Ho_Chi_Minh'));
-    expect(ltsPage($owner))->toContain('data-k="near"', 'Đã gửi 45/50 thư báo miễn phí của tháng 12.', 'tạm dừng đến ngày 01/01.')
+    expect(ltsPage($owner))->toContain('data-k="near"', 'Đã gửi 45/50 thư báo miễn phí của tháng 12.', 'tạm dừng đến ngày 01/01/2027.')
         ->not->toContain('data-k="out"');
 });
 
@@ -183,4 +198,96 @@ it('adds at most two bounded counts to the page on a trial website, never one pe
     $out = countQueries(fn () => expect(ltsPage($viewer))->toContain('data-k="out"'));
 
     expect(max($few, $near, $out))->toBeLessThanOrEqual($noCap + 2);
+});
+
+it('offers the owner «Xem gói nâng cấp» only as the locked card does: the upgrade invitation on and a support address', function (): void {
+    ltsPlan(50);
+    ltsLeads(50, now());
+    $owner = ltsMember(true);
+    $ask = 'Muốn nhận thư báo ngay, nhờ chủ website nâng gói.';
+
+    expect(ltsPage($owner))->toContain('data-k="out"', 'data-plan-lock-cta', 'href="mailto:hotro@example.test"')->not->toContain($ask);
+
+    // the switch off: the strip stays, with no button and without the line meant for the other members
+    app(UpgradeInvitation::class)->set(false);
+    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 12.')
+        ->not->toContain('data-plan-lock-cta')->not->toContain($ask);
+
+    // on again, but no address to write to
+    app(UpgradeInvitation::class)->set(true);
+    config(['support.mailbox' => '', 'mail.from.address' => '']);
+    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 12.')
+        ->not->toContain('data-plan-lock-cta')->not->toContain($ask);
+
+    // another member still gets the line, whatever the switch
+    app(UpgradeInvitation::class)->set(false);
+    expect(ltsPage(ltsMember(false)))->toContain('data-k="out"', $ask)->not->toContain('data-plan-lock-cta');
+});
+
+it('treats the owner of another website as a member here', function (): void {
+    ltsPlan(50);
+    ltsLeads(46, now());
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(2, fn () => grantRole($user, 'owner', ['forms.view', 'forms.manage']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['forms.view']));
+    app(TeamContext::class)->forget();
+
+    expect(ltsPage($user->fresh() ?? $user))->toContain('data-k="near"', 'Muốn nhận thư báo ngay, nhờ chủ website nâng gói.')
+        ->not->toContain('data-plan-lock-cta');
+});
+
+it('reads the website\'s own limit over its plan\'s, and says nothing off the free trial', function (): void {
+    $owner = ltsMember(true);
+    ltsPlan(50);
+    ltsLeads(18, now());
+    ltsOverride(20);
+    expect(ltsPage($owner))->toContain('data-k="near"', 'Đã gửi 18/20 thư báo miễn phí của tháng 12.');
+
+    ltsLeads(42, now()); // 60, past the plan's 50
+    ltsOverride(FeatureRegistry::LIMIT_MAX);
+    expect(ltsPage($owner))->not->toContain('data-state="trial-mail"');
+
+    // a trial plan without a cap of its own, the website's 50 over it
+    ltsPlan(null);
+    ltsOverride(50);
+    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 12.');
+
+    // a paid plan with a cap (its own or the website's): its emails stop, but the strip's words are the trial's
+    ltsPlan(50, free: false);
+    expect(ltsPage($owner))->not->toContain('data-state="trial-mail"');
+    ltsPlan(null, free: false);
+    expect(ltsPage($owner))->not->toContain('data-state="trial-mail"');
+});
+
+it('prints the day the emails come back in the reader\'s language', function (): void {
+    ltsPlan(50);
+    $owner = ltsMember(true);
+    $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00', 'Asia/Ho_Chi_Minh'));
+    ltsLeads(50, now());
+
+    expect(ltsPage($owner))->toContain('tạm dừng đến ngày 01/12/2026.');
+    $owner->forceFill(['preferences' => ['locale' => 'en']])->save();
+    expect(ltsPage($owner->fresh() ?? $owner))->toContain('pause until 12/01/2026.')->not->toContain('01/12');
+});
+
+it('keeps the owner\'s page on a trial website within the inbox budget, warm and cold', function (): void {
+    $owner = ltsMember(true);
+    ltsLeads(5, now());
+    ltsPage($owner);
+    $noCap = countQueries(fn () => ltsPage($owner));
+
+    ltsPlan(50);
+    ltsLeads(42, now()); // 47: the strip and its button show
+    Cache::flush();
+    app()->forgetScopedInstances();
+    $cold = countQueries(fn () => expect(ltsPage($owner))->toContain('data-k="near"', 'data-plan-lock-cta'));
+    $warm = countQueries(fn () => expect(ltsPage($owner))->toContain('data-k="near"', 'data-plan-lock-cta'));
+
+    // LeadInboxTest's limits for a website without a cap (cold ≤ 26, warm ≤ 14; the owner's page is 14 warm too),
+    // plus the strip's two counts stopped at the cap (measured 23 cold, 16 warm): the plan's cap, the trial and the
+    // upgrade invitation ride on the tab counts' statement and the owner's role on the shell's
+    expect($noCap)->toBeLessThanOrEqual(14)
+        ->and($cold)->toBeLessThanOrEqual(26)
+        ->and($warm)->toBeLessThanOrEqual(14 + 2)
+        ->and($warm)->toBeLessThanOrEqual($noCap + 2);
 });
