@@ -283,10 +283,11 @@ TRACKING_PLANLESS_NO_VALUE_SQL="select count(*) from sites s join tenants t on t
 # the trial item without its own tracking.integrations grant: 1 before one-off 2, 0 after
 # The one plan rederive-plans cannot derive on prod before and after this release (seen 18/12 by the owner's dry run
 # at da130b88): plan.shop, on no website, was seeded from the catalog with the order keys that no shipped module
-# registers yet (billing-catalog.json:479,499). The line is taken as it is printed; any other plan left alone or
-# not derived still stops the run.
+# registers yet (billing-catalog.json:479,499). The line is taken as it is printed, its two keys in either order
+# (the query that lists them has no order); any other plan left alone or not derived still stops the run.
 REDERIVE_KNOWN='plan.shop: cannot be derived yet (unknown_feature: module.orders, orders.coupons).'
-rederive_left() { grep -E 'left as it is|cannot be derived' | grep -vxF -- "$REDERIVE_KNOWN" || true; }
+REDERIVE_KNOWN_SWAPPED='plan.shop: cannot be derived yet (unknown_feature: orders.coupons, module.orders).'
+rederive_left() { grep -E 'left as it is|cannot be derived' | grep -vxF -e "$REDERIVE_KNOWN" -e "$REDERIVE_KNOWN_SWAPPED" || true; }
 TRIAL_GRANT_MISSING_SQL="select count(*) from billing_items i where i.code = 'plan.free' and not exists (select 1 from billing_item_grants g where g.item_id = i.id and g.feature_key = 'tracking.integrations')"
 # the same item as the command finds it (FillCatalogDefaults.php:155-161: kind plan with a plan, composed as
 # PlanComposition::isComposed reads it, PlanComposition.php:47-49): step 0 stops unless it equals the line above,
