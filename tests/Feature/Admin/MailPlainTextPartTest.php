@@ -18,6 +18,7 @@ use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Shared\Support\MailPlainText;
 use App\Modules\Shared\Support\PlainTextMarkdown;
@@ -73,6 +74,7 @@ function mptCases(): array
         'support sign in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Hỗ trợ', '10:30 17/12/2026'), []],
         'tracking help' => [fn () => new TrackingHelpRequestNotification('An Vinh', 'G-ABC123', 'Lan', 'lan@anvinh.test'), []],
         'two factor' => [fn () => new TwoFactorDisabledNotification('10:30 17/12/2026'), []],
+        'leads held' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms'), ['https://a.test/admin/forms']],
         'invoice issued' => [fn () => new InvoiceIssued('HD1', 'C26T', 12, 'ABC123', 'https://tracuu.test/hd/abc'), ['https://tracuu.test/hd/abc']],
         'payment received' => [fn () => new PaymentReceived('BS1234', 500000, true), []],
         'new lead' => [function () {
