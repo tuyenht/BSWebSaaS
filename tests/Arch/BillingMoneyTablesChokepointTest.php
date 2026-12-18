@@ -85,15 +85,16 @@ function moneyTableStrings(string $source, bool $blade): array
 }
 
 /**
- * The money tables $source names in code.
+ * The money tables (or $tables) $source names in code.
  *
+ * @param  list<string>|null  $tables
  * @return list<string>
  */
-function moneyTablesNamedIn(string $source, bool $blade = false): array
+function moneyTablesNamedIn(string $source, bool $blade = false, ?array $tables = null): array
 {
     $strings = moneyTableStrings($source, $blade);
     $hits = [];
-    foreach (moneyTables() as $table) {
+    foreach ($tables ?? moneyTables() as $table) {
         $t = preg_quote($table, '~');
         $name = '(?:"?public"?\.)?"?'.$t.'"?(?![A-Za-z0-9_])';
         $patterns = [
@@ -132,20 +133,27 @@ function moneyTableScanFiles(): array
 }
 
 /**
- * "Class: table" for every concrete Eloquent model under app/ outside Billing whose table is a money
- * table. A file is loaded only when it declares the class its path names (so a file of functions is
- * never included twice).
+ * "Class: table" for every concrete Eloquent model under app/ outside Billing (or outside $allowed)
+ * whose table is a money table (or one of $tables). A file is loaded only when it declares the class
+ * its path names (so a file of functions is never included twice).
  *
+ * @param  list<string>|null  $tables
+ * @param  list<string>|null  $allowed  path prefixes whose models are not reported
  * @return list<string>
  */
-function moneyTableModels(): array
+function moneyTableModels(?array $tables = null, ?array $allowed = null): array
 {
-    $billing = app_path('Modules/Billing').DIRECTORY_SEPARATOR;
+    $allowed ??= [app_path('Modules/Billing').DIRECTORY_SEPARATOR];
     $hits = [];
     foreach (File::allFiles(app_path()) as $file) {
         $path = $file->getPathname();
-        if ($file->getExtension() !== 'php' || str_ends_with($path, '.blade.php') || str_starts_with($path, $billing)) {
+        if ($file->getExtension() !== 'php' || str_ends_with($path, '.blade.php')) {
             continue;
+        }
+        foreach ($allowed as $prefix) {
+            if (str_starts_with($path, $prefix)) {
+                continue 2;
+            }
         }
         $name = $file->getFilenameWithoutExtension();
         if (preg_match('/^\s*(?:(?:final|abstract|readonly)\s+)*class\s+'.preg_quote($name, '/').'\b/m', $file->getContents()) !== 1) {
@@ -160,7 +168,7 @@ function moneyTableModels(): array
             continue;
         }
         $table = $reflection->newInstanceWithoutConstructor()->getTable();
-        if (in_array(preg_replace('/^public\./', '', $table), moneyTables(), true)) {
+        if (in_array(preg_replace('/^public\./', '', $table), $tables ?? moneyTables(), true)) {
             $hits[] = $class.': '.$table;
         }
     }
@@ -304,6 +312,68 @@ it('never uses a Billing constant that names a money table outside the Billing m
     }
 
     expect($hits)->toBe([]);
+});
+
+/*
+ * The AI credit lots (ai_credit_lots) are a customer's, platform-wide (D6) with no row-level security:
+ * the database does not stop one website's code from reading another customer's lots. Only the AI
+ * ledger's code (Admin\Support\Ai) and the customer billing reader (Billing\Support\CustomerBilling)
+ * may name the table, each filtering by the customer itself; same scan as above, Billing included.
+ */
+
+/** @return list<string> the files and folders that may name ai_credit_lots */
+function aiLotReaders(): array
+{
+    return [app_path('Modules/Admin/Support/Ai').DIRECTORY_SEPARATOR, app_path('Modules/Billing/Support/CustomerBilling.php')];
+}
+
+/** @return array<string, bool> path => is a Blade view, for every file the AI lots rule reads */
+function aiLotScanFiles(): array
+{
+    $files = [];
+    foreach ([app_path(), base_path('routes'), database_path('seeders'), config_path(), resource_path('views'), base_path('themes')] as $dir) {
+        foreach (File::allFiles($dir) as $file) {
+            $path = $file->getPathname();
+            if ($file->getExtension() !== 'php') {
+                continue;
+            }
+            foreach (aiLotReaders() as $reader) {
+                if (str_starts_with($path, $reader)) {
+                    continue 2;
+                }
+            }
+            $files[$path] = str_ends_with($file->getFilename(), '.blade.php');
+        }
+    }
+
+    return $files;
+}
+
+it('catches the AI credit lots named in code, and lets a longer name through', function (): void {
+    expect(moneyTablesNamedIn("<?php\nDB::table('ai_credit_lots')->where('tenant_id', \$t)->get();", false, ['ai_credit_lots']))->toBe(['ai_credit_lots'])
+        ->and(moneyTablesNamedIn("<?php\nDB::select('select units_left from public.ai_credit_lots where tenant_id = ?', [\$t]);", false, ['ai_credit_lots']))->toBe(['ai_credit_lots'])
+        ->and(moneyTablesNamedIn("<?php\n// spends ai_credit_lots\nDB::table('ai_credit_lots_archive')->get();", false, ['ai_credit_lots']))->toBe([]);
+});
+
+it('names the AI credit lots only in the AI ledger and the customer billing reader', function (): void {
+    expect(moneyTablesMigrationsCreate())->toContain('ai_credit_lots');
+
+    $files = aiLotScanFiles();
+    $hits = [];
+    foreach ($files as $path => $blade) {
+        foreach (moneyTablesNamedIn(File::get($path), $blade, ['ai_credit_lots']) as $table) {
+            $hits[] = str_replace(base_path().'/', '', $path).': '.$table;
+        }
+    }
+
+    expect(count($files))->toBeGreaterThan(800)
+        ->and(array_key_exists(app_path('Modules/Billing/Actions/ApplyPaidCheckout.php'), $files))->toBeTrue()
+        ->and(array_key_exists(app_path('Modules/Admin/Support/Ai/AiUsageLedger.php'), $files))->toBeFalse()
+        ->and($hits)->toBe([]);
+});
+
+it('has no model on the AI credit lots outside the AI ledger and the customer billing reader', function (): void {
+    expect(moneyTableModels(['ai_credit_lots'], aiLotReaders()))->toBe([]);
 });
 
 arch('Billing models are used by the Billing module only')

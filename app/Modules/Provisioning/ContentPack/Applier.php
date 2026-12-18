@@ -13,6 +13,7 @@ use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
@@ -30,6 +31,7 @@ use App\Modules\Cms\Support\BlockUsageIndex;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -85,6 +87,7 @@ final class Applier
         private readonly BlockMediaUsage $blockUsage,
         private readonly BlockUsageIndex $blockPlaces,
         private readonly FirstOwner $owner,
+        private readonly LegalDocumentPublication $documents,
     ) {}
 
     /** Returns how many items were written. */
@@ -100,6 +103,7 @@ final class Applier
         }
 
         $this->media = $this->mediaRows($plan, $planner);
+        $unfinished = $this->documents->unfinishedOnline();
 
         $written = 0;
         $settingsWritten = false;
@@ -128,6 +132,14 @@ final class Applier
             $written++;
         }
         $this->flushSettings();
+
+        // Every post of the website, not only the pack's: a section made, removed or given a category, or a
+        // category moved, can turn posts staff published into official documents. A publish that has not
+        // committed by now is not seen.
+        $left = $this->documents->newlyUnfinished($unfinished);
+        if ($left > 0) {
+            throw new PackRejected("Refused: posts published on the website (the Trash included) would become official documents without their type, number, issued_on or issuer: {$left} (take the posts off the website in the admin, load the pack, then fill them in and publish again; nothing was changed).");
+        }
 
         return $written;
     }
@@ -589,6 +601,12 @@ final class Applier
         }
 
         $entry->unsetRelation('translations');
+        // a pack carries no document's facts: it may update a live official document, never put one up without them
+        try {
+            $this->documents->guardLive($entry);
+        } catch (IncompleteLegalDocumentException $refused) {
+            throw new PackRejected("Refused: {$planned->item->key} would be on the website as an official document without: ".implode(', ', $refused->missing).' (load it as a draft and fill them in the admin).');
+        }
         $this->reconciler->reconcile($entry);
         $this->recordRevisions($entry);
     }

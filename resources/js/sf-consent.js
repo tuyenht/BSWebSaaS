@@ -459,6 +459,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
     // for a module that never ran is hidden again, so no button that does nothing stays)
     root.setAttribute('data-sf-consent-ready', '');
+    // «Đã lưu» left by the page before a reload, read before a kept tap is carried out: a kept refusal that
+    // reloads leaves it for the page after it, never for this one to say on its way out
+    const said = take(SAID) === '1';
     // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
     const early = bar?.getAttribute('data-sf-consent-wait');
     bar?.removeAttribute('data-sf-consent-wait');
@@ -481,7 +484,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         }
     }
-    if (take(SAID) === '1') {
+    if (said) {
         say();
     }
 }

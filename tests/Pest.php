@@ -154,14 +154,15 @@ function deleteAllPlans(): void
 }
 
 /**
- * Takes back the custom plan's sets (2127, 2128, 2129) and the price tiers (2130), for a test that rolls
- * back an earlier billing migration whose tables they hold or whose guards they replace;
- * customPlanSetsUp() builds them again, after that test's own up(). 2130's down(), then 2127's, undo all
- * four (2128's indexes and 2129's constraint go with the columns they cover), so this also runs inside a
- * transaction the test opened. Run as the migrator runs them: on the privileged connection.
+ * Takes back the AI credit lots (aiCreditLotsDown), the custom plan's sets (2127, 2128, 2129) and the price
+ * tiers (2130), for a test that rolls back an earlier billing migration whose tables they hold or whose
+ * guards they replace; customPlanSetsUp() builds them again, after that test's own up(). 2130's down(),
+ * then 2127's, undo all four (2128's indexes and 2129's constraint go with the columns they cover), so this
+ * also runs inside a transaction the test opened. Run as the migrator runs them: on the privileged connection.
  */
 function customPlanSetsDown(): void
 {
+    aiCreditLotsDown();
     $tiers = require database_path('migrations/2130_01_01_000000_create_billing_item_price_tiers.php');
     $migration = require database_path('migrations/2127_01_01_000000_create_subscription_item_sets.php');
     $default = DB::getDefaultConnection();
@@ -177,7 +178,7 @@ function customPlanSetsDown(): void
     }
 }
 
-/** Builds the custom plan's sets and the price tiers again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
+/** Builds the custom plan's sets, the price tiers and the AI credit lots again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
 function customPlanSetsUp(): void
 {
     $default = DB::getDefaultConnection();
@@ -190,17 +191,51 @@ function customPlanSetsUp(): void
     } finally {
         DB::setDefaultConnection($default);
     }
+    aiCreditLotsUp();
+}
+
+/**
+ * Takes back the AI credit lots and the ledger functions that spend them (back to those of 2108), newest
+ * file first, on the privileged connection, inside the caller's transaction when it has one; the lots hold
+ * paid top-up checkouts and read the catalog. aiCreditLotsUp() builds them again.
+ */
+function aiCreditLotsDown(): void
+{
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        foreach (['2137_01_01_000100_spend_ai_credit_lots_in_the_ledger', '2137_01_01_000000_create_ai_credit_lots'] as $file) {
+            $migration = require database_path("migrations/{$file}.php");
+            DB::transactionLevel() > 0 ? $migration->down() : DB::transaction(fn () => $migration->down());
+        }
+    } finally {
+        DB::setDefaultConnection($default);
+    }
+}
+
+function aiCreditLotsUp(): void
+{
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        foreach (['2137_01_01_000000_create_ai_credit_lots', '2137_01_01_000100_spend_ai_credit_lots_in_the_ledger'] as $file) {
+            $migration = require database_path("migrations/{$file}.php");
+            DB::transactionLevel() > 0 ? $migration->up() : DB::transaction(fn () => $migration->up());
+        }
+    } finally {
+        DB::setDefaultConnection($default);
+    }
 }
 
 /**
  * Empties the pooled AI ledger (global, so seedTenancy's cascade does not reach it): the months, the
- * day rollup, the attempts log and the running parts' holds (committed on their own connection, so
- * they outlive the test that took them).
+ * day rollup, the attempts log, the running parts' holds (committed on their own connection, so
+ * they outlive the test that took them) and the credit lots.
  */
 function resetAiLedger(): void
 {
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_credit_lots restart identity');
     $admin->statement('select public.ai_usage_months_ensure()');
 }
 

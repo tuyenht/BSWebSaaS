@@ -242,10 +242,7 @@
                                 </span>
                                 @foreach ([\App\Modules\Cms\Support\CategoryScopes::POSTS => ['ri-article', 'admin.members.scope_posts'], \App\Modules\Cms\Support\CategoryScopes::PRODUCTS => ['ri-shopping-bag-3', 'admin.members.scope_products']] as $axis => [$axIcon, $axLine])
                                     @if (isset($limits[$axis]))
-                                        <span class="mt-1 flex items-start gap-1 text-small text-text-muted">
-                                            <x-bs-admin::icon :name="$axIcon" class="mt-0.5 size-4 shrink-0" />
-                                            <span class="min-w-0 [overflow-wrap:anywhere]">{{ __($axLine, ['names' => implode(', ', $limits[$axis]['names'])]).($limits[$axis]['off'] ? ' '.__('admin.members.scope_off') : '') }}</span>
-                                        </span>
+                                        <x-bs-admin::scope-line :icon="$axIcon" :line="$axLine" :names="$limits[$axis]['names']" :off="$limits[$axis]['off']" wire:key="scope-{{ $member->ulid }}-{{ $axis }}" />
                                     @endif
                                 @endforeach
                             </x-bs-admin::list.cell>

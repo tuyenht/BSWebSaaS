@@ -453,6 +453,18 @@ it('queues nothing for a spam lead or a preview', function (): void {
     Queue::assertNotPushed(SendLeadWebhook::class);
 });
 
+it('queues nothing for a lead kept past the website\'s hourly ceiling', function (): void {
+    Queue::fake();
+    lwhHook();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+
+    lwhPost();
+    lwhPost(); // past the ceiling: kept, flagged, quiet
+
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderBy('id')->pluck('is_spam')->all()))->toBe([false, true]);
+    Queue::assertPushed(SendLeadWebhook::class, 1);
+});
+
 it('runs no query of its own while it queues the lead, and pushes it only once the lead is committed', function (): void {
     Queue::fake();
     lwhHook();
