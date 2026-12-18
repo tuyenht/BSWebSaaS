@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -117,6 +118,29 @@ final readonly class SiteDirectory
     public function hostsOf(int $siteId): array
     {
         return Cast::strings(Domain::query()->where('site_id', $siteId)->orderBy('id')->pluck('hostname')->all());
+    }
+
+    /**
+     * The address a running website is read at right now: its primary, and whether that is the
+     * customer's own domain (then verified, still pointing here, with HTTPS on) or a platform subdomain.
+     * Null for a website that is not open or is gone, and while its own domain is not in service. Read
+     * from the database, for a caller outside any tenant context.
+     *
+     * @return array{host: string, own: bool}|null
+     */
+    public function addressInService(int $siteId): ?array
+    {
+        $domain = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('is_primary', true)
+            ->where('is_redirect', false)
+            ->where(fn (EloquentBuilder $query) => $query->where('kind', 'subdomain')
+                ->orWhere(fn (EloquentBuilder $own) => $own->where('kind', 'custom')->where('ssl_status', 'active')
+                    ->whereNotNull('verified_at')->whereNull('failing_since')))
+            ->whereIn('site_id', Site::query()->select('id')->whereKey($siteId)->where('status', 'active'))
+            ->first(['hostname', 'kind']);
+
+        return $domain === null ? null : ['host' => strtolower($domain->hostname), 'own' => $domain->kind === 'custom'];
     }
 
     /**
