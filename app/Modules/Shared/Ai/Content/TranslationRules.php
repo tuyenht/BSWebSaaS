@@ -16,7 +16,7 @@ namespace App\Modules\Shared\Ai\Content;
  */
 final class TranslationRules
 {
-    public const VERSION = '5';
+    public const VERSION = '6';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [
@@ -80,7 +80,7 @@ final class TranslationRules
      */
     public const TRAILING_WORDS = [
         'en' => ['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'the', 'to', 'via', 'with'],
-        'vi' => ['các', 'cho', 'của', 'để', 'hoặc', 'là', 'những', 'tại', 'từ', 'và', 'với'],
+        'vi' => ['các', 'cho', 'của', 'để', 'hoặc', 'những', 'tại', 'và', 'với'],
         'fr' => ['à', 'au', 'aux', 'avec', 'de', 'des', 'du', 'en', 'et', 'la', 'le', 'les', 'ou', 'par', 'pour', 'un', 'une'],
         'de' => ['das', 'dem', 'den', 'der', 'des', 'die', 'ein', 'eine', 'für', 'im', 'mit', 'oder', 'und', 'von', 'zu'],
         'es' => ['con', 'de', 'del', 'el', 'en', 'la', 'las', 'los', 'o', 'para', 'por', 'un', 'una', 'y'],

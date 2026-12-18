@@ -103,3 +103,39 @@ it('shortens only the Google texts among the answers, and counts them', function
         ->and($out['answers'][4])->toBeNull()
         ->and(SeoTextCutter::answers([$long], 'en', null))->toBe(['answers' => [$long], 'cut' => 0]);
 });
+
+it('cuts Thai, written without spaces, at a whole word', function (): void {
+    $thai = 'การฝึกอบรมความปลอดภัยในการทำงานประจำปีสำหรับทุกทีมงานในโรงงานเครื่องกลที่มีความแม่นยำสูง';
+    $out = cutTitle($thai, 'th');
+
+    expect(TranslationLint::length($thai))->toBeGreaterThan(60)
+        ->and(TranslationLint::length($out))->toBeLessThanOrEqual(60)->toBeGreaterThanOrEqual(30)
+        ->and($out)->toBe('การฝึกอบรมความปลอดภัยในการทำงานประจำปีสำหรับทุกทีมงานใน')
+        ->and(mb_substr($thai, mb_strlen($out), 1))->not->toBe('ท');
+});
+
+it('keeps a capitalised or short-form word that only looks like a linking word', function (): void {
+    expect(SeoTextCutter::fit('Safety courses for every team that chooses Plan A or Plan B today', [10, 52], 'en', false))->toBe('Safety courses for every team that chooses Plan A')
+        ->and(SeoTextCutter::fit('Safety courses for every workshop that wants to Sign In today', [10, 55], 'en', false))->toBe('Safety courses for every workshop that wants to Sign In')
+        ->and(SeoTextCutter::fit('Đào tạo an toàn cho mọi tổ đội xưởng và một chiếc bàn là phẳng', [10, 56], 'vi', false))->toBe('Đào tạo an toàn cho mọi tổ đội xưởng và một chiếc bàn là');
+});
+
+it('prefers a cut that keeps the figures the source has', function (): void {
+    $answer = 'Yearly safety training for every workshop team, with machines, fire drills and first aid. Book 450 courses now and get a certificate for each worker in the whole region today.';
+    $source = 'Đào tạo an toàn hằng năm cho mọi tổ đội xưởng, có máy móc, diễn tập cháy và sơ cứu. Đặt 450 khóa ngay và nhận chứng chỉ cho từng công nhân.';
+    $range = [70, 160];
+
+    expect(mb_strlen($answer))->toBeGreaterThan(160)
+        ->and(SeoTextCutter::fit($answer, $range, 'en', false))->toBe('Yearly safety training for every workshop team, with machines, fire drills and first aid.')
+        ->and(SeoTextCutter::fit($answer, $range, 'en', false, $source))->toContain('450');
+});
+
+it('keeps the stricter title limit on a text that is both a Google title and description', function (): void {
+    $long = str_repeat('Safety training ', 12);
+    $context = new TranslationContext('post', roles: [0 => [TranslationRole::SeoTitle, TranslationRole::SeoDescription]]);
+
+    $out = SeoTextCutter::answers([$long], 'en', $context);
+
+    expect($out['cut'])->toBe(1)
+        ->and(TranslationLint::length((string) $out['answers'][0]))->toBeLessThanOrEqual(60);
+});

@@ -17,13 +17,14 @@ use Normalizer;
  * the trailing commas, colons, dashes, spaces and linking words (TranslationRules::trailingWords) left
  * there; no ellipsis is added. In Chinese, Japanese and Korean, where words have no spaces, a cut at
  * punctuation that keeps less than the shortest length gives way to the last word end ICU finds within
- * the limit. A text with no word boundary within the limit at all (one long word) is cut at the last
+ * the limit; a text with no space to cut at, in any language (Thai), is cut the same way. Of the cuts above
+ * the first that keeps every figure the source text has wins, when one exists within the limit. A text with no word boundary within the limit at all (one long word) is cut at the last
  * whole character within it. The result is in
  * composed form (NFC) and trimmed; a text within its limit comes back as it was. Pure and stateless.
  */
 final class SeoTextCutter
 {
-    /** Title separators, by preference: the part before the last one within the limit stays. */
+    /** Title separators: the longest part before any of them that fits the limit and reaches the shortest length stays. */
     private const SEPARATORS = [' | ', ' – ', ' — ', ' - ', ': '];
 
     /** Characters a word-boundary cut must not end on. */
@@ -34,9 +35,10 @@ final class SeoTextCutter
      * limit, and how many were shortened.
      *
      * @param  list<string|null>  $answers
+     * @param  array<int, string>  $sources  the source texts by position, so a cut can keep their figures
      * @return array{answers: list<string|null>, cut: int}
      */
-    public static function answers(array $answers, string $to, ?TranslationContext $context): array
+    public static function answers(array $answers, string $to, ?TranslationContext $context, array $sources = []): array
     {
         $cut = 0;
         if ($context === null) {
@@ -48,11 +50,13 @@ final class SeoTextCutter
                 continue;
             }
             $fitted = $answer;
+            $source = $sources[$i] ?? null;
+            // a text that is both keeps the stricter (title) limit: the title cut runs first
             if (in_array(TranslationRole::SeoTitle, $roles, true)) {
-                $fitted = self::fit($fitted, TranslationRules::range(TranslationRules::TITLE_RANGE, $to), $to, true);
+                $fitted = self::fit($fitted, TranslationRules::range(TranslationRules::TITLE_RANGE, $to), $to, true, $source);
             }
             if (in_array(TranslationRole::SeoDescription, $roles, true)) {
-                $fitted = self::fit($fitted, TranslationRules::range(TranslationRules::DESCRIPTION_RANGE, $to), $to, false);
+                $fitted = self::fit($fitted, TranslationRules::range(TranslationRules::DESCRIPTION_RANGE, $to), $to, false, $source);
             }
             if ($fitted !== $answer) {
                 $answers[$i] = $fitted;
@@ -68,7 +72,7 @@ final class SeoTextCutter
      *
      * @param  array{int, int}  $range  [shortest (a hint), longest (the limit)]
      */
-    public static function fit(string $text, array $range, string $language, bool $title): string
+    public static function fit(string $text, array $range, string $language, bool $title, ?string $source = null): string
     {
         [$min, $max] = $range;
         if (TranslationLint::length($text) <= $max) {
@@ -77,23 +81,74 @@ final class SeoTextCutter
         $text = trim(self::nfc($text));
         // one character past the limit shows whether the limit falls on a boundary
         $window = mb_substr($text, 0, $max + 1);
+        $figures = $source === null ? [] : array_values(array_intersect(self::figures($text), self::figures($source)));
 
-        if ($title) {
-            $cut = self::atSeparator($text, $min, $max);
-            if ($cut !== null) {
+        $first = null;
+        foreach (self::candidates($text, $window, $min, $max, $language, $title) as $cut) {
+            $first ??= $cut;
+            if (self::keeps($cut, $figures)) {
                 return $cut;
             }
         }
-        $cut = self::atSentenceEnd($window, $min, $max);
-        if ($cut !== null) {
-            return $cut;
+
+        return $first ?? self::atCharacter($text, $max);
+    }
+
+    /**
+     * The cuts in order of preference, each computed only when the ones before it were asked past.
+     *
+     * @return \Generator<int, string>
+     */
+    private static function candidates(string $text, string $window, int $min, int $max, string $language, bool $title): \Generator
+    {
+        if ($title && ($cut = self::atSeparator($text, $min, $max)) !== null) {
+            yield $cut;
         }
-        $cut = self::atWord($window, $max, $language);
-        if (TranslationRules::isCjk($language) && ($cut === null || mb_strlen($cut) < $min)) {
-            $cut = self::atDictionaryWord($text, $max, $language) ?? $cut;
+        if (($cut = self::atSentenceEnd($window, $min, $max)) !== null) {
+            yield $cut;
+        }
+        $word = self::atWord($window, $max, $language);
+        if ($word !== null && ! (self::isUnspaced($language) && mb_strlen($word) < $min)) {
+            yield $word;
+        }
+        // scripts written without spaces (and any text with no space to cut at): ICU's dictionary words
+        if (($dictionary = self::atDictionaryWord($text, $max, $language)) !== null) {
+            yield $dictionary;
+        }
+        if ($word !== null) {
+            yield $word;
+        }
+        yield self::atCharacter($text, $max);
+    }
+
+    private static function isUnspaced(string $language): bool
+    {
+        return TranslationRules::isCjk($language) || in_array($language, ['th', 'lo', 'km', 'my'], true);
+    }
+
+    /**
+     * The figures (digits only, no leading zeros) a text holds, except a lone 1.
+     *
+     * @return list<string>
+     */
+    private static function figures(string $text): array
+    {
+        preg_match_all('/\d+(?:[.,]\d+)*/u', $text, $matches);
+        $out = [];
+        foreach ($matches[0] as $token) {
+            $digits = ltrim((string) preg_replace('/\D+/u', '', $token), '0');
+            if ($digits !== '' && $digits !== '1') {
+                $out[$digits] = $digits;
+            }
         }
 
-        return $cut ?? self::atCharacter($text, $max);
+        return array_values($out);
+    }
+
+    /** @param  list<string>  $figures */
+    private static function keeps(string $cut, array $figures): bool
+    {
+        return array_diff($figures, self::figures($cut)) === [];
     }
 
     /** The part before the last title separator within the limit, when it reaches the shortest length. */
@@ -152,7 +207,9 @@ final class SeoTextCutter
         for ($guard = 0; $guard < 5; $guard++) {
             $kept = (string) preg_replace(self::TRAILING, '', $kept);
             $space = mb_strrpos($kept, ' ');
-            if ($space === false || ! in_array(mb_strtolower(mb_substr($kept, $space + 1)), $linking, true)) {
+            $last = mb_substr($kept, $space === false ? 0 : $space + 1);
+            // only a word written in lower case is a linking word («Plan A», «Sign in» keep theirs)
+            if ($space === false || $last !== mb_strtolower($last) || ! in_array($last, $linking, true)) {
                 break;
             }
             $kept = mb_substr($kept, 0, $space);

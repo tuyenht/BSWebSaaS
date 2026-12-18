@@ -96,8 +96,8 @@ final readonly class AnthropicTextTranslator implements TextTranslator
                 : self::unrepaired($texts, $answers, $from, $to, $context);
         } catch (Throwable $e) {
             // the repair call threw before it answered: no usage to read
-            $fitted = SeoTextCutter::answers($answers, $to, $context);
-            Log::warning('AI translation repair failed', ['from' => $from, 'to' => $to, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300), 'cut' => $fitted['cut']]);
+            $fitted = SeoTextCutter::answers($answers, $to, $context, $texts);
+            Log::warning('AI translation repair failed', ['from' => $from, 'to' => $to, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300), 'cut' => $fitted['cut'], 'blocks_cut' => self::blocksAfterCut($texts, $fitted, $from, $to, $context)]);
 
             return $fitted['answers'];
         }
@@ -105,10 +105,21 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             $meter?->add($outcome['input'], $outcome['output'], $outcome['cache_read'], $outcome['cache_write']);
         }
         // blocks_after counts the answers as the repair left them, before any shortening
-        $fitted = SeoTextCutter::answers($outcome['answers'], $to, $context);
-        Log::info('AI translation checked', ['task' => 'translate', 'to' => $to, 'lint_version' => TranslationRules::VERSION, 'blocks_first' => $outcome['blocks_first'], 'blocks_after' => $outcome['blocks_after'], 'repaired' => $outcome['repaired'], 'cut' => $fitted['cut']]);
+        $fitted = SeoTextCutter::answers($outcome['answers'], $to, $context, $texts);
+        Log::info('AI translation checked', ['task' => 'translate', 'to' => $to, 'lint_version' => TranslationRules::VERSION, 'blocks_first' => $outcome['blocks_first'], 'blocks_after' => $outcome['blocks_after'], 'repaired' => $outcome['repaired'], 'cut' => $fitted['cut'], 'blocks_cut' => self::blocksAfterCut($texts, $fitted, $from, $to, $context)]);
 
         return $fitted['answers'];
+    }
+
+    /**
+     * How many Block issues the answers still have after the cut (a count only).
+     *
+     * @param  list<string>  $texts
+     * @param  array{answers: list<string|null>, cut: int}  $fitted
+     */
+    private static function blocksAfterCut(array $texts, array $fitted, string $from, string $to, ?TranslationContext $context): int
+    {
+        return array_sum(TranslationLint::blockCounts(TranslationLint::check($texts, $fitted['answers'], $from, $to, $context)));
     }
 
     /**
