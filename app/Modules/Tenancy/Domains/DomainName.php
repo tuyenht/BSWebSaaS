@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Domains;
 
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 
@@ -224,16 +225,14 @@ final class DomainName
     }
 
     /**
-     * The platform base domains (`tenancy.base_domains` plus `tenancy.primary_base`).
+     * The platform base domains (`tenancy.base_domains` plus `tenancy.primary_base`), read from the
+     * one list the bot check and the edge cache read too.
      *
      * @return list<string>
      */
     private static function bases(): array
     {
-        return self::hosts([
-            ...(is_array($bases = config('tenancy.base_domains')) ? $bases : []),
-            config('tenancy.primary_base'),
-        ]);
+        return self::hosts(TurnstileHosts::bases());
     }
 
     /**

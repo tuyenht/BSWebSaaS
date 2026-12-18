@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
 
@@ -115,6 +116,7 @@ it('records whether a refused bot check had no token or a token Cloudflare turne
     // An empty token means the page sent before the check answered (a page fault); a refused one is
     // Cloudflare's own verdict. The two need different fixes, so the trail tells them apart.
     config(['services.turnstile.site_key' => 'test-site', 'services.turnstile.secret_key' => 'test-secret']);
+    URL::forceRootUrl('https://admin.platform.test'); // a host the platform's widget serves
     Http::fake(['*' => Http::response(['success' => false, 'error-codes' => ['invalid-input-response']])]);
     $user = User::factory()->create();
 

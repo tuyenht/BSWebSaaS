@@ -203,6 +203,20 @@ it('words the note of a swatch by whether its button fill stays as picked', func
     });
 });
 
+it('shows the picked swatch note as a line under the swatches, and follows the pick', function (): void {
+    $admin = esbAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $line = fn (string $text): string => '<p data-sw-note class="mt-2 text-[calc(0.8125rem+var(--user-text-boost))] font-semibold leading-normal text-text">'.e($text).'</p>';
+
+        Livewire::actingAs($admin)->test(EmailSettings::class)->set('tab', 'sign')->set('brandColor', '#2050a0')
+            ->assertSeeHtml($line(__('admin.em_sw_note_ok', ['name' => __('admin.em_sw_navy')])))
+            ->set('brandColor', '#9d174d')
+            ->assertSeeHtml($line(__(MailBrand::buttonFill('#9d174d') === '#9d174d' ? 'admin.em_sw_note_ok' : 'admin.em_sw_note_low', ['name' => __('admin.em_sw_plum')])))
+            ->assertDontSeeHtml($line(__('admin.em_sw_note_ok', ['name' => __('admin.em_sw_navy')])));
+    });
+});
+
 it('refuses a logo that left the library and opens the tab that says so', function (): void {
     $admin = esbAdmin();
 

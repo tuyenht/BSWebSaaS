@@ -2948,6 +2948,10 @@
     "forms.lead_email_intro": "「:form」フォームから新しいお問い合わせが届きました。",
     "forms.lead_email_open": "この問い合わせを開く",
     "forms.lead_email_outro": "管理画面にログインして内容を確認し、返信してください。",
+    "forms.held_email_subject": "ウェブサイトへのお問い合わせが通常より多くなっています",
+    "forms.held_email_intro": "この1時間にウェブサイトへのお問い合わせが通常より多かったため、1件ごとのメール通知をこの1時間が終わるまで停止しています。",
+    "forms.held_email_kept": "お問い合わせは失われていません。すべて「お問い合わせ」に保存されています。混雑中に届いたものには確認用の印が付いています。",
+    "forms.lead_email_open_list": "お問い合わせ一覧を開く",
     "forms.lead_email_files": "添付ファイル :count 件 — 管理画面でお問い合わせを開いて確認・ダウンロードしてください。",
     "forms.lead_default_name": "お問い合わせフォーム",
     "forms.lead_field_name": "お名前",
@@ -2956,6 +2960,7 @@
     "forms.lead_field_message": "内容",
     "forms.submit_success": "ありがとうございます。内容を受け付けました。折り返しご連絡いたします。",
     "forms.rate_limited": "送信回数が多すぎます。:seconds 秒後にもう一度お試しください。",
+    "forms.cross_site": "このフォームはこのウェブサイト上からのみ送信できます。入力した内容は残っています。もう一度「送信する」を押してください。",
     "forms.err_name_required": "お名前を入力してください。",
     "forms.err_message_required": "お問い合わせ内容を入力してください。",
     "forms.err_email_invalid": "メールアドレスの形式が正しくありません。",
@@ -11371,6 +11376,8 @@
     "entries.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用、残り :left 語。",
     "entries.ai.again_pending": "公開する権限がありません — 翻訳し直した内容は承認待ちの変更になります。",
     "entries.ai.done_pending": "翻訳し直した内容は承認待ちの変更になります。",
+    "entries.ai.again_live": ":lang版は公開中です — 翻訳が終わるとすぐに新しい文章が閲覧者に表示されます。",
+    "entries.ai.done_live": "閲覧者には新しい文章が表示されています。",
     "catalog.ai.again_draft": "翻訳し直した内容は下書きとして保存されます — 「公開」を押すまで、お客様には以前の版が表示されます。",
     "catalog.ai.done_again": ":lang版を翻訳し直しました — AI語数 :words 語を使用。翻訳し直した内容は下書きとして保存され、「公開」を押すまでお客様には以前の版が表示されます。"
 }
