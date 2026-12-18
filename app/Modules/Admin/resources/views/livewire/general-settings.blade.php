@@ -23,7 +23,7 @@
     $examples = ['taxCode' => '0312345678', 'licenseNo' => '0312345678', 'licenseDate' => '14/03/2019', 'moitUrl' => 'http://online.gov.vn/Home/WebDetails/12345',
         'phone' => '0901 234 567', 'facebook' => 'https://facebook.com/tencongty', 'youtube' => 'https://youtube.com/@tencongty',
         'tiktok' => 'https://tiktok.com/@tencongty', 'instagram' => 'https://instagram.com/tencongty', 'linkedin' => 'https://linkedin.com/company/tencongty', 'zalo' => '0901 234 567'];
-    $placeholder = static fn (string $key): string => $examples[$key] ?? (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
+    $placeholder = static fn (string $key): string => isset($examples[$key]) ? __('admin.gs.ph.example', ['value' => $examples[$key]]) : (Lang::has('admin.gs.ph.'.$key) ? __('admin.gs.ph.'.$key) : '');
 
     $hintOf = static function (string $key) use ($province, $provinces): ?string {
         return match (true) {

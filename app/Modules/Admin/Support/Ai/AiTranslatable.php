@@ -80,17 +80,36 @@ interface AiTranslatable
     public function lock(): void;
 
     /**
-     * Write the version in $to (it holds nothing yet) from the answers: $values are the short fields to
-     * store (null: nothing in the source), $byId the body's translated texts by segment id. Returns the
-     * report's first line, how many body texts stayed in the source language, and the lines that close
-     * the report.
+     * Why the version in $to, which holds text, cannot be translated again now (a lang key), or null.
+     * Read before the AI is called and again under the item's lock (lock()) before it is written.
+     */
+    public function replaceRefusal(string $to): ?string;
+
+    /**
+     * A fingerprint of the version in $to as stored now, everything a save of it changes (its text,
+     * and where the item keeps an unpublished one, that too, each with its time): «Dịch lại bản X»
+     * runs only while it is still the one the member confirmed (AiTranslationRun::plan returns it,
+     * run() compares it before the AI is called and again under the item's lock).
+     *
+     * @phpstan-impure
+     */
+    public function version(string $to): string;
+
+    /**
+     * Write the version in $to from the answers: $values are the short fields to store (null: nothing
+     * in the source), $byId the body's translated texts by segment id. $replace: the version holds
+     * text, and the member confirmed it is replaced (it is then written as their own save of it would
+     * be, its link kept); else it holds nothing yet. Returns the report's first line, how many body
+     * texts stayed in the source language, and the lines that close the report. A replaced version is
+     * written even when nothing in it changes, so its fingerprint (version()) moves on. Throws
+     * AiWriteRefused when the version cannot take it for a reason the member can act on.
      *
      * @param  Saved  $saved
      * @param  array<string, string|null>  $values
      * @param  array<string, string>  $byId
      * @return Written
      */
-    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone): array;
+    public function write(string $from, string $to, array $saved, array $values, array $byId, int $fieldsDone, bool $replace = false): array;
 
     /**
      * The words of what differs by kind, as a lang key: `source` (nothing to send, :lang), `long` (too
