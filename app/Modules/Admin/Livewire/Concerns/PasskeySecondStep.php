@@ -95,7 +95,7 @@ trait PasskeySecondStep
     #[Locked]
     public bool $methodsOpen = false;
 
-    /** Whether the code shows under the passkey button: after a prompt was cancelled or refused the key. */
+    /** Whether the code comes first, the passkey a retry below it: after a prompt was cancelled or refused the key. */
     #[Locked]
     public bool $pkFallback = false;
 
@@ -296,6 +296,7 @@ trait PasskeySecondStep
         }
         // the challenge was used up by this answer: a fresh one for the next click
         $this->preparePasskey();
+        $this->focusField($this->codeFocusId());
 
         return $this->hasPasskey() ? null : $this->passkeyLeft();
     }
@@ -315,11 +316,14 @@ trait PasskeySecondStep
             return;
         }
 
+        // as after a refused key: a list opened meanwhile closes, so the line and the code show
         $this->pkMsg = 'cancel';
         $this->pkFallback = true;
+        $this->methodsOpen = false;
+        $this->focusField($this->codeFocusId());
     }
 
-    /** «Hủy, dùng mã thay thế»: the prompt is closed and the code shows under the button, with the cursor. */
+    /** «Hủy, dùng mã thay thế»: the prompt is closed and the code shows first, with the cursor. */
     public function passkeyCancel(): void
     {
         if ($this->phase !== 'code') {
