@@ -133,6 +133,17 @@
             </fieldset>
         @elseif (\App\Modules\Admin\Support\Builder\CategoryPicker::picks($block['type'], $prop))
             @include('admin::livewire.entries.partials.builder.category-picker')
+        @elseif (($spec['type'] ?? 'text') === 'html' && ($grouped ?? false))
+            {{-- formatted text is never shown as code in the builder's panel (board 27 f.isHtml): one button
+                 opens «Soạn thảo» (builder/prose) at this block --}}
+            <div class="flex min-w-0 flex-col gap-1.5" wire:key="pv-open-{{ $i }}-{{ $prop }}">
+                <span class="text-sm font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</span>
+                <div>
+                    <button type="button" class="pb-pv-open" x-on:click="openProse({{ $i }}, $el)" data-pv-open="{{ $i }}">
+                        <x-bs-admin::icon name="ri-edit-2" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.pv_open') }}
+                    </button>
+                </div>
+            </div>
         @else
             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null])
         @endif

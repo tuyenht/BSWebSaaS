@@ -533,7 +533,8 @@ it('deletes a large form\'s leads in batches, each in its own site transaction, 
     $contexts = 0;
     $deletes = [];
     DB::listen(function ($query) use (&$contexts, &$deletes): void {
-        if (str_contains($query->sql, 'set_config')) {
+        // the site context only: a counter write bounds its lock wait with set_config too
+        if (str_contains($query->sql, 'set_config') && ($query->bindings[0] ?? null) === 'app.current_site_id') {
             $contexts++;
         }
         if (str_starts_with($query->sql, 'delete from "form_submissions"')) {

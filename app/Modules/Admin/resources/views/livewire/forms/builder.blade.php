@@ -8,6 +8,11 @@
     $mailText = fn (array $emails): ?string => $emails === [] ? null
         : (count($emails) > 1 ? __('form_builder.mail_more', ['first' => $emails[0], 'n' => count($emails) - 1]) : $emails[0]);
 
+    $sorts = [];
+    foreach (\App\Modules\Admin\Livewire\Forms\FormList::SORTS as $key) {
+        $sorts[] = ['key' => $key, 'label' => __('form_builder.sort_'.$key)];
+    }
+
     $groups = [];
     foreach (\App\Modules\Admin\Livewire\Forms\FormList::TABS as $key) {
         $groups[] = ['key' => $key, 'label' => __('form_builder.tab_'.$key), 'count' => $tabCounts[$key] ?? 0];
@@ -62,13 +67,15 @@
             <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('form_builder.groups_label')" data-guide="tabs" />
 
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3">
-                <div class="min-w-0 flex-[1_1_12rem] text-body">
+                <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:flex-none min-[900px]:basis-[260px]">
                     <x-bs-admin::search id="forms-search" :label="__('form_builder.search_label')" :placeholder="__('form_builder.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($has)" :active-narrow="count($has) + ($tab !== 'all' ? 1 : 0)"
                     :results="__('form_builder.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+                <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== 'old'" set="setSort"
+                    class="min-[900px]:ms-auto max-[599.98px]:[&>button]:w-control max-[599.98px]:[&>button]:px-0 max-[599.98px]:[&_[data-sort-text]]:hidden" />
             </div>
 
             <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1 min-[900px]:hidden" :group="$groupLabel"
@@ -78,7 +85,7 @@
             @endif
 
             <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-                <x-bs-admin::list kind="facts" card-acts data-cols="forms" :label="__('form_builder.list_label')" busy="search,tab,has,clearFilters,clearSearch,removeHas">
+                <x-bs-admin::list kind="facts" card-acts data-cols="forms" :label="__('form_builder.list_label')" busy="search,tab,has,setSort,clearFilters,clearSearch,removeHas">
                     @if ($rows !== [])
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('form_builder.col_name') }}</x-bs-admin::list.cell>

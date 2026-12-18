@@ -15,6 +15,7 @@ use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
@@ -251,7 +252,8 @@ final class Inbox extends Component
     {
         $this->guardWrite();
         abort_unless(in_array($status, LeadListQuery::STATUSES, true), 422);
-        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->first();
+        // locked before it is read: a colleague moving the same lead waits, then reads the status this left
+        $lead = LeadListQuery::leads()->where('ulid', $ulid)->select(['id', 'ulid', 'status'])->lockForUpdate()->first();
         if ($lead === null) {
             $this->say(__('leads.gone'), 'error');
 
@@ -261,6 +263,7 @@ final class Inbox extends Component
             return;
         }
         $before = $lead->status;
+        app(LeadCounts::class)->idsChanging([(int) $lead->id], $status);
         $lead->forceFill(['status' => $status])->save();
         $message = match (true) {
             $status === 'spam' => __('leads.toast_spam'),
@@ -592,9 +595,17 @@ final class Inbox extends Component
         $asked = 0;
         foreach ($byStatus as $status => $ulids) {
             $asked += count($ulids);
-            // only a lead still in the status the action gave it: one a colleague changed since stays
-            $back += LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
-                ->update(['status' => $status, 'updated_at' => now()]);
+            // only a lead still in the status the action gave it: one a colleague changed since stays.
+            // Locked in id order before they are counted, so a colleague's undo of the same leads waits
+            // and then finds them moved.
+            $ids = array_values(LeadListQuery::leads()->whereIn('ulid', $ulids)->where('status', $op['set'])
+                ->orderBy('id')->lockForUpdate()->pluck('id')
+                ->map(static fn (mixed $id): int => Cast::int($id))->all());
+            if ($ids === []) {
+                continue;
+            }
+            app(LeadCounts::class)->idsChanging($ids, $status);
+            $back += FormSubmission::query()->whereIn('id', $ids)->update(['status' => $status, 'updated_at' => now()]);
         }
         if ($asked === 0) {
             return;
@@ -758,6 +769,7 @@ final class Inbox extends Component
         foreach ($targets as $lead) {
             $undo[$lead->ulid] = $lead->status;
         }
+        app(LeadCounts::class)->idsChanging(array_values($targets->map(fn (FormSubmission $lead): int => (int) $lead->id)->all()), $to);
         FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())->update(['status' => $to, 'updated_at' => now()]);
         $this->selected = [];
         $this->say(__($doneKey, ['count' => count($undo)]), 'success', ['items' => $undo, 'set' => $to]);

@@ -36,7 +36,7 @@ final readonly class SitePermissions
     }
 
     /**
-     * Signing in as one of a website's members («Đăng nhập dưới tên khách hàng»): the same check as
+     * Signing in as one of a website's members («Đăng nhập hỗ trợ»): the same check as
      * the link itself (SupportSignIn::assertStaff).
      */
     public function canImpersonate(mixed $user): bool
