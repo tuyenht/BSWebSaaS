@@ -154,17 +154,16 @@
                         <x-bs-admin::icon name="ri-loader-4" class="{{ $small }}" />{{ __('admin.int.cn.ai_busy') }}
                     </span>
                 @endif
-                @if ($dirty === [])
-                    {{-- board 5b: a locked button points at the one line that says why --}}
-                    <button type="button" wire:key="cn-publish-locked" class="{{ $btnLocked }}" aria-disabled="true" aria-describedby="cn-publish-why">
-                        <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
-                    </button>
-                @else
-                    <button type="button" wire:key="cn-publish" class="{{ $btnPrimary }}" wire:loading.attr="aria-busy" wire:target="publish"
-                            x-on:click="$bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: @js(__('admin.int.cn.confirm_ok', ['n' => $next])), cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' }).then(ok => ok && $wire.publish())">
-                        <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
-                    </button>
-                @endif
+                {{-- one button in both states (focus kept across the redraw): locked, it points at the one line that
+                     says why (board 5b). A click first sends the field just typed in (wire:model.blur), then asks
+                     only if there is something to publish; the number is read when asked. --}}
+                <button type="button" wire:key="cn-publish" class="{{ $dirty === [] ? $btnLocked : $btnPrimary }}"
+                        @if ($dirty === []) aria-disabled="true" aria-describedby="cn-publish-why" @endif
+                        data-cn-confirm="{{ __('admin.int.cn.confirm_ok', ['n' => $next]) }}"
+                        wire:loading.attr="aria-busy" wire:target="publish"
+                        x-on:click="$wire.$commit().then(() => $el.getAttribute('aria-disabled') !== 'true' && $bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: $el.dataset.cnConfirm, cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' })).then(ok => ok && $wire.publish())">
+                    <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
+                </button>
             </div>
             @if ($dirty === [])
                 <p id="cn-publish-why" class="{{ $why }}">

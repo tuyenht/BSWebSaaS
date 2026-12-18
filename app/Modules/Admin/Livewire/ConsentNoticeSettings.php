@@ -25,6 +25,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\MessageBag;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use InvalidArgumentException;
@@ -41,14 +42,17 @@ use Throwable;
  * tally, ConsentChoiceTally::shares — never a live count).
  *
  * The words typed are kept per language in the form and as the member's draft (ConsentNoticeDraft, for
- * the preview) until published; switching languages loses nothing. A blank field is valid: the bar
+ * the preview and a fresh open) until published, with the published words they were typed over;
+ * switching languages or reopening the page loses nothing, and a fresh open takes a colleague's newer
+ * words into every part the member did not change (a part both changed: the conflict, as on publish). A blank field is valid: the bar
  * shows the platform's words for it. The published words and the typed ones are held in one shape, the
- * member's own words (own()): a blank part, or one holding the platform's own words, reads as ''. So
+ * member's own words (own()): trimmed; a blank part, or one holding the platform's own words, reads as ''. So
  * comparing, reloading, publishing and the AI all read the same truth, and the platform's words a
  * snapshot stores for a blank part never come back as typed text. Every request needs settings.manage
  * (boot()); publishing, the privacy page and the AI are refused to a support session (read only).
  * Publishing names the number the member confirmed: another publish meanwhile is refused with its
- * author and time, the typed words kept; with nothing changed it is refused and its button locked.
+ * author and time, the typed words kept; with nothing changed it is refused and its button marked locked
+ * (still one focusable button: a click first sends the field just typed in).
  */
 final class ConsentNoticeSettings extends Component
 {
@@ -128,11 +132,7 @@ final class ConsentNoticeSettings extends Component
         $this->tab = $this->source;
         $this->policy = app(PrivacyPolicyLink::class)->chosen() ?? '';
         $this->readPublished();
-        $drafts = app(ConsentNoticeDraft::class);
-        foreach ($this->langs as $locale) {
-            $draft = $drafts->get($locale);
-            $this->text[$locale] = $draft === null ? $this->published[$locale] : self::fields($draft);
-        }
+        $this->readDrafts();
         if (AiGateway::enabled(AiTask::Translate) && count($this->langs) > 1) {
             $this->aiLeft = app(AiWordQuota::class)->state()['left'];
         }
@@ -188,6 +188,7 @@ final class ConsentNoticeSettings extends Component
         }
         $this->done = '';
         $this->checkField($locale, $part);
+        $this->recount();
         $this->keepDraft($locale);
     }
 
@@ -315,6 +316,7 @@ final class ConsentNoticeSettings extends Component
                 $drafts->forget($locale);
             }
         }
+        $this->recount();
     }
 
     /** «Bỏ thay đổi» of the leave dialog: the published words back, the drafts dropped. */
@@ -377,6 +379,7 @@ final class ConsentNoticeSettings extends Component
                 $this->checkField($to, $part);
             }
         }
+        $this->recount();
         $this->keepDraft($to);
     }
 
@@ -473,12 +476,74 @@ final class ConsentNoticeSettings extends Component
         $this->next = $notices->nextVersion();
     }
 
-    /** Checks one field's length; true when it fits (its error cleared). */
+    /**
+     * The member's kept drafts into the form (mount), over the newest published words: a part the member
+     * changed keeps the words typed, every other part takes the newest published words. A part a
+     * colleague published differently since, that the member changed too, is never written over
+     * silently: that language keeps the words it was typed over and the number then, so publishing is
+     * refused, and the colleague's publish is shown (the conflict) until «Tải lại bản mới nhất».
+     */
+    private function readDrafts(): void
+    {
+        $drafts = app(ConsentNoticeDraft::class);
+        $kept = [];
+        $stale = null;
+        foreach ($this->langs as $locale) {
+            $this->text[$locale] = $this->published[$locale];
+            $held = $drafts->held($locale);
+            if ($held === null) {
+                continue;
+            }
+            $kept[] = $locale;
+            $typed = self::fields($held['text']);
+            $mine = self::own($locale, $typed);
+            $base = self::own($locale, $held['base']);
+            $newest = $this->published[$locale];
+            $clash = false;
+            foreach (array_keys(self::FIELDS) as $part) {
+                if ($mine[$part] === $base[$part]) {
+                    continue;   // not changed by the member: the newest words
+                }
+                $this->text[$locale][$part] = $typed[$part];
+                $clash = $clash || ($newest[$part] !== $base[$part] && $newest[$part] !== $mine[$part]);
+            }
+            if ($clash) {
+                $this->published[$locale] = $base;
+                $stale = $held['next'];
+            }
+        }
+        if ($stale !== null) {
+            $this->next = $stale;
+            $newest = app(ConsentNotices::class)->versions(1)[0] ?? null;
+            if ($newest !== null) {
+                $this->conflict = ['version' => $newest['version'], 'time' => $this->clock($newest['published_at']), 'author' => $newest['author'] ?? ''];
+            }
+        }
+        foreach ($kept as $locale) {
+            if ($this->changed($locale)) {
+                $this->keepDraft($locale);
+            } else {
+                $drafts->forget($locale);
+            }
+        }
+    }
+
+    /** After a publish refused for too-long fields: how many are still too long (the red strip). */
+    private function recount(): void
+    {
+        if ($this->invalid > 0) {
+            $bag = $this->getErrorBag();
+            $keys = $bag instanceof MessageBag ? $bag->keys() : [];
+            $this->invalid = count(array_filter($keys, fn (mixed $key): bool => str_starts_with(Cast::string($key), 'text.')));
+        }
+    }
+
+    /** Checks one field's length, without the spaces around it; true when it fits (its error cleared). */
     private function checkField(string $locale, string $part): bool
     {
         $key = 'text.'.$locale.'.'.$part;
         $this->resetErrorBag($key);
-        $value = $this->text[$locale][$part] ?? '';
+        $value = trim($this->text[$locale][$part] ?? '');
         $max = self::FIELDS[$part];
         if (mb_strlen($value) <= $max) {
             return true;
@@ -493,7 +558,7 @@ final class ConsentNoticeSettings extends Component
     private function keepDraft(string $locale): void
     {
         try {
-            app(ConsentNoticeDraft::class)->put($locale, $this->text[$locale]);
+            app(ConsentNoticeDraft::class)->put($locale, $this->text[$locale], $this->published[$locale] ?? self::fields([]), $this->next);
         } catch (InvalidArgumentException) {
             // too long to keep: the field's own error says so; the form still holds the words
         }
@@ -511,8 +576,9 @@ final class ConsentNoticeSettings extends Component
     }
 
     /**
-     * The member's own words of $locale in $text: exactly the edited parts, '' for a part that is blank
-     * or holds the platform's own words for it (the bar shows those words either way).
+     * The member's own words of $locale in $text: exactly the edited parts without the spaces around
+     * them, '' for a part that is blank or holds the platform's own words for it (the bar shows those
+     * words either way).
      *
      * @param  array<mixed>  $text
      * @return array<string, string>
@@ -522,9 +588,8 @@ final class ConsentNoticeSettings extends Component
         $defaults = ConsentNotices::defaultText($locale);
         $own = self::fields($text);
         foreach ($own as $part => $value) {
-            if (trim($value) === '' || $value === ($defaults[$part] ?? null)) {
-                $own[$part] = '';
-            }
+            $value = trim($value);
+            $own[$part] = $value === ($defaults[$part] ?? null) ? '' : $value;
         }
 
         return $own;

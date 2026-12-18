@@ -250,6 +250,117 @@ it('after «Tải lại bản mới nhất» takes a colleague\'s words into the
     expect($rows)->toBe(['vi:2:Chữ của người khác', 'en:3:My English title']);
 });
 
+it('on a fresh open takes a colleague\'s words into the parts the member\'s kept draft did not change, and publishes both', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.body', 'Thân bài của người khác')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSet('text.vi.title', 'Tiêu đề của tôi')
+            ->assertSet('text.vi.body', 'Thân bài của người khác')
+            ->assertSet('conflict', null)
+            ->assertSet('next', '3');
+        // the preview reads the same words as the form
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toMatchArray(['title' => 'Tiêu đề của tôi', 'body' => 'Thân bài của người khác']);
+        $c->call('publish')->assertHasNoErrors()->assertSee('Đã xuất bản bản 3.');
+    });
+    $rows = array_map(fn (object $r): string => $r->version.':'.json_decode($r->text, true)['title'].' / '.json_decode($r->text, true)['body'], cnsetRows());
+    expect($rows)->toBe(['2:Website dùng cookie / Thân bài của người khác', '3:Tiêu đề của tôi / Thân bài của người khác']);
+});
+
+it('on a fresh open shows the colleague\'s publish when the member\'s kept draft changed the same part, and writes nothing over it until reloaded', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của Ngọc')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSee('Trần Thị Bích Ngọc vừa xuất bản bản 2 lúc')
+            ->assertSee('Tải lại bản mới nhất')
+            ->assertSet('text.vi.title', 'Tiêu đề của tôi');
+        $c->call('publish')->assertSee('Trần Thị Bích Ngọc vừa xuất bản bản 2 lúc');
+        expect(cnsetRows())->toHaveCount(1);
+
+        $c->call('reloadLatest')
+            ->assertSet('conflict', null)
+            ->assertSet('next', '3')
+            ->assertSet('text.vi.title', 'Tiêu đề của tôi')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertSee('Đã xuất bản bản 3.');
+    });
+    $rows = array_map(fn (object $r): string => $r->version.':'.json_decode($r->text, true)['title'], cnsetRows());
+    expect($rows)->toBe(['2:Tiêu đề của Ngọc', '3:Tiêu đề của tôi']);
+});
+
+it('reads a kept draft without the words it was typed over as no draft, so it never writes them back', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.body', 'Thân bài của người khác')->call('publish')->assertHasNoErrors());
+    app(Tenancy::class)->enter(1, function () use ($me): void {
+        test()->actingAs($me);
+        app(ConsentNoticeDraft::class)->put('vi', ['title' => 'Cũ', 'body' => '']);
+    });
+    cnsetOpen($me, fn (Testable $c) => $c->assertSet('text.vi.title', '')->assertSet('text.vi.body', 'Thân bài của người khác'));
+});
+
+it('counts spaces around the words as no change and publishes the words without them', function (): void {
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c): void {
+        $c->set('text.vi.accept', __('storefront.cookie.accept', [], 'vi').' ')
+            ->assertSeeHtml('data-cn-dirty="0"')
+            ->set('text.vi.title', '  Tiêu đề riêng ')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertSet('text.vi.title', 'Tiêu đề riêng')
+            ->set('text.vi.title', 'Tiêu đề riêng ')
+            ->assertSeeHtml('data-cn-dirty="0"');
+    });
+    $rows = cnsetRows();
+    expect($rows)->toHaveCount(1)
+        ->and(json_decode($rows[0]->text, true)['title'])->toBe('Tiêu đề riêng')
+        ->and(json_decode($rows[0]->text, true)['accept'])->toBe(__('storefront.cookie.accept', [], 'vi'));
+});
+
+it('counts again the fields still too long after «Tải lại bản mới nhất» or a fix', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    $long = str_repeat('Rất dài ', 9);   // 72 characters
+    app(Tenancy::class)->enter(1, function () use ($other, $long): void {
+        test()->actingAs($other);
+        app(ConsentNotices::class)->publishAll(['vi' => ['title' => $long]]);
+    });
+    cnsetOpen($me, function (Testable $c) use ($me, $other, $long): void {
+        $c->set('text.en.title', $long)->set('text.en.body', str_repeat('x', 300))
+            ->call('publish')
+            ->assertSet('invalid', 3);
+        $c->set('text.en.body', '')->assertSet('invalid', 2)->assertSee('Chưa xuất bản được — sửa 2 ô bên dưới.');
+        test()->actingAs($other);
+        app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'Ngắn']]);
+        test()->actingAs($me);
+        $c->call('reloadLatest')
+            ->assertSet('text.vi.title', 'Ngắn')
+            ->assertSet('invalid', 1)
+            ->assertSee('Chưa xuất bản được — sửa 1 ô bên dưới.');
+    });
+});
+
+it('keeps one publish button, focusable, that sends the words still in a field before it asks', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $locked = $c->html();
+        $c->set('text.vi.title', 'Tiêu đề riêng');
+        $live = $c->html();
+        foreach ([$locked, $live] as $html) {
+            expect(substr_count($html, 'wire:key="cn-publish"'))->toBe(1)
+                ->and($html)->not->toContain('cn-publish-locked')
+                ->and($html)->toContain('$wire.$commit()')
+                ->and($html)->toContain('data-cn-confirm="Xuất bản bản 2"');
+        }
+        expect($locked)->toContain('aria-disabled="true" aria-describedby="cn-publish-why"')
+            ->and($live)->not->toContain('aria-describedby="cn-publish-why"');
+    });
+});
+
 it('says plainly that publishing failed when a language was switched off meanwhile, keeping the words', function (): void {
     cnsetEnglish();
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {
