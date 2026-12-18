@@ -93,6 +93,23 @@ final readonly class TrialRules
         return $this->limit(self::FORM_LEADS);
     }
 
+    /**
+     * formLeadsMonthly() as SQL, for a screen that reads it inside a statement it runs anyway (no round trip of
+     * its own); formLeadsMonthlyFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function formLeadsMonthlyExpression(): array
+    {
+        return $this->entitlement->featureValueExpression(self::FORM_LEADS);
+    }
+
+    /** formLeadsMonthly() from what formLeadsMonthlyExpression() yielded. */
+    public function formLeadsMonthlyFrom(mixed $stored): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, self::FORM_LEADS));
+    }
+
     /** Whether the website's plan lets search engines find it (the website's own «Cho Google tìm thấy» setting comes on top, SiteSeo). */
     public function indexable(): bool
     {

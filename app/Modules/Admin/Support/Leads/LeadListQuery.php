@@ -240,12 +240,24 @@ final class LeadListQuery
      */
     public function tabCounts(): array
     {
+        return $this->tabCountsAnd(null)[0];
+    }
+
+    /**
+     * tabCounts(), and the value of the scalar SQL $also (its SQL and bindings) read in the same statement, so a
+     * screen adds no round trip for it (the trial's lead-email cap on «Khách liên hệ»).
+     *
+     * @param  array{0: string, 1: list<int|string>}|null  $also
+     * @return array{0: array<string, int>, 1: mixed}
+     */
+    public function tabCountsAnd(?array $also): array
+    {
         $parts = [];
         foreach ([...self::TABS, self::TRASH] as $tab) {
             $parts[$tab] = $this->group($tab);
         }
 
-        return $this->bounded($parts);
+        return $this->boundedAnd($parts, $also);
     }
 
     /** The group's count with no search and no condition ("Tìm thấy N trong M liên hệ"). */
@@ -594,6 +606,18 @@ final class LeadListQuery
      */
     private function bounded(array $parts): array
     {
+        return $this->boundedAnd($parts, null)[0];
+    }
+
+    /**
+     * bounded(), and the scalar SQL $also read in the same statement.
+     *
+     * @param  array<string, Builder<FormSubmission>>  $parts
+     * @param  array{0: string, 1: list<int|string>}|null  $also
+     * @return array{0: array<string, int>, 1: mixed}
+     */
+    private function boundedAnd(array $parts, ?array $also): array
+    {
         $select = [];
         $bindings = [];
         $keys = array_keys($parts);
@@ -602,12 +626,16 @@ final class LeadListQuery
             $select[] = '(select count(*) from ('.$rows->toSql().") as bounded) as c{$i}";
             $bindings = [...$bindings, ...$rows->getBindings()];
         }
+        if ($also !== null) {
+            $select[] = "({$also[0]}) as also_value";
+            $bindings = [...$bindings, ...$also[1]];
+        }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
         $out = [];
         foreach ($keys as $i => $key) {
             $out[$key] = Cast::int($row["c{$i}"] ?? 0);
         }
 
-        return $out;
+        return [$out, $row['also_value'] ?? null];
     }
 }

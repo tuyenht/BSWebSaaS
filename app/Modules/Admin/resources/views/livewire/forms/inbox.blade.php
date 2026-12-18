@@ -248,6 +248,27 @@
         </x-bs-admin::alert>
     @endforeach
 
+    {{-- Board 16's trial strip: the month's free lead emails near their cap (info) or used up (warning). New
+         leads are still kept and listed; only the email stops until the next month's first day. The website's
+         owner gets «Xem gói nâng cấp» (the plan lock's way to a higher plan), any other member the line asking
+         the owner. Not on the error card. --}}
+    @if ($trialMail !== null)
+        <x-bs-admin::alert :color="$trialMail['out'] ? 'warning' : 'info'" role="status" data-state="trial-mail" :data-k="$trialMail['out'] ? 'out' : 'near'">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <x-bs-admin::icon :name="$trialMail['out'] ? 'ri-mail-forbid' : 'ri-mail-send'" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                <span class="min-w-0 flex-[1_1_260px] [overflow-wrap:anywhere]">
+                    <b>{{ __($trialMail['out'] ? 'leads.trial_out_title' : 'leads.trial_near_title', ['used' => $trialMail['used'], 'cap' => $trialMail['cap'], 'month' => $trialMail['month'], 'month_name' => $trialMail['monthName']]) }}</b>
+                    {{ __($trialMail['out'] ? 'leads.trial_out_text' : 'leads.trial_near_text', ['left' => $trialMail['left'], 'date' => $trialMail['next']]) }}
+                </span>
+                @if ($trialMail['owner'])
+                    <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" />
+                @else
+                    <span>{{ __('leads.trial_ask') }}</span>
+                @endif
+            </div>
+        </x-bs-admin::alert>
+    @endif
+
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">

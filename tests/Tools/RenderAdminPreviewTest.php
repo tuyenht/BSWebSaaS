@@ -459,6 +459,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="form-off"');
     file_put_contents($dir.'/leads-form-off.html', $html);
     app(Tenancy::class)->enter(1, fn () => $contact->update(['status' => 'active']));
+    // The trial strip (board 16): nine of the month's lead emails counted, near a cap of 10 and used up at 9.
+    $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 7)));
+    foreach (['leads-trial-near' => 10, 'leads-trial-out' => 9] as $name => $cap) {
+        DB::connection('pgsql_admin')->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
+        expect($html)->toContain('data-state="trial-mail"');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereIn('id', $extra)->delete());
 
     // Khối dùng chung: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.
     $footerBlock = app(Tenancy::class)->enter(1, function (): ContentBlock {
@@ -2284,5 +2294,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 222);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 224);
 });

@@ -64,17 +64,68 @@ final readonly class TrialLeadMails
     }
 
     /**
-     * Whether this month's lead emails are used up: the next lead would be kept without its email. For the
-     * admin to tell the owner (no screen shows it yet). False on every plan without a cap.
+     * Whether this month's lead emails are used up: the next lead would be kept without its email. False on
+     * every plan without a cap.
      */
     public function usedUp(): bool
     {
-        $limit = $this->trial->formLeadsMonthly();
-        if ($limit >= FeatureRegistry::LIMIT_MAX) {
-            return false;
-        }
+        $month = $this->thisMonth();
 
-        return $this->received($this->monthOf(CarbonImmutable::now()), $limit, null) >= max(0, $limit);
+        return $month !== null && $month['used'] >= $month['cap'];
+    }
+
+    /**
+     * This month's lead emails, for the notice on «Khách liên hệ»: the leads counted so far exactly as allows()
+     * counts them (never past the cap, so `used` equals `cap` once the next lead would go without its email),
+     * the cap (a negative one read as 0), and the month's first moment and the next month's, in the website's
+     * time zone. Null on every plan without a cap. One query for the cap, then at most two bounded counts.
+     *
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    public function thisMonth(): ?array
+    {
+        return $this->monthUnder($this->trial->formLeadsMonthly());
+    }
+
+    /**
+     * The cap as SQL, for a screen that reads it inside a statement it runs anyway, so a plan without a cap
+     * costs that screen no query (TrialRules::formLeadsMonthlyExpression); thisMonthFrom() takes what it yielded.
+     *
+     * @return array{0: string, 1: list<int|string>}
+     */
+    public function capExpression(): array
+    {
+        return $this->trial->formLeadsMonthlyExpression();
+    }
+
+    /**
+     * thisMonth() with the cap already read through capExpression(): no query on a plan without a cap.
+     *
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    public function thisMonthFrom(mixed $storedCap): ?array
+    {
+        return $this->monthUnder($this->trial->formLeadsMonthlyFrom($storedCap));
+    }
+
+    /**
+     * @return array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null
+     */
+    private function monthUnder(int $limit): ?array
+    {
+        if ($limit >= FeatureRegistry::LIMIT_MAX) {
+            return null;
+        }
+        $cap = max(0, $limit);
+        $month = $this->monthOf(CarbonImmutable::now());
+        $zone = $this->time->zone();
+
+        return [
+            'used' => $this->received($month, $cap, null),
+            'cap' => $cap,
+            'from' => $month[0]->setTimezone($zone),
+            'until' => $month[1]->setTimezone($zone),
+        ];
     }
 
     /**

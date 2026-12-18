@@ -17,6 +17,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
@@ -702,7 +703,9 @@ final class Inbox extends Component
             $read = DB::transaction(function () use ($canManage): array {
                 [$forms, $hidden] = $this->knownForms();
                 $list = $this->listQuery($forms, $hidden);
-                $counts = $list->tabCounts();
+                $trialMails = app(TrialLeadMails::class);
+                // the trial's lead-email cap read in the same statement: a plan without one costs no query
+                [$counts, $storedCap] = $list->tabCountsAnd($trialMails->capExpression());
                 $rows = $list->rows($this->tab, $this->until, self::PAGE, self::MAX_ROWS);
                 $open = $this->lead !== '' ? ($rows->firstWhere('ulid', $this->lead) ?? $this->findLead($this->lead, $hidden)) : $rows->first();
                 // the lead's «Tệp đính kèm», in the order they came: one read, none when its row
@@ -726,12 +729,13 @@ final class Inbox extends Component
                     'any' => $any,
                     // «Xem trang Liên hệ» on the empty card: a page visitors open the contact form on
                     'contactPage' => $any ? null : $this->contactPage($forms),
+                    'trialMail' => $this->trialMail($trialMails->thisMonthFrom($storedCap)),
                 ];
             });
         } catch (QueryException $e) {
             report($e);
             $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
-                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'failed' => true];
+                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'trialMail' => null, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
@@ -751,6 +755,7 @@ final class Inbox extends Component
             'picked' => $read['picked'],
             'empty' => ! $read['any'],
             'contactPage' => $read['contactPage'],
+            'trialMail' => $read['trialMail'],
             'failed' => $read['failed'] ?? false,
             'canManage' => $canManage,
             'support' => app(SupportSession::class)->active(),
@@ -976,6 +981,39 @@ final class Inbox extends Component
         $view->title(__('leads.title'));
 
         return $view;
+    }
+
+    /**
+     * Board 16's trial strip: on a plan that caps the month's lead emails (the trial's 50), «Sắp hết» from 90%
+     * of it (45 of 50) and «Đã hết» once the next lead would go without its email; null below that and on every
+     * plan without a cap. The website's owner gets «Xem gói nâng cấp», any other member the line asking the
+     * owner. $month is TrialLeadMails::thisMonthFrom(), counted as the lead email itself counts.
+     *
+     * @param  array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null  $month
+     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool}|null
+     */
+    private function trialMail(?array $month): ?array
+    {
+        if ($month === null) {
+            return null;
+        }
+        ['used' => $used, 'cap' => $cap] = $month;
+        $out = $used >= $cap;
+        if (! $out && $used * 10 < $cap * 9) {
+            return null;
+        }
+        $named = $month['from']->locale(app()->getLocale());
+
+        return [
+            'out' => $out,
+            'used' => $used,
+            'cap' => $cap,
+            'left' => max(0, $cap - $used),
+            'month' => $month['from']->month,
+            'monthName' => $named instanceof CarbonImmutable ? $named->isoFormat('MMMM') : (string) $month['from']->month,
+            'next' => $month['until']->format('d/m'),
+            'owner' => $this->actingUser()->hasRole('owner'),
+        ];
     }
 
     private function actingUser(): User
