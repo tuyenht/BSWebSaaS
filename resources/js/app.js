@@ -28,6 +28,7 @@ import './admin-lazy.js';
 
 // The shared name-column rule of table-style lists (window.bsListFold): side columns fold under the name.
 import './admin-list-fold.js';
+import './admin-list-tools.js';
 
 // A shared list's states (Alpine.data 'bsListState'): a list request that did not come back gives way to
 // «Chưa tải được danh sách … Thử lại».

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Console;
 
 use App\Modules\Shared\Contracts\CounterReconciler;
+use App\Modules\Shared\Contracts\SubjectCounterReconciler;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
@@ -30,6 +31,8 @@ use Throwable;
  *   counted change). A change committed before that statement is in both figures, one committed
  *   after it adds itself on top of the correction: never lost, and an upload is never kept waiting
  *   by the recount. Only totals that differ are written, so a second run reports 0.
+ * - A reconciler of day buckets (Shared\Contracts\SubjectCounterReconciler) is recounted the same
+ *   way for each subject it names (the recent days), then its rows older than those are removed.
  * - A website that fails is logged (Log::error) and skipped; the others are still reconciled, and
  *   the command then exits non-zero so the scheduler's failure hooks see it.
  */
@@ -39,7 +42,7 @@ final class ReconcileCounters extends Command
     protected $signature = 'counters:reconcile {--chunk=5000 : Rows counted per step}';
 
     #[\Override]
-    protected $description = "Recount every website's running totals (media storage…) and correct the stored ones (safe to re-run)";
+    protected $description = "Recount every website's running totals (media storage, pages, posts, products, leads…) and correct the stored ones (safe to re-run)";
 
     public function handle(Tenancy $tenancy): int
     {
@@ -54,9 +57,13 @@ final class ReconcileCounters extends Command
             $sites++;
             try {
                 foreach ($reconcilers as $reconciler) {
-                    $looks = $tenancy->enter($siteId, fn (): bool => $this->drifted($reconciler, $chunk));
-                    if ($looks) {
-                        $corrected += $tenancy->enter($siteId, fn (): int => $this->correct($reconciler, $siteId));
+                    $subjects = $reconciler instanceof SubjectCounterReconciler ? $tenancy->enter($siteId, fn (): array => $reconciler->subjects()) : [0];
+                    $drifted = $tenancy->enter($siteId, fn (): array => array_values(array_filter($subjects, fn (int $subject): bool => $this->drifted($reconciler, $chunk, $subject))));
+                    if ($drifted !== []) {
+                        $corrected += $tenancy->enter($siteId, fn (): int => array_sum(array_map(fn (int $subject): int => $this->correct($reconciler, $siteId, $subject), $drifted)));
+                    }
+                    if ($reconciler instanceof SubjectCounterReconciler) {
+                        $tenancy->enter($siteId, fn (): int => app(SiteCounters::class)->prune($reconciler->metrics(), min($subjects)));
                     }
                 }
             } catch (Throwable $e) {
@@ -76,11 +83,11 @@ final class ReconcileCounters extends Command
         return self::SUCCESS;
     }
 
-    /** Whether the current website's stored totals differ from a lock-free recount. */
-    private function drifted(CounterReconciler $reconciler, int $chunk): bool
+    /** Whether the current website's stored totals (of one subject) differ from a lock-free recount. */
+    private function drifted(CounterReconciler $reconciler, int $chunk, int $subject): bool
     {
-        $actual = $reconciler->count($chunk);
-        $stored = app(SiteCounters::class)->read($reconciler->metrics())['values'];
+        $actual = $reconciler->count($chunk, $subject);
+        $stored = app(SiteCounters::class)->read($reconciler->metrics(), null, $subject)['values'];
         foreach ($reconciler->metrics() as $metric) {
             if (($actual[$metric] ?? 0) !== ($stored[$metric] ?? 0)) {
                 return true;
@@ -91,14 +98,16 @@ final class ReconcileCounters extends Command
     }
 
     /** Recount the current website's totals against the stored ones in one snapshot and add each difference, logging it. */
-    private function correct(CounterReconciler $reconciler, int $siteId): int
+    private function correct(CounterReconciler $reconciler, int $siteId, int $subject): int
     {
         $counters = app(SiteCounters::class);
         $fixed = 0;
-        foreach ($counters->drift($reconciler->metrics(), $reconciler->recount()) as $metric => $seen) {
+        foreach ($counters->drift($reconciler->metrics(), $reconciler->recount($subject), $subject) as $metric => $seen) {
             if ($seen['true'] !== $seen['stored']) {
-                Log::warning('Site counter drifted', ['site_id' => $siteId, 'metric' => $metric, 'from' => $seen['stored'], 'to' => $seen['true']]);
-                $counters->add($metric, $seen['true'] - $seen['stored']);
+                // the day (or other subject) only for the counters kept per subject
+                $where = $reconciler instanceof SubjectCounterReconciler ? ['subject' => $subject] : [];
+                Log::warning('Site counter drifted', ['site_id' => $siteId, 'metric' => $metric, ...$where, 'from' => $seen['stored'], 'to' => $seen['true']]);
+                $counters->add($metric, $seen['true'] - $seen['stored'], $subject);
                 $fixed++;
             }
         }
