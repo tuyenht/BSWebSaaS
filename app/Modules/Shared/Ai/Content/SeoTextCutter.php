@@ -210,9 +210,10 @@ final class SeoTextCutter
             $kept = (string) preg_replace(self::TRAILING, '', $kept);
             $space = mb_strrpos($kept, ' ');
             $last = mb_substr($kept, $space === false ? 0 : $space + 1);
-            // a linking word is one written in lower case, or any case in a Title Case text («… with Plan A»
-            // keeps its «A»; «… Team In The» loses «In The»)
-            if ($space === false || (! $titleCase && $last !== mb_strtolower($last)) || ! in_array(mb_strtolower($last), $linking, true)) {
+            // a linking word is one written in lower case, or any case in a Title Case text, except a lone
+            // capital that names a variant («… With Plan A» and «… with Plan A» keep their «A»; «… Team In The»
+            // loses «In The»)
+            if ($space === false || (($titleCase ? mb_strlen($last) === 1 : true) && $last !== mb_strtolower($last)) || ! in_array(mb_strtolower($last), $linking, true)) {
                 break;
             }
             $kept = mb_substr($kept, 0, $space);

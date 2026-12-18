@@ -151,3 +151,8 @@ it('cuts Thai the same way whether the language code carries a region or not', f
     expect(SeoTextCutter::fit($thai, [30, 60], 'th-TH', true))->toBe(SeoTextCutter::fit($thai, [30, 60], 'th', true))
         ->and(TranslationLint::length(SeoTextCutter::fit($thai, [30, 60], 'th-TH', true)))->toBeGreaterThanOrEqual(30);
 });
+
+it('keeps a lone capital that names a variant in a Title Case or all-caps title', function (): void {
+    expect(SeoTextCutter::fit('Compare Pricing Options Between Every Tier With Plan A Tomorrowland', [30, 60], 'en', true))->toEndWith('With Plan A')
+        ->and(SeoTextCutter::fit('COMPARE PRICING OPTIONS BETWEEN EVERY TIER WITH PLAN A TOMORROWLAND', [30, 60], 'en', true))->toEndWith('WITH PLAN A');
+});
