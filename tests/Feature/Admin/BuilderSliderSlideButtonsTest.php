@@ -1,0 +1,127 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * «Băng chuyển ảnh» in the builder (board 27): each slide's card in «Nội dung» holds the slide's own
+ * buttons (label and what the button does), and the band has none. A block saved with one pair of
+ * buttons for the whole band opens with them on each slide and is saved that way; changing slide 2's
+ * button changes slide 2 only. Each card names its place (data-pb-item) so a slide chosen on the page
+ * marks its card and a card chosen here shows its slide. A new block holds no band button.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+});
+
+function bssMember(array $permissions = ['entries.view', 'entries.create', 'entries.edit.any']): User
+{
+    $user = User::factory()->create();
+    grantRole($user, 'bss-editor-'.count($permissions), $permissions);
+
+    return $user->fresh() ?? $user;
+}
+
+function bssPage(User $by): Entry
+{
+    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $by->id, 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang chủ', 'slug' => 'trang-chu', 'status' => 'draft', 'body' => ['blocks' => [
+        ['type' => 'hero_slider', 'props' => [
+            'slides' => [['heading' => 'Một'], ['heading' => 'Hai']],
+            'cta_label' => 'Báo giá', 'cta_url' => '/lien-he',
+            'autoplay' => 0, 'overlay' => 60,
+        ]],
+    ]]]);
+
+    return $entry->fresh() ?? $entry;
+}
+
+function bssOpen(User $member, Entry $page): Testable
+{
+    return Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])->call('openBuilder')->assertSet('builderOpen', true);
+}
+
+/** @return array<string, mixed> */
+function bssStored(Entry $page): array
+{
+    return EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks'][0]['props'];
+}
+
+it('opens a band-button slider with the buttons on each slide and saves that shape', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+
+        $c = bssOpen($member, $page)
+            ->assertSet('blocks.0.props.slides.0.cta_label', 'Báo giá')
+            ->assertSet('blocks.0.props.slides.1.cta_label', 'Báo giá')
+            ->assertSet('blocks.0.props.slides.1.cta_url', '/lien-he')
+            ->assertSeeHtml('data-pb-item="0.slides.1"')
+            // each slide's card has its own button fields; the band has none
+            ->assertSeeHtml('blocks.0.props.slides.1.cta_label')
+            ->assertSeeHtml('blocks.0.props.slides.1.cta2_label')
+            ->assertDontSeeHtml('wire:model="blocks.0.props.cta_label"');
+        expect($c->get('blocks.0.props'))->not->toHaveKey('cta_label');
+
+        // slide 2's button is its own
+        $c->set('blocks.0.props.slides.1.cta_label', 'Xem mẫu khuôn')->call('save')->assertHasNoErrors();
+
+        $stored = bssStored($page);
+        expect($stored)->not->toHaveKeys(['cta_label', 'cta_url', 'cta2_label', 'cta2_url'])
+            ->and($stored['slides'][0]['cta_label'])->toBe('Báo giá')
+            ->and($stored['slides'][1]['cta_label'])->toBe('Xem mẫu khuôn')
+            ->and($stored['slides'][1]['heading'])->toBe('Hai');
+    });
+});
+
+it('gives a new slider no band button, and a new slide its own blank buttons', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+        $c = bssOpen($member, $page);
+
+        $at = $c->call('addBlock', 'hero_slider')->get('blocks');
+        $added = end($at);
+        expect($added['props'])->not->toHaveKeys(['cta_label', 'cta_url', 'cta2_label', 'cta2_url']);
+
+        $c->call('addItem', 0, 'slides');
+        expect($c->get('blocks.0.props.slides.2'))->toMatchArray(['cta_label' => '', 'cta2_label' => '']);
+    });
+});
+
+it('does not change a slide for a member who lost the right to edit', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+        $c = bssOpen($member, $page);
+
+        $member->roles()->firstOrFail()->revokePermissionTo('entries.edit.any');
+
+        try {
+            $c->call('addItem', 0, 'slides');
+        } catch (Throwable) {
+            // refused: either way the form keeps its two slides
+        }
+        try {
+            $c->set('blocks.0.props.slides.1.cta_label', 'Đổi')->call('save');
+        } catch (Throwable) {
+            // refused: either way nothing is stored
+        }
+
+        $stored = bssStored($page);
+        expect($stored['slides'])->toHaveCount(2)
+            ->and($stored)->toHaveKey('cta_label')
+            ->and($stored['slides'][1])->not->toHaveKey('cta_label');
+    });
+});

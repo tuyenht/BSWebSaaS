@@ -1,0 +1,156 @@
+<?php
+
+use App\Modules\Shared\Support\BuilderPreview;
+use App\Modules\Theme\Components\SlideButtons;
+use Illuminate\Support\Facades\View;
+
+/*
+ * Each slide of the home slider («Băng chuyển ảnh») holds its own two buttons; a blank label is no
+ * button on that slide. A block saved in the older shape (one pair of buttons for the whole band)
+ * keeps showing them on every slide that holds none of its own, and SlideButtons::move gives each
+ * slide its copy and drops the band's, so the page shows the same buttons before and after. In the
+ * page builder's preview nothing turns by itself and each slide names its place in the block's list.
+ */
+
+/**
+ * @param  list<array<string, mixed>>  $slides
+ * @param  array<string, mixed>  $props
+ */
+function ownButtonsSlider(array $slides, array $props = []): string
+{
+    app()->setLocale('vi');
+
+    return View::make('theme::sections.hero_slider', ['props' => ['slides' => $slides] + $props, 'srcsets' => []])->render();
+}
+
+/** @return list<string> the buttons of each slide, in order («label → href», a slide's buttons joined by « | ») */
+function slideButtonsOf(string $html): array
+{
+    preg_match_all('#<div class="sf-slide[ "].*?(?=<div class="sf-slide[ "]|</section>)#s', $html, $slides);
+
+    return array_map(static function (string $slide): string {
+        preg_match_all('#<a class="sf-slide__cta[^"]*" href="([^"]*)"[^>]*>([^<]*)#', $slide, $m, PREG_SET_ORDER);
+
+        return implode(' | ', array_map(static fn (array $a): string => $a[2].' → '.$a[1], $m));
+    }, $slides[0]);
+}
+
+it('draws each slide with its own buttons, and none where its label is blank', function (): void {
+    $html = ownButtonsSlider([
+        ['heading' => 'Một', 'cta_label' => 'Liên hệ', 'cta_url' => '/lien-he'],
+        ['heading' => 'Hai', 'cta_label' => 'Xem mẫu khuôn', 'cta_url' => '/khuon', 'cta2_label' => 'Nút phụ', 'cta2_url' => '/lien-he'],
+        ['heading' => 'Ba', 'cta_label' => '', 'cta_url' => '/bo-qua'],
+    ]);
+
+    expect(slideButtonsOf($html))->toBe([
+        'Liên hệ → /lien-he',
+        'Xem mẫu khuôn → /khuon | Nút phụ → /lien-he',
+        '',
+    ]);
+});
+
+it('draws a body in the older shape with the band buttons on every slide, and the same once moved', function (): void {
+    $old = [
+        'slides' => [
+            ['heading' => 'Một'],
+            ['heading' => 'Hai', 'cta_label' => 'Riêng', 'cta_url' => '/rieng'],
+        ],
+        'cta_label' => 'Báo giá', 'cta_url' => '/lien-he',
+        'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc',
+    ];
+    $before = ownButtonsSlider($old['slides'], array_diff_key($old, ['slides' => true]));
+    $moved = SlideButtons::move($old);
+    $after = ownButtonsSlider($moved['slides'], array_diff_key($moved, ['slides' => true]));
+
+    expect(slideButtonsOf($before))->toBe([
+        'Báo giá → /lien-he | Tin tức → /tin-tuc',
+        'Riêng → /rieng | Tin tức → /tin-tuc',
+    ])
+        ->and(slideButtonsOf($after))->toBe(slideButtonsOf($before))
+        ->and($after)->toBe($before);
+});
+
+it('moves the band buttons onto each slide that holds none of its own, a link with its typed value', function (): void {
+    $do = ['k' => 'url', 'url' => 'https://ví-dụ.vn', 'blank' => true];
+    $props = [
+        'slides' => [
+            ['heading' => 'Một'],
+            ['heading' => 'Hai', 'cta_label' => '', 'cta_url' => '/rieng'],
+            ['heading' => 'Ba', 'cta_url_do' => ['k' => 'anchor', 'anchor' => 'lien-he']],
+        ],
+        'cta_label' => 'Báo giá', 'cta_url' => '/lien-he', 'cta_url_do' => $do,
+        'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc',
+        'autoplay' => 6,
+    ];
+
+    $moved = SlideButtons::move($props);
+
+    expect($moved)->not->toHaveKeys(['cta_label', 'cta_url', 'cta_url_do', 'cta2_label', 'cta2_url'])
+        ->and($moved['autoplay'])->toBe(6)
+        ->and($moved['slides'][0])->toBe(['heading' => 'Một', 'cta_label' => 'Báo giá', 'cta_url' => '/lien-he', 'cta_url_do' => $do, 'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc'])
+        // a blank label is the slide's own choice (no button); its own link stays
+        ->and($moved['slides'][1])->toBe(['heading' => 'Hai', 'cta_label' => '', 'cta_url' => '/rieng', 'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc'])
+        // a slide holding only the typed value keeps its link whole (no band address mixed in)
+        ->and($moved['slides'][2])->toBe(['heading' => 'Ba', 'cta_url_do' => ['k' => 'anchor', 'anchor' => 'lien-he'], 'cta_label' => 'Báo giá', 'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc'])
+        ->and(SlideButtons::move($moved))->toBe($moved)
+        ->and(SlideButtons::hasBand($moved))->toBeFalse();
+});
+
+it('leaves a slider with no band button as it is, and moves only sliders in a block list', function (): void {
+    $new = ['slides' => [['heading' => 'Một', 'cta_label' => 'A', 'cta_url' => '/a']], 'overlay' => 60];
+    $blocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'X', 'cta_label' => 'Giữ', 'cta_url' => '/giu']],
+        ['type' => 'hero_slider', 'props' => $new],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Hai']], 'cta_label' => 'B', 'cta_url' => '/b']],
+    ];
+
+    $result = SlideButtons::moveAll($blocks);
+
+    expect(SlideButtons::move($new))->toBe($new)
+        ->and($result['moved'])->toBe(1)
+        ->and($result['blocks'][0])->toBe($blocks[0])
+        ->and($result['blocks'][1])->toBe($blocks[1])
+        ->and($result['blocks'][2]['props'])->toBe(['slides' => [['heading' => 'Hai', 'cta_label' => 'B', 'cta_url' => '/b']]]);
+});
+
+it('never turns in the builder preview and names each slide by its place in the list', function (): void {
+    BuilderPreview::enable(request(), str_repeat('a', 32));
+    $html = ownButtonsSlider([
+        ['heading' => 'Một'],
+        ['heading' => ''],
+        ['heading' => 'Ba'],
+    ], ['autoplay' => 6]);
+
+    expect($html)->toContain('data-sf-slider data-interval="0"')
+        ->and($html)->toContain('data-pb-slide="0"')
+        // the empty second slide is not drawn: the third keeps its own place
+        ->and($html)->toContain('data-pb-slide="2"')
+        ->and($html)->not->toContain('data-pb-slide="1"');
+});
+
+it('keeps turning on a visitor page, with no builder marks', function (): void {
+    $html = ownButtonsSlider([['heading' => 'Một'], ['heading' => 'Hai']], ['autoplay' => 6]);
+
+    expect($html)->toContain('data-interval="6000"')->and($html)->not->toContain('data-pb-slide');
+});
+
+it('stores no band button in the page templates, block presets or the content pack', function (string $file): void {
+    $found = [];
+    $walk = function (mixed $node) use (&$walk, &$found): void {
+        if (! is_array($node)) {
+            return;
+        }
+        if (($node['type'] ?? null) === 'hero_slider' && is_array($node['props'] ?? null)) {
+            $found[] = SlideButtons::hasBand($node['props']);
+            foreach ((array) ($node['props']['slides'] ?? []) as $slide) {
+                expect($slide)->toHaveKey('cta_label');
+            }
+        }
+        foreach ($node as $child) {
+            $walk($child);
+        }
+    };
+    $walk(json_decode((string) file_get_contents(base_path($file)), true, 512, JSON_THROW_ON_ERROR));
+
+    expect($found)->not->toBeEmpty()->and(array_filter($found))->toBe([]);
+})->with(['database/page-templates/templates.json', 'database/page-templates/block-presets.json', 'database/content-packs/an-vinh/pages.json']);
