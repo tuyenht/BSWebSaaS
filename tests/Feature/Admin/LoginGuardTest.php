@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Livewire\Livewire;
 
 /*
@@ -21,6 +22,9 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     // platform_settings writes don't roll back between tests, so start clean (the toggle tests write it).
     DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    // The sign-in page on a host the platform's Turnstile widget serves (under the base `platform.test`):
+    // a customer's own domain gets no widget at all (LoginBotCheckByHostTest).
+    URL::forceRootUrl('https://admin.platform.test');
 });
 
 it('blocks a valid credential when the Turnstile challenge fails (captcha gates before auth)', function (): void {
