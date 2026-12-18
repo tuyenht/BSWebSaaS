@@ -6,13 +6,16 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
+use App\Modules\Workflow\Services\WorkflowEngine;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Js;
@@ -61,6 +64,57 @@ trait MovesPostToSection
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
         return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
+    }
+
+    /**
+     * What the open dialog draws, for the section picked (moveSection; the first on offer when it is none of them,
+     * and moveCategory goes back to that section's first category when it is none of its): the sections to pick,
+     * the picked one's categories, whether the post's address stays (both sections build addresses the same way),
+     * and, when the picked section runs an approval workflow, what the move does to the post by its stored status
+     * (public: sent for review and taken off the website · draft: sent for review · archived: stays archived).
+     * Null when nothing is on offer. Reads only; the move itself judges everything again.
+     *
+     * @return array{sections: list<array{key: string, label: string}>, section: string, categories: list<array{ulid: string, label: string, root: bool}>, from: string, to: string, flat: bool, review: ?string}|null
+     */
+    private function moveDialog(): ?array
+    {
+        $offer = $this->moveChoices();
+        if ($offer['targets'] === [] || $this->ulid === null) {
+            return null;
+        }
+        $picked = $offer['targets'][0];
+        foreach ($offer['targets'] as $target) {
+            if ($target['key'] === $this->moveSection) {
+                $picked = $target;
+            }
+        }
+        $this->moveSection = $picked['key'];
+        $ulids = array_column($picked['categories'], 'ulid');
+        if (! in_array($this->moveCategory, $ulids, true)) {
+            $this->moveCategory = $ulids[0];
+        }
+        $entry = $this->resolveOrFail($this->ulid);
+        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+        $permalinks = app(PermalinkConfig::class);
+        $pattern = static fn (?string $key): string => $key !== null ? $permalinks->pattern($key, 'posts') : PermalinkConfig::DEFAULT_PATTERN;
+        $flat = $pattern($from) === $pattern($picked['key'])
+            && ($pattern($from) === PermalinkConfig::DEFAULT_PATTERN || ($pattern($from) === 'base' && $permalinks->base((string) $from) === $permalinks->base($picked['key'])));
+        $review = app(WorkflowEngine::class)->activeFor($picked['key']) === null ? null : match ($entry->status) {
+            EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value => 'public',
+            EntryStatus::Draft->value => 'draft',
+            EntryStatus::Archived->value => 'archived',
+            default => null,
+        };
+
+        return [
+            'sections' => array_map(static fn (array $target): array => ['key' => $target['key'], 'label' => $target['label']], $offer['targets']),
+            'section' => $picked['key'],
+            'categories' => $picked['categories'],
+            'from' => $this->choices()->sectionLabel($from) ?? $this->listLabel,
+            'to' => $picked['label'],
+            'flat' => $flat,
+            'review' => $review,
+        ];
     }
 
     /**

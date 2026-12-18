@@ -574,6 +574,22 @@ final class Editor extends Component
     #[Locked]
     public bool $mayTrash = false;
 
+    /** The ⋮ offers «Chuyển sang mục khác…»: a saved post the member may edit, on a website with another post section, as of the last open or save. */
+    #[Locked]
+    public bool $mayMove = false;
+
+    /** «Chuyển bài sang mục khác?» is open (the browser closes it at once; the server opens it in askMove). */
+    public bool $moveOpen = false;
+
+    /** The section key and main-category key the dialog has picked; judged again by the move itself, whatever the page sends. */
+    public string $moveSection = '';
+
+    public string $moveCategory = '';
+
+    /** The sentence of the refusal «Chưa chuyển được» the open dialog shows instead of its choices (empty: none). */
+    #[Locked]
+    public string $moveWhy = '';
+
     /** The page is the website's Home page: the ⋮ shows the Trash item locked, with the reason. */
     #[Locked]
     public bool $isHome = false;
@@ -3233,6 +3249,7 @@ final class Editor extends Component
                     ? EditorGuide::for('editor-'.$this->type, $title, $unit, $this->ulid === null, $actions, $preview['url'] !== null || $preview['why'] !== null)->toArray($this->user(), app(CurrentSite::class)->id())
                     : null,
                 'preview' => $preview,
+                'move' => $this->ulid !== null && $this->mayMove,
                 'trash' => $this->ulid !== null && $this->mayTrash ? ['why' => $this->isHome ? Cast::string(__('entries.home_trash_why')) : null] : null,
             ],
             'siteZone' => app(SiteTime::class)->zone(),
@@ -3248,6 +3265,7 @@ final class Editor extends Component
             'leave' => $leave = $this->leaveWords($actions),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
+            'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
             'publicUrl' => $this->publicUrl(),
@@ -3777,6 +3795,44 @@ final class Editor extends Component
         }
 
         return $posts->first();
+    }
+
+    /**
+     * «Chuyển sang mục khác…» in the ⋮: opens «Chuyển bài sang mục khác?» on the first section the member's
+     * move takes this post into. A post the member may not move anywhere (or that no section takes) opens
+     * «Chưa chuyển được» with the sentence of the reason instead, as the move itself would refuse it.
+     */
+    public function askMove(): void
+    {
+        $this->moveWhy = '';
+        $this->moveOpen = false;
+        $this->resetErrorBag('move');
+        if ($this->ulid === null || $this->type !== 'post') {
+            return;
+        }
+        $offer = $this->moveChoices();
+        if ($offer['refused'] !== null || $offer['targets'] === []) {
+            $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_forbidden'));
+        } else {
+            $this->moveSection = $offer['targets'][0]['key'];
+            $this->moveCategory = $offer['targets'][0]['categories'][0]['ulid'];
+        }
+        $this->moveOpen = true;
+    }
+
+    /**
+     * «Chuyển bài» in the dialog: moves the saved post as picked (moveToSection judges everything again).
+     * A refusal turns the same dialog into «Chưa chuyển được» with its sentence; a move that went through
+     * leaves the page.
+     */
+    public function confirmMove(): void
+    {
+        $this->moveToSection($this->moveSection, $this->moveCategory);
+        /** @var MessageBag $refused */
+        $refused = $this->getErrorBag();
+        if ($refused->has('move')) {
+            $this->moveWhy = Cast::string($refused->first('move'));
+        }
     }
 
     /**
@@ -4321,6 +4377,7 @@ final class Editor extends Component
         $user = $this->user();
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
+        $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && count(app(ContentSections::class)->postSectionKeys()) > 1;
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;

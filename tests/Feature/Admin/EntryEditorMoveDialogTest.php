@@ -1,0 +1,263 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+
+/*
+ * The post editor's «Chuyển sang mục khác…» dialog (board 07): the ⋮ item, the choices it lists, the lines
+ * that follow the picked section, the locked «Chuyển bài» while text is not saved, the refusal in the same
+ * dialog and the move itself. The move's own rules are in EntryEditorMoveToSectionTest.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+});
+
+function emdCategory(string $slug, ?Taxonomy $parent = null): Taxonomy
+{
+    return app(Tenancy::class)->enter(1, function () use ($slug, $parent): Taxonomy {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $parent?->id]);
+        $category->translations()->create(['locale' => 'vi', 'name' => Str::headline($slug), 'slug' => $slug]);
+        app(TaxonomyPaths::class)->refreshBranch($category->id);
+
+        return $category->fresh() ?? $category;
+    });
+}
+
+function emdSection(string $key, int $order = 1, string $pattern = 'category'): Taxonomy
+{
+    $root = emdCategory($key);
+    app(Tenancy::class)->enter(1, function () use ($key, $order, $root, $pattern): void {
+        ContentSection::query()->create([
+            'key' => $key, 'label' => Str::headline($key), 'entry_type' => 'post', 'taxonomy_id' => $root->id,
+            'permission_prefix' => 'entries', 'sort_order' => $order,
+        ]);
+        SiteSetting::query()->create(['group_name' => 'permalinks', 'key' => $key, 'value' => ['pattern' => $pattern]]);
+    });
+
+    return $root;
+}
+
+function emdMember(string ...$rights): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'emd-'.substr(md5(implode(',', $rights)), 0, 10), $rights));
+
+    return $user->fresh() ?? $user;
+}
+
+function emdPost(Taxonomy $category): Entry
+{
+    return app(Tenancy::class)->enter(1, function () use ($category): Entry {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Máy tiện mới', 'slug' => 'may-tien-moi', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $post->assignCategories([$category->id]);
+
+        return $post->fresh() ?? $post;
+    });
+}
+
+/** @return list<int> */
+function emdCategories(Entry $post): array
+{
+    return app(Tenancy::class)->enter(1, fn (): array => array_map('intval', DB::table('entry_taxonomies')
+        ->where('entry_id', $post->id)->where('position', '<', Entry::FACET_POSITION_BASE)->orderBy('position')->pluck('taxonomy_id')->all()));
+}
+
+function emdRights(): array
+{
+    return ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish'];
+}
+
+it('offers «Chuyển sang mục khác…» in the ⋮ of a saved post when the website has another post section', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSeeHtml('data-move-ask')
+            ->assertSee(__('entries.move.item'))
+            // the dialog's choices are read only once it is asked for
+            ->assertDontSeeHtml('entry-move-section');
+    });
+});
+
+it('offers nothing to move on a website with one post section, on a new post and on a page', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertDontSeeHtml('data-move-ask');
+    });
+
+    emdSection('du-an', 2);
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(Editor::class)->assertDontSeeHtml('data-move-ask');
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->assertDontSeeHtml('data-move-ask');
+    });
+});
+
+it('lists only the sections the member may move into, each with its own categories, and the picked section\'s lines', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $projects = emdSection('du-an', 2);
+    $factories = emdCategory('nha-may', $projects);
+    emdSection('tuyen-dung', 3);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $projects, $factories): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveOpen', true)
+            ->assertSet('moveSection', 'du-an')
+            ->assertSet('moveCategory', $projects->ulid)
+            ->assertSeeHtml('<option value="du-an">Du An</option>')
+            ->assertDontSeeHtml('value="tuyen-dung"')
+            ->assertDontSeeHtml('value="tin-tuc"')
+            ->assertSeeHtml('<option value="'.$factories->ulid.'">Nha May</option>')
+            ->assertSee(__('entries.move.dlg_title'))
+            ->assertSee(__('entries.move.lab_section'))
+            ->assertSee(__('entries.move.lab_category'))
+            // both sections put the category in the address: it changes
+            ->assertSee(__('entries.move.line_addr_changes', ['section' => 'Du An']))
+            ->assertSee(__('entries.move.line_category', ['section' => 'Tin Tuc']))
+            ->assertSee(__('entries.move.btn_go'));
+        expect($editor->html())->not->toContain(__('entries.move.line_addr_same'));
+    });
+});
+
+it('says the address stays when both sections build addresses the same way', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc', 1, 'flat'));
+    emdSection('du-an', 2, 'flat');
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSee(__('entries.move.line_addr_same'));
+    });
+});
+
+it('puts the category on the first one of the section picked', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $jobs = emdSection('tuyen-dung', 3);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $jobs): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->set('moveSection', 'tuyen-dung')
+            ->assertSet('moveCategory', $jobs->ulid)
+            ->assertSeeHtml('<option value="'.$jobs->ulid.'">Tuyen Dung</option>');
+    });
+});
+
+it('locks «Chuyển bài» with aria-disabled while the form holds text that is not saved, and says why', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertDontSeeHtml('aria-disabled="true" data-move-go')
+            ->assertSeeHtml('wire:click="confirmMove"');
+
+        $editor->set('excerpt', 'Typed, not saved yet')
+            ->assertSee(__('entries.move.err_unsaved'))
+            ->assertSeeHtml('data-move-go')
+            ->assertDontSeeHtml('wire:click="confirmMove"')
+            ->assertSee(Js::from(['text' => __('entries.move.save_first'), 'stay' => true, 'close' => __('admin.close')])->toHtml(), false);
+        expect($editor->html())->toMatch('/<button[^>]*aria-disabled="true"[^>]*data-move-go|<button[^>]*data-move-go[^>]*aria-disabled="true"/s');
+
+        // the server refuses it too, whatever the page does
+        $editor->call('confirmMove')->assertHasErrors(['move'])->assertSet('moveWhy', __('entries.move.err_unsaved'));
+    });
+
+    expect(emdCategories($post))->toBe([$events->id]);
+});
+
+it('turns the dialog into «Chưa chuyển được» with the exact sentence when the post may not move', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tin-tuc', active: true));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveOpen', true);
+        $sentence = __('entries.move.err_source_governed', ['section' => 'Tin Tuc']);
+
+        $editor->assertSet('moveWhy', $sentence)
+            ->assertSee(__('entries.move.err_title'))
+            ->assertSee($sentence)
+            ->assertSeeHtml('data-move-refusal')
+            ->assertSeeHtml('data-move-close')
+            ->assertDontSeeHtml('data-move-go');
+    });
+});
+
+it('shows the refusal of the move itself in the same dialog, and nothing moves', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            // a key the page was never given, sent with the press of the button
+            ->update(calls: [['method' => 'confirmMove', 'params' => [], 'path' => '']], updates: ['moveCategory' => 'not-a-category-key'])
+            ->assertSet('moveWhy', __('entries.move.err_category_invalid'))
+            ->assertSee(__('entries.move.err_category_invalid'))
+            ->assertSeeHtml('data-move-refusal');
+    });
+
+    expect(emdCategories($post))->toBe([$events->id]);
+});
+
+it('moves the saved post from the dialog and opens its editor again, saying where it went', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $factories = emdCategory('nha-may', emdSection('du-an', 2));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->set('moveCategory', $factories->ulid)
+            ->call('confirmMove')
+            ->assertSet('moveWhy', '')
+            ->assertJs('window.bsLeaveTo('.Js::encode(route('admin.entries.edit', ['ulid' => $post->ulid])).', '
+                .Js::encode(['text' => __('entries.move.done', ['section' => 'Du An', 'category' => 'Nha May'])]).')');
+    });
+
+    expect(emdCategories($post))->toBe([$factories->id]);
+});
