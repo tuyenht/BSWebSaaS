@@ -596,8 +596,8 @@ it('keeps a translated short field to what its column stores, after a whole word
         $c = aitOpen($member, $page)->call('aiTranslate', 'en');
         $en = aitVersion($page, 'en');
         expect(aitReturned($c)['ok'])->toBeTrue()
-            // a whole word that keeps most of the field
-            ->and($en->title)->toBe(trim(str_repeat('word ', 51)))
+            // a whole word that keeps most of the field, the title within what the editor saves (200)
+            ->and($en->title)->toBe(trim(str_repeat('word ', 40)))
             // one early space: cut at the size, not after «SEO:»
             ->and($en->excerpt)->toBe('SEO: '.str_repeat('x', 250))
             // never between a letter and its accent mark

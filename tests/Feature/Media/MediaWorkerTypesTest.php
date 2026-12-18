@@ -49,8 +49,16 @@ it('serves every file type the media library accepts, under the same type', func
     }
 });
 
+// One exception, decided for channel icons: svg is listed, and only as image/svg+xml. The Worker sends
+// every answer with nosniff and a sandbox CSP that allows no script (deploy/media-worker/test/worker.test.js
+// checks every svg answer path), and the app accepts an svg only after its own refuse-only check.
 it('never lists a type a browser could run as a page or a script', function (): void {
     foreach (mediaWorkerTypes() as $ext => $type) {
+        if ($ext === 'svg') {
+            expect($type)->toBe('image/svg+xml');
+
+            continue;
+        }
         expect($type)->not->toContain('html')
             ->and($type)->not->toContain('xml')
             ->and($type)->not->toContain('javascript')
@@ -58,10 +66,14 @@ it('never lists a type a browser could run as a page or a script', function (): 
     }
 });
 
-it('never mentions svg, html, xml or script anywhere in the type list, however it is quoted', function (): void {
+it('never mentions html, xml or script in the type list, nor svg beyond its one entry, however it is quoted', function (): void {
     ['source' => $source, 'map' => $map] = mediaWorkerKeysJs();
     preg_match_all('/\.set\([^)]*\)/', $source, $sets);
 
-    expect($map."\n".implode("\n", $sets[0]))
+    // The one allowed pair is taken out first, at most once and only in its exact form; any other
+    // mention of svg (another extension, a second type, a `.set(` call) still fails.
+    $listed = preg_replace('/\[\s*([\'"`])svg\1\s*,\s*([\'"`])image\/svg\+xml\2\s*\]/', '', $map, 1);
+
+    expect($listed."\n".implode("\n", $sets[0]))
         ->not->toMatch('/svg|html?\b|xml|xhtml|javascript|ecmascript|\bm?js\b/i');
 });

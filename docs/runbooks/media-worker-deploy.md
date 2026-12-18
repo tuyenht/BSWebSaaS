@@ -59,7 +59,7 @@ wrangler deploy
 ```
 This binds `baoson-media` as `MEDIA` and routes `files.baoson.net/*` to the Worker.
 
-The Worker sends the Content-Type from the key's extension (jpg, jpeg, png, webp, gif, avif, pdf),
+The Worker sends the Content-Type from the key's extension (jpg, jpeg, png, webp, gif, avif, svg, pdf),
 never the object's stored metadata; every other extension and every key whose first segment starts
 with `_` (uploads in flight) is a 404. Responses carry `X-Content-Type-Options: nosniff` and a
 sandbox CSP; a PDF is `Content-Disposition: attachment`.

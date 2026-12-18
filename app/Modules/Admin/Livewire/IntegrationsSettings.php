@@ -53,6 +53,11 @@ use Livewire\Component;
  * save. Writes are settings.manage-gated like every site-wide settings tab, and each save that
  * changes something is audited (never a token).
  *
+ * Every tracking tool needs the plan's `tracking.integrations` (off on the free trial): without it a tool
+ * is not switched on, given an id, token or address, nor tested, and the website prints none
+ * (SiteIntegrations::FEATURE_INTEGRATIONS); a tool may still be switched off, and what was stored while
+ * the plan had it stays. The ownership codes and the consent mode stay open on every plan.
+ *
  * «Gửi sự kiện thử» on a connected tool checks the SAVED tool through Storefront\Tracking\TestEvent
  * (nothing is written into the customer's account), a few times a minute per member and website.
  *
@@ -74,6 +79,9 @@ final class IntegrationsSettings extends Component
     public const string CONSENT_DEFAULT = 'mode';
 
     public const string FEATURE_SERVER_SIDE = SiteIntegrations::FEATURE_SERVER_SIDE;
+
+    /** The plan feature every tracking tool needs: off (the free trial), none is switched on, saved, tested or printed. */
+    public const string FEATURE_INTEGRATIONS = SiteIntegrations::FEATURE_INTEGRATIONS;
 
     /**
      * «Gửi sự kiện thử» each member may press per website and minute (each may call a platform); for the
@@ -196,6 +204,11 @@ final class IntegrationsSettings extends Component
         }
 
         $on = ! ($this->on[$provider] ?? false);
+        if ($on && ! $this->integrationsAllowed()) {
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
+            return;
+        }
         $this->on[$provider] = $on;
         // Switching on starts at the recommended choices; off forgets them, as the board does.
         unset($this->strategy[$provider], $this->scope[$provider], $this->sample[$provider]);
@@ -219,6 +232,11 @@ final class IntegrationsSettings extends Component
     #[Authorize('settings.manage')]
     public function toggleServerSide(): void
     {
+        if (! $this->serverSide && ! $this->integrationsAllowed()) {
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
+            return;
+        }
         if (! $this->serverSide && ! $this->serverSideAllowed()) {
             $this->notify(__('admin.int.server_locked'), 'error');
 
@@ -258,6 +276,11 @@ final class IntegrationsSettings extends Component
     public function sendTest(string $tool): void
     {
         if (! TrackingProviders::exists($tool)) {
+            return;
+        }
+        if (! $this->integrationsAllowed()) {
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
             return;
         }
         $name = self::toolName($tool);
@@ -454,6 +477,11 @@ final class IntegrationsSettings extends Component
     {
         $this->resetErrorBag();
         $this->keepOfferedChoices();
+        if ($this->lockedToolChange()) {
+            $this->notify(__('admin.int.tools_locked'), 'error');
+
+            return false;
+        }
         $bad = [];
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             if (! $this->check($provider)) {
@@ -927,6 +955,40 @@ final class IntegrationsSettings extends Component
     private function serverSideAllowed(): bool
     {
         return app(Entitlement::class)->featureEnabled(self::FEATURE_SERVER_SIDE);
+    }
+
+    private function integrationsAllowed(): bool
+    {
+        return SiteIntegrations::allowed();
+    }
+
+    /**
+     * Whether the draft would switch on or change a tool (or the server copy) on a website whose plan
+     * lacks FEATURE_INTEGRATIONS. Switching a tool off, or saving only the ownership codes and the
+     * consent mode, is never refused.
+     */
+    private function lockedToolChange(): bool
+    {
+        $wanted = [];
+        foreach ($this->unsavedFields() as $field) {
+            if ($field === 'server_side') {
+                $wanted[] = $this->serverSide;
+
+                continue;
+            }
+            if (str_starts_with($field, 'secret.')) {
+                $wanted[] = true;
+
+                continue;
+            }
+            if (str_starts_with($field, 'tool.')) {
+                $tool = substr($field, 5);
+                $wanted[] = ($this->on[$tool] ?? false)
+                    || ($tool === TrackingProviders::WEBHOOK && trim((string) ($this->ids[$tool] ?? '')) !== '');
+            }
+        }
+
+        return in_array(true, $wanted, true) && ! $this->integrationsAllowed();
     }
 
     /**

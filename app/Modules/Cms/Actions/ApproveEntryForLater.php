@@ -8,6 +8,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Models\Entry;
@@ -22,6 +23,7 @@ use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
 use App\Modules\Workflow\Models\WorkflowTransition;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +62,9 @@ final readonly class ApproveEntryForLater
 
     /** The audit mark of a post taken out of the due queue because an address its publication writes is taken. */
     public const string HELD_ADDRESS = 'address';
+
+    /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
+    public const string HELD_DOCUMENT = 'document';
 
     public function __construct(
         private EntryWorkflowResolver $workflows,
@@ -247,10 +252,14 @@ final readonly class ApproveEntryForLater
      * when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written.
      * With the flow switched off since, the post is no longer governed: the approver and the stage are
      * cleared and it goes live as an ordinary scheduled post (PublishScheduledEntry), whether the approver
-     * still exists or not, its author told. Any other failure (a route conflict) propagates, leaving the row
-     * scheduled, for the sweep's own handling.
+     * still exists or not, its author told. Any other failure (a route conflict, an official document whose
+     * facts are not complete) propagates, leaving the row scheduled, for the sweep's own handling.
+     *
      *
      * @return 'published'|'held'|'skipped'|'not_due'
+     *
+     * @throws RouteConflictException
+     * @throws IncompleteLegalDocumentException
      */
     public function publishDue(Entry $entry): string
     {
@@ -348,7 +357,36 @@ final readonly class ApproveEntryForLater
      */
     public function holdTakenAddress(Entry $entry, RouteConflictException $conflict): bool
     {
-        return DB::transaction(function () use ($entry, $conflict): bool {
+        return $this->leaveQueue($entry, 'failed_address', ['held' => self::HELD_ADDRESS, 'path' => $conflict->path],
+            static fn (string $locale): array => ['path' => $conflict->address($locale)]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because it is an official document that lacks
+     * something it needs on the website (LegalDocumentPublication; the refused publication rolled back,
+     * so the row is still scheduled). It leaves the due queue the way holdTakenAddress() takes a post out
+     * of it, so it is told once, not every minute: its author and whoever scheduled it.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdIncompleteDocument(Entry $entry, IncompleteLegalDocumentException $refused): bool
+    {
+        return $this->leaveQueue($entry, 'failed_document', ['held' => self::HELD_DOCUMENT, 'missing' => $refused->missing],
+            static fn (string $locale): array => ['missing' => $refused->missing]);
+    }
+
+    /**
+     * Take a due post that cannot be published off the schedule, its time and approver cleared, and tell
+     * its author and whoever scheduled it why, once. $sentence is the notice's sentence for a post with no
+     * approval flow; `_draft` and `_review` after it name the two ends under one (a draft at the flow's
+     * initial stage, or waiting for review again).
+     *
+     * @param  array<string, mixed>  $mark  what the audit line says held it
+     * @param  Closure(string): array<string, mixed>  $facts  what the notice carries besides the post, for its language
+     */
+    private function leaveQueue(Entry $entry, string $sentence, array $mark, Closure $facts): bool
+    {
+        return DB::transaction(function () use ($entry, $sentence, $mark, $facts): bool {
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first();
             if ($locked === null) {
                 return false;
@@ -378,15 +416,15 @@ final readonly class ApproveEntryForLater
             if ($workflow instanceof Workflow && $atStart) {
                 $this->translationsToDraft($entry);
             }
-            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => self::HELD_ADDRESS, 'path' => $conflict->path], actorLabel: 'system');
+            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, $mark, actorLabel: 'system');
 
             $locale = $this->localeOf($entry);
             if ($locale !== null) {
-                $this->notifier->scheduleAddressTaken($entry, $locale, $scheduler, match (true) {
-                    ! $workflow instanceof Workflow => 'failed_address',
-                    $atStart => 'failed_address_draft',
-                    default => 'failed_address_review',
-                }, $conflict->address($locale));
+                $this->notifier->scheduleImpossible($entry, $locale, $scheduler, $sentence.match (true) {
+                    ! $workflow instanceof Workflow => '',
+                    $atStart => '_draft',
+                    default => '_review',
+                }, $facts($locale));
             }
 
             return true;

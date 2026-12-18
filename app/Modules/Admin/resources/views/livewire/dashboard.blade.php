@@ -221,19 +221,99 @@
         ])
     @endif
 
-    {{-- Thẻ số liệu (board 02's figure row): «Dung lượng thư viện», for whoever runs the website's
-         settings. Locked while the website has no media library; a failed read shows «Thử lại». --}}
-    @if ($storage !== null)
+    {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
+         for whoever may open their lists, then «Dung lượng thư viện» for whoever runs the website's
+         settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
+         The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
+    @php
+        $statCards = $stats['cards'];
+        $statN = count($statCards) + ($storage !== null ? 1 : 0);
+    @endphp
+    @if ($statN > 0)
         @php
             $stat = 'flex h-full w-full flex-col items-start gap-1.5 rounded-md p-4 text-left';
             $statHead = 'flex w-full items-start justify-between gap-2';
             $statLab = 'min-w-0 text-small font-semibold leading-[1.4] text-text-muted [overflow-wrap:anywhere]';
             $statIc = 'inline-flex size-9 shrink-0 items-center justify-center rounded-md';
             $statSub = 'text-small leading-normal text-text-muted';
-            $stRead = $storage['read'];
-            $st = $stRead !== null && $stRead['ok'] ? $stRead['data'] : null;
+            $statVal = 'text-[calc(1.5rem+var(--user-text-boost))] font-bold leading-[1.3] text-text-strong';
+            $statCols = [
+                3 => '@min-[37.5rem]/tq:grid-cols-6 @min-[37.5rem]/tq:[&>*]:col-span-2 @max-[37.4375rem]/tq:[&>:last-child]:col-span-full',
+                4 => '@min-[56.25rem]/tq:grid-cols-4',
+                5 => '@min-[37.5rem]/tq:grid-cols-6 @min-[37.5rem]/tq:[&>*]:col-span-2 @min-[37.5rem]/tq:[&>:nth-child(n+4)]:col-span-3 @min-[56.25rem]/tq:grid-cols-5 @min-[56.25rem]/tq:[&>*]:col-auto @min-[56.25rem]/tq:[&>:nth-child(n+4)]:col-auto @max-[37.4375rem]/tq:[&>:last-child]:col-span-full',
+            ];
+            $figures = $stats['read'] !== null && $stats['read']['ok'] ? $stats['read']['data'] : null;
+            $short = fn (int $n): string => \App\Modules\Admin\Support\Dashboard\StatCards::compact($n, $locale);
+            $long = fn (int $n): string => \App\Modules\Admin\Support\Dashboard\StatCards::full($n, $locale);
+            $postsName = $postSections[0] ?? __('dash.m_posts');
+            $statFace = [
+                'pages' => ['label' => __('dash.m_pages'), 'icon' => 'ri-file-text', 'url' => route('admin.entries.index', ['section' => 'pages'])],
+                'posts' => ['label' => __('dash.m_posts'), 'icon' => 'ri-article', 'url' => $postsList()],
+                'catalog' => ['label' => __('dash.m_prod'), 'icon' => 'ri-box-3', 'url' => route('admin.catalog.index'), 'lock' => 'dash.m_prod_lock_up'],
+                'contacts' => ['label' => __('dash.m_ct'), 'icon' => 'ri-mail', 'url' => route('admin.forms.index'), 'lock' => 'dash.m_ct_lock_up'],
+            ];
         @endphp
-        <div class="grid grid-cols-2 gap-4 @max-[37.4375rem]/tq:gap-3">
+        <div class="grid grid-cols-2 gap-4 @max-[37.4375rem]/tq:gap-3 {{ $statCols[$statN] ?? '' }}" data-n="{{ $statN }}">
+            @foreach ($statCards as $sc)
+                @php
+                    $k = $sc['key'];
+                    $face = $statFace[$k];
+                    $fig = null;
+                    if ($figures !== null) {
+                        $fig = match ($k) {
+                            'pages' => ['val' => $short($figures['pages']), 'sub' => __('dash.m_pages_sub', ['n' => $short($figures['pages_public'])]),
+                                'aria' => __('dash.m_pages_aria', ['total' => $long($figures['pages']), 'public' => $long($figures['pages_public'])])],
+                            'posts' => ['val' => $short($figures['posts']),
+                                'sub' => $postSections !== [] ? __('dash.m_posts_sub_in', ['n' => $short($figures['posts_public']), 'sections' => implode(', ', $postSections)]) : __('dash.m_posts_sub', ['n' => $short($figures['posts_public'])]),
+                                'aria' => __('dash.m_posts_aria', ['total' => $long($figures['posts']), 'public' => $long($figures['posts_public']), 'list' => $postsName])],
+                            'catalog' => ['val' => $short($figures['products']), 'sub' => __('dash.m_prod_sub', ['n' => $short($figures['products_public'])]),
+                                'aria' => __('dash.m_prod_aria', ['total' => $long($figures['products']), 'public' => $long($figures['products_public'])])],
+                            default => (function () use ($figures, $short, $long): array {
+                                $dl = $figures['leads'] - $figures['leads_before'];
+                                $none = $figures['leads'] === 0 && $figures['leads_before'] === 0;
+                                $dir = $dl >= 0 ? 'up' : 'down';
+
+                                return ['val' => $short($figures['leads']),
+                                    'sub' => $none ? __('dash.m_ct_none') : __('dash.m_ct_'.$dir, ['n' => $short(abs($dl))]),
+                                    'aria' => $none ? __('dash.m_ct_aria_none', ['n' => $long($figures['leads'])]) : __('dash.m_ct_aria_'.$dir, ['n' => $long($figures['leads']), 'd' => $long(abs($dl))])];
+                            })(),
+                        };
+                    }
+                @endphp
+                <div class="{{ $card }}">
+                    @if ($sc['locked'])
+                        <div class="{{ $stat }}">
+                            <span class="{{ $statHead }}">
+                                <span class="{{ $statLab }}">{{ $face['label'] }}</span>
+                                <span class="{{ $statIc }} bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-lock" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
+                            </span>
+                            <span class="{{ $statSub }}">{{ __($stats['upsell'] ? $face['lock'] : 'dash.st_lock_off') }}</span>
+                            @if ($stats['upsell'] && $help['mailto'] !== '')
+                                <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :label="__('dash.st_upgrade')" class="shrink-0" />
+                            @endif
+                        </div>
+                    @elseif ($fig === null)
+                        <div class="flex flex-col">
+                            <span class="{{ $statLab }} px-4 pt-4">{{ $face['label'] }}</span>
+                            @include('admin::livewire.dashboard.card-error', ['card' => $k, 'label' => $face['label'], 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5', 'figure' => true])
+                        </div>
+                    @else
+                        <a id="tq-m-{{ $k }}" href="{{ $face['url'] }}" wire:navigate class="{{ $stat }} transition-colors hover:bg-surface-hover" aria-label="{{ $fig['aria'] }}">
+                            <span class="{{ $statHead }}">
+                                <span class="{{ $statLab }}">{{ $face['label'] }}</span>
+                                <span class="{{ $statIc }} {{ $tones[''] }}" aria-hidden="true"><x-bs-admin::icon :name="$face['icon']" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
+                            </span>
+                            <span class="{{ $statVal }}" aria-hidden="true">{{ $fig['val'] }}</span>
+                            <span class="{{ $statSub }}" aria-hidden="true">{{ $fig['sub'] }}</span>
+                        </a>
+                    @endif
+                </div>
+            @endforeach
+            @if ($storage !== null)
+            @php
+                $stRead = $storage['read'];
+                $st = $stRead !== null && $stRead['ok'] ? $stRead['data'] : null;
+            @endphp
             <div class="{{ $card }}">
                 @if ($storage['locked'])
                     <div class="{{ $stat }}">
@@ -249,7 +329,7 @@
                 @elseif ($st === null)
                     <div class="flex flex-col">
                         <span class="{{ $statLab }} px-4 pt-4">{{ __('dash.st_label') }}</span>
-                        @include('admin::livewire.dashboard.card-error', ['card' => 'storage', 'label' => __('dash.st_label'), 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5'])
+                        @include('admin::livewire.dashboard.card-error', ['card' => 'storage', 'label' => __('dash.st_label'), 'message' => __('dash.st_error'), 'pad' => 'px-4 pb-4 pt-0.5', 'figure' => true])
                     </div>
                 @else
                     @php
@@ -282,6 +362,7 @@
                     @endif
                 @endif
             </div>
+            @endif
         </div>
     @endif
 
