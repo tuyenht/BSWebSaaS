@@ -2,9 +2,11 @@
 
 use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\Media\Library;
+use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\Entries\ReviewWaiting;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Catalog\Support\ProductCounts;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -12,8 +14,10 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryCounts;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
@@ -583,7 +587,8 @@ it('locks «Dung lượng thư viện» while the website has no media library, 
 });
 
 it('reads the library figures in one statement, and none while the card is locked', function (): void {
-    $admin = dashMember(['settings.manage', 'entries.view']);
+    // no list permission: the figure cards (one more read of site_counters) stay out of the count
+    $admin = dashMember(['settings.manage']);
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk(); // the permission and settings caches fill
 
     $reads = function () use ($admin): int {
@@ -691,3 +696,166 @@ it('keeps the page up and the lock plain when the upgrade switch cannot be read'
         ->assertDontSee(__('dash.st_upgrade'))
         ->assertSee(__('dash.start_title'));
 });
+
+/** The figure cards' totals of site 1, as the write paths would have left them; leads by days ago. */
+function dashFigures(array $totals, array $leadsByDaysAgo = []): void
+{
+    app(Tenancy::class)->enter(1, function () use ($totals, $leadsByDaysAgo): void {
+        app(SiteCounters::class)->addMany($totals);
+        $today = app(LeadCounts::class)->today();
+        foreach ($leadsByDaysAgo as $ago => $n) {
+            app(SiteCounters::class)->add(LeadCounts::DAY, $n, $today - $ago);
+        }
+    });
+}
+
+const DASH_BIG = [
+    EntryCounts::PAGES => 1284, EntryCounts::PAGES_PUBLIC => 1206, EntryCounts::POSTS => 12480, EntryCounts::POSTS_PUBLIC => 11902,
+    ProductCounts::TOTAL => 3450, ProductCounts::PUBLIC => 3311,
+];
+
+it('shows the board\'s four figure cards with their numbers, short on the card and in full for a screen reader', function (): void {
+    enableCatalog(1);
+    app(Tenancy::class)->enter(1, fn () => dashCollection(false));
+    $member = dashMember(['entries.view', 'catalog.view', 'forms.view']);
+    dashFigures(DASH_BIG, [0 => 1000, 6 => 1315, 7 => 2000, 13 => 140, 14 => 999]);
+
+    $this->actingAs($member)->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSeeInOrder([__('dash.m_pages'), __('dash.m_posts'), __('dash.m_prod'), __('dash.m_ct')])
+        ->assertSee('data-n="4"', false)
+        ->assertSee('aria-label="Trang: 1.284, 1.206 đang hiện trên website. Mở danh sách Trang"', false)
+        ->assertSee('1,3K')
+        ->assertSee('1,2K đang hiện trên website')
+        ->assertSee('aria-label="Bài viết: 12.480, 11.902 đã đăng. Mở danh sách Tin tức"', false)
+        ->assertSee('12,5K')
+        ->assertSee('11,9K đã đăng · Tin tức')
+        ->assertSee('aria-label="Sản phẩm: 3.450, 3.311 đang bán. Mở danh sách Sản phẩm"', false)
+        ->assertSee('3,3K đang bán trên website')
+        ->assertSee('aria-label="Khách liên hệ 7 ngày qua: 2.315, tăng 175 so với 7 ngày trước. Mở Khách liên hệ"', false)
+        ->assertSee('2,3K')
+        ->assertSee('Tăng 175 so với 7 ngày trước')
+        ->assertSee('href="'.route('admin.entries.index', ['section' => 'pages']).'"', false)
+        ->assertSee('href="'.route('admin.catalog.index').'"', false)
+        ->assertSee('id="tq-m-contacts"', false);
+});
+
+it('says a fall in leads, and «Chưa có khách nào gửi» when no one wrote in either week', function (): void {
+    $member = dashMember(['forms.view']);
+    $this->actingAs($member)->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_ct_none'))
+        ->assertSee('aria-label="Khách liên hệ 7 ngày qua: 0. Mở Khách liên hệ"', false);
+
+    dashFigures([], [1 => 3, 8 => 5]);
+    $this->actingAs($member)->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee('Giảm 2 so với 7 ngày trước')
+        ->assertDontSee(__('dash.m_ct_none'));
+});
+
+it('keeps each figure card to the members who may open its list, and the totals to this website', function (): void {
+    enableCatalog(1);
+    dashFigures(DASH_BIG);
+    app(Tenancy::class)->enter(2, fn () => app(SiteCounters::class)->add(EntryCounts::PAGES, 777));
+
+    $this->actingAs(dashMember(['entries.view']))->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee('aria-label="Trang: 1.284,', false)
+        ->assertDontSee('Trang: 777')
+        ->assertDontSee(__('dash.m_prod'))
+        ->assertDontSee(__('dash.m_ct'));
+
+    $this->actingAs(dashMember(['catalog.view']))->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_prod'))
+        ->assertDontSee('id="tq-m-pages"', false);
+});
+
+it('locks «Sản phẩm» and «Khách liên hệ · 7 ngày» while the website lacks the module, offering the plans only when the platform invites upgrades', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'contacts')->delete();
+    app()->forgetInstance(Entitlement::class);
+    $member = dashMember(['catalog.view', 'forms.view']);
+
+    $reads = 0;
+    DB::listen(function ($query) use (&$reads): void {
+        $reads += str_contains($query->sql, 'site_counters') ? 1 : 0;
+    });
+    $this->actingAs($member)->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_prod'))
+        ->assertSee(__('dash.m_ct'))
+        ->assertSee(__('dash.st_lock_off'))
+        ->assertDontSee(__('dash.st_upgrade'))
+        ->assertDontSee('id="tq-m-catalog"', false)
+        ->assertDontSee('id="tq-m-contacts"', false);
+    expect($reads)->toBe(0); // every card locked: no total is read
+
+    app(UpgradeInvitation::class)->set(true);
+    $this->actingAs($member)->get('http://a.test/admin')
+        ->assertOk()
+        ->assertSee(__('dash.m_prod_lock_up'))
+        ->assertSee(__('dash.m_ct_lock_up'))
+        ->assertSee(__('dash.st_upgrade'));
+});
+
+it('reads all four figure cards in one statement', function (): void {
+    enableCatalog(1);
+    $member = dashMember(['entries.view', 'catalog.view', 'forms.view']);
+    dashFigures(DASH_BIG, [0 => 2]);
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk(); // the permission and settings caches fill
+
+    $reads = 0;
+    DB::listen(function ($query) use (&$reads): void {
+        $reads += str_contains($query->sql, 'site_counters') ? 1 : 0;
+    });
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk()->assertSee('12,5K');
+
+    expect($reads)->toBe(1);
+});
+
+it('keeps the page up when the figures cannot read, shows the card skeleton while «Thử lại» runs, and reads them again', function (): void {
+    $member = dashMember(['entries.view']);
+    dashFigures(DASH_BIG);
+
+    $broken = true;
+    DB::listen(function ($query) use (&$broken): void {
+        if ($broken && str_contains($query->sql, 'site_counters')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, &$broken): void {
+        $page = Livewire::actingAs($member)->test(Dashboard::class)
+            ->assertSee(__('dash.st_error'))
+            ->assertSee('wire:target="retry(\'pages\')"', false)
+            ->assertSee(__('dash.m_loading', ['label' => __('dash.m_pages')]))
+            ->assertDontSee(StatCards::compact(1284, app()->getLocale()));
+
+        $broken = false;
+        $page->call('retry', 'pages')
+            ->assertDontSee(__('dash.st_error'))
+            ->assertSee(StatCards::compact(1284, app()->getLocale()))
+            ->assertSee(__('dash.retry_done', ['card' => __('dash.m_pages')]))
+            ->assertDispatched('dash-focus', id: 'tq-m-pages');
+    });
+});
+
+it('writes a number short as the board does, in every language', function (int $n, string $locale, string $want): void {
+    expect(StatCards::compact($n, $locale))->toBe($want);
+})->with([
+    [999, 'vi', '999'],
+    [1284, 'vi', '1,3K'],
+    [12480, 'vi', '12,5K'],
+    [2_000_000, 'vi', '2Tr'],
+    [3_400_000_000, 'vi', '3,4Tỷ'],
+    [1284, 'en', '1.3K'],
+    [1284, 'ja', '1,284'],
+    [12480, 'ja', '1.2万'],
+    [12480, 'zh', '1.2万'],
+    // rounded up into the next unit: said in that unit
+    [999_950, 'vi', '1Tr'],
+    [999_949, 'vi', '999,9K'],
+    [999_950, 'en', '1M'],
+    [99_999_500, 'ja', '1億'],
+]);

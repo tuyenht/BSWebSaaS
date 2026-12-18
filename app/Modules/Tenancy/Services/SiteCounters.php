@@ -8,12 +8,18 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * The one writer of `site_counters`, the current website's running totals. A module counts its own
- * changes through it, in the same transaction as the change (an explicit call in the Action that
- * makes it, never a model observer: a bulk query skips observers), and recounts them through a
+ * changes through it, in the same transaction as the change, and recounts them through a
  * Shared\Contracts\CounterReconciler that `counters:reconcile` runs nightly.
+ *
+ * A change made inside a transaction is recorded in SiteCounterBatch and written here (addAtCommit)
+ * when the outermost transaction commits, as its last writes: a model observer may record it,
+ * because nothing is written in the middle of the work. A write that skips the model events (a bulk
+ * query) records its change itself; the nightly reconcile catches one that does neither. add() and
+ * addMany() write at once, for a caller that makes them its last write itself.
  *
  *  - Every change is one upsert on the row (INSERT … ON CONFLICT DO UPDATE): never read then written,
  *    so two requests of one website changing the same total wait for each other on its row and both
@@ -27,8 +33,8 @@ use Illuminate\Support\Facades\DB;
  *    in the same statement, so two requests near the ceiling never both pass.
  *  - The website is named explicitly (site_id = ?) on top of RLS, from the current tenant context;
  *    without one every method throws (CurrentSite::id()).
- *  - Rows are locked in metric order (addMany()), so two writers of several totals never deadlock on
- *    each other.
+ *  - Rows are locked in metric order (addMany()), and in subject then metric order at a commit
+ *    (addAtCommit()), so two writers of several totals never deadlock on each other.
  *  - A recount never holds the rows: drift() reads the true value and the stored one in one statement
  *    (one snapshot), and the correction is added as a delta, so a change committed meanwhile still
  *    counts on top of it.
@@ -47,7 +53,7 @@ final readonly class SiteCounters
             return;
         }
 
-        $this->bounded(fn () => $this->upsert($metric, $delta, $subject));
+        $this->bounded(fn () => $this->upsert($this->current->id(), $metric, $delta, $subject));
     }
 
     /**
@@ -63,19 +69,60 @@ final readonly class SiteCounters
         }
         ksort($deltas, SORT_STRING);
 
-        $this->bounded(function () use ($deltas, $subject): void {
+        $site = $this->current->id();
+        $this->bounded(function () use ($site, $deltas, $subject): void {
             foreach ($deltas as $metric => $delta) {
-                $this->upsert($metric, $delta, $subject);
+                $this->upsert($site, $metric, $delta, $subject);
             }
         });
     }
 
-    private function upsert(string $metric, int $delta, int $subject): void
+    /**
+     * Write website $siteId's changes that SiteCounterBatch held back, as the last writes of the
+     * transaction about to commit: one upsert per total, subjects in order and metrics in order within
+     * each. The tenant context comes from the transaction (CurrentSite is already cleared when it
+     * commits), so it is checked first, in the statement that bounds the lock wait: a transaction
+     * whose context is another website's, or none, refuses with a RuntimeException, and the caller
+     * rolls the whole transaction back. The lock wait is not put back: the transaction ends next.
+     *
+     * @param  array<int, array<string, int>>  $changes  subject => metric => change
+     */
+    public function addAtCommit(int $siteId, array $changes): void
+    {
+        ksort($changes);
+        $rows = [];
+        foreach ($changes as $subject => $deltas) {
+            ksort($deltas, SORT_STRING);
+            foreach ($deltas as $metric => $delta) {
+                if ($delta !== 0) {
+                    $rows[] = [$metric, $delta, $subject];
+                }
+            }
+        }
+        if ($rows === []) {
+            return;
+        }
+
+        $row = (array) DB::selectOne(
+            "SELECT current_setting('app.current_site_id', true) AS site,
+                set_config('lock_timeout', CASE current_setting('lock_timeout') WHEN '0' THEN ? ELSE current_setting('lock_timeout') END, true) AS bound",
+            [self::LOCK_WAIT],
+        );
+        $context = is_scalar($row['site'] ?? null) ? (string) $row['site'] : '';
+        if ($context !== (string) $siteId) {
+            throw new RuntimeException("Site counters of site {$siteId} refused: the transaction's tenant context is '{$context}'.");
+        }
+        foreach ($rows as [$metric, $delta, $subject]) {
+            $this->upsert($siteId, $metric, $delta, $subject);
+        }
+    }
+
+    private function upsert(int $siteId, string $metric, int $delta, int $subject): void
     {
         DB::statement(
             'INSERT INTO site_counters (site_id, metric, subject_id, value, updated_at) VALUES (?, ?, ?, GREATEST(?::bigint, 0), now())
             ON CONFLICT (site_id, metric, subject_id) DO UPDATE SET value = GREATEST(site_counters.value + ?::bigint, 0), updated_at = now()',
-            [$this->current->id(), $metric, $subject, $delta, $delta],
+            [$siteId, $metric, $subject, $delta, $delta],
         );
     }
 
@@ -174,6 +221,24 @@ final readonly class SiteCounters
         }
 
         return $out;
+    }
+
+    /**
+     * Remove the current website's rows of these metrics whose subject is below $below (day buckets
+     * that left the window they are read in); how many rows went.
+     *
+     * @param  list<string>  $metrics
+     */
+    public function prune(array $metrics, int $below): int
+    {
+        if ($metrics === []) {
+            return 0;
+        }
+
+        return DB::delete(
+            'DELETE FROM site_counters WHERE site_id = ? AND metric IN ('.implode(', ', array_fill(0, count($metrics), '?')).') AND subject_id < ?',
+            [$this->current->id(), ...$metrics, $below],
+        );
     }
 
     /**
