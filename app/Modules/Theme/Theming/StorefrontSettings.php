@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\DB;
  * `storefront` group (header, footer), the `seo` group (SiteSeo), the `catalog` group (the
  * catalog mode and the contact page the product page's quote button follows), the site's time zone
  * (`general`/`timezone`, for how long the edge may keep the page) and its tracking settings
- * (`tracking`/`config`, the consent mode its tags start with) — loaded in ONE query, which also
+ * (`tracking`/`config`, the consent mode its tags start with; `tracking`/`consent_policy_page`, the
+ * privacy page the website chose, PrivacyPolicyLink) — loaded in ONE query, which also
  * brings what the website's plan says about being found by search engines (`seo.indexable`, the free
  * trial's noindex: TrialRules::indexableExpression(), read back through plan()) and whether it may print
  * tracking code (`tracking.integrations`, which the extra embed code needs: SiteEmbedCode) — and
@@ -30,6 +31,9 @@ final class StorefrontSettings
 {
     /** @var list<string> */
     private const array GROUPS = ['theme', 'storefront', 'seo', 'catalog'];
+
+    /** The `tracking` rows a page reads: the consent mode its tags start with, the privacy page its links point at. */
+    private const array TRACKING_KEYS = ['config', 'consent_policy_page'];
 
     /** The group the plan's answer rides under in the memo: no setting has it (a group is never `_`-led). */
     private const string PLAN = '_plan';
@@ -86,7 +90,7 @@ final class StorefrontSettings
             ->select(['group_name', 'key', 'value'])
             ->where(static fn (Builder $q): Builder => $q->whereIn('group_name', self::GROUPS)
                 ->orWhere(static fn (Builder $q): Builder => $q->where('group_name', 'general')->where('key', 'timezone'))
-                ->orWhere(static fn (Builder $q): Builder => $q->where('group_name', 'tracking')->where('key', 'config')))
+                ->orWhere(static fn (Builder $q): Builder => $q->where('group_name', 'tracking')->whereIn('key', self::TRACKING_KEYS)))
             ->unionAll(DB::query()->selectRaw("?::text as group_name, ?::text as key, {$planSql} as value", [self::PLAN, TrialRules::INDEXABLE, ...$planBindings]))
             ->unionAll(DB::query()->selectRaw("?::text as group_name, ?::text as key, {$toolsSql} as value", [self::PLAN, self::INTEGRATIONS, ...$toolsBindings]))
             ->get();

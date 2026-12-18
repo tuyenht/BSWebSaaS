@@ -216,3 +216,29 @@ test('the local upload takes the reason from the refusal and sends again only af
     assert.equal(opts.shouldRetry({ status: 0 }), true);
     assert.equal(opts.shouldRetry({ status: 503 }), true);
 });
+
+test('the presign, the register and a local upload hand their answers to the session dialog', async () => {
+    const { presign } = await import('../../resources/js/media-upload-pipeline.js');
+    globalThis.document = new JSDOM('<!doctype html>').window.document;
+    const handed = [];
+    globalThis.bsSessionTouch = (answer) => handed.push(answer.status);
+    const realFetch = globalThis.fetch;
+    const answers = [
+        { ok: true, status: 200, json: async () => ({ url: 'https://r2.test/x', headers: {}, tempKey: 't' }) },
+        { ok: true, status: 201, json: async () => ({}) },
+    ];
+    globalThis.fetch = async () => answers.shift();
+    try {
+        await presign('/p', { name: 'a.jpg', type: 'image/jpeg', size: 1 });
+        const { registerFile } = usePipeline({ use: () => {}, setFileMeta: () => {} }, { disk: 'r2', registerUrl: '/r' }, class {}, class {});
+        await registerFile({ name: 'a.jpg', meta: { tempKey: 't' } });
+        let opts;
+        usePipeline({ use: (_p, o) => (opts = o) }, { disk: 'local', uploadUrl: '/u' }, class {}, class {});
+        assert.throws(() => opts.onAfterResponse({ status: 422, responseText: '{"reason":"file_invalid"}' }));
+        assert.deepEqual(handed, [200, 201, 422]);
+    } finally {
+        globalThis.fetch = realFetch;
+        delete globalThis.document;
+        delete globalThis.bsSessionTouch;
+    }
+});
