@@ -435,6 +435,28 @@ it('goes back to the console when the staff member leaves', function (): void {
     expect(AuditLog::query()->where('action', 'support.session.ended')->value('meta'))->toBe(['why' => 'left']);
 });
 
+it('ends a live support session on record, on its own website, when the member is signed out from the user menu', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    enterSupport($this, supportToken($staff, $owner))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+
+    $this->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+
+    $this->assertGuest();
+    $ended = AuditLog::query()->where('action', 'support.session.ended')->sole();
+    expect($ended->meta)->toBe(['why' => 'logged_out'])
+        ->and($ended->site_id)->toBe(1)
+        ->and($ended->actor_id)->toBe($owner->getKey())
+        ->and($ended->impersonator_id)->toBe($staff->getKey())
+        ->and($ended->support_session_ulid)->not->toBeNull()
+        ->toBe(AuditLog::query()->where('action', 'support.session.entered')->sole()->support_session_ulid);
+
+    // the session is over: the admin asks for a sign-in again, and its end is not recorded twice
+    $this->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+    expect(AuditLog::query()->where('action', 'support.session.ended')->count())->toBe(1);
+});
+
 it('ties every row of one support session to one session code, from the link to the exit', function (): void {
     $owner = supportMember(1, 'owner');
     $staff = platformStaff('support');
