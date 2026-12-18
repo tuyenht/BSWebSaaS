@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmissionFile;
@@ -202,7 +203,7 @@ final readonly class FormSubmissionController
 
     /**
      * The thank-you page's path in the visitor's language: only a ulid that PageLinks resolves to a
-     * published page of this site (another site's ulid, a draft, a trashed page or any other value
+     * published page of this site (another site's ulid, a post, a draft, a trashed page or any other value
      * resolves to nothing), and only a path on this site — never an absolute or `//host` link.
      */
     private function thankYouPath(Form $form): ?string
@@ -212,7 +213,11 @@ final readonly class FormSubmissionController
             return null;
         }
         $path = $this->pages->paths([$ulid], app()->getLocale())[$ulid] ?? null;
+        // PageLinks answers for any published entry; only a page may be a thank-you page, never a post
+        if (! SafeLink::isSitePath($path) || ! Entry::query()->where('ulid', $ulid)->where('type', 'page')->exists()) {
+            return null;
+        }
 
-        return SafeLink::isSitePath($path) ? $path : null;
+        return $path;
     }
 }
