@@ -6,7 +6,7 @@
     },
     "resources/css/admin-account.css": {
       "js": 0,
-      "css": 2654
+      "css": 2948
     },
     "resources/css/admin-builder.css": {
       "js": 0,
@@ -219,7 +219,7 @@
       "css": 0
     },
     "resources/js/admin-editor.js": {
-      "js": 2642,
+      "js": 2750,
       "css": 0
     },
     "resources/js/media-picker-camera.js": {

@@ -550,7 +550,7 @@ final class EmailTemplates extends Component
 
         return [
             'subject' => $renderer->subject($subject, $values),
-            'html' => $renderer->html(MailTemplateRenderer::exposeLinks($renderer->clean($body), array_filter(MailTemplateCatalog::TEMPLATES[$key]['required'] ?? [], MailTemplateCatalog::isLinkVar(...))), $values, $look['color'] ?? MailBrand::FALLBACK_COLOR, $look['text'] ?? '#ffffff'),
+            'html' => $renderer->html(MailTemplateRenderer::exposeLinks($renderer->clean($body), array_filter(MailTemplateCatalog::TEMPLATES[$key]['required'] ?? [], MailTemplateCatalog::isLinkVar(...))), $values, $look['color'] ?? MailBrand::FALLBACK_COLOR),
         ];
     }
 

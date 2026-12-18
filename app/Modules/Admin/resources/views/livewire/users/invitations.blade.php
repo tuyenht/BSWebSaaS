@@ -95,9 +95,7 @@
                         </p>
                         @foreach ($axisLines as $axis => [$axIcon, $axLine])
                             @if (isset($limits[$axis]))
-                                <p class="m-0 mt-1 hidden items-start gap-1 text-small text-text-muted @max-[37.5rem]/tv:flex">
-                                    <x-bs-admin::icon :name="$axIcon" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __($axLine, ['names' => implode(', ', $limits[$axis])]) }}</span>
-                                </p>
+                                <x-bs-admin::scope-line card :icon="$axIcon" :line="$axLine" :names="$limits[$axis]" wire:key="scope-card-{{ $inv->ulid }}-{{ $axis }}" />
                             @endif
                         @endforeach
                         @if ($why !== null)
@@ -114,10 +112,7 @@
                         </span>
                         @foreach ($axisLines as $axis => [$axIcon, $axLine])
                             @if (isset($limits[$axis]))
-                                <span class="mt-1 flex items-start gap-1 text-small text-text-muted">
-                                    <x-bs-admin::icon :name="$axIcon" class="mt-0.5 size-4 shrink-0" />
-                                    <span class="min-w-0 [overflow-wrap:anywhere]">{{ __($axLine, ['names' => implode(', ', $limits[$axis])]) }}</span>
-                                </span>
+                                <x-bs-admin::scope-line :icon="$axIcon" :line="$axLine" :names="$limits[$axis]" wire:key="scope-{{ $inv->ulid }}-{{ $axis }}" />
                             @endif
                         @endforeach
                     </x-bs-admin::list.cell>
