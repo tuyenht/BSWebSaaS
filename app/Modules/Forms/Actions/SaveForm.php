@@ -79,7 +79,7 @@ final readonly class SaveForm
                     'name' => [...Cast::arr($form->name), $locale => $draft['name']],
                     'success_message' => $success,
                     'notify_emails' => $draft['emails'],
-                    'settings' => [...Cast::arr($form->settings), 'edited' => true],
+                    'settings' => [...self::withRedirect(Cast::arr($form->settings), $draft), 'edited' => true],
                     'status' => $draft['active'] ? 'active' : 'disabled',
                 ]);
             }
@@ -185,6 +185,28 @@ final readonly class SaveForm
 
             return ['form' => $form, 'dropped' => $dropped];
         });
+    }
+
+    /**
+     * $settings with the thank-you page the draft names: a ulid sets it, null removes it (the thank-you
+     * sentence is shown on the page), a draft without the key leaves what is stored.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  Draft  $draft
+     * @return array<array-key, mixed>
+     */
+    private static function withRedirect(array $settings, array $draft): array
+    {
+        if (! array_key_exists('redirect', $draft)) {
+            return $settings;
+        }
+        if ($draft['redirect'] === null) {
+            unset($settings['redirect_entry']);
+        } else {
+            $settings['redirect_entry'] = $draft['redirect'];
+        }
+
+        return $settings;
     }
 
     /**
@@ -301,6 +323,10 @@ final readonly class SaveForm
         if (trim($draft['name']) === '' || mb_strlen($draft['name']) > FormDraft::MAX_NAME || mb_strlen($draft['success']) > FormDraft::MAX_SUCCESS) {
             throw new InvalidArgumentException('A form needs a name of a usable length.');
         }
+        // the page itself is the caller's to check (it lives in another module); here only that a ulid is named
+        if (($draft['redirect'] ?? null) !== null && preg_match('/^[0-9a-z]{26}$/i', $draft['redirect']) !== 1) {
+            throw new InvalidArgumentException('A thank-you page is a page\'s ulid.');
+        }
         if (count($draft['emails']) > FormDraft::MAX_EMAILS
             || count(array_unique(array_map(mb_strtolower(...), $draft['emails']))) !== count($draft['emails'])) {
             throw new InvalidArgumentException('Too many or repeated emails.');
@@ -327,7 +353,7 @@ final readonly class SaveForm
                     'name' => [$locale => $draft['name']],
                     'success_message' => $draft['success'] !== '' ? [$locale => $draft['success']] : [],
                     'notify_emails' => $draft['emails'],
-                    'settings' => ['edited' => true],
+                    'settings' => [...self::withRedirect([], $draft), 'edited' => true],
                     'status' => $draft['active'] ? 'active' : 'disabled',
                 ]));
             } catch (UniqueConstraintViolationException $e) {
