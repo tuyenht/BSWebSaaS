@@ -12,6 +12,7 @@ use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Models\Entry;
@@ -729,6 +730,8 @@ final class ReviewInbox extends Component
             return Cast::string(__('admin.inbox.err_stale'));
         } catch (AuthorizationException) {
             return Cast::string(__('admin.wfb.err_forbidden'));
+        } catch (IncompleteLegalDocumentException $refused) {
+            return $refused->getMessage();   // names what the document still lacks
         } catch (RouteConflictException) {
             return Cast::string(__('admin.inbox.err_slug'));
         } catch (EntryNotGovernedException) {
