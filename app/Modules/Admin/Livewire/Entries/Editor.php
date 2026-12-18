@@ -578,6 +578,9 @@ final class Editor extends Component
     #[Locked]
     public bool $mayMove = false;
 
+    /** @var EloquentCollection<int, ContentSection>|null the website's non-page sections, read once per request (never sent to the browser) */
+    protected ?EloquentCollection $sectionRowsMemo = null;
+
     /** «Chuyển bài sang mục khác?» is open (the browser closes it at once; the server opens it in askMove). */
     public bool $moveOpen = false;
 
@@ -3793,16 +3796,34 @@ final class Editor extends Component
      */
     private function sectionOf(?Taxonomy $category): ?ContentSection
     {
-        $posts = ContentSection::query()->where('entry_type', 'post')->orderBy('sort_order')->orderBy('id');
+        $posts = $this->sectionRows()->filter(static fn (ContentSection $row): bool => $row->entry_type === 'post');
         $key = $category instanceof Taxonomy ? app(SectionResolver::class)->forCategory($category)['key'] ?? null : null;
         if ($key !== null) {
-            $found = (clone $posts)->where('key', $key)->first();
+            $found = $posts->firstWhere('key', $key);
             if ($found instanceof ContentSection) {
                 return $found;
             }
         }
 
         return $posts->first();
+    }
+
+    /**
+     * The website's non-page sections in list order, read once per request (one query; not part of the
+     * state sent to the browser): sectionOf() picks the post's section from them and frameRights() asks
+     * whether another one could take the post. `root_covered` says the section's first category is
+     * among those it covers, as CategorySections::postSections() requires.
+     *
+     * @return EloquentCollection<int, ContentSection>
+     */
+    private function sectionRows(): EloquentCollection
+    {
+        return $this->sectionRowsMemo ??= ContentSection::query()
+            ->where(fn ($query) => $query->whereNull('entry_type')->orWhere('entry_type', '!=', 'page'))
+            ->orderBy('sort_order')->orderBy('id')
+            ->select(['id', 'key', 'label', 'entry_type', 'taxonomy_id'])
+            ->selectRaw('exists (select 1 from content_section_categories as csc where csc.content_section_id = content_sections.id and csc.site_id = content_sections.site_id and csc.taxonomy_id = content_sections.taxonomy_id) as root_covered')
+            ->get();
     }
 
     /** The dialog was closed in the browser (it closes at once; the server hears it with the next request): what it read goes, so no later request carries it. */
@@ -4393,13 +4414,20 @@ final class Editor extends Component
         return $entry;
     }
 
+    /** Another section than this post's own could take it: the same sections the move dialog offers (CategorySections::isPostSection). */
+    private function hasOtherPostSection(): bool
+    {
+        return $this->sectionRows()->contains(fn (ContentSection $row): bool => $row->key !== $this->sectionKey
+            && CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')));
+    }
+
     /** What the frame's «Xem trước» and ⋮ offer for a saved entry: the member's preview and delete rights, and whether it is the Home page. */
     private function frameRights(Entry $entry): void
     {
         $user = $this->user();
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
-        $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && count(app(ContentSections::class)->postSectionKeys()) > 1;
+        $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && $this->hasOtherPostSection();
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;

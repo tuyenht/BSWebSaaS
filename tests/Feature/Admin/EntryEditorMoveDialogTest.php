@@ -117,6 +117,28 @@ it('offers nothing to move on a website with one post section, on a new post and
     });
 });
 
+it('offers nothing to move when the only other section has no root category or is the legacy products row', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+    app(Tenancy::class)->enter(1, function (): void {
+        ContentSection::query()->create(['key' => 'ghi-chu', 'label' => 'Ghi chú', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+    });
+    $products = emdCategory('san-pham-goc');
+    app(Tenancy::class)->enter(1, function () use ($products): void {
+        ContentSection::query()->create(['key' => 'products', 'label' => 'Sản phẩm', 'entry_type' => 'post', 'taxonomy_id' => $products->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertDontSeeHtml('data-move-ask');
+    });
+
+    emdSection('du-an', 4);
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertSeeHtml('data-move-ask');
+    });
+});
+
 it('lists only the sections the member may move into, each with its own categories, and the picked section\'s lines', function (): void {
     $events = emdCategory('su-kien', emdSection('tin-tuc'));
     $projects = emdSection('du-an', 2);
