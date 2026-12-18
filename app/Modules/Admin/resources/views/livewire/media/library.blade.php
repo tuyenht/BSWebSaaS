@@ -38,7 +38,7 @@
         $folderOptions[] = ['value' => '~trash', 'label' => __('media.lib.trash'), 'count' => $counts['trash']];
     }
     $sections[] = ['key' => 'folder', 'label' => __('media.lib.folders'), 'model' => 'folderPick', 'value' => $folderPick, 'default' => '',
-        'class' => '@min-[48rem]/tv:hidden', 'options' => $folderOptions]
+        'class' => '@min-[48rem]/tv:hidden', 'keep_empty' => true, 'options' => $folderOptions]
         + ($canFolders ? ['action' => ['label' => __('media.lib.manage_folders'), 'icon' => 'ri-folder-settings', 'call' => 'openFolderSheet']] : []);
     $sections[] = ['key' => 'kinds', 'label' => __('media.lib.f_kind'), 'model' => 'kinds', 'multiple' => true, 'value' => $kinds, 'reset' => 'clearKinds',
         'options' => array_map(fn (string $k): array => ['value' => $k, 'label' => $kindLabels[$k]] + (isset($groupCounts['kinds'][$k]) ? ['count' => $groupCounts['kinds'][$k]] : []), Dir::KINDS)];
@@ -334,43 +334,38 @@
                     <div class="px-4 pt-3 @min-[48rem]/tv:hidden">@include('admin::livewire.media.library-rename-folder', ['fid' => 'media-ren-n', 'label' => __('media.lib.rename_label_narrow')])</div>
                 @endif
 
-                {{-- Tools (board 12): from 900, row 1 = Chọn tất cả · search · Sắp xếp · grid / list, row 2 = the filter buttons;
-                     below 900, row 1 = search · grid / list, row 2 = Chọn tất cả … Lọc · Sắp xếp. Chọn tất cả and Sắp xếp have
+                {{-- Tools (board 12): from 900, one row = Chọn tất cả · search · the filter buttons · Sắp xếp · grid / list;
+                     below 900, row 1 = search · grid / list, row 2 = Chọn tất cả … Lọc · Sắp xếp. Chọn tất cả and grid / list have
                      one copy per layout (the other is hidden), so the Tab order follows what is seen. --}}
                 @php
                     $selAll = $canPick && $pageUlids !== [] && $view === 'grid';
                 @endphp
-                <div class="flex flex-col gap-3 border-b border-border px-4 pt-4 pb-3 min-[900px]:gap-2">
-                    <div class="flex min-w-0 items-center gap-3">
+                <div class="flex flex-col gap-3 border-b border-border px-4 pt-4 pb-3 min-[900px]:flex-row min-[900px]:items-center">
+                    <div class="flex min-w-0 items-center gap-3 min-[900px]:contents">
                         @if ($selAll)
                             <div class="hidden shrink-0 whitespace-nowrap min-[900px]:block">
                                 <x-bs-admin::list.check :checked="$allOn" :label="__('media.lib.sel_all')" :aria-label="__('media.lib.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                             </div>
                         @endif
-                        <div class="min-w-0 flex-1 text-body">
+                        <div class="min-w-0 flex-1 text-body min-[900px]:min-w-45 min-[900px]:flex-[0_1_16.25rem]">
                             <x-bs-admin::search id="media-search" :label="__('media.lib.search_label')" :placeholder="__('media.lib.search_hint')"
                                 :clear-label="__('media.lib.search_clear')" clear-action="clearSearch" :clear-on="$searching"
                                 maxlength="{{ Dir::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
                         </div>
-                        <x-bs-admin::sort-menu data-guide="sort" class="hidden min-[900px]:block" copy="wide" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
-                        <div class="inline-flex shrink-0 gap-3 rounded-full bg-primary/7 p-0.5" role="radiogroup" aria-label="{{ __('media.lib.view_label') }}">
-                            <button type="button" role="radio" aria-checked="{{ $view === 'grid' ? 'true' : 'false' }}" aria-label="{{ __('media.lib.view_grid') }}" title="{{ __('media.lib.view_grid') }}" wire:click="setView('grid')"
-                                    class="flex size-control items-center justify-center rounded-full text-text-muted transition-colors hover:bg-primary/12 aria-checked:bg-primary/16 aria-checked:text-primary-text aria-checked:shadow-[inset_0_0_0_1px_currentColor] any-pointer-coarse:size-hit"><x-bs-admin::icon name="ri-grid" class="size-4" /></button>
-                            <button type="button" role="radio" aria-checked="{{ $view === 'list' ? 'true' : 'false' }}" aria-label="{{ __('media.lib.view_list') }}" title="{{ __('media.lib.view_list') }}" wire:click="setView('list')"
-                                    class="flex size-control items-center justify-center rounded-full text-text-muted transition-colors hover:bg-primary/12 aria-checked:bg-primary/16 aria-checked:text-primary-text aria-checked:shadow-[inset_0_0_0_1px_currentColor] any-pointer-coarse:size-hit"><x-bs-admin::icon name="ri-list-check" class="size-4" /></button>
-                        </div>
+                        @include('admin::livewire.media.library-view-switch', ['at' => 'inline-flex min-[900px]:hidden'])
                     </div>
-                    <x-bs-admin::tool-row class="gap-3 min-[900px]:flex-wrap">
+                    <x-bs-admin::tool-row class="gap-3 min-[900px]:min-w-min min-[900px]:flex-1">
                         @if ($selAll)
                             <div class="min-[900px]:hidden">
                                 <x-bs-admin::list.check :checked="$allOn" :label="__('media.lib.sel_all')" :aria-label="__('media.lib.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                             </div>
                         @endif
-                        <x-bs-admin::filter-panel opens="sheet" class="ms-auto shrink-0 flex-nowrap min-[900px]:ms-0 min-[900px]:shrink min-[900px]:flex-wrap min-[900px]:gap-3" :sections="$sections" :label="__('admin.list.filter')"
+                        <x-bs-admin::filter-panel opens="sheet" class="ms-auto shrink-0 flex-nowrap min-[900px]:gap-3" :sections="$sections" :label="__('admin.list.filter')"
                             :active="$conditions" tally="tally" :active-narrow="$conditions + ($trash || $folderChip ? 1 : 0)"
                             :split-at="['wide' => '@max-[47.99rem]/tv:hidden', 'narrow' => '@min-[48rem]/tv:hidden']"
                             :results="__('media.lib.f_see', ['n' => $num($totals['n'])])" clear="clearFilters" />
-                        <x-bs-admin::sort-menu data-guide="sort" class="min-[900px]:hidden" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
+                        <x-bs-admin::sort-menu data-guide="sort" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />
+                        @include('admin::livewire.media.library-view-switch', ['at' => 'hidden min-[900px]:inline-flex'])
                     </x-bs-admin::tool-row>
                 </div>
 

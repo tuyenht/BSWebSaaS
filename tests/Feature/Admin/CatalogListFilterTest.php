@@ -370,9 +370,9 @@ it('shows a long category list short, with its own search box, and the rest on r
         $names = ['Dao phay', 'Mũi khoét', 'Đồ gá', 'Ép nhựa', 'Ốc vít', 'Thước cặp', 'Búa', 'Kìm', 'Cưa', 'Đục', 'Giũa', 'Mỏ lết', 'Tuốc nơ vít', 'Khoan tay', 'Máy mài', 'Bàn kẹp'];
         $categories = [];
         foreach ($names as $i => $name) {
-            $categories[$name] = filterCategory($name, position: $i);
+            // each one has a product: a category without any is not offered
+            filterProduct('Hàng '.($i + 1), category: $categories[$name] = filterCategory($name, position: $i));
         }
-        filterProduct('Có hàng', category: $categories['Búa']);
         $page = Livewire::actingAs($manager)->test(Index::class);
 
         $sections = fn () => collect($page->viewData('facets')['cat'])->pluck('label')->all();
@@ -385,9 +385,11 @@ it('shows a long category list short, with its own search box, and the rest on r
 
         // the search folds accents and case, and a chosen one stays in view
         $page->call('showMore', 'cat')->set('moreF', [])->set('qF.cat', 'dao');
-        $page->assertSee('Dao phay')->assertDontSee('Máy mài');
+        // read from the choices themselves: the products' own rows name their category too
+        $offered = fn (string $name): bool => str_contains($page->html(), '-'.$categories[$name]->ulid.'" class=');
+        expect($offered('Dao phay'))->toBeTrue()->and($offered('Máy mài'))->toBeFalse()->and($offered('Búa'))->toBeFalse();
         $page->set('catF', [$categories['Búa']->ulid])->set('qF.cat', 'dao');
-        $page->assertSee('Búa');
+        expect($offered('Búa'))->toBeTrue();
     });
 });
 

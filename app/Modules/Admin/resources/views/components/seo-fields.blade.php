@@ -56,7 +56,7 @@
     $label = 'inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 text-small font-semibold';
     $labelRow = 'mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1';
     $error = 'mt-1 text-small text-danger-text';
-    $chip = $multiLocale && $labelChip === null ? strtoupper($locale) : null;
+    $chip = $multiLocale && $labelChip === null ? \App\Modules\Admin\Support\LangName::short($locale) : null;
 @endphp
 <div data-seo-fields class="flex flex-col gap-4" x-data="bsSeoFields({{ Js::from($config) }})">
     @if ($excerpt !== null && $part !== 'card')

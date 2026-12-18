@@ -123,7 +123,7 @@ function stIssued(): int
 
 // ── who may start one ───────────────────────────────────────────────────────────────
 
-it('draws «Đăng nhập dưới tên khách hàng» and the box only for staff who may sign in as a customer', function (): void {
+it('draws «Đăng nhập hỗ trợ» and the box only for staff who may sign in as a customer', function (): void {
     stMember(1, 'owner');
     $ulid = stUlid(1);
 
