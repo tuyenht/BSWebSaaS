@@ -10176,6 +10176,8 @@
     "admin.psites.card_customer_is": "顧客：:name",
     "admin.psites.open_site": "ウェブサイトを開く",
     "admin.psites.open_site_aria": "ウェブサイト :name を開く（新しいタブ）",
+    "admin.psites.support_aria": ":name にサポートサインイン",
+    "admin.psites.support_hint": "お客様の管理画面にサインインしてサポートします（サポートセッションは記録されます）",
     "admin.psites.row_menu_title": "「:name」の操作",
     "admin.psites.more_for": "「:name」のその他の操作",
     "admin.psites.view_detail": "詳細を見る",
