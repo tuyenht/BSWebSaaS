@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Errors\ExportAlreadyRunning;
 use App\Modules\Admin\Support\AuditCsvExport;
 use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -14,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -26,8 +29,26 @@ use Throwable;
  * super-admin), and this is not a support session (staff never take a file on a member's behalf).
  * The audit row (who, which filters, never the search text) is written before the first byte, as
  * the leads file's is: when it cannot be written, no file goes out and the member gets the admin's
- * plain error page. A second row, once the file is written, says how many rows it held and whether
- * the file is whole; that one is best effort, as the leads file's closing row is.
+ * plain error page. A second row, once the file is written, says how many rows it held, whether
+ * the file is whole and which download it closes (the first row's ulid, so the two can be paired);
+ * that one is best effort, as the leads file's closing row is.
+ *
+ * Only the console's own page may ask for the file, since asking writes an audit row and starts a
+ * long read: a link another website shows (or opens unseen) is refused with the plain 403 page
+ * before anything is written. As the form endpoint's check (FormSubmissionController), the browser's
+ * `Sec-Fetch-Site` decides: `cross-site` refuses, and so does `same-site` (a sibling host under the
+ * same base; the console is one host, and a top-level link sends no Origin to tell which sibling);
+ * `same-origin` (the screen's own button, a plain link on the console's page) and `none` (an
+ * address the person typed or bookmarked) pass. A browser too old to send that header is taken
+ * more strictly than the form takes it: its Origin, or else its Referer, must name the console's
+ * host (the console sends its address under the strict-origin-when-cross-origin policy that
+ * AddSecurityHeaders sets), and neither header present refuses.
+ *
+ * One download at a time per person: a lock named by the member's ulid, taken before the audit row
+ * and let go when the file ends (or when its audit row cannot be written). A second ask while one
+ * runs gets the plain «wait» page (429) with one sentence saying why, and writes nothing. The lock
+ * lasts AuditCsvExport::MAX_SECONDS plus a minute at most, so a stream that never ran cannot keep
+ * it; the file itself stops at MAX_SECONDS with its «unfinished» line.
  */
 final class AuditExportController
 {
@@ -35,29 +56,52 @@ final class AuditExportController
 
     public const string FINISHED = 'audit.export_finished';
 
+    /** How long the one-at-a-time lock lasts at most: the file's own time cap and a minute more. */
+    public const int LOCK_SECONDS = AuditCsvExport::MAX_SECONDS + 60;
+
+    /** The lock's name: the member's ulid, never their database id. */
+    public static function lockKey(User $user): string
+    {
+        return 'audit-export:'.$user->ulid;
+    }
+
     public function __invoke(Request $request, SupportSession $support, SiteTime $time, AuditCsvExport $export): StreamedResponse
     {
-        abort_unless(AuditLogFilter::mayRead(Auth::user()), 403);
+        $user = Auth::user();
+        abort_unless($user instanceof User && AuditLogFilter::mayRead($user), 403);
         $support->forbid();
+        // asked from anywhere but the console's own page: refused before anything is written
+        abort_unless(self::fromConsole($request), 403);
+
+        $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw new ExportAlreadyRunning('admin.audit.export_busy');
+        }
 
         $filter = AuditLogFilter::fromRequest($request);
         // the file holds the rows written up to this moment, its own audit row left out
         $until = CarbonImmutable::now();
-        // no audit row, no file: a failed insert stops here, before any byte goes out
-        $own = Audit::recordOrFail(self::EXPORTED, ['meta' => [
-            'groups' => $filter->groups,
-            'sites' => count($filter->sites),
-            'people' => count($filter->people),
-            'when' => $filter->when,
-            'from' => $filter->from,
-            'to' => $filter->to,
-            'support' => $filter->support,
-            'session' => $filter->session !== '',
-            'search' => trim($filter->q) !== '',
-            'sort' => $filter->sort,
-        ]]);
+        try {
+            // no audit row, no file: a failed insert stops here, before any byte goes out
+            $own = Audit::recordOrFail(self::EXPORTED, ['meta' => [
+                'groups' => $filter->groups,
+                'sites' => count($filter->sites),
+                'people' => count($filter->people),
+                'when' => $filter->when,
+                'from' => $filter->from,
+                'to' => $filter->to,
+                'support' => $filter->support,
+                'session' => $filter->session !== '',
+                'search' => trim($filter->q) !== '',
+                'sort' => $filter->sort,
+            ]]);
+        } catch (Throwable $e) {
+            $lock->release();
 
-        return new StreamedResponse(function () use ($export, $filter, $until, $own): void {
+            throw $e;
+        }
+
+        return new StreamedResponse(function () use ($export, $filter, $until, $own, $lock): void {
             // A big log takes longer than a page: no time limit while this file is written (the
             // worker's own limit is put back afterwards, since an Octane worker sets it once when it
             // starts), and the writer is not stopped when the browser goes away, so it can see that
@@ -86,9 +130,13 @@ final class AuditExportController
                 if ($out !== false) {
                     fclose($out);
                 }
-                Audit::record(self::FINISHED, ['meta' => ['rows' => $written, 'complete' => $complete]]);
-                ignore_user_abort((bool) $ignored);
-                set_time_limit($limit);
+                try {
+                    Audit::record(self::FINISHED, ['meta' => ['rows' => $written, 'complete' => $complete, 'export' => $own]]);
+                } finally {
+                    $lock->release();
+                    ignore_user_abort((bool) $ignored);
+                    set_time_limit($limit);
+                }
             }
         }, 200, [
             'Content-Type' => 'text/csv; charset=UTF-16LE',
@@ -96,5 +144,22 @@ final class AuditExportController
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'no-store, private',
         ]);
+    }
+
+    /**
+     * Whether the console's own page asked: `Sec-Fetch-Site` same-origin or none; with no such
+     * header (an old browser), an Origin, else a Referer, on the console's host.
+     */
+    private static function fromConsole(Request $request): bool
+    {
+        $fetchSite = strtolower(trim((string) $request->headers->get('Sec-Fetch-Site')));
+        if ($fetchSite !== '') {
+            return in_array($fetchSite, ['same-origin', 'none'], true);
+        }
+        $origin = trim((string) $request->headers->get('Origin'));
+        $from = $origin !== '' ? $origin : trim((string) $request->headers->get('Referer'));
+        $host = $from === '' ? null : parse_url($from, PHP_URL_HOST);
+
+        return is_string($host) && strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) === 0;
     }
 }

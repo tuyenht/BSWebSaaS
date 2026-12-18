@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
 use App\Modules\Admin\Support\AuditCsvExport;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -11,8 +12,10 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Models\Site;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -22,7 +25,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * «Tải về bảng tính (CSV)» of the operator audit log: the rows the screen's search and filters select,
  * in its order, for whoever may read the log, never during a support session. Tab-separated UTF-16LE
  * with its byte-order mark (as the leads file, so Excel opens it in columns), the board's eight columns, times in the platform's zone, no database id, no cell
- * a spreadsheet would run as a formula; read by keyset a chunk at a time; audited.
+ * a spreadsheet would run as a formula; read by keyset a chunk at a time; audited. Only the console's
+ * own page may ask (Sec-Fetch-Site), one download at a time per person, ten minutes at most.
  */
 
 beforeEach(function (): void {
@@ -35,6 +39,8 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['ulid' => (string) Str::ulid(), 'name' => 'Nha khoa Tâm Đức']);
     DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['ulid' => (string) Str::ulid(), 'name' => 'Cơ khí An Vinh']);
+    // what the browser sends for the screen's own link; the tests that check this header unset it
+    $this->withHeader('Sec-Fetch-Site', 'same-origin');
 });
 
 function auditCsvOperator(string $role): User
@@ -83,6 +89,24 @@ function auditCsvLines(string $file): array
     fclose($handle);
 
     return $lines;
+}
+
+/** The ulid of the download's opening audit row. */
+function auditCsvOwn(): string
+{
+    return (string) AuditLog::query()->where('action', AuditExportController::EXPORTED)->value('ulid');
+}
+
+/** Whether the member's one-at-a-time lock is free (taken and let go again to see). */
+function auditCsvLockFree(User $user): bool
+{
+    $lock = Cache::lock(AuditExportController::lockKey($user), 5);
+    $free = $lock->get();
+    if ($free) {
+        $lock->release();
+    }
+
+    return $free;
 }
 
 /** @return list<string> */
@@ -186,7 +210,7 @@ it('writes only the head line for a filter that selects nothing, and says so in 
     $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl(['q' => 'không có dòng nào khớp']))->assertOk()->streamedContent();
 
     expect(auditCsvLines($file))->toHaveCount(1)
-        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => 0, 'complete' => true]);
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toEqual(['rows' => 0, 'complete' => true, 'export' => auditCsvOwn()]);
 });
 
 it('holds the rows the list shows for the same filters, in the same order', function (string $sort): void {
@@ -268,7 +292,7 @@ it('reads a big log a chunk at a time by keyset, every row once, in order', func
         ->and($names)->toBe($expected)
         // three chunk reads (1000, 1000, 5): never the whole log at once
         ->and($queries)->toBe(3)
-        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => $count, 'complete' => true]);
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toEqual(['rows' => $count, 'complete' => true, 'export' => auditCsvOwn()]);
 });
 
 it('reads a chunk on a flat query budget, whatever the number of rows, people and websites', function (): void {
@@ -387,7 +411,8 @@ it('sends no file when its audit row cannot be written, and shows the plain erro
         ->and($response->headers->get('Content-Disposition'))->toBeNull()
         ->and($response->getContent())->toContain(__('errors.e500.title'))
         ->and($response->getContent())->not->toContain('menu-a')
-        ->and($response->getContent())->not->toContain('audit down');
+        ->and($response->getContent())->not->toContain('audit down')
+        ->and(auditCsvLockFree($operator))->toBeTrue();
 });
 
 it('ends a file that fails after its first chunk with the «unfinished» line, and says so in the closing audit row', function (): void {
@@ -423,7 +448,9 @@ it('ends a file that fails after its first chunk with the «unfinished» line, a
         ->and($lines[1][2])->toBe('r00001')
         ->and($lines[AuditCsvExport::CHUNK][2])->toBe(sprintf('r%05d', AuditCsvExport::CHUNK))
         ->and(end($lines))->toBe([__('admin.audit.csv_unfinished')])
-        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toBe(['rows' => AuditCsvExport::CHUNK, 'complete' => false]);
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toEqual(['rows' => AuditCsvExport::CHUNK, 'complete' => false, 'export' => auditCsvOwn()])
+        // the failure let go of the one-at-a-time lock
+        ->and(auditCsvLockFree($operator))->toBeTrue();
 });
 
 it('leaves out the rows written after the download began, and its own audit row', function (): void {
@@ -455,4 +482,136 @@ it('refuses a plain website member, and the same address on a website\'s host', 
         ->and($tenantHost->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
 
     expect(auditCsvActions(AuditExportController::EXPORTED))->toBe([]);
+});
+
+it('refuses a link another website or a sibling host shows, writing nothing', function (string $fetchSite): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $operator = auditCsvOperator('support');
+
+    $response = $this->actingAs($operator)->withHeader('Sec-Fetch-Site', $fetchSite)->get(auditCsvUrl());
+
+    expect($response->status())->toBe(403)
+        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class)
+        ->and($response->getContent())->not->toContain('menu-a')
+        ->and(AuditLog::query()->whereIn('action', [AuditExportController::EXPORTED, AuditExportController::FINISHED])->count())->toBe(0)
+        ->and(auditCsvLockFree($operator))->toBeTrue();
+})->with(['cross-site', 'same-site', 'something-else']);
+
+it('gives the file to the console\'s own page and to an address the person typed', function (string $fetchSite): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+
+    $file = $this->actingAs(auditCsvOperator('support'))->withHeader('Sec-Fetch-Site', $fetchSite)->get(auditCsvUrl())->assertOk()->streamedContent();
+
+    expect(array_column(array_slice(auditCsvLines($file), 1), 2))->toBe(['menu-a'])
+        ->and(auditCsvActions(AuditExportController::EXPORTED))->toHaveCount(1);
+})->with(['same-origin', 'none']);
+
+it('takes a browser that sends no Sec-Fetch-Site by its Origin or Referer, which must name the console', function (array $headers, bool $given): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $console = 'http://'.config('tenancy.platform_host');
+
+    $response = $this->actingAs(auditCsvOperator('support'))->withoutHeader('Sec-Fetch-Site')
+        ->withHeaders(array_map(fn (string $v): string => str_replace('{console}', $console, $v), $headers))->get(auditCsvUrl());
+
+    if ($given) {
+        expect(auditCsvLines($response->assertOk()->streamedContent()))->toHaveCount(2);
+    } else {
+        expect($response->status())->toBe(403)
+            ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
+    }
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toHaveCount($given ? 1 : 0);
+})->with([
+    'the console\'s page as Referer' => [['Referer' => '{console}/audit?sort=old'], true],
+    'the console as Origin' => [['Origin' => '{console}'], true],
+    'another website as Referer' => [['Referer' => 'https://evil.example/page'], false],
+    'another website as Origin, the console as Referer' => [['Origin' => 'https://evil.example', 'Referer' => '{console}/audit'], false],
+    'an opaque Origin' => [['Origin' => 'null'], false],
+    'neither' => [[], false],
+]);
+
+it('lets one download run at a time per person: a second gets the plain wait page and writes nothing', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+    $operator = auditCsvOperator('support');
+    // a first download still being written holds the lock
+    $running = Cache::lock(AuditExportController::lockKey($operator), 60);
+    expect($running->get())->toBeTrue()
+        ->and(AuditExportController::lockKey($operator))->toBe('audit-export:'.$operator->ulid);
+
+    $response = $this->actingAs($operator)->get(auditCsvUrl());
+
+    expect($response->status())->toBe(429)
+        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class)
+        ->and($response->headers->get('Content-Disposition'))->toBeNull()
+        ->and($response->getContent())->toContain('Bạn đang có một lượt tải nhật ký hệ thống chưa xong. Hãy chờ tải xong rồi thử lại.')
+        ->and(AuditLog::query()->whereIn('action', [AuditExportController::EXPORTED, AuditExportController::FINISHED])->count())->toBe(0);
+
+    // someone else is not held back by it
+    $this->actingAs(auditCsvOperator('super_admin'))->get(auditCsvUrl())->assertOk()->streamedContent();
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toHaveCount(1);
+
+    // once the first ends, the next one goes through, and lets go of the lock when it ends
+    $running->release();
+    $this->actingAs($operator)->get(auditCsvUrl())->assertOk()->streamedContent();
+    expect(auditCsvActions(AuditExportController::EXPORTED))->toHaveCount(2)
+        ->and(auditCsvLockFree($operator))->toBeTrue();
+});
+
+it('stops a file at its time cap with the «unfinished» line, and says so in the closing audit row', function (): void {
+    $base = CarbonImmutable::now()->subDays(2)->startOfMinute();
+    $rows = [];
+    foreach (range(1, AuditCsvExport::CHUNK + 5) as $n) {
+        $rows[] = ['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'actor_label' => 'x@example.test',
+            'meta' => json_encode(['name' => sprintf('r%05d', $n)]), 'created_at' => $base->addSeconds($n)->toDateTimeString()];
+    }
+    foreach (array_chunk($rows, 500) as $part) {
+        AuditLog::query()->insert($part);
+    }
+    $operator = auditCsvOperator('support');
+    // the first chunk's read takes the whole time the file may take (the clock moves on, no wait)
+    app()->instance(BoundedRead::class, new class extends BoundedRead
+    {
+        private int $reads = 0;
+
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            $rows = parent::run($read, $milliseconds);
+            if (++$this->reads === 1) {
+                Carbon::setTestNow(CarbonImmutable::now()->addSeconds(AuditCsvExport::MAX_SECONDS));
+            }
+
+            return $rows;
+        }
+    });
+
+    $file = $this->actingAs($operator)->get(auditCsvUrl(['sort' => 'old']))->assertOk()->streamedContent();
+    $lines = auditCsvLines($file);
+
+    expect($lines)->toHaveCount(1 + AuditCsvExport::CHUNK + 1)
+        ->and($lines[AuditCsvExport::CHUNK][2])->toBe(sprintf('r%05d', AuditCsvExport::CHUNK))
+        ->and(end($lines))->toBe([__('admin.audit.csv_unfinished')])
+        ->and(AuditLog::query()->where('action', AuditExportController::FINISHED)->value('meta'))->toEqual(['rows' => AuditCsvExport::CHUNK, 'complete' => false, 'export' => auditCsvOwn()])
+        ->and(auditCsvLockFree($operator))->toBeTrue();
+});
+
+it('pairs the closing row with the opening one, and shows its rows and whether the file is whole', function (): void {
+    auditCsvRow('cms.menu.saved', ['meta' => ['name' => 'menu-a']]);
+
+    $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl())->assertOk()->streamedContent();
+    $opened = AuditLog::query()->where('action', AuditExportController::EXPORTED)->firstOrFail();
+    $closed = AuditLog::query()->where('action', AuditExportController::FINISHED)->firstOrFail();
+
+    expect($closed->meta['export'] ?? null)->toBe($opened->ulid);
+
+    $view = new AuditEntryView([], 'BSWeb');
+    expect($view->details($closed))->toBe([
+        ['label' => 'Số dòng trong tệp', 'value' => '1'],
+        ['label' => 'Tệp', 'value' => 'Đủ'],
+    ]);
+    $closed->meta = ['rows' => 1200, 'complete' => false, 'export' => $opened->ulid];
+    expect($view->details($closed))->toBe([
+        ['label' => 'Số dòng trong tệp', 'value' => '1.200'],
+        ['label' => 'Tệp', 'value' => 'Chưa đủ (dừng giữa chừng)'],
+    ])
+        // the ulid stays unseen
+        ->and(json_encode($view->details($closed)))->not->toContain($opened->ulid);
 });

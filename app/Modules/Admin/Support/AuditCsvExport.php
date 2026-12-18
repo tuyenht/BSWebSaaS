@@ -27,7 +27,8 @@ use Illuminate\Database\Eloquent\Collection;
  * The log can hold millions of rows: they are read CHUNK at a time by keyset on (created_at, id),
  * each read under the list's own time limit (BoundedRead), so one chunk is in memory, never the lot.
  * Only rows written up to the moment the download began are read, its own audit row left out, so an
- * oldest-first file does not chase rows written while it streams.
+ * oldest-first file does not chase rows written while it streams. A file takes MAX_SECONDS at most:
+ * past it no further chunk is read, and the file ends with its «unfinished» line.
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows the text instead of running it as a formula.
@@ -35,6 +36,9 @@ use Illuminate\Database\Eloquent\Collection;
 final readonly class AuditCsvExport
 {
     public const int CHUNK = 1000;
+
+    /** The longest one file is written for (10 minutes); past it the file ends as unfinished. */
+    public const int MAX_SECONDS = 600;
 
     /** What a line needs, and nothing more. */
     private const array COLUMNS = ['id', 'created_at', 'action', 'actor_id', 'actor_label', 'impersonator_id', 'impersonator_label', 'site_id', 'ip_address', 'user_agent', 'meta'];
@@ -56,7 +60,8 @@ final readonly class AuditCsvExport
     /**
      * Write the file to $out, counting the rows written in $written as it goes (so a caller that
      * catches a failure still knows how far it got). Returns false when the browser went away before
-     * the end (the rest is not read), true when the file is whole.
+     * the end (the rest is not read) or when MAX_SECONDS ran out with rows left to read (the file
+     * then ends with its «unfinished» line), true when the file is whole.
      *
      * @param  CarbonImmutable  $until  when the download began: rows written after it are left out
      * @param  string  $own  the ulid of the download's own audit row, left out too
@@ -70,6 +75,7 @@ final readonly class AuditCsvExport
         $this->put($out, array_map(fn (string $key): string => Cast::string(__('admin.audit.csv_'.$key)), ['at', 'what', 'target', 'who', 'support', 'site', 'ip', 'device']));
 
         $written = 0;
+        $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         $ascending = $filter->ascending();
         $direction = $ascending ? 'asc' : 'desc';
         $brand = Cast::string(config('admin.brand.name'));
@@ -98,6 +104,11 @@ final readonly class AuditCsvExport
             $last = $rows->last();
             if ($rows->count() < self::CHUNK || $last === null) {
                 break;
+            }
+            if (CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
+                $this->unfinished($out);
+
+                return false;
             }
             $cursor = [Cast::string($last->getRawOriginal('created_at')), Cast::int($last->getKey())];
         }
