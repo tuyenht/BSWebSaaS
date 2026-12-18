@@ -64,7 +64,7 @@ trait TranslatesWithAi
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
      */
     #[Locked]
     public array $aiBar = [];
@@ -174,7 +174,7 @@ trait TranslatesWithAi
                 'lang' => LangBar::name($code),
                 'words' => number_format($result['words'], 0, ',', '.'),
                 'left' => number_format(Cast::int($result['left']), 0, ',', '.'),   // null only in a refused result
-            ])).$this->aiAgainNote(true);
+            ])).$this->aiAgainNote(true, $this->aiAgainEffect($code));
         }
         $this->dispatch('bs-toast', text: $result['message']);
         if ($code === $this->locale) {
@@ -223,7 +223,7 @@ trait TranslatesWithAi
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
     private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null): array
     {
@@ -261,7 +261,8 @@ trait TranslatesWithAi
             $label = Cast::string(__($current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
         }
         $replace = ! $current['source'] && $current['kind'] !== 'empty';
-        $note = $replace ? $this->aiAgainNote(false, $owner) : '';
+        $effect = $replace ? $this->aiAgainEffect($current['code'], $owner) : '';
+        $note = $replace ? $this->aiAgainNote(false, $effect) : '';
 
         $why = null;
         $quota = null;
@@ -278,13 +279,7 @@ trait TranslatesWithAi
         if ($locked) {
             $why = Cast::string(__('catalog.ai.lock_tip'));
         } elseif ($state !== null) {
-            $quota = Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($state['left'], 0, ',', '.')]));
-            $quotaTip = Cast::string(__('entries.ai.quota_tip', [
-                'limit' => number_format($state['limit'], 0, ',', '.'),
-                'used' => number_format($state['used'], 0, ',', '.'),
-                'left' => number_format($state['left'], 0, ',', '.'),
-            ]));
-            $low = $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5;
+            ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
                 $why = Cast::string(__('entries.ai.err_out'));
             }
@@ -306,6 +301,8 @@ trait TranslatesWithAi
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
+            // the month's words whenever they were read (locked too), so the editor never reads them twice
+            'left' => $state['left'] ?? null,
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
@@ -315,10 +312,10 @@ trait TranslatesWithAi
             'ask' => $replace ? [
                 'title' => Cast::string(__('entries.ai.again_title', ['lang' => $current['label']])),
                 'text' => Cast::string(__('entries.ai.again_text', ['lang' => $current['label'], 'source' => $source])),
-                // the line under it (board 09: a product's draft; board 07: a member who may not publish)
+                // the line under it (board 09: a product's draft; board 07: a change waiting for approval, or visitors seeing it at once)
                 'note' => $note,
                 // drawn beside the line when the editor's confirmation carries it on its own line (board 07)
-                'noteIcon' => $note === '' ? '' : $this->aiAgainNoteIcon(),
+                'noteIcon' => $note === '' ? '' : $this->aiAgainNoteIcon($effect),
                 // board 09: the shared `.sx-ud` dialog; board 07: the editor's confirmation
                 'panel' => $this->aiLockable(),
                 'ok' => Cast::string(__('entries.ai.again_ok')),
@@ -342,13 +339,58 @@ trait TranslatesWithAi
     }
 
     /**
-     * The extra line of «Dịch lại bản X»: what a version translated again becomes for this member. In the
-     * confirmation it stands alone; after the run it follows the done notice (a leading space).
+     * The month's words as the bar says them: the chip, its tooltip, and whether few are left.
+     *
+     * @param  array{used: int, limit: int, left: int}  $state
+     * @return array{quota: string, quotaTip: string, low: bool}
      */
-    abstract private function aiAgainNote(bool $done, ?Model $item = null): string;
+    private static function aiQuotaWords(array $state): array
+    {
+        $left = number_format($state['left'], 0, ',', '.');
+
+        return [
+            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
+            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+                'limit' => number_format($state['limit'], 0, ',', '.'),
+                'used' => number_format($state['used'], 0, ',', '.'),
+                'left' => $left,
+            ])),
+            'low' => $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5,
+        ];
+    }
+
+    /**
+     * Another AI job of this editor just read the month's words: a bar that shows them says the same.
+     *
+     * @param  array{used: int, limit: int, left: int}  $state
+     */
+    private function aiQuotaShown(array $state): void
+    {
+        if (($this->aiBar['quota'] ?? null) === null) {
+            return;
+        }
+        $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
+        if ($state['left'] <= 0) {
+            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+        }
+    }
+
+    /**
+     * What the version in $code becomes when this member translates it again: `pending` a change waiting for
+     * approval, `live` on the website at once, `draft` a product's draft; '' none of these (not on the website).
+     *
+     * @return 'pending'|'live'|'draft'|''
+     */
+    abstract private function aiAgainEffect(string $code, ?Model $item = null): string;
+
+    /**
+     * The extra line of «Dịch lại bản X» for that effect. In the confirmation it stands alone; after the
+     * run it follows the done notice (a leading space).
+     */
+    abstract private function aiAgainNote(bool $done, string $effect): string;
 
     /** The icon beside that line in the editor's confirmation; empty where the line is drawn another way. */
-    abstract private function aiAgainNoteIcon(): string;
+    abstract private function aiAgainNoteIcon(string $effect): string;
 
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;

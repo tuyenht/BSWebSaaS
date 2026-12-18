@@ -19,6 +19,7 @@ use App\Modules\Cms\Console\ReconcileCategoryPublicCounts;
 use App\Modules\Cms\Console\ReconcileFormPlacements;
 use App\Modules\Cms\Console\ResanitizePageBodies;
 use App\Modules\Cms\Console\RetirePrivateEntryStatus;
+use App\Modules\Cms\Console\SliderSlideButtons;
 use App\Modules\Cms\Console\SnapshotPublishedEntries;
 use App\Modules\Cms\Console\UnpublishDueEntries;
 use App\Modules\Cms\Events\EntryPublished;
@@ -29,13 +30,16 @@ use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
 use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Navigation\SpecialLinks;
 use App\Modules\Cms\Observers\ContentBlockObserver;
+use App\Modules\Cms\Observers\EntryCountsObserver;
 use App\Modules\Cms\Observers\EntryObserver;
+use App\Modules\Cms\Observers\EntryTranslationCountsObserver;
 use App\Modules\Cms\Observers\TaxonomyObserver;
 use App\Modules\Cms\Policies\ContentBlockPolicy;
 use App\Modules\Cms\Policies\EntryPolicy;
@@ -49,6 +53,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
@@ -58,6 +63,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Events\CustomRolePermissionsAdding;
 use App\Modules\Rbac\Events\InvitationAccepted;
 use App\Modules\Rbac\Events\SiteMembershipChanged;
+use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -91,6 +97,8 @@ final class CmsServiceProvider extends ServiceProvider
         // The category totals' open bulk batches belong to one request or job; scoped so a batch
         // can never be carried into the next Octane operation.
         $this->app->scoped(CategoryItemCounts::class);
+        // The page and post totals of "Tổng quan", recounted nightly by counters:reconcile.
+        $this->app->tag([EntryCountsReconciler::class], CounterReconciler::TAG);
         $this->app->scoped(CategoryPublicCounts::class);
 
         // The blocks of the slots around posts, lists and products: reads the request's settings memo
@@ -150,6 +158,10 @@ final class CmsServiceProvider extends ServiceProvider
 
         // Purging an entry drops its block image usage rows (polymorphic, no FK cascade).
         Entry::observe(EntryObserver::class);
+        // The website's page and post totals (EntryCounts), after EntryObserver: its Home-page guard refuses a trash first.
+        Entry::observe(EntryCountsObserver::class);
+        // ... and a language going live or off, which moves an entry on or off the website.
+        EntryTranslation::observe(EntryTranslationCountsObserver::class);
         // A file deleted for good is no entry's cover any more (its id, and a value left beside it in meta). Registered
         // here, before MediaServiceProvider's observer drops the usage rows that find those entries.
         // Media never depends on Cms: Cms listens.
@@ -181,6 +193,7 @@ final class CmsServiceProvider extends ServiceProvider
                 ResanitizePageBodies::class,
                 FillMissingUlids::class,
                 BlockCategoryKeys::class,
+                SliderSlideButtons::class,
                 PurgeTrashedMenuItems::class,
                 PurgeTrashedEntries::class,
                 PurgeTrashedRedirects::class,

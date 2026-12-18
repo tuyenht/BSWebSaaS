@@ -133,7 +133,7 @@ final class ScreenGuide
         ],
         'audit' => [
             'perms' => [],
-            'steps' => ['search' => 'search', 'filter' => 'filter-button', 'support' => 'support'],
+            'steps' => ['search' => 'search', 'filter' => 'filter-button', 'support' => ['support', 'filter-button']],
             'faq' => 2,
             'list' => ['search', 'support'],
         ],

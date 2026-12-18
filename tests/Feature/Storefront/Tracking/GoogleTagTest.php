@@ -32,6 +32,7 @@ use Illuminate\Testing\TestResponse;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     seedHomepage(1, 'Trang chủ Ánh Kim Hà');

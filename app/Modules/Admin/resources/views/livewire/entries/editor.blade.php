@@ -44,7 +44,7 @@
     $card = 'rounded-md border border-border bg-surface shadow-card';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
-    $chip = $multiLocale ? strtoupper($locale) : null;
+    $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
@@ -188,7 +188,7 @@
 
                     {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
                     <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
-                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$multiLocale ? strtoupper($locale) : null"
+                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
@@ -355,7 +355,7 @@
                 {{-- «Ảnh chia sẻ» rides the Google card (designs 07 and 05): one picture for every language, changed in the
                      website's default language only (Editor::shareRefused says where). --}}
                 <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo"
-                                       keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" :share="$share" />
+                                       keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" :share="$share" :suggest="$seoSuggest" />
             </div>
 
             {{-- A page's «Thuộc tính trang» and a post's «Thuộc tính bài» wait behind «Thêm tùy chọn» (design 07), open or

@@ -142,9 +142,9 @@ it('asks a login token that does not vouch for the mailbox for the emailed code'
     expect(session('2fa.user_id'))->toBe($user->getKey());
 });
 
-it('asks platform staff without the authenticator app for the emailed code even when the provider vouches for the mailbox', function (string $role): void {
+it('signs no platform staff in on a website\'s host, answering as for any failed sign-in', function (string $role, bool $withApp): void {
     Notification::fake();
-    $user = User::factory()->create();
+    $user = User::factory()->create(['two_factor_confirmed_at' => $withApp ? now() : null]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
     app(TeamContext::class)->forget();
@@ -153,11 +153,17 @@ it('asks platform staff without the authenticator app for the emailed code even 
 
     $this->withCookie('oauth_login_nonce', $nonce)
         ->get('http://a.test/admin/oauth/finish?token=tok-staff')
-        ->assertRedirect(route('admin.otp.challenge'));
+        ->assertRedirect(route('admin.login'))
+        ->assertSessionHasErrors(['email' => __('admin.oauth_failed')]);
 
     $this->assertGuest();
-    expect(session('2fa.user_id'))->toBe($user->getKey());
-})->with(['super_admin', 'support']);
+    expect(session('2fa.user_id'))->toBeNull();
+    Notification::assertNothingSent(); // no sign-in code mailed
+})->with([
+    'super_admin without the app' => ['super_admin', false],
+    'support without the app' => ['support', false],
+    'super_admin with the app' => ['super_admin', true],
+]);
 
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();

@@ -24,7 +24,9 @@ use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
@@ -103,10 +105,13 @@ final readonly class SeedMeasurementSite
      * (Storefront\Tracking\Consent\ConsentBanner) to a first-time visitor: Google Ads, which loads
      * nothing and sends nothing until a visitor allows ads (GoogleTag), so the measured page fetches no
      * third-party code. Written the way the «Tích hợp» screen saves it (the tool and the website's
-     * tracking setting, consent asked). Inside the site's tenant context. Idempotent.
+     * tracking setting, consent asked), with the website's own `tracking.integrations`, as a paid plan
+     * gives it (a website with no plan has none, and prints no tool). Inside the site's tenant context.
+     * Idempotent.
      */
     public function askConsent(): void
     {
+        SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS], ['value' => true]);
         SiteIntegration::query()->updateOrCreate(['provider' => 'gads'], ['enabled' => true, 'public_id' => self::CONSENT_TOOL_ID, 'load_strategy' => TrackingProviders::recommendedStrategy('gads')]);
         SiteSetting::query()->updateOrCreate(['group_name' => GoogleTag::SETTINGS_GROUP, 'key' => GoogleTag::SETTINGS_KEY], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     }
@@ -488,12 +493,10 @@ final readonly class SeedMeasurementSite
         $blocks = [
             ['type' => 'hero_slider', 'props' => [
                 'slides' => [
-                    ['image_url' => $photos['slide-1']->id, 'heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Đồ gá, khuôn mẫu và chi tiết máy theo bản vẽ.'],
-                    ['image_url' => $photos['slide-2']->id, 'heading' => 'Hàn và lắp ráp', 'subheading' => 'Dây chuyền hàn robot và hàn tay.'],
-                    ['image_url' => $photos['slide-3']->id, 'heading' => 'Khuôn dập, khuôn ép', 'subheading' => 'Thiết kế, chế tạo và bảo trì khuôn.'],
+                    ['image_url' => $photos['slide-1']->id, 'heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Đồ gá, khuôn mẫu và chi tiết máy theo bản vẽ.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
+                    ['image_url' => $photos['slide-2']->id, 'heading' => 'Hàn và lắp ráp', 'subheading' => 'Dây chuyền hàn robot và hàn tay.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
+                    ['image_url' => $photos['slide-3']->id, 'heading' => 'Khuôn dập, khuôn ép', 'subheading' => 'Thiết kế, chế tạo và bảo trì khuôn.', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he', 'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH],
                 ],
-                'cta_label' => 'Nhận báo giá', 'cta_url' => '/lien-he',
-                'cta2_label' => 'Xem tin tức', 'cta2_url' => self::NEWS_PATH,
                 'autoplay' => 5,
             ]],
             ['type' => 'entry_grid', 'props' => [

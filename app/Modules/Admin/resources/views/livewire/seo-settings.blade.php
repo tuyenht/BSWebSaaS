@@ -39,6 +39,7 @@
         'template' => __('admin.seoset.hint.template'),
         'description' => __('admin.seoset.hint.description', ['lo' => $limits['seoDesc']['best'][0], 'hi' => $limits['seoDesc']['best'][1]]),
         'indexable' => __('admin.seoset.hint.indexable').($platformHidden ? ' '.__('admin.seoset.hint.platform') : ''),
+        'ai_bots' => __('admin.seoset.hint.ai_bots'),
         'sitemap' => __('admin.seoset.hint.sitemap'),
         'robots' => __('admin.seoset.hint.robots'),
         default => null,
@@ -65,6 +66,7 @@
     <div class="@container/seo flex flex-col gap-4" data-set-form
          x-data="{ open: {{ Js::from($groupKeys[0]) }}, info: null }"
          x-on:seo-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled]), [data-ferr-focus]')?.focus())"
+         x-on:seo-gg-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
@@ -79,6 +81,14 @@
         @endif
 
         <div class="flex flex-col gap-3">
+            {{-- Đưa website lên Google (board 01, the shared ggView): first in the section, in a
+                 group panel of its own with no heading (16px around the card) --}}
+            <div class="overflow-hidden rounded-[9px] border border-border bg-surface p-4" data-google-steps-panel>
+                @include('admin::partials.google-steps', [
+                    'gg' => $google, 'ggId' => 'asf-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_settings'),
+                    'ggSeoUrl' => null, 'ggDomainUrl' => $googleDomains, 'ggRestoreHere' => true,
+                ])
+            </div>
             @foreach (SeoSettings::GROUPS as $group => $fields)
                 @php
                     $visible = array_values(array_filter($fields, fn (array $f): bool => ! in_array($f[1], ['note', 'preview', 'aibot'], true) && $shown($f[0])));
@@ -204,9 +214,21 @@
                             @endif
 
                             @if ($kind === 'toggle')
+                                @php
+                                    // «Cho công cụ AI đọc website» shows off and stays locked while Google may not find the website
+                                    // (the value chosen is kept); a press says why again (toggleAiBots).
+                                    $forcedOff = $key === 'ai_bots' && ! $form['indexable'];
+                                    $on = $form[$key] && ! $forcedOff;
+                                    $lockId = $fid.'-lock';
+                                @endphp
                                 <div class="col-span-full flex items-start justify-between gap-4" wire:key="seo-f-{{ $key }}">
                                     <div class="flex min-w-0 flex-col gap-1">
                                         <span id="{{ $fid }}-l" class="{{ $label }}">{{ __('admin.seoset.f.'.$key) }}</span>
+                                        @if ($forcedOff)
+                                            <span id="{{ $lockId }}" class="inline-flex items-start gap-[5px] text-caption leading-normal text-warning-text">
+                                                <x-bs-admin::icon name="ri-lock" class="mt-px size-[min(1.5rem,calc(0.8125rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0">{{ __('admin.seoset.ai_bots_locked') }}</span>
+                                            </span>
+                                        @endif
                                         @if ($hint !== null)
                                             <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                     x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
@@ -216,8 +238,12 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $form[$key] ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled @else wire:click="{{ $key === 'indexable' ? 'toggleIndexable' : 'toggleSitemap' }}" @endif></button>
+                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
+                                            @if ($locked) aria-disabled="true" disabled
+                                            @else
+                                                @if ($forcedOff) aria-disabled="true" aria-describedby="{{ $lockId }}" @endif
+                                                wire:click="{{ match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' } }}"
+                                            @endif></button>
                                 </div>
                                 @continue
                             @endif

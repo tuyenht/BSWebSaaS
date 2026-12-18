@@ -110,3 +110,192 @@
 @media (prefers-reduced-motion: reduce) {
     .mp-sk { animation: none; }
 }
+
+/* Board 13 «Chọn ảnh», source screen: the two big buttons «Ảnh trong máy» / «Chụp ảnh» above the
+   drop block, at every width. The box measures itself (container query), not the window: the
+   picker is a modal whose width is not the screen's. */
+.mp-srcwrap { container-type: inline-size; }
+.mp-mob {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(7.5rem + var(--user-text-boost, 0px) * 10)), 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto 14px;
+    box-sizing: border-box;
+}
+.mp-big {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 88px;
+    min-width: 0;
+    padding: 12px 8px;
+    text-align: center;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    border-radius: 6px;
+    font: inherit;
+    font-size: calc(0.875rem + var(--user-text-boost, 0px));
+    font-weight: 600;
+    cursor: pointer;
+}
+.mp-big-ic { width: 1.5rem; height: 1.5rem; flex: none; }
+.mp-big-device { border: 0; background: var(--color-primary); color: var(--color-white, #fff); }
+.mp-big-camera { border: 1px solid var(--color-border-input); background: var(--color-surface); color: var(--color-primary-text); }
+.mp-big:disabled { opacity: 0.6; cursor: not-allowed; }
+.mp-mobnote { display: none; grid-column: 1 / -1; font-size: calc(0.8125rem + var(--user-text-boost, 0px)); color: var(--color-text-muted); }
+@container (max-width: 599px) {
+    .mp-mobnote { display: block; }
+    .mp-dnd { display: none !important; }
+    .mp-srcpad { padding: 12px !important; }
+    .mp-srcbox { padding: 14px 12px !important; justify-content: flex-start !important; }
+    /* six sources, at most three columns (min 30%): 1, 2 or 3 columns all divide six, no empty cell */
+    .mp-srcstrip { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(calc(7.5rem + var(--user-text-boost, 0px) * 7), 30%)), 1fr)) !important; }
+    .mp-srcstrip button { min-height: 2.75rem; }
+    .mp-srcstrip .mp-srclbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+}
+
+/* Board 13, «Chụp ảnh» pane: one state at a time (live viewfinder, photo just taken, camera blocked, no camera). */
+.mp-cam-state { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.mp-cam-vf {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 520px;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    border-radius: 14px;
+    background: radial-gradient(circle at 50% 40%, var(--mp-cam-1, #2b3138), var(--mp-cam-2, #16191d));
+}
+.mp-cam-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(color-mix(in srgb, var(--color-white, #fff) 6%, transparent) 1px, transparent 1px),
+        linear-gradient(90deg, color-mix(in srgb, var(--color-white, #fff) 6%, transparent) 1px, transparent 1px);
+    background-size: 32px 32px;
+}
+.mp-cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mp-cam-wait {
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 90%;
+    text-align: center;
+    color: var(--mp-cam-ink, #8b93a1);
+    font-size: calc(0.8125rem + var(--user-text-boost, 0px));
+}
+.mp-cam-wait > svg { width: 2.75rem; height: 2.75rem; }
+.mp-cam-live {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 20px;
+    font-size: calc(0.75rem + var(--user-text-boost, 0px));
+    color: var(--color-white, #fff);
+    background: color-mix(in srgb, var(--color-danger-base) 60%, transparent);
+}
+.mp-cam-live > span { width: 7px; height: 7px; border-radius: 50%; background: var(--color-surface); }
+.mp-cam-bar { display: flex; align-items: center; gap: 22px; }
+.mp-cam-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 50%;
+    background: var(--color-surface);
+    color: var(--color-text);
+    cursor: pointer;
+}
+.mp-cam-btn > svg { width: calc(1.125rem + var(--user-text-boost, 0px)); height: calc(1.125rem + var(--user-text-boost, 0px)); }
+.mp-cam-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.mp-cam-shoot {
+    width: 64px;
+    height: 64px;
+    border: 4px solid color-mix(in srgb, var(--color-primary-text) 20%, transparent);
+    background: var(--color-primary);
+    color: var(--color-white, #fff);
+}
+.mp-cam-shoot > svg { width: calc(1.625rem + var(--user-text-boost, 0px)); height: calc(1.625rem + var(--user-text-boost, 0px)); }
+.mp-cam-shots { width: 100%; max-width: 520px; }
+.mp-cam-shots-h { margin-bottom: 8px; font-size: calc(0.75rem + var(--user-text-boost, 0px)); font-weight: 600; letter-spacing: 0.05em; color: var(--color-text-muted); }
+.mp-cam-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.mp-cam-row > img { width: 64px; height: 64px; border-radius: 9px; object-fit: cover; }
+.mp-cam-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border: 1.5px dashed var(--color-border-input);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+}
+.mp-cam-add > svg { width: calc(1.25rem + var(--user-text-boost, 0px)); height: calc(1.25rem + var(--user-text-boost, 0px)); }
+/* the whole photo, uncropped: what is seen here is what goes up */
+.mp-cam-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mp-cam-tag {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: calc(0.75rem + var(--user-text-boost, 0px));
+    font-weight: 600;
+    color: var(--color-white, #fff);
+    background: color-mix(in srgb, #000 55%, transparent);
+}
+.mp-cam-note { margin: 0; max-width: 520px; text-align: center; font-size: calc(0.8125rem + var(--user-text-boost, 0px)); color: var(--color-text-muted); }
+.mp-cam-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.mp-cam-act { gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 6px; font-weight: 600; }
+.mp-cam-act > svg { width: 1em; height: 1em; flex: none; }
+.mp-cam-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 520px;
+    padding: 28px 20px;
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    background: var(--color-bg);
+    text-align: center;
+    font-size: calc(0.875rem + var(--user-text-boost, 0px));
+    color: var(--color-text);
+}
+.mp-cam-card > b { font-size: calc(1rem + var(--user-text-boost, 0px)); color: var(--color-text-strong); }
+.mp-cam-card > .mp-cam-acts { margin-top: 4px; }
+.mp-cam-err {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 520px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-danger-base) 10%, var(--color-surface));
+    color: var(--color-danger-text);
+    font-size: calc(0.875rem + var(--user-text-boost, 0px));
+    line-height: 1.5;
+}
+.mp-cam-err[hidden] { display: none; }
+.mp-cam-err > svg { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.15rem; }
+.mp-cam-off { width: 2.25rem; height: 2.25rem; color: var(--color-text-muted); }

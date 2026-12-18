@@ -67,6 +67,43 @@ export function bsSearchPage() {
     };
 }
 
+/** A text of the countdown: [the text for 1 second, the text for more with __N__ for the seconds]. */
+export function waitText(pair, left) {
+    const [one, many] = Array.isArray(pair) ? pair : ['', ''];
+
+    return left === 1 ? String(one) : String(many).replace('__N__', String(left));
+}
+
+// «Tìm hơi nhanh — đợi một chút» (Alpine.data 'bsSearchWait'): the line and the off button count the
+// limiter's seconds down; at 0 the page searches the words again (SearchResults::searchAgain).
+export function bsSearchWait(seconds, env = {}) {
+    const every = env.setInterval || ((fn, ms) => globalThis.setInterval(fn, ms));
+    const stop = env.clearInterval || ((id) => globalThis.clearInterval(id));
+
+    return {
+        left: Math.max(0, Math.floor(Number(seconds) || 0)),
+        timer: null,
+        init() {
+            this.timer = every(() => {
+                this.left = Math.max(0, this.left - 1);
+                if (this.left === 0) {
+                    stop(this.timer);
+                    this.timer = null;
+                    this.$wire.searchAgain();
+                }
+            }, 1000);
+        },
+        destroy() {
+            stop(this.timer);
+            this.timer = null;
+        },
+        say(pair) {
+            return waitText(pair, this.left);
+        },
+    };
+}
+
 if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsSearchPage', bsSearchPage);
+    window.Alpine.data('bsSearchWait', bsSearchWait);
 }

@@ -91,6 +91,8 @@ export function warm(link) {
     }
     const entry = { at: Date.now(), seq: writeSeq };
     entry.promise = base.call(window, url.pathname + url.search, { headers: { 'X-Livewire-Navigate': '1', [WARM_HEADER]: '1' } }).then((response) => {
+        // the page came under this session, used or not: it counts for the session dialog (admin-session.js)
+        window.bsSessionTouch?.(response);
         if (! response.ok || response.headers.get(WARM_HEADER) === 'skip') {
             discard(response);
             throw new Error(response.status);

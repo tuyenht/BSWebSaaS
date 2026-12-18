@@ -8,9 +8,11 @@ use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
 use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
+use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
+use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
@@ -20,6 +22,7 @@ use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\EntrySeoSource;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PageParentChoices;
@@ -84,15 +87,18 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
+use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -159,9 +165,11 @@ final class Editor extends Component
     use EditsJobCard;
     use EditsPageOrder;
     use EditsPendingChange;
+    use MovesPostToSection;
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
+    use SuggestsSeoPair;
     use TranslatesPageCode;
     use TranslatesWithAi;
     use WithMediaLibraryPicker;
@@ -991,6 +999,37 @@ final class Editor extends Component
         }
     }
 
+    /**
+     * The post is still in the section this form opened it in: moved to another one since (another tab,
+     * another member, «Chuyển sang mục khác…»), a save of this form would file it back under the old
+     * section's categories, keeping them over the move even after the overwrite question. Refused instead,
+     * with the sentence that says to open it again. A form opened on a post under a category no section
+     * is built on (looseHome) is refused once the post is stored under any section: a move into the
+     * section it is listed under leaves the same key behind. A section with no entry type is no move's
+     * target, so a post stored under one is judged by the rules on its field only. Judged by the stored
+     * row and the locked section and looseHome only: the form's own category list is the client's.
+     *
+     * @param  list<int>  $stored  the post's categories as stored now, the main one first
+     *
+     * @throws ValidationException
+     */
+    private function assertStillInSection(PostCategoryChoices $choices, array $stored): void
+    {
+        $main = $stored[0] ?? null;
+        if ($main === null) {
+            return;
+        }
+        $section = $this->sectionKeyOf($choices, $main);
+        if (! is_string($section)) {
+            return;
+        }
+        // read only when the stored section is not the form's: an ordinary save asks nothing more
+        $moved = $this->looseHome || ($section !== $this->sectionKey && in_array($section, app(ContentSections::class)->postSectionKeys(), true));
+        if ($moved) {
+            throw ValidationException::withMessages(['categoryId' => Cast::string(__('entries.move.err_moved_elsewhere'))]);
+        }
+    }
+
     /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
     private function ownCategory(PostCategoryChoices $choices, int $id): bool
     {
@@ -1245,6 +1284,7 @@ final class Editor extends Component
         // only the post's own section may be newly filed under; a category of another section the
         // post is stored under now stays (and can be taken out), the main one never leads there
         $stored = $this->storedCategories($entry);
+        $this->assertStillInSection($choices, $stored);
         $this->assertOwnSection($choices, $ids, $stored);
         if ($this->homeGoverned()) {
             // while an approval workflow governs the post's section, its categories in other
@@ -1510,6 +1550,7 @@ final class Editor extends Component
         }
         $entry->refresh();
         $this->takeStatus($entry);
+        $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
         if (! $moved) {
             // published or moved meanwhile: left as it is, and the form now says so
             $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.unsched_gone', ['unit' => $this->unit()])), stay: true, close: Cast::string(__('admin.close')));
@@ -1671,6 +1712,7 @@ final class Editor extends Component
             $this->langBar = [];
             $this->aiBar = [];
             $this->aiMarks = [];
+            // no bar reads the month's words here: the Google card keeps what it knows (readSeoAi)
 
             return;
         }
@@ -1689,18 +1731,20 @@ final class Editor extends Component
             array_keys($this->aiMarks),
         );
         $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
+        // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
+        $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
     }
 
     /**
      * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
      * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
-     * its form opened. Returns where it went, or null when nothing was added (a kind the website does
-     * not list, a page that already holds the most blocks).
+     * its form opened; or «Thêm đoạn văn bản» of «Soạn thảo». Returns where it went, or null when nothing
+     * was added (a kind this builder does not offer, a page that already holds the most blocks).
      */
     public function addBlock(string $type, mixed $at = null): ?int
     {
         $this->authorizeEditing();
-        if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
+        if (! in_array($type, $this->addableTypes(), true)) {
             $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
             return null;
@@ -1718,6 +1762,23 @@ final class Editor extends Component
         }
 
         return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+    }
+
+    /**
+     * The page builder's «Thêm khối» (board 27 LIB): the listed kinds and the formatted-text block
+     * («Đoạn văn», before «Tiêu đề + đoạn ngắn»), which «Soạn thảo» and the block's panel edit as
+     * formatted text. Shared blocks and category bands keep it off their lists: there its field is
+     * still a raw HTML text area.
+     *
+     * @return list<string>
+     */
+    private function addableTypes(): array
+    {
+        $types = array_values(array_filter(app(ComponentRegistry::class)->listedTypes(), fn (string $type): bool => $type !== EntryProseBody::TYPE));
+        $at = array_search('richtext', $types, true);
+        array_splice($types, $at === false ? count($types) : $at, 0, [EntryProseBody::TYPE]);
+
+        return $types;
     }
 
     /**
@@ -2217,6 +2278,7 @@ final class Editor extends Component
             $this->autoSaved = false;
             $this->forgetChoice();
             $this->liveAddress = $this->routedAddress($entry->id);
+            $this->readLangBar($entry->refresh());   // the version is live now: what «Dịch lại» writes to follows it
             $unit = $this->unit();
             $this->dispatch('bs-toast', text: match (true) {
                 $this->status === 'published' && $was !== 'published' => __('entries.ed.toast_published', ['unit' => $unit]),
@@ -2873,16 +2935,18 @@ final class Editor extends Component
     /**
      * The cover kept on this device put back: in the website's default language only (it is every
      * language's) and only a picture still in this site's library — the kept copy is the browser's word.
+     * A cover the kept form never changed ($touched false) stays as stored, whoever changed it since; a
+     * copy that does not say ($touched null, kept before it was noted) never takes a picture off.
      */
-    private function restoreKeptCover(mixed $ulid, mixed $key): void
+    private function restoreKeptCover(mixed $ulid, mixed $key, mixed $touched): void
     {
         // a copy kept before covers were named by their row holds the picture's key instead
         $value = is_string($ulid) ? $ulid : $key;
-        if (! is_string($value) || $this->locale !== app(SiteLocale::class)->default() || ! Gate::allows('media.view')) {
+        if (! is_string($value) || $touched === false || $this->sharedLocked() || ! Gate::allows('media.view')) {
             return;
         }
         if ($value === '') {
-            if ($this->coverUlid !== '') {
+            if ($touched === true && $this->coverUlid !== '') {
                 $this->coverUlid = '';
                 $this->coverTouched = true;
             }
@@ -2895,6 +2959,19 @@ final class Editor extends Component
             $this->coverRow = $row;
             $this->coverTouched = true;
         }
+    }
+
+    /** Whether the form's cover is the one the kept copy names (by its row, or an older copy's key); true when it names none. */
+    private function keptCoverStands(mixed $ulid, mixed $key): bool
+    {
+        if (is_string($ulid)) {
+            return strcasecmp($ulid, $this->coverUlid) === 0;
+        }
+        if (! is_string($key)) {
+            return true;
+        }
+
+        return $key === '' ? $this->coverUlid === '' : $this->libraryImage(null, $key)?->ulid === $this->coverUlid;
     }
 
     /**
@@ -3032,14 +3109,14 @@ final class Editor extends Component
         return ['og_image_id' => $row->id];
     }
 
-    /** The share picture kept on this device put back: in the default language only, and only one still in this site's library. */
-    private function restoreKeptShare(mixed $ulid): void
+    /** The share picture kept on this device put back, under the cover's rules (restoreKeptCover()). */
+    private function restoreKeptShare(mixed $ulid, mixed $touched): void
     {
-        if (! is_string($ulid) || $this->sharedLocked() || ! Gate::allows('media.view')) {
+        if (! is_string($ulid) || $touched === false || $this->sharedLocked() || ! Gate::allows('media.view')) {
             return;
         }
         if ($ulid === '') {
-            if ($this->shareUlid !== '') {
+            if ($touched === true && $this->shareUlid !== '') {
                 $this->shareUlid = '';
                 $this->shareRow = null;
                 $this->shareTouched = true;
@@ -3129,6 +3206,7 @@ final class Editor extends Component
         $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
         $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
         $buttonPanel = $this->buttonPanel($schemas);
+        $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
         $actions = $this->actions($workflow, $liveRow);
@@ -3175,7 +3253,7 @@ final class Editor extends Component
             'publicUrl' => $this->publicUrl(),
             'buttons' => $buttonPanel['buttons'],
             'buttonPanel' => $buttonPanel,
-            'availableTypes' => app(ComponentRegistry::class)->listedTypes(),
+            'availableTypes' => $this->addableTypes(),
             'kinds' => $this->blockKinds(),
             // «Khối dùng chung» (board 27): the picker, and what the cards of the blocks this layout places say
             'sharedPicker' => $this->sharedBlocksOffered() ? [
@@ -3203,6 +3281,16 @@ final class Editor extends Component
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
+            // «Gợi ý tiêu đề & mô tả» on the Google card (SuggestsSeoPair)
+            'seoSuggest' => [
+                'ai' => $this->seoAi,
+                'proposal' => $this->seoProposal === null ? null : $this->seoProposal + ['lang' => Locales::label($this->seoProposal['locale'])],
+                'failed' => $this->seoAiFailed,
+                'noBody' => $this->seoAi['blank'],
+                'filled' => trim($this->seoTitle) !== '' && trim($this->seoDescription) !== '',
+                'doc' => $this->docNoun(),
+                'undo' => $this->seoUndo !== null,
+            ],
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
@@ -3235,7 +3323,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3304,13 +3392,17 @@ final class Editor extends Component
     public function restoreKept(array $kept): void
     {
         $this->authorizeEditing();
-        foreach (['title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverAlt'] as $field) {
+        foreach (['title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword'] as $field) {
             if (is_string($kept[$field] ?? null)) {
                 $this->{$field} = $kept[$field];
             }
         }
-        $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null);
-        $this->restoreKeptShare($kept['shareUlid'] ?? null);
+        $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null, $kept['coverTouched'] ?? null);
+        // «Mô tả ảnh» describes the kept form's picture: never put on another one
+        if (is_string($kept['coverAlt'] ?? null) && $this->keptCoverStands($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null)) {
+            $this->coverAlt = $kept['coverAlt'];
+        }
+        $this->restoreKeptShare($kept['shareUlid'] ?? null, $kept['shareTouched'] ?? null);
         // a post's own look and shown day, in the website's default language (they are every language's)
         if ($this->type === 'post' && ! $this->sharedLocked()) {
             $template = $kept['templateKey'] ?? null;
@@ -3348,6 +3440,9 @@ final class Editor extends Component
             $this->openBlock = null;
             /** @var list<array<string, mixed>> $layout */
             $layout = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            // text kept before sliders held their buttons per slide: each slide gets its own fields, as on opening
+            /** @var list<array<string, mixed>> $layout only a slider's props change */
+            $layout = SlideButtons::moveAll($layout)['blocks'];
             $this->blocks = $layout;
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
@@ -4923,6 +5018,13 @@ final class Editor extends Component
             if ($this->overwrite !== null) {
                 $this->overwrite += $later;
             }
+            // «Ảnh chia sẻ» is locked outside the default language: no save here writes it, so there is nothing to ask about
+            if ($this->sharedLocked() && $this->storedPrint !== []) {
+                $this->storedPrint['share'] = $stored['print']['share'];
+                if ($this->overwrite !== null) {
+                    $this->overwrite['share'] = $stored['print']['share'];
+                }
+            }
             // in the stored print's order, so a field read as stored above compares as the same print
             $this->storedPrint = array_replace(array_intersect_key($stored['print'], $this->storedPrint), $this->storedPrint);
             if ($this->overwrite !== null) {
@@ -5065,6 +5167,10 @@ final class Editor extends Component
                 $this->choicesMemo = null;
                 // a main category in another section moves the post there: its list and crumb follow
                 $this->placeInList($this->sectionOf($this->categoryId !== null ? Taxonomy::query()->find($this->categoryId) : null));
+                // filed under a section now, the post is no longer under a category no section is built on
+                if ($this->looseHome && $this->categoryId !== null && is_string($this->sectionKeyOf($this->choices(), $this->categoryId))) {
+                    $this->looseHome = false;
+                }
             }
             // «Thẻ»: only what this form added or took out since it read the tags, filed onto the tags stored
             // now; the card then shows them as stored (one another save added among them)
@@ -5936,6 +6042,42 @@ final class Editor extends Component
         return Entry::query()->where('ulid', $ulid)->firstOrFail();
     }
 
+    /** «Gợi ý tiêu đề & mô tả» (SuggestsSeoPair): the save path's gate. */
+    private function seoAuthorize(): void
+    {
+        $this->authorizeEditing();
+    }
+
+    /** A post approved for later, or whose change waits for review, takes no edit: its save would be refused. */
+    private function seoLocked(): ?string
+    {
+        $why = $this->ulid === null ? null : $this->aiItem()->replaceRefusal($this->locale);
+
+        return $why === null ? null : Cast::string(__($why));
+    }
+
+    /** The form's text as it stands: the written body (a page's band before it), or the blocks. */
+    private function seoSource(): SeoSource
+    {
+        return app(EntrySeoSource::class)->read($this->type, $this->title, $this->excerpt, $this->prose ? $this->proseLayout() : $this->blocks);
+    }
+
+    /**
+     * The run's own test (SeoSource::hasContent) on the form as it stands, written body or blocks alike:
+     * a form whose text the run would refuse (a page's band holding only a picture, blocks of pictures
+     * only) keeps the button off. Reads the form only, no query.
+     */
+    private function seoBlank(): bool
+    {
+        return ! $this->seoSource()->hasContent();
+    }
+
+    /** This entry in this language; one not saved yet has no id: one at a time for its member. */
+    private function seoJob(): string
+    {
+        return $this->ulid === null ? 'new-'.$this->user()->id.':'.$this->locale : $this->aiItem()->partKey($this->locale);
+    }
+
     /** «Dịch bằng AI» (TranslatesWithAi): the save path's gate. */
     private function aiAuthorize(): void
     {
@@ -5978,26 +6120,51 @@ final class Editor extends Component
     /**
      * What the write does for this member, by the very decision the write makes (SaveEntryDraft::holdsBack):
      * a version translated again becomes a change waiting for approval on a live post that has a workflow,
-     * an open change, or a member without the publish right; on a post not on the website it is written directly.
+     * an open change, or a member without the publish right. Otherwise it is written directly, and visitors
+     * see it at once when that language's version is on the website.
      */
-    private function aiAgainNote(bool $done, ?Model $item = null): string
+    private function aiAgainEffect(string $code, ?Model $item = null): string
     {
         $entry = $item ?? Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
-        if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+        if (! $entry instanceof Entry) {
             return '';
         }
-        if ($done) {
-            return ' '.Cast::string(__('entries.ai.done_pending'));
+        if (app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+            return 'pending';
+        }
+        if ($entry->status !== EntryStatus::Published->value || $entry->trashed()) {
+            return '';
+        }
+        foreach ($this->langBar as $version) {
+            if ($version['code'] === $code) {
+                return $version['live'] && $version['public'] ? 'live' : '';
+            }
         }
 
-        // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
-        return Cast::string(__($this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending'));
+        return '';
     }
 
-    /** The icon drawn beside the line of a confirmation that says the translation waits for approval (board 07). */
-    private function aiAgainNoteIcon(): string
+    private function aiAgainNote(bool $done, string $effect): string
     {
-        return Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
+        $key = match (true) {
+            $effect === 'live' => $done ? 'entries.ai.done_live' : 'entries.ai.again_live',
+            // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
+            $effect === 'pending' => $done || $this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending',
+            default => null,
+        };
+        if ($key === null) {
+            return '';
+        }
+
+        return ($done ? ' ' : '').Cast::string(__($key, ['lang' => LangBar::name($this->locale)]));
+    }
+
+    /** The icon drawn beside the line of a confirmation (board 07): a change waiting for approval, or the website. */
+    private function aiAgainNoteIcon(string $effect): string
+    {
+        return $effect === 'live'
+            ? Blade::render('<x-bs-admin::icon name="ri-global-line" class="size-5" />')
+            : Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
     }
 
     private function user(): User

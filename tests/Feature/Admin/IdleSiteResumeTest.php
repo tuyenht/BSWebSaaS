@@ -253,6 +253,19 @@ it('keeps a paused website paused for any other member, and shows them the pause
         ->and(idleAudit())->toBe([]);
 });
 
+it('lets a signed-in member sign out of a paused website without opening it, whatever their role', function (string $role): void {
+    $member = idleMember(1, $role);
+    idleStatus(1, 'paused');
+
+    $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+
+    $this->assertGuest();
+    expect(idleRow(1))->toBe(['status' => 'paused', 'seen' => null])
+        ->and(idleAudit())->not->toContain('billing.site.resumed');
+    // signed out, the admin asks for a sign-in again
+    $this->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+})->with(['owner', 'editor']);
+
 it('keeps a paused website paused for platform staff', function (): void {
     idleStatus(1, 'paused');
 
@@ -375,6 +388,7 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.password.request',
         'admin.password.reset',
         'admin.session.expired',
+        'admin.session.state',
         'admin.two-factor.challenge',
         'admin.verification.verify',
     ]);

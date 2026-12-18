@@ -46,10 +46,10 @@ beforeEach(function (): void {
     $admin->statement('analyze form_submissions');
 });
 
-function leadList(): LeadListQuery
+function leadList(string $sort = LeadListQuery::SORT_NEW): LeadListQuery
 {
     // as the inbox builds it when no form of the site is being deleted
-    return new LeadListQuery('', [], '', '', '', app(SiteTime::class), hiddenFormIds: []);
+    return new LeadListQuery('', [], '', '', '', app(SiteTime::class), hiddenFormIds: [], sort: $sort);
 }
 
 /**
@@ -215,5 +215,66 @@ it('reads the forms being deleted once per statement, as a hashed list, where it
             ->and($forms)->toHaveCount(1)
             ->and($forms[0][0])->toStartWith('forms_')
             ->and($forms[0][1])->toContain('site_id =');
+    });
+});
+
+it('plans «Cũ nhất» on the same index as newest first, read from its other end, first page and cursor step', function (string $tab, string $index): void {
+    app(Tenancy::class)->enter(1, function () use ($tab, $index): void {
+        $sent = leadStatements(fn () => expect(leadList('old')->rows($tab, null, 26, 100))->toHaveCount(26));
+        expect($sent)->toHaveCount(1);
+        expect(array_column(leadPlannedScans($sent[0]['sql'], $sent[0]['bindings']), 0))->toBe([$index]);
+        expect(json_encode(leadPlan($sent[0]['sql'], $sent[0]['bindings'])))->toContain('"Scan Direction":"Backward"');
+
+        $until = leadList('old')->nextCursor($tab, null, 30, 0);
+        $sent = leadStatements(fn () => leadList('old')->nextCursor($tab, $until, 0, 25));
+        $scans = leadPlannedScans($sent[0]['sql'], $sent[0]['bindings']);
+        expect($sent)->toHaveCount(1)->and($scans)->toHaveCount(1)
+            ->and($scans[0][0])->toBe($index)->and($scans[0][1])->toContain('ROW(');
+    });
+})->with([
+    'Tất cả' => ['all', 'form_submissions_kept_created_idx'],
+    'Đã đọc' => ['read', 'form_submissions_kept_status_created_idx'],
+    'Thùng rác' => ['trash', 'form_submissions_trash_idx'],
+]);
+
+it('plans each branch of «Cần xử lý trước» on the status index, a cursor as a range of the branch it falls in', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $index = 'form_submissions_kept_status_created_idx';
+
+        // the first page: one branch per group, each walking its status
+        $sent = leadStatements(fn () => expect(leadList('todo')->rows('all', null, 26, 100))->toHaveCount(26));
+        expect($sent)->toHaveCount(1);
+        $scans = leadPlannedScans($sent[0]['sql'], $sent[0]['bindings']);
+        expect(array_column($scans, 0))->toBe([$index, $index, $index]);
+        foreach (['new', 'read', 'archived'] as $i => $status) {
+            expect($scans[$i][1])->toContain($status);
+        }
+
+        // a cursor in the middle of `read` (rank 1): the rows down to it read `new` whole and `read` as a
+        // range of the index, the last group not at all; the rows after it read `read` as a range and the
+        // last group from its top, `new` not at all
+        $until = leadList('todo')->nextCursor('all', null, 100, 0);
+        expect($until)->toStartWith('1|');
+        $reads = [
+            'down to the cursor' => [fn () => leadList('todo')->rows('all', $until, 26, 26), ['new' => false, 'read' => true]],
+            'after the cursor' => [fn () => leadList('todo')->nextCursor('all', $until, 0, 25), ['read' => true, 'archived' => false]],
+        ];
+        foreach ($reads as $name => [$read, $branches]) {
+            $sent = leadStatements($read);
+            expect($sent)->toHaveCount(1);
+            $scans = leadPlannedScans($sent[0]['sql'], $sent[0]['bindings']);
+            expect(array_column($scans, 0))->toBe([$index, $index], $name);
+            $found = [];
+            foreach ($scans as [, $cond]) {
+                foreach (['new', 'read', 'archived'] as $status) {
+                    if (str_contains($cond, "'{$status}'")) {
+                        $found[$status] = str_contains($cond, 'ROW(');
+                    }
+                }
+            }
+            ksort($found);
+            ksort($branches);
+            expect($found)->toBe($branches, $name);
+        }
     });
 });

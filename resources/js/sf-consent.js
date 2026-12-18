@@ -52,7 +52,10 @@
 //    other websites and stay;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
-//  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one.
+//  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one;
+//  - on the cookie notice's preview in the admin (`i` in the page's config) the bar is inert: it always
+//    shows, reads no saved choice, and its buttons only close it (a refusal says so), with nothing sent,
+//    no cookie or storage written or deleted, and nothing told to a Google tag.
 // Storage keeps only the visitor's key (`k`, sent with each choice).
 const COOKIE = '__Host-bs_consent';
 // the name on a page over plain HTTP, where the browser drops a `__Host-` cookie
@@ -107,6 +110,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // a page over plain HTTP keeps the choice in the plain name, except on a platform subdomain (`s`),
     // whose base domain every other website under it can write that name for
     const plain = w.location.protocol === 'http:' && cfg.s !== 1;
+    // the admin's preview of the notice: nothing read, sent or kept
+    const inert = cfg.i === 1;
     // the cookie this page keeps the choice in
     const own = plain ? PLAIN : COOKIE;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
@@ -123,6 +128,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null. Two cookies of
     // the name (only a planted one can be the second) are no choice.
     const stored = () => {
+        if (inert) {
+            return null;
+        }
         const all = copies(own);
         const m = all.length === 1 ? /^v2\.([01])([01])([01])\.([^;\s]+)$/.exec(all[0]) : null;
         const n = m ? m[4].split('~').filter((a) => ANSWER.test(a)) : [];
@@ -256,6 +264,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             choice[group] = picked[group] === true && cfg.g.includes(group) && !(group === 'ads' && gpc());
         }
         const key = digits(choice);
+        if (inert) {
+            // the preview: the buttons answer as they would for a visitor, and nothing leaves the page
+            hideBar();
+            shut();
+            if (key === '000') {
+                say();
+            }
+            return;
+        }
         // what this page's notice holds as granted: a choice within it needs no proof
         const granted = valid() || {};
         const adds = GROUPS.some((group) => choice[group] && granted[group] !== true);
@@ -453,12 +470,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     });
 
     // where the plain name is never read (HTTPS, a platform subdomain): this host's own copy goes
-    if (!plain && copies(PLAIN).length > 0) {
+    if (!inert && !plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
     // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
     // for a module that never ran is hidden again, so no button that does nothing stays)
     root.setAttribute('data-sf-consent-ready', '');
+    // «Đã lưu» left by the page before a reload, read before a kept tap is carried out: a kept refusal that
+    // reloads leaves it for the page after it, never for this one to say on its way out
+    const said = !inert && take(SAID) === '1';
     // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
     const early = bar?.getAttribute('data-sf-consent-wait');
     bar?.removeAttribute('data-sf-consent-wait');
@@ -481,7 +501,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         }
     }
-    if (take(SAID) === '1') {
+    if (said) {
         say();
     }
 }

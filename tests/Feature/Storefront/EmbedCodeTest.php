@@ -29,6 +29,8 @@ beforeEach(function (): void {
     seedHomepage(1, 'Trang chủ Ánh Kim Hà');
     seedHomepage(2, 'Trang chủ Ước Mơ Sứ');
     app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->create(['brand_name' => 'Ánh Kim Hà']));
+    // printed only with the plan's tracking.integrations (IntegrationsPlanLockTest); these websites have no plan
+    enableTrackingIntegrations(1, 2);
 });
 
 /** One recognisable snippet per place. */

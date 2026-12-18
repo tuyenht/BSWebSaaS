@@ -172,7 +172,19 @@ function customPlanSetsDown(): void
             $tiers->down();
             $migration->down();
         };
-        DB::transactionLevel() > 0 ? $down() : DB::transaction($down);
+        if (DB::transactionLevel() > 0) {
+            $down();
+        } else {
+            try {
+                DB::transaction($down);
+            } catch (Throwable $e) {
+                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots
+                // taken back above, already committed, come back too: a later test in the same lane needs them
+                aiCreditLotsUp();
+
+                throw $e;
+            }
+        }
     } finally {
         DB::setDefaultConnection($default);
     }
@@ -344,6 +356,17 @@ function enableCatalog(int $siteId = 1): void
 }
 
 /**
+ * Give a seeded site the members module (its plan has «Thành viên»): the members screen shows its plan
+ * card and refuses every action otherwise.
+ */
+function enableMembers(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
+        ['site_id' => $siteId, 'module_key' => 'users', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+}
+
+/**
  * Gives website $siteId `forms.attachments` as its own value (written on the privileged connection), so
  * its forms may take drawings and pictures once config('forms.attachments_by_plan') is on: the switch
  * defaults to off for a website with no plan, as seedTenancy's websites are.
@@ -355,6 +378,22 @@ function enableFormAttachments(int $siteId = 1): void
         ['site_id', 'feature_key'],
         ['value', 'updated_at'],
     );
+}
+
+/**
+ * Gives each website of $siteIds `tracking.integrations` as its own value (written on the privileged
+ * connection), as a paid plan gives it: without it a website switches on, prints and sends no tracking
+ * tool, and seedTenancy's websites have no plan.
+ */
+function enableTrackingIntegrations(int ...$siteIds): void
+{
+    foreach ($siteIds === [] ? [1] : $siteIds as $siteId) {
+        DB::connection('pgsql_admin')->table('site_features')->upsert(
+            [['site_id' => $siteId, 'feature_key' => 'tracking.integrations', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+            ['site_id', 'feature_key'],
+            ['value', 'updated_at'],
+        );
+    }
 }
 
 /*
