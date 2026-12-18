@@ -196,6 +196,7 @@ function editorOptions(placeholder) {
         ...(placeholder ? { placeholder } : { showPlaceholder: false }),
         language: editorLanguage(),
         hidePoweredByJodit: true, // MIT license asks for the LICENSE file, not a UI credit
+        tabIndex: 0, // Jodit's default -1 leaves the writing area out of the Tab order
         minHeight: 300,
         // Paste lands as cleaned HTML without the "keep formatting?" prompt; the server-side
         // sanitizer is the actual gate, this only keeps the UX quiet.
@@ -1066,6 +1067,213 @@ export function createRichEditors(root) {
                 frame.destroy();
             }
             mounted.length = 0;
+        },
+    };
+}
+
+// ── «Soạn thảo» of the page builder (board 27, builder/prose.blade.php) ──
+// Each formatted-text card is a writing area on the same engine as the frame above (Jodit, its own
+// toolbar and status bar off, the same paste cleaning) under the card's own one-row bar, whose
+// buttons are Jodit commands. Leaving an area cleans its HTML (moveInlineStyles: what the save
+// keeps) and puts it into the card's hidden [data-pv-sync] field (deferred wire:model, as the
+// frame's carrier); the server cleans it again on every save. A written body's card edits the
+// same field as the editor's own frame, which is shown the same text (setHtml: nothing resent).
+// After each Livewire update sync() mounts the new cards, lets go of the removed ones and shows a
+// card the server changed (an undo) unless it is being written in.
+
+const PV_BLOCK = { h2: 'h2', h3: 'h3', p: 'p', quote: 'blockquote' };
+const PV_RUN = { bold: 'bold', italic: 'italic', underline: 'underline', ul: 'insertUnorderedList', ol: 'insertOrderedList', clear: 'removeFormat' };
+const PV_KEEP = 'img, iframe, video, table, hr';
+
+export function proseAreas(root) {
+    registerLanguages();
+    const words = JSON.parse(root.dataset.pvWords || '{}');
+    const areas = new Map();
+
+    const cardOf = (el) => el?.closest?.('[data-pv-card]') || null;
+    const stateOf = (card) => (card ? areas.get(card.querySelector('[data-pv-area]')) : undefined);
+    const liveRange = (st) => {
+        const sel = st.editor.s.sel;
+        if (!sel || !sel.rangeCount) {
+            return null;
+        }
+        const r = sel.getRangeAt(0);
+
+        return st.body.contains(r.commonAncestorContainer) ? r : null;
+    };
+    const keep = (st) => {
+        const r = liveRange(st);
+        if (r) {
+            st.saved = r.cloneRange();
+        }
+    };
+    const restore = (st) => {
+        if (liveRange(st)) {
+            return;
+        }
+        if (st.saved && st.body.contains(st.saved.commonAncestorContainer)) {
+            st.editor.s.selectRange(st.saved);
+        } else {
+            st.editor.s.focus();
+        }
+    };
+    // the area's HTML as it is kept: '' for an area with nothing in it
+    const htmlOf = (st) => (st.body.textContent.trim() === '' && !st.body.querySelector(PV_KEEP) ? '' : moveInlineStyles(st.editor.value));
+    const push = (st) => {
+        const html = htmlOf(st);
+        const sync = st.card.querySelector('[data-pv-sync]');
+        // the field is checked too: a server reply can rewrite it (cleaned HTML) while the area keeps focus
+        if (html === st.sent && (!sync || sync.value === html)) {
+            return;
+        }
+        st.sent = html;
+        if (!sync) {
+            return;
+        }
+        sync.value = html;
+        sync.dispatchEvent(new Event('input', { bubbles: true }));
+        const target = sync.getAttribute('wire:model');
+        for (const frame of frames) {
+            if (frame.target === target && frame.wrap.isConnected) {
+                frame.setHtml(html);
+            }
+        }
+    };
+
+    const mount = (host) => {
+        const card = cardOf(host);
+        const now = card.dataset.pvNow || '';
+        const ta = document.createElement('textarea');
+        ta.value = now;
+        host.replaceChildren(ta);
+        const editor = Jodit.make(ta, { ...editorOptions(host.dataset.pvPh), minHeight: 180 });
+        const body = editor.editor;
+        body.setAttribute('role', 'textbox');
+        body.setAttribute('aria-multiline', 'true');
+        if (host.dataset.pvLabel) {
+            body.setAttribute('aria-label', host.dataset.pvLabel);
+        }
+        const st = { host, card, editor, body, now, sent: now, saved: null };
+        st.onOut = () => {
+            keep(st);
+            push(st);
+        };
+        body.addEventListener('focusout', st.onOut);
+        // Jodit's change (debounced) puts the text into the card's field as it is typed, so the unsaved
+        // guard sees it; the field's input is held back from the server while «Soạn thảo» is open
+        // (typed() in admin-builder.js), so no request follows a keystroke
+        editor.events.on('change', () => push(st));
+        areas.set(host, st);
+    };
+    const unmount = (host, st) => {
+        st.body.removeEventListener('focusout', st.onOut);
+        st.editor.destruct();
+        host.replaceChildren();
+        areas.delete(host);
+    };
+
+    const link = (st) => {
+        const raw = window.prompt(words.ask || '', 'https://');
+        if (raw === null) {
+            return;
+        }
+        const url = raw.trim();
+        if (linkVerdict(url) === 'empty') {
+            return;
+        }
+        if (linkVerdict(url) !== 'good' && !/^\/(?![/\\])\S*$/.test(url)) {
+            toast(words.bad || '');
+
+            return;
+        }
+        restore(st);
+        const r = liveRange(st);
+        if (!r || r.collapsed) {
+            st.editor.s.insertHTML(`<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`);
+        } else {
+            st.editor.execCommand('createLink', false, url);
+        }
+    };
+    const run = (st, cmd) => {
+        if (cmd === 'link') {
+            link(st);
+        } else {
+            restore(st);
+            if (PV_BLOCK[cmd]) {
+                st.editor.execCommand('formatblock', false, PV_BLOCK[cmd]);
+            } else if (PV_RUN[cmd]) {
+                st.editor.execCommand(PV_RUN[cmd]);
+            }
+        }
+        keep(st);
+        push(st);
+    };
+
+    // a press on the bar keeps the caret where it is in the area
+    const onDown = (e) => {
+        if (e.target.closest?.('[data-pv-cmd]')) {
+            e.preventDefault();
+        }
+    };
+    const onClick = (e) => {
+        const button = e.target.closest?.('[data-pv-cmd]');
+        const st = button && root.contains(button) ? stateOf(cardOf(button)) : undefined;
+        if (st) {
+            run(st, button.dataset.pvCmd);
+        }
+    };
+    root.addEventListener('mousedown', onDown);
+    root.addEventListener('click', onClick);
+
+    const sync = () => {
+        const hosts = new Set(root.querySelectorAll('[data-pv-area]'));
+        for (const [host, st] of areas) {
+            if (!hosts.has(host) || !host.isConnected) {
+                unmount(host, st);
+            }
+        }
+        for (const host of hosts) {
+            const st = areas.get(host);
+            if (!st) {
+                mount(host);
+                continue;
+            }
+            const now = st.card.dataset.pvNow || '';
+            if (now !== st.now) {
+                st.now = now;
+                if (now !== st.sent && !st.body.contains(document.activeElement)) {
+                    st.editor.value = now;
+                    st.sent = now;
+                    st.saved = null;
+                }
+            }
+        }
+    };
+    sync();
+
+    return {
+        sync,
+        // the area of the block at $i (data-pv-i) into view, the caret in it
+        focus(i) {
+            const card = root.querySelector(`[data-pv-card][data-pv-i="${i}"]`);
+            const st = stateOf(card);
+            if (st) {
+                card.scrollIntoView({ block: 'nearest' });
+                st.editor.s.focus();
+            }
+        },
+        // every area's HTML into its field (before a call that must carry it)
+        flush() {
+            for (const st of areas.values()) {
+                push(st);
+            }
+        },
+        destroy() {
+            root.removeEventListener('mousedown', onDown);
+            root.removeEventListener('click', onClick);
+            for (const [host, st] of areas) {
+                unmount(host, st);
+            }
         },
     };
 }

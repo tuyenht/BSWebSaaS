@@ -205,9 +205,9 @@ const shot = async (name) => {
 };
 
 const shown = 'e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"';
-const frameReady = (n = 5) => `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===${n}}catch{return false}})()`;
+const frameReady = (n = 7) => `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===${n}}catch{return false}})()`;
 
-async function open(width, height, { theme = 'light', size = '', screen = 'editor', blocks = 5 } = {}) {
+async function open(width, height, { theme = 'light', size = '', screen = 'editor', blocks = 7 } = {}) {
     stage = `${width}${theme === 'dark' ? '-dark' : ''}${size ? '-' + size : ''}`;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });

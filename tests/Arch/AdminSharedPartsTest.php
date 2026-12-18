@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\File;
  *  - dialogs: an element with role="dialog" / role="alertdialog" or aria-modal;
  *  - message boxes: an element with role="status", role="alert" or aria-live (a plain live line
  *    and an error line count too: <x-bs-admin::alert> draws the box, the shared toast the message);
+ *    aria-live="off" is not one: it keeps a part inside a live box (a countdown) from being read out;
  *  - buttons: a raw <button> or <a> carrying one of the button component's fill colours.
  *
  * The views below already had some when this test was written. It is a ratchet: a count may only
@@ -137,7 +138,7 @@ function adminHandBuiltParts(string $source): array
         if (preg_match('/\brole\s*=\s*["\'](?:alert)?dialog["\']|\baria-modal\b/', $attributes) === 1) {
             $counts[0]++;
         }
-        if (preg_match('/\brole\s*=\s*["\'](?:status|alert)["\']|\baria-live\b/', $attributes) === 1) {
+        if (preg_match('/\brole\s*=\s*["\'](?:status|alert)["\']|\baria-live\b(?!\s*=\s*["\']off["\'])/', $attributes) === 1) {
             $counts[1]++;
         }
         if (in_array(strtolower($name), ['button', 'a'], true) && preg_match(ADMIN_BUTTON_FILLS, $attributes) === 1) {
@@ -154,6 +155,7 @@ it('reads hand-built dialogs, message boxes and buttons, and only those', functi
         <div x-show="open && n > 1" role="dialog" aria-modal="true"></div>
         <div role="alertdialog"></div>
         <p role="status">Đang tải</p><span aria-live="polite"></span><div role="alert">Lỗi</div>
+        <span aria-live="off" x-text="left"></span>
         <button type="button" class="rounded bg-admin-danger-solid px-3 text-white">Xóa</button>
         <a href="/" class="hover:bg-admin-primary text-accent">Mở</a>
         <span class="bg-admin-primary text-white">Nhãn</span>

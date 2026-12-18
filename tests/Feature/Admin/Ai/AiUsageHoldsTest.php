@@ -102,7 +102,7 @@ function auhHold(int $site, int $units, int $seconds = 300): string
 it('binds the Shared book to the pooled ledger, month by calendar month in Asia/Ho_Chi_Minh', function (): void {
     expect(app(AiUsageBook::class))->toBeInstanceOf(AiQuotaBook::class)
         ->and(app(AiUsageBook::class)->period())->toBe(now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString())
-        ->and(AiGateway::holdSeconds(AiTask::Translate))->toBe(25 + 15 + 120);
+        ->and(AiGateway::holdSeconds(AiTask::Translate))->toBe(25 + 20 + 10 + 15 + 120);
 });
 
 it('pools the limit across two websites of one customer: the second never passes what the first used', function (): void {
