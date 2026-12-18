@@ -17,6 +17,7 @@ use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use Illuminate\Auth\Notifications\VerifyEmail;
 
@@ -43,6 +44,8 @@ final class MailKinds
         TwoFactorDisabledNotification::class => 'two_factor_disabled',
         VerifyEmail::class => 'email_verification',
         NewLeadNotification::class => 'lead',
+        // the hour's one digest once a website's lead ceilings are reached: a lead notice too
+        LeadsHeldNotification::class => 'lead',
         LeadAcknowledgementNotification::class => 'lead_ack',
         MemberInvitationNotification::class => 'invitation',
         DomainNoticeNotification::class => 'domain_notice',

@@ -6,12 +6,14 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Resolves which permalink SECTION a post belongs to — the (key, type) pair PermalinkConfig is
@@ -193,6 +195,35 @@ final class SectionResolver
         foreach ($this->resolveMany(array_values($todo)) as $id => $section) {
             $this->memo[$site.':'.$id] = $section;
         }
+    }
+
+    /**
+     * The other way round: every category whose posts belong to the section with $key, that is the ones
+     * it covers and what lies under them, less what a section nested there takes. resolveMany() judges
+     * each, read fresh and not from the memo, so a category or a section written earlier in this
+     * transaction counts. Empty, after one query, when the site has no such section or it covers nothing;
+     * else one query per level of the tree and three more, however many categories there are.
+     *
+     * @return list<int>
+     */
+    public function categoriesOf(string $key): array
+    {
+        $covered = DB::table('content_section_categories as csc')
+            ->join('content_sections as cs', static fn (JoinClause $join) => $join->on('cs.id', '=', 'csc.content_section_id')->on('cs.site_id', '=', 'csc.site_id'))
+            ->where('csc.site_id', $this->current->id())
+            ->where('cs.key', $key)
+            ->orderBy('csc.taxonomy_id')
+            ->pluck('csc.taxonomy_id')
+            ->all();
+        if ($covered === []) {
+            return [];
+        }
+        $candidates = array_keys(TaxonomyTree::branchesOf(array_map(Cast::int(...), array_values($covered))));
+
+        return array_keys(array_filter(
+            $this->resolveMany($candidates),
+            static fn (?array $section): bool => ($section['key'] ?? null) === $key,
+        ));
     }
 
     /**
