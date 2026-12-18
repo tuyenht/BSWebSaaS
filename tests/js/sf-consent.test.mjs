@@ -955,6 +955,19 @@ test('an early «Từ chối» is carried out even when a choice found meanwhile
     assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
 });
 
+test('an early «Từ chối» that reloads the page keeps «Đã lưu» for the page after the reload', async () => {
+    const p = page({ run: false, memo: memoOf() });
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    // another tab granted everything meanwhile, so this page runs Google's tag for groups now refused
+    p.d.cookie = `__Host-bs_consent=${V('110')}; Path=/; Secure`;
+
+    p.go();
+    await settle();
+    assert.equal(p.reloads.length, 1, 'the page is loaded again, without the Google tag running');
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '1', 'the saved line waits for the page after the reload');
+    assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'not said on the page that is going away');
+});
+
 /** Resolves once the page's load event has fired (module scripts have run by then in a browser). */
 const loaded = (p) => new Promise((resolve) => (p.d.readyState === 'complete' ? resolve() : p.win.addEventListener('load', () => resolve())));
 
