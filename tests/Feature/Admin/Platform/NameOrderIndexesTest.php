@@ -53,20 +53,47 @@ function nameOrderStatement(Closure $render, string $marker): array
 }
 
 /**
- * The indexes Postgres plans to read for $sql when a full table read is ruled out.
+ * The index scans Postgres plans for $sql when a full table read is ruled out: per index name, the
+ * `Index Cond` of every scan node on it ('' for a scan with none, that is, a walk from the start of the
+ * index with the comparison left to a Filter).
  *
  * @param  array<int, mixed>  $bindings
- * @return list<string>
+ * @return array<string, list<string>>
  */
-function nameOrderPlannedIndexes(string $sql, array $bindings): array
+function nameOrderPlannedScans(string $sql, array $bindings): array
 {
-    return DB::transaction(function () use ($sql, $bindings): array {
+    $plan = DB::transaction(function () use ($sql, $bindings): array {
         DB::statement('SET LOCAL enable_seqscan = off');
-        $plan = (array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sql, $bindings);
-        preg_match_all('/"Index Name":\s*"([a-z0-9_]+)"/', (string) reset($plan), $names);
+        $row = (array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sql, $bindings);
 
-        return array_values(array_unique($names[1]));
+        return (array) json_decode((string) reset($row), true);
     });
+
+    $scans = [];
+    $walk = function (array $node) use (&$walk, &$scans): void {
+        if (isset($node['Index Name'])) {
+            $scans[(string) $node['Index Name']][] = (string) ($node['Index Cond'] ?? '');
+        }
+        foreach ($node['Plans'] ?? [] as $child) {
+            $walk($child);
+        }
+    };
+    $walk($plan[0]['Plan']);
+
+    return $scans;
+}
+
+/**
+ * A page after an anchor must be seeked inside the index: every scan of $index carries a condition, and
+ * the anchor's comparison (a row comparison) is among them, not left to a Filter.
+ *
+ * @param  array<string, list<string>>  $scans
+ */
+function expectSeekInIndexCond(array $scans, string $index): void
+{
+    expect($scans)->toHaveKey($index)
+        ->and(array_filter($scans[$index], static fn (string $cond): bool => $cond === ''))->toBe([], "A scan of {$index} has no Index Cond: the anchor comparison became a Filter.")
+        ->and(implode(' ', $scans[$index]))->toContain('ROW(');
 }
 
 /** A live row well inside the table: the anchor of a later page. */
@@ -94,7 +121,12 @@ it('plans each customer order on its index, the first page and a later one', fun
         'left join "users"',
     );
 
-    expect(nameOrderPlannedIndexes($sql, $bindings))->toContain($index);
+    $scans = nameOrderPlannedScans($sql, $bindings);
+
+    expect(array_keys($scans))->toContain($index);
+    if ($later) {
+        expectSeekInIndexCond($scans, $index);
+    }
 })->with([
     'name A → Z' => [CustomerDirectory::SORT_AZ, 'tenants_name_vi_order_index'],
     'most websites first' => [CustomerDirectory::SORT_SITES, 'tenants_live_site_count_order_index'],
@@ -110,7 +142,12 @@ it('plans each website order on its indexes, the first page and a later one', fu
         'limit 21',
     );
 
-    expect(nameOrderPlannedIndexes($sql, $bindings))->toContain(...$indexes);
+    $scans = nameOrderPlannedScans($sql, $bindings);
+
+    expect(array_keys($scans))->toContain(...$indexes);
+    if ($later) {
+        expectSeekInIndexCond($scans, $indexes[0]);
+    }
 })->with([
     'name A → Z' => [SiteDirectory::SORT_AZ, ['sites_name_vi_order_index']],
     // the customers walked on their name index, each one's websites through the tenant_id index

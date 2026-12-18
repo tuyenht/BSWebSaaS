@@ -18,7 +18,10 @@ use Illuminate\Support\Facades\Log;
  *
  * Every customer, trashed ones too (the trigger counts for them as well), --chunk at a time in id order,
  * each chunk in a transaction of its own:
- *  - the chunk's customer rows are locked FOR UPDATE in id order first. The trigger updates the same rows
+ *  - the chunk's customer rows are locked FOR NO KEY UPDATE in id order first. This mode still waits on the
+ *    trigger's UPDATE (both take the row's update lock), so the count stays exact, and it does not conflict
+ *    with the key share an insert that references a customer takes (a website, a subscription…), so those
+ *    inserts are not blocked by the chunk. The trigger updates the same rows
  *    (the lower id first when a website changes customer), so a website change either committed before
  *    the lock, and the count below sees it, or waits for this chunk to commit and adds itself to the
  *    corrected value. A change whose website row is written but whose count waits is not yet visible to
@@ -47,7 +50,7 @@ final class ReconcileSiteCounts extends Command
             [$ids, $drifted] = DB::transaction(function () use ($last, $chunk): array {
                 /** @var list<int> $ids */
                 $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('tenants')
-                    ->where('id', '>', $last)->orderBy('id')->limit($chunk)->lockForUpdate()->pluck('id')->all());
+                    ->where('id', '>', $last)->orderBy('id')->limit($chunk)->lock('for no key update')->pluck('id')->all());
                 if ($ids === []) {
                     return [[], []];
                 }

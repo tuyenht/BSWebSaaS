@@ -183,3 +183,22 @@ it('reads each order of both lists in the same number of queries as the default,
         ->and($few['websites'])->toBe(array_fill(0, 3, $few['websites'][0]))
         ->and($many)->toBe($few);
 });
+
+it('pages two customers of the same name under «Tên A → Z» once each, in id order', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // a second «Bảo» (the seeded one is id 1): the two tie on the name, so only the id tells them apart
+    $admin->table('tenants')->insert([
+        'ulid' => (string) Str::ulid(), 'name' => 'Bảo', 'status' => 'active', 'settings' => '{}',
+        'created_at' => now()->subDays(20), 'updated_at' => now(),
+    ]);
+    $twin = (int) $admin->table('tenants')->where('name', 'Bảo')->max('id');
+    $directory = app(CustomerDirectory::class);
+    $label = fn ($t): string => $t->name.' #'.$t->getKey();
+    $expected = ['Bảo #1', 'Bảo #'.$twin, 'Cơ khí An #5', 'Cơ khí Dũng #4', 'Cơ khí Dương #3', 'Cơ khí Đặng #2'];
+
+    $walk = sortWalk(fn (string $after, string $before): array => $directory->page('', '', [], 1, $after, $before, CustomerDirectory::SORT_AZ), $label);
+
+    expect($twin)->toBeGreaterThan(1)
+        ->and($walk['forward'])->toBe($expected)
+        ->and($walk['back'])->toBe($expected);
+});

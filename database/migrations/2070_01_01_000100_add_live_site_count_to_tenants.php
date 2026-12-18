@@ -21,6 +21,10 @@ use Illuminate\Support\Facades\DB;
  *    to the trash, restore, hand over to another customer and hard delete are all such pairs;
  *  - of two customers (a hand-over), the lower id is updated first, the order the nightly reconcile
  *    (customers:reconcile-site-counts) locks them in, so the two never wait on each other in a cycle;
+ *  - lock order: the trigger holds the website row and then the customer row. An action that trashes,
+ *    restores, moves or deletes a single website (none exists yet) must lock the customer first, as
+ *    ChangeCustomerPlan does (the customer, then its websites), or it can deadlock with a plan change
+ *    on the same customer (40P01);
  *  - a decrement stops at 0: a count that drifted low (a row written while the trigger was off) must
  *    never make a website delete fail on the CHECK below; the reconcile corrects it.
  * SECURITY INVOKER, like the other triggers here: the writer is app_user, which holds UPDATE on tenants
