@@ -145,8 +145,8 @@ it('omits the Turnstile widget when no site_key is configured (dev)', function (
         ->not->toContain('challenges.cloudflare.com');
 });
 
-it('includes the Turnstile widget when a site_key is configured', function (): void {
-    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf']);
+it('includes the Turnstile widget when a site_key is configured, on a host the widget serves', function (): void {
+    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf', 'tenancy.base_domains' => ['test']]); // a.test: under the base
     seedContactPageWithForm();
     // A Vite that prints the entry it was asked for, so the test sees the loader is wired in.
     Vite::clearResolvedInstance();
@@ -165,6 +165,17 @@ it('includes the Turnstile widget when a site_key is configured', function (): v
         ->not->toContain('challenges.cloudflare.com/turnstile/v0/api.js')
         // Shown only when the visitor has to act, so a passed check leaves no empty box above the button.
         ->toContain('data-appearance="interaction-only"');
+});
+
+it('omits the Turnstile widget on a customer domain, where the platform\'s widget does not answer', function (): void {
+    // a.test is not under the platform base (platform.test): a customer's own domain.
+    config(['services.turnstile.site_key' => '0x4AAAAAADtFZhUYB224F9cf']);
+    seedContactPageWithForm();
+
+    expect($this->get('http://a.test/lien-he')->assertOk()->getContent())
+        ->toContain('lead-form__form')
+        ->not->toContain('cf-turnstile')
+        ->not->toContain('data-sitekey');
 });
 
 it('heads the form with its own heading, else with the form name', function (): void {
