@@ -5,37 +5,56 @@
 //  - asked 250 ms after typing stops, from two characters (fewer find nothing on the server); a new word
 //    drops the request still on its way (AbortController + a counter), so an older answer never replaces
 //    a newer one;
+//  - with fewer than two characters in the field nothing is asked: the board's hints show instead
+//    (status 'hint'; the drop-down's only, the phone list stays closed);
+//  - while an answer is awaited the board's «Đang tìm…» shows in place of the rows (status 'loading');
 //  - rows in the server's order (screens first, then content), each with the board's tile, its title and
-//    one line under it: «Trang · đã đăng» for content (the section and its status), «Sản phẩm» for a
-//    product, the server's line for the rest;
+//    one line under it: «Trang · đã đăng» for a page (the section and its status), «Bài viết · Tin tức ·
+//    đã đăng» for a post, «Sản phẩm» for a product, the server's line for the rest;
 //  - the field is a combobox: ↑ ↓ choose a row (the focus stays in the field), Enter opens the chosen row,
 //    or the results page with the words when none is chosen; Esc and Tab are the bar part's;
-//  - a lost or refused answer shows the error line instead of rows (the words stay; typing or focusing
-//    the field again asks again).
+//  - a lost or refused answer shows the board's «Chưa tìm được — …» with «Thử lại» instead of rows (the
+//    words stay); «Thử lại», typing or focusing the field again asks again.
+//  - a 429 («searching too often») shows the board's «Tìm hơi nhanh — đợi một chút.» (status 'limit', no «Thử lại»):
+//    `view.wait` counts down from the server's Retry-After seconds, the words stay in the field and, when it
+//    reaches 0, they are asked again by themselves as typing would; nothing is sent while it counts.
 // Texts and addresses come from the page (data-quick on the part's root); rows are text only (x-text).
 
 export const WAIT = 250;
 export const MIN_LENGTH = 2;
+/** Seconds to wait when a 429 does not say how long (the limit is per minute) and the most it may ask for. */
+export const WAIT_FALLBACK = 30;
+export const WAIT_MAX = 120;
+
+/** The seconds of a 429's Retry-After header, kept within 1..WAIT_MAX; the fallback when it is missing or not a number. */
+export function retryAfter(value) {
+    const seconds = Number.parseInt(String(value ?? ''), 10);
+
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, WAIT_MAX) : WAIT_FALLBACK;
+}
 
 const TILES = {
     screens: ['screen', 'primary'],
     products: ['product', 'success'],
     members: ['member', 'info'],
-    settings: ['settings', 'primary'],
+    settings: ['settings', 'info'],
 };
 
 /**
- * The drop-down's rows from the server's answer ({ groups: [{ key, label, hits: [{ title, url, meta, status }] }] }).
+ * The drop-down's rows from the server's answer ({ groups: [{ key, label, type, hits: [{ title, url, meta, status }] }] }).
  *
- * @param {{ groups?: Array<{ key: string, label: string, hits: Array<{ title: string, url: string, meta: ?string, status: ?string }> }> }} answer
- * @param {{ status?: Record<string, string> }} text
+ * @param {{ groups?: Array<{ key: string, label: string, type?: ?string, hits: Array<{ title: string, url: string, meta: ?string, status: ?string }> }> }} answer
+ * @param {{ status?: Record<string, string>, post?: string }} text
  * @param {string} lang
  */
 export function quickRows(answer, text = {}, lang = 'vi') {
     const rows = [];
     for (const group of Array.isArray(answer?.groups) ? answer.groups : []) {
         const content = String(group.key || '').startsWith('type:');
-        const [icon, tone] = TILES[group.key] || ['page', 'primary'];
+        const post = content && group.type === 'post';
+        const [icon, tone] = TILES[group.key] || [post ? 'post' : 'page', 'primary'];
+        // a post's line starts with «Bài viết», unless its section is named so already
+        const lead = post && text.post && String(text.post).toLocaleLowerCase(lang) !== String(group.label || '').toLocaleLowerCase(lang) ? text.post : '';
         for (const hit of Array.isArray(group.hits) ? group.hits : []) {
             if (!hit || typeof hit.url !== 'string' || hit.url === '') {
                 continue;
@@ -43,7 +62,7 @@ export function quickRows(answer, text = {}, lang = 'vi') {
             let kind = hit.meta || group.label;
             if (content) {
                 const status = hit.status ? (text.status || {})[hit.status] : '';
-                kind = [group.label, status ? status.toLocaleLowerCase(lang) : ''].filter((part) => part).join(' · ');
+                kind = [lead, group.label, status ? status.toLocaleLowerCase(lang) : ''].filter((part) => part).join(' · ');
             } else if (group.key === 'products') {
                 kind = group.label;
             }
@@ -90,6 +109,10 @@ export function attach(view, env = {}) {
     let turn = 0;
     let asked = '';
     let wanted = '';
+    let ticker = null;
+    // 429s in a row: each one waits at least twice as long as the one before (a server that keeps
+    // answering a short Retry-After is never asked every second)
+    let strikes = 0;
 
     const drop = () => {
         turn++;
@@ -106,6 +129,11 @@ export function attach(view, env = {}) {
             .then((res) => {
                 // an answer under this session counts for the session dialog (admin-session.js)
                 globalThis.bsSessionTouch?.(res);
+                if (res.status === 429) {
+                    const error = new Error('quick search 429');
+                    error.wait = retryAfter(res.headers?.get?.('retry-after'));
+                    throw error;
+                }
                 if (!res.ok || !String(res.headers?.get?.('content-type') || '').includes('json')) {
                     throw new Error(`quick search ${res.status}`);
                 }
@@ -117,6 +145,7 @@ export function attach(view, env = {}) {
                     return;
                 }
                 request = null;
+                strikes = 0;
                 asked = words;
                 view.rows = quickRows(answer, view.text, view.lang);
                 view.active = -1;
@@ -129,13 +158,60 @@ export function attach(view, env = {}) {
                 asked = '';
                 view.rows = [];
                 view.active = -1;
+                if (error?.wait) {
+                    wait(error.wait);
+
+                    return;
+                }
                 view.status = 'error';
             });
     };
 
+    // Count down the seconds a 429 asked for; at 0 the words typed by then are asked again.
+    const tick = () => {
+        ticker = later(() => {
+            ticker = null;
+            view.wait -= 1;
+            if (view.wait > 0) {
+                tick();
+
+                return;
+            }
+            view.wait = 0;
+            if (!view.drop) {
+                // the list was closed meanwhile (Esc, a click outside, the phone search shut): nothing is
+                // asked behind the user's back; the next typing or focus asks again
+                view.status = 'idle';
+
+                return;
+            }
+            ctl.input();
+        }, 1000);
+    };
+
+    const wait = (seconds) => {
+        cancel(ticker);
+        wanted = '';
+        strikes += 1;
+        view.wait = Math.min(120, Math.max(seconds, 2 ** strikes));
+        view.status = 'limit';
+        view.drop = true;
+        tick();
+    };
+
+    const waiting = () => view.status === 'limit' && ticker !== null;
+
     const ctl = {
         // The field's words changed (or the field took the focus again): ask after the pause.
         input(again = false) {
+            if (waiting()) {
+                // the words stay as typed; they are asked when the countdown ends
+                cancel(timer);
+                timer = null;
+                view.drop = true;
+
+                return;
+            }
             const words = String(view.q || '').trim().replace(/\s+/g, ' ');
             if (words.length < MIN_LENGTH) {
                 cancel(timer);
@@ -145,8 +221,8 @@ export function attach(view, env = {}) {
                 asked = '';
                 view.rows = [];
                 view.active = -1;
-                view.status = 'idle';
-                view.drop = false;
+                view.status = 'hint';
+                view.drop = true;
 
                 return;
             }
@@ -177,11 +253,33 @@ export function attach(view, env = {}) {
             }, WAIT);
         },
 
+        // «Thử lại» on the error line: ask again for the same words at once (no pause).
+        retry() {
+            if (waiting()) {
+                return;
+            }
+            const words = String(view.q || '').trim().replace(/\s+/g, ' ');
+            if (words.length < MIN_LENGTH) {
+                ctl.input();
+
+                return;
+            }
+            cancel(timer);
+            timer = null;
+            wanted = words;
+            asked = '';
+            view.rows = [];
+            view.active = -1;
+            view.status = 'loading';
+            view.drop = true;
+            send(words);
+        },
+
         // ↑ ↓ Enter on the field. Returns true when the key was used.
         key(event) {
             const count = view.rows.length;
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                if (view.status === 'idle') {
+                if (view.status === 'idle' || view.status === 'hint') {
                     return false;
                 }
                 event.preventDefault();
@@ -235,6 +333,8 @@ export function attach(view, env = {}) {
         },
 
         destroy() {
+            cancel(ticker);
+            ticker = null;
             cancel(timer);
             timer = null;
             drop();

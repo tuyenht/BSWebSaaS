@@ -5,6 +5,7 @@ use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Facades\Audit;
@@ -440,10 +441,14 @@ it('ends a live support session on record, on its own website, when the member i
     $staff = platformStaff('support');
     enterSupport($this, supportToken($staff, $owner))->assertStatus(303);
     $this->get('http://a.test/admin')->assertOk();
+    // this device's entry, written for the support session
+    $device = SignedInDevices::keyOf(session()->getId());
+    expect(app(SignedInDevices::class)->exists($owner->getKey(), $device))->toBeTrue();
 
     $this->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
 
     $this->assertGuest();
+    expect(app(SignedInDevices::class)->exists($owner->getKey(), $device))->toBeFalse();
     $ended = AuditLog::query()->where('action', 'support.session.ended')->sole();
     expect($ended->meta)->toBe(['why' => 'logged_out'])
         ->and($ended->site_id)->toBe(1)

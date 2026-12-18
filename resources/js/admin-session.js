@@ -173,6 +173,7 @@ export function sessionGuard(cfg) {
         _busy: false,
         // which «Xoá và thoát» run is current: going back, closing or asking again ends the older one
         _exitRun: 0,
+        // the exit run with a request in flight (0: none)
         _wipeRun: 0,
 
         init() {
@@ -295,6 +296,7 @@ export function sessionGuard(cfg) {
 
         close() {
             this._exitRun++;
+            this.exiting = false;
             this.open = false;
             this.ended = false;
             this.asking = false;
@@ -310,7 +312,7 @@ export function sessionGuard(cfg) {
                 this.go(expiredUrl(cfg.expired, this.ended));
                 return;
             }
-            if (this._busy) {
+            if (this._busy || this.exitWaits()) {
                 return;
             }
             this._busy = true;
@@ -358,6 +360,7 @@ export function sessionGuard(cfg) {
         // at once (and «Xoá chữ và thoát» is not shown).
         secondary() {
             this._exitRun++;
+            this.exiting = false;
             if (this.ended && this.caughtUp()) {
                 return;
             }
@@ -379,6 +382,7 @@ export function sessionGuard(cfg) {
         // «Quay lại»: the step before, focus on its main button.
         back() {
             this._exitRun++;
+            this.exiting = false;
             this.asking = false;
             this.focusFirst();
         },
@@ -397,6 +401,11 @@ export function sessionGuard(cfg) {
         // The sign-in says once that the text was cleared. No page to come back to: whoever signs in
         // next on this device starts at the first page, not on the last member's screen, and Back
         // does not return to this one.
+        // the current exit run still waits for an answer (a run the member left does not count)
+        exitWaits() {
+            return this._wipeRun !== 0 && this._wipeRun === this._exitRun;
+        },
+
         async wipe() {
             if (!this.ended) {
                 this.announce(cfg.words?.logoutWiped);
@@ -405,14 +414,15 @@ export function sessionGuard(cfg) {
             }
             // a request in flight blocks a second exit, unless it belongs to an exit the member already
             // left («Quay lại», asking again): then this click starts the current run
-            if (this._busy && !(this.exiting && this._wipeRun !== this._exitRun)) {
+            // a ping in flight, or the current exit still waiting, blocks a second exit; an exit the
+            // member already left («Quay lại», asking again) does not: this click starts the current run
+            if (this._busy || this.exitWaits()) {
                 return;
             }
             // still this run, on the step that asked, after each wait: going back and asking again
             // starts a new question, never this run's answer
             const run = ++this._exitRun;
             this._wipeRun = run;
-            this._busy = true;
             this.exiting = true;
             const here = () => run === this._exitRun && this.open && this.ended && this.asking;
             try {
@@ -444,7 +454,7 @@ export function sessionGuard(cfg) {
                 this.go(`${cfg.expired}?signin=1`, true);
             } finally {
                 if (this._wipeRun === run) {
-                    this._busy = false;
+                    this._wipeRun = 0;
                     this.exiting = false;
                 }
             }

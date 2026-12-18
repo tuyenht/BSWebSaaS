@@ -86,7 +86,7 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2317
+      "css": 2490
     },
     "resources/css/sf-consent.css": {
       "js": 0,
@@ -191,11 +191,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 49603,
+      "js": 51151,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 37451,
+      "js": 38589,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -227,7 +227,7 @@
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 111622,
+      "js": 115040,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -255,7 +255,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 39232,
+      "js": 40451,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -275,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-search-page.js": {
-      "js": 571,
+      "js": 786,
       "css": 0
     },
     "resources/js/admin-guide.js": {
@@ -287,7 +287,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1344,
+      "js": 1635,
       "css": 0
     }
   }

@@ -490,7 +490,7 @@ test('an older exit run that ends leaves the newer one busy: the red button stay
     g.secondary();
     await g.wipe();
     assert.equal(g.exiting, true);
-    assert.equal(g._busy, true);
+    assert.equal(g.exitWaits(), true);
     release();
     await second;
     assert.equal(g.exiting, false);
@@ -511,6 +511,32 @@ test('a ping still in flight when the time runs out blocks «Xoá và thoát»: 
     await g.wipe();
     assert.equal(t.log.fetch.some((f) => f.url === STATE), false);
     assert.equal(store.getItem(KEPT), '{}');
+    assert.deepEqual(t.log.went, []);
+});
+
+test('going back drops the busy look at once; an exit left behind does not block «Tiếp tục làm việc» later', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let release;
+    const t = guard({ answers: { [STATE]: () => new Promise((resolve) => {
+        release = () => resolve(SIGNED_IN());
+    }) } });
+    const g = t.g;
+    ended(g);
+    g.secondary();
+    const left = g.wipe();
+    assert.equal(g.exiting, true);
+    g.back();
+    assert.equal(g.exiting, false);
+    // another tab's activity closes the dialog, it opens again, and the member chooses to keep working
+    g.close();
+    g.open = true;
+    g.extend();
+    assert.equal(t.log.fetch.filter((f) => f.url === '/admin/session/ping').length, 1);
+    release();
+    await left;
+    assert.equal(t.log.fetch.some((f) => f.url === LOGOUT), false);
     assert.deepEqual(t.log.went, []);
 });
 
