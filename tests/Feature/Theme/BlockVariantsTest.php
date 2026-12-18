@@ -143,7 +143,7 @@ it('puts the form beside an allowed map, and ignores a map on another host', fun
 it('renders project cards on a dark band and news cards with the local date', function (): void {
     $projects = variantPage([['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'dich-vu', 'variant' => 'project-cards', 'bg' => 'dark']]]);
     expect($projects)->toContain('sf-band--dark sf-cards sf-cards--project')
-        ->and($projects)->toContain('<div class="sf-card__frame sf-card__frame--8x5">')
+        ->and($projects)->toContain('<div class="sf-card__frame sf-card__frame--8x5 sf-card__frame--empty">')
         ->and($projects)->toContain('<span class="sf-card__shade" aria-hidden="true"></span>');
 
     StorefrontCards::reset();
