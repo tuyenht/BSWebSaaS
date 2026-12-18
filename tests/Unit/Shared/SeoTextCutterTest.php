@@ -139,3 +139,15 @@ it('keeps the stricter title limit on a text that is both a Google title and des
     expect($out['cut'])->toBe(1)
         ->and(TranslationLint::length((string) $out['answers'][0]))->toBeLessThanOrEqual(60);
 });
+
+it('drops trailing linking words from a Title Case title, whatever their capital', function (): void {
+    expect(SeoTextCutter::fit('Best Safety Training Courses For Every Workshop Team In The City Of Hanoi', [30, 60], 'en', true))
+        ->toBe('Best Safety Training Courses For Every Workshop Team');
+});
+
+it('cuts Thai the same way whether the language code carries a region or not', function (): void {
+    $thai = 'บริการ ABC การฝึกอบรมความปลอดภัยในการทำงานประจำปีสำหรับทุกทีมงานในโรงงานเครื่องกลที่มีความแม่นยำสูง';
+
+    expect(SeoTextCutter::fit($thai, [30, 60], 'th-TH', true))->toBe(SeoTextCutter::fit($thai, [30, 60], 'th', true))
+        ->and(TranslationLint::length(SeoTextCutter::fit($thai, [30, 60], 'th-TH', true)))->toBeGreaterThanOrEqual(30);
+});

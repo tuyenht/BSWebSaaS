@@ -123,7 +123,7 @@ final class SeoTextCutter
 
     private static function isUnspaced(string $language): bool
     {
-        return TranslationRules::isCjk($language) || in_array($language, ['th', 'lo', 'km', 'my'], true);
+        return TranslationRules::isCjk($language) || in_array(TranslationRules::base($language), ['th', 'lo', 'km', 'my'], true);
     }
 
     /**
@@ -204,12 +204,15 @@ final class SeoTextCutter
         }
 
         $linking = TranslationRules::trailingWords($language);
+        // Title Case (every word of four letters or more capitalised): its linking words are capitalised too
+        $titleCase = preg_match('/(?<![\p{L}\p{M}])\p{Ll}[\p{L}\p{M}]{3,}/u', $kept) !== 1 && preg_match('/\p{Lu}[\p{L}\p{M}]{3,}/u', $kept) === 1;
         for ($guard = 0; $guard < 5; $guard++) {
             $kept = (string) preg_replace(self::TRAILING, '', $kept);
             $space = mb_strrpos($kept, ' ');
             $last = mb_substr($kept, $space === false ? 0 : $space + 1);
-            // only a word written in lower case is a linking word («Plan A», «Sign in» keep theirs)
-            if ($space === false || $last !== mb_strtolower($last) || ! in_array($last, $linking, true)) {
+            // a linking word is one written in lower case, or any case in a Title Case text («… with Plan A»
+            // keeps its «A»; «… Team In The» loses «In The»)
+            if ($space === false || (! $titleCase && $last !== mb_strtolower($last)) || ! in_array(mb_strtolower($last), $linking, true)) {
                 break;
             }
             $kept = mb_substr($kept, 0, $space);

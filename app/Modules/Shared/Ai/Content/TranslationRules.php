@@ -141,7 +141,7 @@ final class TranslationRules
     }
 
     /** The language code without its region (`en-GB` → `en`). */
-    private static function base(string $language): string
+    public static function base(string $language): string
     {
         return strtolower(explode('-', str_replace('_', '-', $language))[0]);
     }
