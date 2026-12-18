@@ -7,7 +7,7 @@
     on the empty element at the end, so nothing here waits for its download).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
-    $code, $offerBusy, $offerError (+ $codeSent and $resent for the email).
+    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent and $resent for the email).
 --}}
 @php
     $recovery = $way === 'recovery';
@@ -53,31 +53,54 @@
                 <span>{{ __('auth.step2_opening') }}</span>
             </div>
         @elseif ($phase === 'offer')
+            @php
+                // the one reminder after a passed code (PasskeySecondStep::afterCodePassed): tone, glyph, bold title,
+                // line, button. Recovery codes have three levels (board «Bước 2 khi đăng nhập»): a few left (info),
+                // the last one (warn), none (error); each says so in its own title, never by colour alone.
+                [$nudgeTone, $nudgeIcon, $nudgeTitle, $nudgeLine, $nudgeButton] = match (true) {
+                    $offerKind === 'app' => ['info', 'ri-smartphone', __('auth.step2_nudge_app_title'), __('auth.step2_nudge_app_line'), __('auth.step2_nudge_app_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 0 => ['error', 'ri-alarm-warning', __('auth.step2_nudge_rc_none_title'), __('auth.step2_nudge_rc_none_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 1 => ['warn', 'ri-error-warning', trans_choice('auth.step2_nudge_rc_title', 1, ['count' => 1]), __('auth.step2_nudge_rc_last_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' => ['info', 'ri-key-2', trans_choice('auth.step2_nudge_rc_title', $offerCodesLeft, ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
+                    default => ['info', 'ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
+                };
+                $nudgePasskey = $offerKind === 'pk';
+            @endphp
             <div class="auth-step-ok auth-step-ok--tight">
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>
-            <div class="auth-alert auth-alert--info auth-alert--icon">
-                <x-bs-admin::icon name="ri-fingerprint" />
-                <span>{{ __('auth.step2_offer_line', ['host' => $host]) }}</span>
+            <div class="auth-alert auth-alert--{{ $nudgeTone }} auth-alert--icon">
+                <x-bs-admin::icon :name="$nudgeIcon" />
+                <span><b>{{ $nudgeTitle }}</b> {{ $nudgeLine }}</span>
             </div>
-            @if ($offerError)
+            @if ($nudgePasskey && $offerError)
                 <p class="auth-step-err"><x-bs-admin::icon name="ri-error-warning" /><span>{{ __('auth.step2_offer_error') }}</span></p>
             @endif
             <div class="auth-step-block">
-                <button type="button" class="auth-submit auth-submit--big"
-                        x-on:click="$dispatch('step2-offer-create')"
-                        @if ($offerBusy) aria-busy="true" @endif>
-                    <x-bs-admin::icon name="ri-fingerprint" />
-                    <span>{{ $offerBusy ? __('auth.step2_waiting') : __('auth.step2_offer_create') }}</span>
-                </button>
+                @if ($nudgePasskey)
+                    <button type="button" class="auth-submit auth-submit--big"
+                            x-on:click="$dispatch('step2-offer-create')"
+                            @if ($offerBusy) aria-busy="true" @endif>
+                        <x-bs-admin::icon :name="$nudgeIcon" />
+                        <span>{{ $offerBusy ? __('auth.step2_waiting') : $nudgeButton }}</span>
+                    </button>
+                @else
+                    <button type="button" class="auth-submit auth-submit--big" wire:click="offerOpen" wire:loading.attr="aria-busy" wire:target="offerOpen">
+                        <x-bs-admin::icon :name="$nudgeIcon" />
+                        <span>{{ $nudgeButton }}</span>
+                    </button>
+                @endif
                 <button type="button" class="auth-submit auth-submit--secondary" wire:click="offerLater" wire:loading.attr="aria-busy" wire:target="offerLater">
                     <span>{{ __('auth.step2_offer_later') }}</span>
                 </button>
-                <label class="auth-step-check">
-                    <input type="checkbox" wire:model="offerNoAsk">
-                    <span>{{ __('auth.step2_offer_no_ask') }}</span>
-                </label>
+                <p class="auth-step-hint auth-step-hint--center">{{ __('auth.step2_offer_later_hint', ['days' => \App\Modules\Admin\Livewire\TwoFactorChallenge::LATER_DAYS]) }}</p>
+                @if ($nudgePasskey)
+                    <label class="auth-step-check">
+                        <input type="checkbox" wire:model="offerNoAsk">
+                        <span>{{ __('auth.step2_offer_no_ask') }}</span>
+                    </label>
+                @endif
             </div>
         @elseif ($methodsOpen)
             {{-- the list takes the body's place (no drop-down, so no aria-expanded) --}}
