@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\View;
  * A list block saved before the display group (no `layout` key) draws the element tree it always did.
  * Each expected tree below was checked equal, byte for byte, against the output of the templates as
  * they were before the group existed; the tree is what stays locked here. The golden files hold the
- * full rendered bytes, captured from the templates before the group existed.
+ * full rendered bytes, captured from the templates before the group existed. Since then a card without a
+ * photo draws its frame tinted with a picture mark (the empty-photo state of the storefront board); that
+ * mark is the only difference taken into the trees and the golden files.
  */
 
 /** The element tree of some HTML: one line per element, indented by depth, tag and classes only. */
@@ -149,7 +151,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -157,7 +164,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -165,7 +177,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--project
       p.sf-card__text
    li
     article.sf-card.sf-card--project
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
      div.sf-card__body
       h3.sf-card__title
@@ -183,7 +200,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
   ul.sf-grid.sf-grid--4s
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -192,7 +214,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -201,7 +228,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--news
        span.sf-card__arrow
    li
     article.sf-card.sf-card--news
-     div.sf-card__frame.sf-card__frame--8x5
+     div.sf-card__frame.sf-card__frame--8x5.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
      div.sf-card__body
       h3.sf-card__title
        a.sf-card__link
@@ -220,7 +252,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
   ul.sf-grid.sf-grid--3s
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -232,7 +269,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
@@ -244,7 +286,12 @@ section.sf-band.sf-band--none.sf-cards.sf-cards--product-overlay
         a.sf-card__link
    li
     article.sf-card.sf-card--product-overlay
-     div.sf-card__frame.sf-card__frame--4x3
+     div.sf-card__frame.sf-card__frame--4x3.sf-card__frame--empty
+      span.sf-card__nophoto
+       svg.sf-icon
+        rect
+        circle
+        path
       span.sf-card__shade
       span.sf-card__hover
        span.sf-card__eye
