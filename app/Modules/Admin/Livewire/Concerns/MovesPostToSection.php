@@ -84,6 +84,13 @@ trait MovesPostToSection
             return;
         }
         $this->authorize('update', $entry);
+        // the move opens the post's editor again, so text not saved yet would be lost: every field the
+        // browser's unsaved count watches (changeCount) must match the stored post first
+        if ($this->changeCount() > 0) {
+            $this->refuseMove(Cast::string(__('entries.move.err_unsaved')));
+
+            return;
+        }
 
         $choices = $this->choices();
         $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;

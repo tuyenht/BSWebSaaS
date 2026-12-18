@@ -4362,6 +4362,7 @@
     "entries.move.err_trashed": "Bài đang ở Thùng rác. Hãy khôi phục bài trước rồi chuyển.",
     "entries.move.err_approved_later": "Bài đã được duyệt và hẹn giờ đăng. Hãy bấm «Hủy hẹn giờ» trước rồi chuyển.",
     "entries.move.err_change_open": "Bài đang có thay đổi chờ đăng. Hãy đăng hoặc bỏ thay đổi đó trước rồi chuyển.",
+    "entries.move.err_unsaved": "Bạn đang có chữ chưa lưu. Lưu bài trước rồi chuyển — chuyển bài sẽ mở lại bài ở mục mới, chữ chưa lưu không được giữ.",
     "entries.move.err_source_governed": "Mục :section có quy trình duyệt, nên bài trong mục này chưa chuyển ra mục khác được.",
     "entries.move.err_target_forbidden": "Bạn chưa có quyền viết bài ở mục :section. Nhờ Chủ website hoặc Quản trị cấp quyền, hoặc chuyển giúp.",
     "entries.move.err_languages_live": "Mục :section duyệt bài trước khi đăng, mà bài này còn bản ngôn ngữ đang ghi là đã đăng hoặc đang chờ duyệt, nên bài chưa được chuyển. Cách làm: đưa bài về «Bản nháp» (hoặc «Gỡ khỏi website»), mở lần lượt từng ngôn ngữ của bài và bấm lưu, rồi chuyển lại.",

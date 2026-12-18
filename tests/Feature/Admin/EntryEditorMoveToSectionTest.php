@@ -139,6 +139,30 @@ it('moves the post and opens its editor again, saying where it went', function (
     expect(emsCategories($post))->toBe([$factories->id]);
 });
 
+it('refuses to move while the form holds text that is not saved, and moves once it is saved', function (): void {
+    $events = emsCategory('su-kien', emsSection('tin-tuc'));
+    $factories = emsCategory('nha-may', emsSection('du-an', 2));
+    $member = emsMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.publish');
+    $post = emsPost($events);
+
+    $editor = null;
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $factories, &$editor): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->set('excerpt', 'Typed, not saved yet')
+            ->call('moveToSection', 'du-an', $factories->ulid)
+            ->assertHasErrors(['move'])
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_unsaved')));
+    });
+
+    expect(emsCategories($post))->toBe([$events->id]);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $factories): void {
+        $editor->call('save')->call('moveToSection', 'du-an', $factories->ulid)->assertHasNoErrors();
+    });
+
+    expect(emsCategories($post))->toBe([$factories->id]);
+});
+
 it('judges the move on the server: no edit right, another website\'s category, a section the member may not send into', function (): void {
     $events = emsCategory('su-kien', emsSection('tin-tuc'));
     $factories = emsCategory('nha-may', emsSection('du-an', 2));
