@@ -424,3 +424,75 @@ it('keeps the sheet checkbox in step with the support filter when it is cleared 
     $page->set('support', true)->call('clearFilters');
     expect($page->get('support'))->toBeFalse()->and($ticked($page))->toBeFalse();
 });
+
+it('lists newest first by default and oldest first when asked, an unknown order falling back to newest', function (): void {
+    foreach (range(1, 4) as $n) {
+        auditRow('cms.menu.saved', ['meta' => ['name' => "ord-{$n}"], 'created_at' => now()->subMinutes(10 - $n)]);
+    }
+    $names = fn ($page): array => $page->viewData('rows')->map(fn ($r) => $r->meta['name'])->all();
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)->assertSet('sort', 'new');
+    expect($names($page))->toBe(['ord-4', 'ord-3', 'ord-2', 'ord-1']);
+
+    $page->call('setSort', 'old')->assertSet('sort', 'old');
+    expect($names($page))->toBe(['ord-1', 'ord-2', 'ord-3', 'ord-4']);
+
+    $page->call('setSort', 'sideways')->assertSet('sort', 'new');
+    expect($names($page))->toBe(['ord-4', 'ord-3', 'ord-2', 'ord-1']);
+
+    $url = Livewire::actingAs(auditOperator('support'))->withQueryParams(['sort' => 'nonsense'])->test(Index::class);
+    expect($url->get('sort'))->toBe('new')->and($names($url))->toBe(['ord-4', 'ord-3', 'ord-2', 'ord-1']);
+});
+
+it('pages oldest first through every row exactly once, ties included, forward and back', function (): void {
+    $tie = now()->subMinutes(30);
+    foreach (range(1, 4) as $n) {
+        auditRow('cms.menu.saved', ['created_at' => $tie]);
+    }
+    foreach (range(1, 9) as $n) {
+        auditRow('cms.menu.saved', ['created_at' => now()->subMinutes(20 - $n)]);
+    }
+    $all = AuditLog::query()->orderBy('created_at')->orderBy('id')->pluck('ulid')->all();
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)->set('per', 10)->call('setSort', 'old');
+    $seen = [];
+    $pages = 0;
+    do {
+        $ulids = $page->viewData('rows')->pluck('ulid')->all();
+        array_push($seen, ...$ulids);
+        $next = $page->viewData('older');
+        $pages++;
+        if ($next !== null) {
+            $page->call('older', $next);
+        }
+    } while ($next !== null && $pages < 5);
+
+    expect($pages)->toBe(2)->and($seen)->toBe($all);
+
+    $page->call('newer', $page->viewData('newer'));
+    expect($page->viewData('rows')->pluck('ulid')->all())->toBe(array_slice($all, 0, 10))
+        ->and($page->viewData('newer'))->toBeNull();
+});
+
+it('keeps the support-only filter working in the oldest-first order', function (): void {
+    auditRow('cms.menu.saved', ['impersonator_id' => 7, 'meta' => ['name' => 'sup-1'], 'created_at' => now()->subMinutes(5)]);
+    auditRow('cms.menu.saved', ['meta' => ['name' => 'plain-1'], 'created_at' => now()->subMinutes(4)]);
+    auditRow('cms.menu.saved', ['impersonator_id' => 7, 'meta' => ['name' => 'sup-2'], 'created_at' => now()->subMinutes(3)]);
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)->call('setSort', 'old')->set('support', true);
+    expect($page->viewData('rows')->map(fn ($r) => $r->meta['name'])->all())->toBe(['sup-1', 'sup-2']);
+});
+
+it('reads an oldest-first page with the same number of queries as a newest-first one', function (): void {
+    foreach (range(1, 12) as $n) {
+        $user = User::factory()->create();
+        auditRow('cms.menu.saved', ['actor_id' => $user->id, 'site_id' => 1 + $n % 2]);
+    }
+    $operator = auditOperator('support');
+    Livewire::actingAs($operator)->test(Index::class);
+
+    $new = countQueries(fn () => Livewire::actingAs($operator)->test(Index::class)->set('per', 10));
+    $old = countQueries(fn () => Livewire::actingAs($operator)->withQueryParams(['sort' => 'old'])->test(Index::class)->set('per', 10));
+
+    expect($old)->toBe($new);
+});

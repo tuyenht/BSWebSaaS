@@ -302,6 +302,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             ['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi ngay', 'url_do' => ['k' => 'tel', 'phone' => '0915 668 383']]]]],
             ['type' => 'richtext', 'props' => ['heading' => 'Năng lực', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 'l', 'spacing_bottom' => 'l', 'corner' => 'soft', 'anchor_id' => 'nang-luc']],
             ['type' => 'richtext', 'props' => ['heading' => 'Quy trình', 'scheme' => 'brand', 'bg' => 'scheme', 'spacing_top' => 's', 'spacing_bottom' => 'xl', 'motion' => 'rise']],
+            // two formatted-text blocks, so the builder's «Soạn thảo» view draws its cards
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>Chúng tôi gia công <strong>chính xác</strong> theo bản vẽ của khách.</p>']],
+            ['type' => 'richtext_html', 'props' => ['html' => '<ul><li>Phay CNC 5 trục</li><li>Tiện CNC</li></ul>']],
         ]]]);
 
         return $entry;
@@ -340,11 +343,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ])->assertOk()->getContent();
         expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
         file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+        if ($many === 20) {
+            // a page with no formatted text, the builder open: «Soạn thảo» from the bar shows «Chưa có nội
+            // dung văn bản» (scripts: browser checks)
+            app('livewire')->flushState();
+            $empty = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit?builder=1')->assertOk()->getContent();
+            expect($empty)->toContain('data-pb-tab="prose"', e(__('entries.pb.pv_empty_title')))->not->toContain('data-pv-card');
+            file_put_contents($dir.'/editor-prose-empty.html', $empty);
+        }
     }
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
     $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    // the same page with the builder open: «Soạn thảo»'s cards are drawn only then (scripts: browser checks)
+    file_put_contents($dir.'/editor-prose.html', $open);
     $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
     $picker = $openDoc->querySelector('[data-tpl-picker]');
     expect($picker)->not->toBeNull()
@@ -1185,6 +1198,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ]));
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['og_image' => $share->storage_key]));
     $aiShot('seo-image', 'aria-label="Gỡ ảnh"');
+
+    // «Đưa website lên Google» with its four tasks: for these two shots the website has its own
+    // primary domain (the platform address is never on Google) and a Google code; first one main task
+    // done, then all three (with «Ẩn danh sách này»). Everything is put back afterwards.
+    $ggDb = DB::connection('pgsql_admin');
+    $ggPrimary = $ggDb->table('domains')->where('site_id', 1)->where('is_primary', true)->pluck('id')->all();
+    $ggDb->table('domains')->where('site_id', 1)->update(['is_primary' => false]);
+    $ggDomain = $ggDb->table('domains')->insertGetId(['site_id' => 1, 'hostname' => 'congtydemo-google.vn', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    $ggCodes = app(Tenancy::class)->enter(1, fn (): mixed => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first()?->value);
+    $ggSet = fn (string $group, string $key, array $value) => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $key], ['value' => $value]));
+    $ggSet('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    $aiShot('seo-gg', 'data-google-step="s" data-done="false"');
+    $ggSet('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true], 'hidden' => false]);
+    $aiShot('seo-gg-done', 'Ẩn danh sách này');
+    app(Tenancy::class)->enter(1, function () use ($ggCodes): void {
+        SiteSetting::query()->where('group_name', 'seo')->where('key', 'google_steps')->delete();
+        $codes = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'verification')->first();
+        if (is_array($ggCodes)) {
+            $codes?->update(['value' => $ggCodes]);
+        } else {
+            $codes?->delete();
+        }
+    });
+    $ggDb->table('domains')->where('id', $ggDomain)->delete();
+    $ggDb->table('domains')->whereIn('id', $ggPrimary)->update(['is_primary' => true]);
 
     // "Giao diện website": a logo from the library with a long file name (wrapped, never clipped),
     // the dark logo and the favicon still empty, and the row saying who saved last.
@@ -2246,5 +2284,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 218);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 222);
 });

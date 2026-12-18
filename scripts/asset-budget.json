@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 4800
+      "css": 5299
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -86,7 +86,7 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2317
+      "css": 2490
     },
     "resources/css/sf-consent.css": {
       "js": 0,
@@ -94,7 +94,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1073
+      "css": 1397
     },
     "resources/js/app.js": {
       "js": 29439,
@@ -113,7 +113,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 2888,
+      "js": 3713,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -195,7 +195,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 37814,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 222211,
+      "js": 225010,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -243,7 +243,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 11131,
+      "js": 12066,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
@@ -275,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-search-page.js": {
-      "js": 571,
+      "js": 786,
       "css": 0
     },
     "resources/js/admin-guide.js": {
@@ -287,7 +287,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1326,
+      "js": 1617,
       "css": 0
     }
   }

@@ -24,6 +24,12 @@
         'spam' => 'bg-danger-soft text-danger-text',
         'trash' => 'border border-dashed border-border-input bg-transparent text-text-muted',
     ];
+    // «Sắp xếp» (board 16): the three orders are offered in every group; «Cần xử lý trước» reads as «Mới nhất trước» in a group that is one status
+    $sorts = [
+        ['key' => LeadListQuery::SORT_NEW, 'label' => __('leads.sort_new')],
+        ['key' => LeadListQuery::SORT_OLD, 'label' => __('leads.sort_old')],
+        ['key' => LeadListQuery::SORT_TODO, 'label' => __('leads.sort_todo')],
+    ];
     $stOf = fn ($lead): string => $lead->deleted_at !== null ? 'trash' : $lead->status;
     $pill = 'inline-flex min-h-[1.375rem] items-center gap-1 whitespace-nowrap rounded-full px-2 text-caption font-semibold leading-snug';
 
@@ -306,6 +312,7 @@
                 <x-bs-admin::filter-panel opens="dropdown" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
+                <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== LeadListQuery::SORT_NEW" set="setSort" />
             </div>
 
             <x-bs-admin::filter-status class="-mt-1 mb-2 px-3" :group="$groupLabel"

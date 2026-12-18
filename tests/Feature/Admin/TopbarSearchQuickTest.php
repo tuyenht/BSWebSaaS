@@ -76,9 +76,56 @@ it('draws the board\'s heading, empty line and «Enter» foot, and a line when t
     expect($html)->toContain('Kết quả nhanh')
         ->toContain('Không thấy mục nào khớp. Bấm Enter để tìm trong mọi nội dung.')
         ->toContain('Nhấn Enter để xem tất cả kết quả')
-        ->toContain('Chưa tìm được: không kết nối được máy chủ, không phải lỗi của bạn. Từ khóa vẫn giữ nguyên.')
-        ->toContain('x-show="status === \'error\'"')
         ->toContain('x-show="status === \'done\' && rows.length === 0"');
+});
+
+it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» and the lost connection with «Thử lại»', function (): void {
+    $html = quickSearchPage($this);
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $drop = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"] [x-show="drop"]');
+
+    // with nothing typed: the board's hints, in the drop-down only (the phone list stays closed for them)
+    $hint = $drop->querySelector('[x-show="status === \'hint\'"]');
+    expect(trim((string) $hint?->textContent))->toBe('Gõ tên trang, bài viết, sản phẩm, khách hoặc cài đặt. Ví dụ: «giờ làm việc», «logo», «đơn mới».')
+        ->and(substr_count($html, 'Gõ tên trang, bài viết, sản phẩm, khách hoặc cài đặt.'))->toBe(1)
+        ->and($html)->toContain('x-show="status !== \'idle\' && status !== \'hint\'"');
+
+    // searching: a spinner (hidden from readers) and «Đang tìm…», as a polite status
+    $busy = $drop->querySelector('[x-show="status === \'loading\'"]');
+    expect($busy?->getAttribute('role'))->toBe('status')
+        ->and($busy?->getAttribute('aria-live'))->toBe('polite')
+        ->and(trim((string) $busy?->textContent))->toBe('Đang tìm…')
+        ->and($busy?->querySelector('svg')?->getAttribute('class'))->toContain('animate-spin')->toContain('motion-reduce:animate-none');
+
+    // lost connection: an alert in the danger ink with its icon (never colour alone) and a «Thử lại» button
+    $error = $drop->querySelector('[x-show="status === \'error\'"]');
+    $retry = $error?->querySelector('button');
+    // the error line is still read out through the shared live region
+    // (said() in admin-top-search.js picks the words from data-quick-text; tests/js covers the choice)
+    expect($html)->toContain('x-text="said()"')->toContain('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.');
+    // announced once: the visible line is not a second alert
+    expect($error?->hasAttribute('role'))->toBeFalse()
+        ->and($error?->getAttribute('class'))->toContain('text-danger-text')
+        ->and($error?->querySelector('svg'))->not->toBeNull()
+        ->and(trim((string) $error?->querySelector('span')?->textContent))->toBe('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.')
+        ->and(trim((string) $retry?->textContent))->toBe('Thử lại')
+        ->and($retry?->getAttribute('type'))->toBe('button')
+        ->and($retry?->getAttribute('x-on:click'))->toBe('retry()')
+        // reachable by Tab from the field (not tabindex -1), at the shared control size (40, 44 by touch)
+        ->and($retry?->hasAttribute('tabindex'))->toBeFalse()
+        ->and($retry?->getAttribute('class'))->toContain('min-h-control')->toContain('hit-area');
+
+    // the rows show only with an answer in (not while the next one is awaited)
+    expect(quickSearchOne($dom, 'header.admin-topbar #admin-search-list')->getAttribute('x-show'))->toBe("status === 'done' && rows.length > 0");
+
+    $words = json_decode((string) quickSearchOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
+    expect($words['post'])->toBe('Bài viết');
+    // the live region's words and the countdown line come from here (said() and waitText()): without them both go blank
+    expect($words)->toHaveKeys(['found', 'none', 'error', 'wait'])
+        ->and($words['error'])->toBe('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.')
+        ->and($words['found'])->toContain(':count')
+        ->and($words['wait'])->toHaveCount(2)
+        ->and($words['wait'][1])->toContain('__N__');
 });
 
 it('opens the board\'s full-screen search from the phone magnifier, with ← to close it', function (): void {
@@ -119,11 +166,41 @@ it('draws the foot\'s ↵ glyph from the shared icon set', function (): void {
 it('draws each row kind\'s tile glyph once as a symbol, so no list row is left with a blank tile', function (): void {
     $html = quickSearchPage($this);
 
-    foreach (['screen', 'page', 'product', 'member', 'settings'] as $kind) {
+    // the six row kinds, and the four states' icons (searching, lost connection, «Thử lại», the wait)
+    foreach (['screen', 'page', 'post', 'product', 'member', 'settings', 'loading', 'offline', 'retry', 'wait'] as $kind) {
         preg_match_all('#<symbol id="admin-search-ic-'.$kind.'"[^>]*>(.*?)</symbol>#s', $html, $found);
         expect($found[1])->toHaveCount(1, "one symbol for {$kind}")
             ->and($found[1][0])->toContain('<path')
             ->and($found[1][0])->not->toContain('<svg');
     }
     expect($html)->toContain(':href="\'#admin-search-ic-\' + r.icon"');
+    // every state icon a list draws has its symbol
+    preg_match_all('#<use href="\#(admin-search-ic-[a-z]+)"#', $html, $used);
+    expect($used[1])->not->toBeEmpty();
+    foreach (array_unique($used[1]) as $id) {
+        expect($html)->toContain('<symbol id="'.$id.'"');
+    }
+});
+
+it('draws the board\'s «Tìm hơi nhanh» line for a refused search: a status with the timer icon, the count in the text, no «Thử lại»', function (): void {
+    $html = quickSearchPage($this);
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $drop = quickSearchOne($dom, 'header.admin-topbar [x-data="bsTopSearch"] [x-show="drop"]');
+    $limit = $drop->querySelector('[x-show="status === \'limit\'"]');
+
+    expect($limit?->getAttribute('role'))->toBe('status')
+        ->and($limit?->getAttribute('class'))->toContain('text-text')->not->toContain('text-danger-text')
+        ->and($limit?->querySelector('svg')?->getAttribute('class'))->toContain('text-warning-text')
+        ->and(trim((string) $limit?->querySelector('b')?->textContent))->toBe('Tìm hơi nhanh — đợi một chút.')
+        ->and($limit?->querySelector('button'))->toBeNull()
+        // the countdown text is swapped each second without being read out each time
+        ->and($limit?->querySelector('[x-text]')?->getAttribute('aria-live'))->toBe('off')
+        ->and($html)->toContain('Tìm lại được sau __N__ giây, chữ đã gõ vẫn giữ nguyên.');
+});
+
+it('words the refused-search line in each language', function (): void {
+    $html = quickSearchPage($this, 'en');
+
+    expect($html)->toContain('Searching a little fast — wait a moment.')->toContain('You can search again in 1 second; your words are kept.')
+        ->toContain('You can search again in __N__ seconds; your words are kept.');
 });

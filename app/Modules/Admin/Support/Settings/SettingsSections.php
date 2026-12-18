@@ -52,11 +52,11 @@ final class SettingsSections
         ],
         'seo' => ['settings' => [['seo', 'config']]],
         // «Khôi phục mặc định» on «Thông tin chung» and «SEO» puts back only the choices that have a real
-        // default (time zone and date format; the title pattern, the two switches and the robots lines):
+        // default (time zone and date format; the title pattern, the three switches and the robots lines):
         // the site's name, contact, page titles, descriptions and share image are what the customer wrote
         // about the business, and a reset never erases them.
         'general_region' => ['settings' => [['general', 'timezone'], ['general', 'date_format']]],
-        'seo_rules' => ['keys' => [['seo', 'config', ['template', 'indexable', 'sitemap', 'robots']]]],
+        'seo_rules' => ['keys' => [['seo', 'config', ['template', 'indexable', 'sitemap', 'robots', 'ai_bots']]]],
         'floating_contact' => ['settings' => [['storefront', 'floating_contact']]],
         // the ownership codes and the website-wide tracking choices; the tools (site_integrations) hold tokens, so a reset keeps them.
         // The tracking choices go back to their defaults rather than away: a page reads the website's Google tools only where
