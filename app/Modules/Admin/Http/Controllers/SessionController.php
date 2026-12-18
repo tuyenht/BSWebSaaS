@@ -31,9 +31,10 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  *    hạn" page keeps) is forgotten, since that answer is what lets the exit clear the kept text (if
  *    the member pressed «Quay lại» while it asked, the text stays and only that page is forgotten):
  *    the next person to sign in on this device starts at the first page, whether or not «Mở màn
- *    đăng nhập» is opened, and the page drops ?to= from its address so a reload keeps nothing again. A signed-in session loses it to the sign-out anyway. Another website cannot
- *    send that header (a request carrying it needs a CORS answer, which none gives), and a link or
- *    a form cannot either.
+ *    đăng nhập» is opened; the page then drops ?to= from its address, so a reload of it or Back
+ *    from the sign-in keeps nothing again. A signed-in session loses it to the sign-out anyway.
+ *    Another website cannot send that header (a request carrying it needs a CORS answer, which none
+ *    gives), and a link or a form cannot either.
  *  - expired: the "Phiên làm việc đã hết" page a Livewire request refused with 419 opens. It
  *    remembers the admin page the member was on, on this host only, so signing in again lands
  *    there. The dialog at 0:00 has already said the session ended, so its "Đăng nhập lại" asks
