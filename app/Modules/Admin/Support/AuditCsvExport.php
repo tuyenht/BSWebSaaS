@@ -20,7 +20,10 @@ use Illuminate\Database\Eloquent\Collection;
  * behalf during support), whether it was support work, the website, the IP address and the device.
  * Never a database id, and the people and websites by name.
  *
- * A comma-separated UTF-8 file with a byte-order mark, so a spreadsheet reads the Vietnamese letters.
+ * The file is written as LeadCsvExport writes the leads: tab-separated, UTF-16LE with a byte-order
+ * mark, which Excel opens in separate columns with the Vietnamese letters whatever the Windows
+ * regional format is (a comma file collapses into one column where the list separator is not a
+ * comma, as in Vietnamese).
  * The log can hold millions of rows: they are read CHUNK at a time by keyset on (created_at, id),
  * each read under the list's own time limit (BoundedRead), so one chunk is in memory, never the lot.
  * Only rows written up to the moment the download began are read, its own audit row left out, so an
@@ -61,8 +64,9 @@ final readonly class AuditCsvExport
      */
     public function write(AuditLogFilter $filter, CarbonImmutable $until, ?string $own, $out, int &$written = 0): bool
     {
-        // the byte-order mark first, before anything can fail
-        fwrite($out, "\xEF\xBB\xBF");
+        // the UTF-16LE byte-order mark first, before anything can fail: the «unfinished» line that ends a
+        // failed file is UTF-16LE too (see put())
+        fwrite($out, "\xFF\xFE");
         $this->put($out, array_map(fn (string $key): string => Cast::string(__('admin.audit.csv_'.$key)), ['at', 'what', 'target', 'who', 'support', 'site', 'ip', 'device']));
 
         $written = 0;
@@ -178,13 +182,24 @@ final readonly class AuditCsvExport
     }
 
     /**
-     * One line: comma-separated, a cell with a comma, quote or line break quoted, ending in CR LF.
+     * One line: tab-separated and ending in CR LF (as Excel writes its own Unicode text), a cell with a
+     * tab, quote or line break quoted, then converted from UTF-8 to UTF-16LE (the line is built in
+     * memory first, so the response stream needs no filter).
      *
      * @param  resource  $out
      * @param  list<string>  $cells
      */
     private function put($out, array $cells): void
     {
-        fputcsv($out, array_map(self::cell(...), $cells), ',', '"', '', "\r\n");
+        $buffer = fopen('php://memory', 'w+b');
+        if ($buffer === false) {
+            throw new \RuntimeException('Cannot open the memory buffer for an audit log line.');
+        }
+        fputcsv($buffer, array_map(self::cell(...), $cells), "\t", '"', '', "\r\n");
+        rewind($buffer);
+        $line = (string) stream_get_contents($buffer);
+        fclose($buffer);
+
+        fwrite($out, mb_convert_encoding($line, 'UTF-16LE', 'UTF-8'));
     }
 }

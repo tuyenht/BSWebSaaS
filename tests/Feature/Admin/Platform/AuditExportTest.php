@@ -17,8 +17,8 @@ use Livewire\Livewire;
 
 /*
  * «Tải về bảng tính (CSV)» of the operator audit log: the rows the screen's search and filters select,
- * in its order, for whoever may read the log, never during a support session. A UTF-8 file with a
- * byte-order mark, the board's eight columns, times in the platform's zone, no database id, no cell
+ * in its order, for whoever may read the log, never during a support session. Tab-separated UTF-16LE
+ * with its byte-order mark (as the leads file, so Excel opens it in columns), the board's eight columns, times in the platform's zone, no database id, no cell
  * a spreadsheet would run as a formula; read by keyset a chunk at a time; audited.
  */
 
@@ -58,19 +58,23 @@ function auditCsvUrl(array $query = []): string
 }
 
 /**
- * The file's lines as cells, the byte-order mark checked and taken off.
+ * The file's lines as cells: the UTF-16LE byte-order mark checked and taken off, the rest decoded
+ * from UTF-16LE and read as tab-separated lines.
  *
  * @return list<list<string>>
  */
 function auditCsvLines(string $file): array
 {
-    expect(str_starts_with($file, "\xEF\xBB\xBF"))->toBeTrue();
-    $body = substr($file, 3);
+    expect(substr($file, 0, 2))->toBe("\xFF\xFE")
+        ->and(strlen($file) % 2)->toBe(0);
+    $body = mb_convert_encoding(substr($file, 2), 'UTF-8', 'UTF-16LE');
+    expect(mb_check_encoding($body, 'UTF-8'))->toBeTrue()
+        ->and(str_ends_with($body, "\r\n"))->toBeTrue();
     $handle = fopen('php://memory', 'w+b');
     fwrite($handle, $body);
     rewind($handle);
     $lines = [];
-    while (($cells = fgetcsv($handle, null, ',', '"', '')) !== false) {
+    while (($cells = fgetcsv($handle, null, "\t", '"', '')) !== false) {
         $lines[] = array_map(fn (mixed $c): string => (string) $c, $cells);
     }
     fclose($handle);
@@ -92,7 +96,7 @@ it('lets whoever may read the log take the file, with the board\'s columns, a da
 
     $response = $this->actingAs(auditCsvOperator($role))->get(auditCsvUrl());
     $response->assertOk()
-        ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
+        ->assertHeader('Content-Type', 'text/csv; charset=UTF-16LE')
         ->assertHeader('Content-Disposition', 'attachment; filename="nhat-ky-he-thong-'.CarbonImmutable::now('Asia/Ho_Chi_Minh')->format('d-m-Y').'.csv"');
     $lines = auditCsvLines($response->streamedContent());
 
@@ -254,6 +258,8 @@ it('reads a big log a chunk at a time by keyset, every row once, in order', func
     });
     $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl(['sort' => 'old']))->assertOk()->streamedContent();
     $names = array_column(array_slice(auditCsvLines($file), 1), 2);
+    // one byte-order mark for the whole file, never one per chunk
+    expect(mb_substr_count(mb_convert_encoding(substr($file, 2), 'UTF-8', 'UTF-16LE'), "\u{FEFF}"))->toBe(0);
 
     expect($names)->toHaveCount($count)
         ->and($names)->toBe($expected)
@@ -329,3 +335,25 @@ it('puts «Dọn nhật ký» in the head\'s ⋮ for the super-admin only, and l
     'super-admin' => ['super_admin', true],
     'support staff' => ['support', false],
 ]);
+
+it('ends a file that could not be finished with a line that says so, in the same encoding', function (): void {
+    $out = fopen('php://memory', 'w+b');
+    fwrite($out, "\xFF\xFE");
+    app(AuditCsvExport::class)->unfinished($out);
+    rewind($out);
+    $file = (string) stream_get_contents($out);
+    fclose($out);
+
+    expect(auditCsvLines($file))->toBe([['⚠ Tệp này CHƯA ĐỦ: có lỗi hoặc việc tìm quá lâu nên dừng giữa chừng. Hãy thu hẹp bộ lọc rồi tải lại.']]);
+});
+
+it('quotes a cell holding a tab, a quote or a line break, so the columns stay in place', function (): void {
+    auditCsvRow('cms.menu.saved', ['actor_label' => 'Lan "Nhỏ"', 'meta' => ['name' => "hai\tcột\nhai dòng"]]);
+
+    $file = $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl())->assertOk()->streamedContent();
+    $rows = array_slice(auditCsvLines($file), 1);
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0])->toHaveCount(8)
+        ->and([$rows[0][2], $rows[0][3]])->toBe(["hai\tcột\nhai dòng", 'Lan "Nhỏ"']);
+});
