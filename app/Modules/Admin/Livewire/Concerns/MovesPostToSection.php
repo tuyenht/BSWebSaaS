@@ -67,23 +67,41 @@ trait MovesPostToSection
     }
 
     /**
+     * Read once when the dialog opens (askMove), kept locked in the page: what the move takes this post into,
+     * the post's section and its stored status. The open dialog draws from this and reads no more than the
+     * picked section's own lines (moveDialog); the move itself judges everything again.
+     *
+     * @param  array{targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}  $offer  what moveChoices gave
+     * @return array{from: ?string, status: string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
+     */
+    private function moveOfferFor(array $offer): array
+    {
+        $entry = $this->resolveOrFail((string) $this->ulid);
+        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+
+        return ['from' => $from, 'status' => Cast::string($entry->status), 'targets' => $offer['targets']];
+    }
+
+    /**
      * What the open dialog draws, for the section picked (moveSection; the first on offer when it is none of them,
      * and moveCategory goes back to that section's first category when it is none of its): the sections to pick,
      * the picked one's categories, whether the post's address stays (both sections build addresses the same way),
      * and, when the picked section runs an approval workflow, what the move does to the post by its stored status
      * (public: sent for review and taken off the website · draft: sent for review · archived: stays archived).
-     * Null when nothing is on offer. Reads only; the move itself judges everything again.
+     * Null when nothing is on offer. Reads the offer kept when the dialog opened and one workflow, the picked
+     * section's; the move itself judges everything again.
      *
      * @return array{sections: list<array{key: string, label: string}>, section: string, categories: list<array{ulid: string, label: string, root: bool}>, from: string, to: string, flat: bool, review: ?string}|null
      */
     private function moveDialog(): ?array
     {
-        $offer = $this->moveChoices();
-        if ($offer['targets'] === [] || $this->ulid === null) {
+        $targets = $this->moveOffer['targets'] ?? [];
+        if ($targets === [] || $this->ulid === null) {
             return null;
         }
-        $picked = $offer['targets'][0];
-        foreach ($offer['targets'] as $target) {
+        $from = $this->moveOffer['from'] ?? null;
+        $picked = $targets[0];
+        foreach ($targets as $target) {
             if ($target['key'] === $this->moveSection) {
                 $picked = $target;
             }
@@ -93,13 +111,11 @@ trait MovesPostToSection
         if (! in_array($this->moveCategory, $ulids, true)) {
             $this->moveCategory = $ulids[0];
         }
-        $entry = $this->resolveOrFail($this->ulid);
-        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
         $permalinks = app(PermalinkConfig::class);
         $pattern = static fn (?string $key): string => $key !== null ? $permalinks->pattern($key, 'posts') : PermalinkConfig::DEFAULT_PATTERN;
         $flat = $pattern($from) === $pattern($picked['key'])
             && ($pattern($from) === PermalinkConfig::DEFAULT_PATTERN || ($pattern($from) === 'base' && $permalinks->base((string) $from) === $permalinks->base($picked['key'])));
-        $review = app(WorkflowEngine::class)->activeFor($picked['key']) === null ? null : match ($entry->status) {
+        $review = app(WorkflowEngine::class)->activeFor($picked['key']) === null ? null : match ($this->moveOffer['status'] ?? '') {
             EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value => 'public',
             EntryStatus::Draft->value => 'draft',
             EntryStatus::Archived->value => 'archived',
@@ -107,7 +123,7 @@ trait MovesPostToSection
         };
 
         return [
-            'sections' => array_map(static fn (array $target): array => ['key' => $target['key'], 'label' => $target['label']], $offer['targets']),
+            'sections' => array_map(static fn (array $target): array => ['key' => $target['key'], 'label' => $target['label']], $targets),
             'section' => $picked['key'],
             'categories' => $picked['categories'],
             'from' => $this->choices()->sectionLabel($from) ?? $this->listLabel,

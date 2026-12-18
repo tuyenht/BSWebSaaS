@@ -192,7 +192,9 @@ it('locks «Chuyển bài» with aria-disabled while the form holds text that is
             ->assertSee(__('entries.move.err_unsaved'))
             ->assertSeeHtml('data-move-go')
             ->assertDontSeeHtml('wire:click="confirmMove"')
-            ->assertSee(Js::from(['text' => __('entries.move.save_first'), 'stay' => true, 'close' => __('admin.close')])->toHtml(), false);
+            // the refusal's toast carries the board's save mark, not the success check
+            ->assertSee(__('entries.move.save_first'))
+            ->assertSee('M18 19H19V6.82843L17.1716 5H16V9H7V5H5V19H6V12H18V19Z', false);
         expect($editor->html())->toMatch('/<button[^>]*aria-disabled="true"[^>]*data-move-go|<button[^>]*data-move-go[^>]*aria-disabled="true"/s');
 
         // the server refuses it too, whatever the page does
@@ -260,4 +262,65 @@ it('moves the saved post from the dialog and opens its editor again, saying wher
     });
 
     expect(emdCategories($post))->toBe([$factories->id]);
+});
+
+function emdGovernedSetup(string $status): array
+{
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $jobs = emdSection('tuyen-dung', 2);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember(...emdRights(), ...['entries.submit']);
+    $post = emdPost($events);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->whereKey($post->id)->update(['status' => $status]));
+
+    return [$member, $post, $jobs];
+}
+
+it('says what a move into a section with an approval workflow does by the post\'s stored status', function (string $status, string $line, string $button): void {
+    [$member, $post] = emdGovernedSetup($status);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $line, $button): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveSection', 'tuyen-dung')
+            ->assertSee(__('entries.move.'.$line, ['section' => 'Tuyen Dung']))
+            ->assertSee(__('entries.move.'.$button));
+        foreach (['line_review_public', 'line_review_draft', 'line_review_archived'] as $other) {
+            if ($other !== $line) {
+                expect($editor->html())->not->toContain(__('entries.move.'.$other, ['section' => 'Tuyen Dung']));
+            }
+        }
+    });
+})->with([
+    'a draft is sent for review' => ['draft', 'line_review_draft', 'btn_go_review'],
+    'a published post is sent for review and taken off the website' => ['published', 'line_review_public', 'btn_go_review'],
+    'an archived post stays archived' => ['archived', 'line_review_archived', 'btn_go_archived'],
+]);
+
+it('draws the dialog from what it read when it opened: a section change reads only the picked section\'s workflow, however many sections there are', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    emdSection('van-hoa', 3);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    $measure = function () use ($member, $post): array {
+        return app(Tenancy::class)->enter(1, function () use ($member, $post): array {
+            $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid]);
+            $open = countQueries(fn () => $editor->call('askMove'));
+            $pick = countQueries(fn () => $editor->set('moveSection', 'van-hoa'));
+
+            return [$open, $pick];
+        });
+    };
+    $measure();   // the first run also fills what every later one reuses
+    [$open, $pick] = $measure();
+    foreach (['dich-vu', 'tuyen-dung', 'nhan-su'] as $i => $key) {
+        emdCategory($key.'-con', emdSection($key, 4 + $i));
+    }
+
+    // opening reads one workflow per section (the move's own offer); a pick reads none of them again
+    [$openMore, $pickMore] = $measure();
+    expect($pickMore)->toBe($pick)
+        ->and($openMore - $open)->toBeLessThanOrEqual(3);
 });

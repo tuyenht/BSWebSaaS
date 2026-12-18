@@ -586,6 +586,14 @@ final class Editor extends Component
 
     public string $moveCategory = '';
 
+    /**
+     * What the move takes this post into, read once when the dialog opened (askMove).
+     *
+     * @var array{from?: ?string, status?: string, targets?: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
+     */
+    #[Locked]
+    public array $moveOffer = [];
+
     /** The sentence of the refusal «Chưa chuyển được» the open dialog shows instead of its choices (empty: none). */
     #[Locked]
     public string $moveWhy = '';
@@ -3806,6 +3814,7 @@ final class Editor extends Component
     {
         $this->moveWhy = '';
         $this->moveOpen = false;
+        $this->moveOffer = [];
         $this->resetErrorBag('move');
         if ($this->ulid === null || $this->type !== 'post') {
             return;
@@ -3814,6 +3823,7 @@ final class Editor extends Component
         if ($offer['refused'] !== null || $offer['targets'] === []) {
             $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_forbidden'));
         } else {
+            $this->moveOffer = $this->moveOfferFor($offer);
             $this->moveSection = $offer['targets'][0]['key'];
             $this->moveCategory = $offer['targets'][0]['categories'][0]['ulid'];
         }

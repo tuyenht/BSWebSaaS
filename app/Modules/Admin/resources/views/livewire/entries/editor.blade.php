@@ -46,6 +46,7 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
@@ -213,10 +214,10 @@
                     $tabOff = 'border-transparent font-medium text-text-muted hover:text-text';
                     $rowButton = 'hit-area inline-flex size-control-row shrink-0 items-center justify-center rounded border border-border bg-surface text-text-muted transition-colors hover:bg-surface-hover hover:text-text';
                     // «Xóa khối?» asks first and names the language whose layout loses it (design 07)
-                    $askDelete = fn (string $text): string => '$bsConfirm({ icon: \'trash-danger\', title: '.\Illuminate\Support\Js::from(__('entries.ed.del_title'))
-                        .', text: '.\Illuminate\Support\Js::from($text.' '.__('entries.ed.del_final'))
-                        .', confirm: '.\Illuminate\Support\Js::from(__('entries.ed.block_remove'))
-                        .', cancel: '.\Illuminate\Support\Js::from(__('admin.cancel')).' })';
+                    $askDelete = fn (string $text): string => '$bsConfirm({ icon: \'trash-danger\', title: '.Js::from(__('entries.ed.del_title'))
+                        .', text: '.Js::from($text.' '.__('entries.ed.del_final'))
+                        .', confirm: '.Js::from(__('entries.ed.block_remove'))
+                        .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
                 <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
@@ -952,7 +953,7 @@
         {{-- «Chuyển bài sang mục khác?» (board 07). The choices are read only while it is open (Editor::moveDialog). A refusal
              turns the same dialog into «Chưa chuyển được» with the sentence of its reason and «Đóng». With text not saved yet
              «Chuyển bài» is locked (aria-disabled, never disabled): pressing it says why; the server refuses the move too. --}}
-        <x-bs-admin::modal model="moveOpen" size="narrow" compact alert describedby="entry-move-d" :close-label="__('admin.dismiss')" data-entry-move>
+        <x-bs-admin::modal model="moveOpen" size="narrow" compact alert describedby="entry-move-d" wire:loading.attr="aria-busy" wire:target="confirmMove" :close-label="__('admin.dismiss')" data-entry-move>
             <x-slot:heading>
                 <span class="flex items-center gap-2.5">
                     <span @class(['inline-flex size-9 shrink-0 items-center justify-center rounded-full', 'bg-danger-soft text-danger-text' => $moveWhy !== '', 'bg-warning-soft text-warning-text' => $moveWhy === '']) aria-hidden="true">
@@ -1001,11 +1002,11 @@
                         <x-bs-admin::icon name="ri-close" :class="$glyph" /> {{ __('admin.cancel') }}
                     </x-bs-admin::button>
                     @if ($changes > 0)
-                        <x-bs-admin::button color="primary" size="sm" aria-disabled="true" data-move-go x-on:click="$bsToast({{ \Illuminate\Support\Js::from(['text' => __('entries.move.save_first'), 'stay' => true, 'close' => __('admin.close')]) }})">
+                        <x-bs-admin::button color="primary" size="sm" aria-disabled="true" data-move-go x-on:click="$bsToast({{ Js::from(['text' => __('entries.move.save_first'), 'icon' => $saveMark, 'stay' => true, 'close' => __('admin.close')]) }})">
                             <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" /> {{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}
                         </x-bs-admin::button>
                     @else
-                        <x-bs-admin::button color="primary" size="sm" wire:click="confirmMove" wire:loading.attr="aria-busy" wire:target="confirmMove" data-move-go>
+                        <x-bs-admin::button color="primary" size="sm" wire:click="confirmMove" data-move-go>
                             <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" wire:loading.remove wire:target="confirmMove" />
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" wire:loading wire:target="confirmMove" />
                             <span wire:loading.remove wire:target="confirmMove">{{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}</span>
