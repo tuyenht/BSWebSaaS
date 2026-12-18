@@ -32,7 +32,8 @@ test('ignores commands that only mention a push, delete, or cannot be placed', (
     'git commit -m "then git push it"', 'gh pr create --body "then git push the branch"',
     "git commit -F - <<'EOF'\nfix: x\n\ngit push origin x\nEOF",
     'git push origin --delete old', 'git push origin :old', 'git push --dry-run',
-    'git -C $UNKNOWN push', 'cd ~/x && git push', 'bash plans/tools/pr-merge.sh 1 none', undefined,
+    'git -C $UNKNOWN push', 'cd ~/x && git push', 'out=$(cd /other && git push 2>&1)', '{ cd /other; git push; }',
+    'git --git-dir=/other/.git push', 'git -C/other push', 'git push origin +:x', 'if cd /o; then git push; fi', 'bash plans/tools/pr-merge.sh 1 none', undefined,
   ]) {
     assert.equal(at(c), null, String(c));
   }
@@ -48,11 +49,13 @@ test('resolves a subfolder push to the checkout top', () => {
 test('reports only when the checker exits 1', () => {
   const dir = tmp();
   mkdirSync(join(dir, 'scripts'));
-  const run = (body) => { writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), body); return check(dir); };
+  const run = (body) => { writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), `// '--committed'\n${body}`); return check(dir); };
   assert.match(run("console.log('a.blade.php:1 text-accent'); process.exit(1);"), /text-accent/);
   assert.equal(run('process.exit(0);'), null);
   assert.equal(run('process.exit(2);'), null);
   assert.equal(check(join(dir, 'missing')), null);
+  writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), "console.log('old checker'); process.exit(1);");
+  assert.equal(check(dir), null, 'a checker without --committed is skipped');
 });
 
 test('the real checker in --committed mode reads commits, not the working tree', () => {
@@ -76,7 +79,7 @@ test('a hook run blocks with exit 2 and lets other commands through', () => {
   const dir = tmp();
   execFileSync('git', ['init', '-q', dir]);
   mkdirSync(join(dir, 'scripts'));
-  writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), "console.log('x.blade.php:2 text-body-muted'); process.exit(1);");
+  writeFileSync(join(dir, 'scripts', 'check-legacy-tokens.mjs'), "// '--committed'\nconsole.log('x.blade.php:2 text-body-muted'); process.exit(1);");
   const hook = new URL('./push-token-guard.mjs', import.meta.url).pathname;
   const run = (command) => {
     try { execFileSync('node', [hook], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: dir }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }); return [0, '']; }

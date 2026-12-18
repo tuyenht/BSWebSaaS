@@ -23,6 +23,8 @@ function blankText(command) {
 export function pushDir(command, cwd, toplevel = gitTop) {
   if (typeof command !== 'string' || !/\bpush\b/.test(command)) return null;
   const { s, quoted } = blankText(command);
+  // Command substitution, backticks and { ...; } groups change the folder in ways this reader does not follow.
+  if (/\$\(|`|(^|[\s;&|(])\{\s/.test(s)) return null;
   const vars = {};
   const word = (w) => {
     if (w === undefined) return null;
@@ -44,17 +46,20 @@ export function pushDir(command, cwd, toplevel = gitTop) {
     } else if (words[0] === 'cd') {
       const to = word(words[1]);
       dir = dir && to && !to.startsWith('-') ? resolve(dir, to) : null;
+    } else if (words.slice(1).includes('cd')) {
+      dir = null;
     } else if (words[0] === 'git') {
       let i = 1;
       let gdir = null;
       while (i < words.length && words[i].startsWith('-')) {
+        if (/^(--git-dir|--work-tree|-C.)/.test(words[i])) return null;
         if (words[i] === '-C') { gdir = word(words[i + 1]); if (!gdir) return null; i += 2; }
         else if (words[i] === '-c') i += 2;
         else i += 1;
       }
       if (words[i] === 'push') {
         const args = words.slice(i + 1).map((w) => word(w) ?? '');
-        if (args.some((a) => a === '--delete' || a === '-d' || a === '--dry-run' || a === '-n' || a.startsWith(':'))) return null;
+        if (args.some((a) => a === '--delete' || a === '-d' || a === '--dry-run' || a === '-n' || a.replace(/^\+/, '').startsWith(':'))) return null;
         const from = gdir ? (dir ? resolve(dir, gdir) : (isAbsolute(gdir) ? gdir : null)) : dir;
         return from ? toplevel(from) : null;
       }
@@ -76,6 +81,8 @@ function gitTop(dir) {
 export function check(dir) {
   const script = join(dir, 'scripts', 'check-legacy-tokens.mjs');
   if (!existsSync(script)) return null;
+  // A checker from before the --committed mode would read the working tree: skip it.
+  if (!readFileSync(script, 'utf8').includes("'--committed'")) return null;
   try {
     execFileSync('node', [script, 'origin/main', '--committed'], { cwd: dir, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
     return null;
