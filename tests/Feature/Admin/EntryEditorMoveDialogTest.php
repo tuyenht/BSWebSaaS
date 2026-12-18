@@ -193,9 +193,12 @@ it('locks «Chuyển bài» with aria-disabled while the form holds text that is
             ->assertSeeHtml('data-move-go')
             ->assertDontSeeHtml('wire:click="confirmMove"')
             // the refusal's toast carries the board's save mark, not the success check
-            ->assertSee(__('entries.move.save_first'))
-            ->assertSee('M18 19H19V6.82843L17.1716 5H16V9H7V5H5V19H6V12H18V19Z', false);
+            ->assertSee(__('entries.move.save_first'));
         expect($editor->html())->toMatch('/<button[^>]*aria-disabled="true"[^>]*data-move-go|<button[^>]*data-move-go[^>]*aria-disabled="true"/s');
+        // the save mark sits in this button's own toast payload (the draft's «Lưu nháp» draws the same icon elsewhere on the page)
+        preg_match('/<button(?=[^>]*data-move-go)[^>]*>/s', $editor->html(), $button);
+        preg_match('/x-on:click="([^"]*)"/s', $button[0] ?? '', $click);
+        expect(html_entity_decode($click[1] ?? ''))->toContain('M18 19H19V6.82843L17.1716 5H16V9H7V5H5V19H6V12H18V19Z');
 
         // the server refuses it too, whatever the page does
         $editor->call('confirmMove')->assertHasErrors(['move'])->assertSet('moveWhy', __('entries.move.err_unsaved'));
@@ -323,4 +326,28 @@ it('draws the dialog from what it read when it opened: a section change reads on
     [$openMore, $pickMore] = $measure();
     expect($pickMore)->toBe($pick)
         ->and($openMore - $open)->toBeLessThanOrEqual(3);
+});
+
+it('forgets what the dialog read once it is closed, and reads it again when it opens', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveOpen', true);
+        expect($editor->get('moveOffer'))->not->toBe([]);
+
+        // the browser closes the dialog by itself; the server learns it with the next request
+        $editor->set('moveOpen', false)
+            ->assertSet('moveOffer', [])
+            ->assertSet('moveSection', '')
+            ->assertSet('moveCategory', '')
+            ->assertSet('moveWhy', '');
+
+        $editor->call('askMove');
+        expect($editor->get('moveOffer'))->not->toBe([]);
+    });
 });

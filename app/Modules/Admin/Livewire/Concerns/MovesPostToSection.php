@@ -41,7 +41,9 @@ trait MovesPostToSection
      * with the categories it may be filed under there, by key, and for a member limited to some
      * categories only those inside their limits. Nothing for a post not saved yet.
      *
-     * @return array{refused: ?string, why: ?string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
+     * An offer also carries the post's own section (from) and stored status, read once, for the dialog's lines.
+     *
+     * @return array{refused: ?string, why: ?string, from?: ?string, status?: string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
      */
     public function moveChoices(): array
     {
@@ -63,23 +65,7 @@ trait MovesPostToSection
         $offered = static fn (string $key): bool => in_array($key, $open, true);
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
 
-        return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
-    }
-
-    /**
-     * Read once when the dialog opens (askMove), kept locked in the page: what the move takes this post into,
-     * the post's section and its stored status. The open dialog draws from this and reads no more than the
-     * picked section's own lines (moveDialog); the move itself judges everything again.
-     *
-     * @param  array{targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}  $offer  what moveChoices gave
-     * @return array{from: ?string, status: string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
-     */
-    private function moveOfferFor(array $offer): array
-    {
-        $entry = $this->resolveOrFail((string) $this->ulid);
-        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
-
-        return ['from' => $from, 'status' => Cast::string($entry->status), 'targets' => $offer['targets']];
+        return ['refused' => null, 'why' => null, 'from' => $from, 'status' => Cast::string($entry->status), 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
     }
 
     /**

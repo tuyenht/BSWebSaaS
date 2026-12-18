@@ -3805,6 +3805,18 @@ final class Editor extends Component
         return $posts->first();
     }
 
+    /** The dialog was closed in the browser (it closes at once; the server hears it with the next request): what it read goes, so no later request carries it. */
+    public function updatedMoveOpen(bool $open): void
+    {
+        if (! $open) {
+            $this->moveOffer = [];
+            $this->moveWhy = '';
+            $this->moveSection = '';
+            $this->moveCategory = '';
+            $this->resetErrorBag('move');
+        }
+    }
+
     /**
      * «Chuyển sang mục khác…» in the ⋮: opens «Chuyển bài sang mục khác?» on the first section the member's
      * move takes this post into. A post the member may not move anywhere (or that no section takes) opens
@@ -3823,7 +3835,7 @@ final class Editor extends Component
         if ($offer['refused'] !== null || $offer['targets'] === []) {
             $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_forbidden'));
         } else {
-            $this->moveOffer = $this->moveOfferFor($offer);
+            $this->moveOffer = ['from' => $offer['from'] ?? null, 'status' => $offer['status'] ?? '', 'targets' => $offer['targets']];
             $this->moveSection = $offer['targets'][0]['key'];
             $this->moveCategory = $offer['targets'][0]['categories'][0]['ulid'];
         }
