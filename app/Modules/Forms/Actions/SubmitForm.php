@@ -11,6 +11,7 @@ use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadCounts;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
@@ -43,6 +44,11 @@ use Throwable;
  * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
  * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
  * hour, or, on a form that mails nobody, one bell notice for the hour (LeadMailCeiling::heldBack).
+ * On a plan that limits the leads a month that email the owner (the free trial's
+ * `trial.form_submissions_monthly`, TrialLeadMails), a lead past it is kept, listed and rung in the
+ * bell as any other, and the visitor sees the usual thank-you; only its email is not sent (and takes
+ * none of the hour's mails). Who the email may go to is checked again when it is sent
+ * (NotifyRecipients::narrow, in the notice).
  * site_id is stamped by BelongsToSite from the current
  * tenant context (RLS).
  *
@@ -268,6 +274,10 @@ final readonly class SubmitForm
     {
         $recipients = Cast::strings($form->notify_emails);
         if ($recipients === []) {
+            return;
+        }
+        // Past the plan's leads a month that email the owner: kept and listed, not emailed.
+        if (! app(TrialLeadMails::class)->allows($submission)) {
             return;
         }
         if (! LeadMailCeiling::take($form)) {

@@ -875,6 +875,8 @@ it('takes the custom plan back with its sets, so the next build adds it again, a
     }
 
     expect($refused)->toContain("plan {$planId} (the custom plan) is in use, it is not rolled back")
+        // nothing is taken back, the AI credit lots included: a later test in the same lane reads them
+        ->and(Schema::connection('pgsql_admin')->hasTable('ai_credit_lots'))->toBeTrue()
         ->and($marker())->toBe([1, 1])
         ->and($admin->table('billing_items')->where('code', 'plan.custom')->value('is_composition'))->toBeTrue();
 });

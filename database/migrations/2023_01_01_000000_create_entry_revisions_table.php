@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Schema;
  *    the shape grows. jsonb is TOASTed; lists never select it.
  *  - created_by: soft reference (SET NULL); null when the scheduler published.
  *  - entry_id CASCADE: purging an entry drops its history; a soft delete (Trash) keeps it.
- *  - No updated_at: a revision is never edited.
+ *  - No updated_at: a revision is never edited by staff (only the slider-buttons one-off, cms:slider-slide-buttons, reshapes a stored snapshot).
  *
  * One index serves the per-(entry, locale) list keyset, the "newest revision" lookup the
  * duplicate check makes, and the retention sweep's ranking — it leads with site_id (ADR-18).
