@@ -1930,6 +1930,8 @@
     "admin.members.noperm_title": "Bạn chưa có quyền quản lý thành viên",
     "admin.members.noperm_text": "Nhóm “:role” không có việc “Thành viên · Quản lý”. Nhờ Chủ website hoặc Quản trị cấp thêm cho bạn.",
     "admin.members.noperm_text_plain": "Bạn chưa có việc “Thành viên · Quản lý”. Nhờ Chủ website hoặc Quản trị cấp thêm cho bạn.",
+    "admin.members.plan_up_title": "Gói hiện tại chưa có Thành viên",
+    "admin.members.plan_up_text": "Mời đồng nghiệp cùng viết bài, mỗi người một nhóm quyền riêng.",
     "admin.members.perm.entries.view": "Xem bài",
     "admin.members.perm.entries.create": "Viết bài",
     "admin.members.perm.entries.edit.own": "Sửa bài của mình",

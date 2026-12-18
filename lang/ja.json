@@ -1930,6 +1930,8 @@
     "admin.members.noperm_title": "メンバーを管理する権限がありません",
     "admin.members.noperm_text": "「:role」グループには「メンバー · 管理」がありません。ウェブサイトの所有者または管理者に付与を依頼してください。",
     "admin.members.noperm_text_plain": "「メンバー · 管理」の権限がありません。ウェブサイトの所有者または管理者に付与を依頼してください。",
+    "admin.members.plan_up_title": "現在のプランには「メンバー」が含まれていません",
+    "admin.members.plan_up_text": "同僚を招待して一緒に記事を書けます。権限グループは一人ひとり別々に選べます。",
     "admin.members.perm.entries.view": "記事を閲覧",
     "admin.members.perm.entries.create": "記事を書く",
     "admin.members.perm.entries.edit.own": "自分の記事を編集",

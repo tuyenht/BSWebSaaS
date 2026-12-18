@@ -344,6 +344,17 @@ function enableCatalog(int $siteId = 1): void
 }
 
 /**
+ * Give a seeded site the members module (its plan has «Thành viên»): the members screen shows its plan
+ * card and refuses every action otherwise.
+ */
+function enableMembers(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
+        ['site_id' => $siteId, 'module_key' => 'users', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+}
+
+/**
  * Gives website $siteId `forms.attachments` as its own value (written on the privileged connection), so
  * its forms may take drawings and pictures once config('forms.attachments_by_plan') is on: the switch
  * defaults to off for a website with no plan, as seedTenancy's websites are.
