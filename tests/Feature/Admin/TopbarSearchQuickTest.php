@@ -120,6 +120,12 @@ it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» 
 
     $words = json_decode((string) quickSearchOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
     expect($words['post'])->toBe('Bài viết');
+    // the live region's words and the countdown line come from here (said() and waitText()): without them both go blank
+    expect($words)->toHaveKeys(['found', 'none', 'error', 'wait'])
+        ->and($words['error'])->toBe('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.')
+        ->and($words['found'])->toContain(':count')
+        ->and($words['wait'])->toHaveCount(2)
+        ->and($words['wait'][1])->toContain('__N__');
 });
 
 it('opens the board\'s full-screen search from the phone magnifier, with ← to close it', function (): void {
@@ -160,13 +166,20 @@ it('draws the foot\'s ↵ glyph from the shared icon set', function (): void {
 it('draws each row kind\'s tile glyph once as a symbol, so no list row is left with a blank tile', function (): void {
     $html = quickSearchPage($this);
 
-    foreach (['screen', 'page', 'post', 'product', 'member', 'settings'] as $kind) {
+    // the six row kinds, and the four states' icons (searching, lost connection, «Thử lại», the wait)
+    foreach (['screen', 'page', 'post', 'product', 'member', 'settings', 'loading', 'offline', 'retry', 'wait'] as $kind) {
         preg_match_all('#<symbol id="admin-search-ic-'.$kind.'"[^>]*>(.*?)</symbol>#s', $html, $found);
         expect($found[1])->toHaveCount(1, "one symbol for {$kind}")
             ->and($found[1][0])->toContain('<path')
             ->and($found[1][0])->not->toContain('<svg');
     }
     expect($html)->toContain(':href="\'#admin-search-ic-\' + r.icon"');
+    // every state icon a list draws has its symbol
+    preg_match_all('#<use href="\#(admin-search-ic-[a-z]+)"#', $html, $used);
+    expect($used[1])->not->toBeEmpty();
+    foreach (array_unique($used[1]) as $id) {
+        expect($html)->toContain('<symbol id="'.$id.'"');
+    }
 });
 
 it('draws the board\'s «Tìm hơi nhanh» line for a refused search: a status with the timer icon, the count in the text, no «Thử lại»', function (): void {
