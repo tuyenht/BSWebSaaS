@@ -514,6 +514,8 @@ describe('query budget', function (): void {
         // written: the member, the site and its settings, the post with its category, the live route.
         // 25 with the post's tags, read in one query whatever their number.
         expect($deep)->toBe($middle)
-            ->and($middle)->toBeLessThanOrEqual(26); // +1: the account menu's security reminder (one passkey lookup on this address)
+            // +1: the account menu's security reminder (one passkey lookup on this address)
+            // +1: whether the website has another post section, for «Chuyển sang mục khác…» in ⋮ (one key list)
+            ->and($middle)->toBeLessThanOrEqual(27);
     });
 });
