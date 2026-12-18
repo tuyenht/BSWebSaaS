@@ -72,9 +72,9 @@ it('cuts a word with no space in it at the limit rather than leave it over', fun
 });
 
 it('never cuts inside an emoji sequence or between a letter and a mark that stays separate', function (): void {
-    // the man-ZWJ-woman sequence straddles the limit: it goes whole
+    // the man-ZWJ-woman sequence straddles the limit: it goes whole (the word-boundary cut ends before it)
     expect(cutDescription(str_repeat('f', 159)."\u{1F468}\u{200D}\u{1F469}".'tail'))->toBe(str_repeat('f', 159))
-        // a Latin letter with a combining mark NFC has no single character for stays one character
+        // a Latin letter with a combining mark NFC has no single character for stays one character (the character cut: no word end inside the limit)
         ->and(cutTitle(str_repeat('a', 59).'q'."\u{0301}".'tail'))->toBe(str_repeat('a', 59));
 });
 
