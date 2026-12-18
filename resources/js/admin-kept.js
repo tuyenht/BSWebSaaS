@@ -4,7 +4,9 @@
 // One record per member, entry and language, under  bs-entry-kept:<member ulid>:<entry ulid>:<locale>
 // as { at: ISO time, values: {...} }, so two people on one browser never see each other's text.
 // Records older than a week are dropped when a page opens, and every record goes when the member
-// signs out (admin-session.js: a form marked data-bs-signout, or the session dialog's own button).
+// signs out (admin-session.js: a form marked data-bs-signout, or «Xoá chữ và thoát» once the session
+// has ended). admin-session.js finds and clears the records through admin-kept-keys.js, which keeps the
+// same PREFIX: importing it here would pull the whole app chunk into the editor's lazy part.
 // Loaded with the editor's lazy part, which is the only screen that keeps text.
 
 export const PREFIX = 'bs-entry-kept:';

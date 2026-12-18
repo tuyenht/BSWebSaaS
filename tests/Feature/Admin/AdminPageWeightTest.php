@@ -72,12 +72,15 @@ it('keeps the post editor within its page weight', function (): void {
         // the lost answer with «Thử lại», the wait line): 310.4 KB after their icons, countdown and read-out
         // words were moved to one shared copy (2.9 KB saved); the states themselves stay drawn in each list;
         // then «Gợi ý tiêu đề & mô tả» on the Google card (board 07): its button, tip, the suggestion's two
-        // fields with their keep / drop / undo buttons and the words line (5.7 KB, 20 elements, none per row): 316.1 KB
-        ->and($weight['kb'])->toBeLessThanOrEqual(319.0)
+        // fields with their keep / drop / undo buttons and the words line (5.7 KB, 20 elements, none per row): 316.1 KB;
+        // 320.6 KB with the session-expired dialog of board 25 on every admin page (its second step and the line for kept text)
+        ->and($weight['kb'])->toBeLessThanOrEqual(323.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
-        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>
+        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
         // 1,446 with board 01's other states in both search lists (icon, words and «Thử lại» per state, about
-        // 18 elements a list, none per row); 1,466 with «Gợi ý tiêu đề & mô tả» (20 more, above)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1476);
+        // 18 elements a list, none per row); 1,466 with «Gợi ý tiêu đề & mô tả» (20 more, above); 1,494 with the
+        // session-expired dialog of board 25 on every admin page: the line for kept text, «Xoá chữ và thoát», and
+        // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1498);
 });
