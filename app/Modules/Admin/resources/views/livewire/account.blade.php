@@ -981,7 +981,7 @@
                            wire:model.live.blur="newEmail" wire:keydown.enter="startEmailChange"
                            @error('newEmail') aria-invalid="true" aria-describedby="ac-em-new-h" @enderror>
                     @error('newEmail')
-                        <p class="ac-err" id="ac-em-new-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <x-bs-admin::field-error class="ac-err" id="ac-em-new-h">{{ $message }}</x-bs-admin::field-error>
                     @enderror
                 </div>
                 <div>
@@ -992,7 +992,7 @@
                                @error('emailPassword') aria-invalid="true" aria-describedby="ac-em-pw-h" @enderror>
                     </div>
                     @error('emailPassword')
-                        <p class="ac-err" id="ac-em-pw-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <x-bs-admin::field-error class="ac-err" id="ac-em-pw-h">{{ $message }}</x-bs-admin::field-error>
                     @enderror
                 </div>
                 <p class="ac-rule">{{ $twoFactorOn ? $t('em_next_app') : $t('em_next_mail') }}</p>
@@ -1010,9 +1010,9 @@
                                wire:model="emailFactorCode" wire:keydown.enter="verifyEmailFactor"
                                @error('emailFactorCode') aria-invalid="true" @enderror aria-describedby="ac-em-f-h">
                     @endif
-                    {{-- hint and error carry their own wire:key: the error goes in as a new node, so its role="alert" is read out --}}
+                    {{-- hint and error carry their own wire:key: the error goes in as a new node, so the shared error line's alert is read out --}}
                     @error('emailFactorCode')
-                        <p class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <x-bs-admin::field-error class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error">{{ $message }}</x-bs-admin::field-error>
                     @else
                         <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">{{ $emailFactor === 'app' ? ($emRecovery ? $t('em_rc_hint') : $t('em_app_hint')) : $t('em_mail_hint') }}</p>
                     @enderror
@@ -1037,7 +1037,7 @@
                            wire:model="emailCode" wire:keydown.enter="confirmEmailChange"
                            @error('emailCode') aria-invalid="true" @enderror aria-describedby="ac-em-code-h">
                     @error('emailCode')
-                        <p class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <x-bs-admin::field-error class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error">{{ $message }}</x-bs-admin::field-error>
                     @else
                         <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">{{ $t('em_mail_hint') }}</p>
                     @enderror
