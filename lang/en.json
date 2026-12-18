@@ -4314,7 +4314,7 @@
     "entries.move.err_change_open": "The post has a change waiting to go live. Publish or discard that change first, then move it.",
     "entries.move.err_source_governed": "The :section section has an approval workflow, so its posts cannot be moved to another section yet.",
     "entries.move.err_target_forbidden": "You may not write posts in :section yet. Ask the website owner or an administrator for access, or to move it for you.",
-    "entries.move.err_languages_live": "The :section section reviews posts before they go live, one language at a time, and this post has another language already published. It has not been moved.",
+    "entries.move.err_languages_live": "The :section section reviews posts before they go live, and a language of this post is still marked as on the website or waiting for approval, so the post has not been moved. To move it: set the post to «Draft» (or «Take off the website»), open each of its languages in turn and save it, then move the post again.",
     "entries.move.err_path_taken": "The post's address in the new section is already used by other content (:path). Change the post's path, then move it again.",
     "entries.move.err_forbidden": "You may not move this post.",
     "entries.move.err_moved_elsewhere": "This post was just moved to another section elsewhere. Open it again to keep editing.",

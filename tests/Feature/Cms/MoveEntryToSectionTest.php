@@ -546,17 +546,93 @@ it('refuses into a section with an approval workflow a post with another languag
         app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
         $publisher = mtsPublisher();
         $both = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi', 'en']);
-        // English published, then the post taken off: its English version keeps its status
-        $other = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['en']);
-        app(TransitionEntryStatus::class)->handle($other, EntryStatus::Draft, $publisher);
+        // both published, then the post taken back to a draft: each language keeps its status
+        $drafted = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi', 'en']);
+        app(TransitionEntryStatus::class)->handle($drafted, EntryStatus::Draft, $publisher);
         $move = app(MoveEntryToSection::class);
 
-        foreach ([$both, $other] as $post) {
+        foreach ([$both, $drafted] as $post) {
             $before = [mtsState($post), mtsLanguages($post), mtsCategories($post)];
-            expect(mtsLanguages($post)['en'])->toBe('published')
+            expect(mtsLanguages($post))->toBe(['en' => 'published', 'vi' => 'published'])
                 ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher)))->toBe('languages_live')
                 ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
                 ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc']);
+        }
+    });
+});
+
+it('refuses into a section with an approval workflow a post taken off the website, or in a retired status, while a language of it is still marked published; once each language is saved it moves and stays off', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        // Vietnamese published, then the post taken off the website: its Vietnamese version keeps its status
+        $archived = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
+        app(TransitionEntryStatus::class)->handle($archived, EntryStatus::Archived, $publisher);
+        // a row left in the retired status no screen sets any more
+        $retired = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
+        $retired->forceFill(['status' => EntryStatus::Private->value])->save();
+        $move = app(MoveEntryToSection::class);
+
+        foreach ([$archived, $retired] as $post) {
+            $before = [mtsState($post), mtsLanguages($post), mtsCategories($post)];
+            expect(mtsLanguages($post))->toBe(['en' => 'draft', 'vi' => 'published'])
+                ->and(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher)))->toBe('languages_live')
+                ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
+                ->and($move->openSections($post, $publisher, 'vi'))->toBe(['tin-tuc'])
+                ->and($move->openSections($post, $publisher, 'en'))->toBe(['tin-tuc']);
+        }
+
+        // the editor's save gives the language it saves the post's status (draft, waiting, published or taken off)
+        $archived->translations()->where('locale', 'vi')->update(['status' => EntryStatus::Archived->value]);
+        expect($move->openSections($archived, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+            ->and(mtsMove($archived, 'tuyen-dung', $jobs, $publisher))->toMatchArray(['status' => 'archived', 'submitted' => false])
+            ->and(mtsLanguages($archived))->toBe(['en' => 'draft', 'vi' => 'archived'])
+            ->and(WorkflowLog::query()->where('entry_id', $archived->id)->count())->toBe(0);
+    });
+});
+
+it('sends the one language a post has published whichever language the move is made from, also once the post is back to a draft', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $live = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
+        // English published, then the post taken back to a draft: its English version keeps its status
+        $drafted = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['en']);
+        app(TransitionEntryStatus::class)->handle($drafted, EntryStatus::Draft, $publisher);
+        $move = app(MoveEntryToSection::class);
+
+        expect($move->openSections($live, $publisher, 'en'))->toBe(['tin-tuc', 'tuyen-dung'])
+            ->and(mtsMove($live, 'tuyen-dung', $jobs, $publisher, 'en'))->toMatchArray(['status' => 'pending', 'submitted' => true])
+            ->and(mtsLanguages($live))->toBe(['en' => 'draft', 'vi' => 'pending'])
+            ->and($move->openSections($drafted, $publisher, 'vi'))->toBe(['tin-tuc', 'tuyen-dung'])
+            ->and(mtsMove($drafted, 'tuyen-dung', $jobs, $publisher, 'vi'))->toMatchArray(['status' => 'pending', 'submitted' => true])
+            ->and(mtsLanguages($drafted))->toBe(['en' => 'pending', 'vi' => 'draft']);
+    });
+});
+
+it('refuses into a section with an approval workflow a post with another language waiting for approval, from either language; nothing changed, not offered', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $writer = mtsMember('entries.view', 'entries.edit.any', 'entries.submit');
+        $post = mtsPost([$news], $publisher, ['vi', 'en']);
+        // English sent for review by a member who may not publish, then Vietnamese published
+        app(PublishEntry::class)->handle($post, 'en', $writer);
+        $post = mtsPublish($post, $publisher, ['vi']);
+        $move = app(MoveEntryToSection::class);
+        $before = [mtsState($post), mtsLanguages($post), mtsCategories($post)];
+
+        expect(mtsLanguages($post))->toBe(['en' => 'pending', 'vi' => 'published']);
+        foreach (['vi', 'en'] as $locale) {
+            expect(mtsRefusal(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher, $locale)))->toBe('languages_live')
+                ->and([mtsState($post), mtsLanguages($post), mtsCategories($post)])->toBe($before)
+                ->and($move->openSections($post, $publisher, $locale))->toBe(['tin-tuc']);
         }
     });
 });

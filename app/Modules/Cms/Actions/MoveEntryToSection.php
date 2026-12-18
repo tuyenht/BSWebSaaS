@@ -48,16 +48,20 @@ use Illuminate\Support\Facades\Gate;
  * (edit; publish too while it is live); the section it leaves runs no approval workflow (re-filing out
  * of one is refused everywhere); the member gives up no category outside their limits; the member may
  * file under the target category; at a governed target, a send move exists that the member's role holds,
- * the member holds the publish right for a scheduled or waiting post, and no other language is live.
+ * the member holds the publish right for a scheduled or waiting post, and no language but the one sent
+ * stands published or waiting for approval.
  * The writes go through the roads that already guard them — EntryCategoryWriter (category limits, a
  * live official document's facts), TransitionEntryStatus, ApplyEntryWorkflowTransition — inside one
  * transaction: any refusal takes everything back.
  *
  * At a governed target the review covers one language: the send move puts the language sent at the
  * review stage, and the approval makes the post live with every language whose own status says
- * published. So a post with another language already published is refused there (languages_live): that
- * language would go live at its new address without anyone reviewing it. The engine takes one send move
- * per post (its stage is the post's), so the other languages cannot be sent alongside.
+ * published. So a language whose own status says published or waiting, other than the one sent, is
+ * refused there (languages_live): it would go live at its new address without anyone reviewing it. A
+ * post's own status leaves its languages' statuses as they were (TransitionEntryStatus), so an archived
+ * post can keep a language marked published; such a post sends nothing (it stays archived), and is
+ * refused while any language of it is so marked. The engine takes one send move per post (its stage is
+ * the post's), so the other languages cannot be sent alongside.
  *
  * What the move dialog offers is read from this class too, so it offers only what the move takes:
  * refusalFor() (the checks on the post and the member that no target changes) and openSections() (the
@@ -65,6 +69,12 @@ use Illuminate\Support\Facades\Gate;
  */
 final readonly class MoveEntryToSection
 {
+    /** The statuses a move into a governed section takes off the website before it sends the post for review. */
+    private const array TAKEN_OFF = [EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value];
+
+    /** A language with one of these statuses goes live with the post's approval (or is waiting for one). */
+    private const array STANDING = [EntryStatus::Published->value, EntryStatus::Pending->value];
+
     public function __construct(
         private ContentSections $sections,
         private LegalDocumentSection $legal,
@@ -125,7 +135,7 @@ final readonly class MoveEntryToSection
      * The keys of the sections that take this post moved by this member (the section the post is in
      * not left out: the dialog leaves it out): post sections this website has and shows, and where an
      * approval workflow governs one, only with a send-for-review move the member's role holds and none
-     * of governedRefusal()'s reasons. The website's sections are read once, one workflow per section, the
+     * of governed()'s refusals. The website's sections are read once, one workflow per section, the
      * post's languages once when a section is governed. Reads only.
      *
      * @param  string  $locale  the language the member works in (handle()'s)
@@ -144,7 +154,7 @@ final readonly class MoveEntryToSection
                 if ($this->sendMoveFor($workflow, $actor) === null) {
                     continue;
                 }
-                $governedRefusal ??= [$this->governedRefusal($entry, $actor, $locale)];
+                $governedRefusal ??= [$this->governed($entry, $actor, $locale)['refusal']];
                 if ($governedRefusal[0] !== null) {
                     continue;
                 }
@@ -200,13 +210,15 @@ final readonly class MoveEntryToSection
             $this->assertTarget($sectionKey, $category, $from);
             $this->assertMovable($entry, $actor);
             $this->authorizeTarget($category, $actor);
-            // the category's section is $sectionKey (assertTarget): the workflow opensTo() reads
+            // the category's section is $sectionKey (assertTarget): the workflow openSections() reads
             $workflow = $this->engine->activeFor($sectionKey);
             $send = $workflow !== null
                 ? ($this->sendMoveFor($workflow, $actor) ?? throw new EntryMoveRejectedException('target_forbidden'))
                 : null;
+            // the language sent for review, judged with the refusal on the row as it is, before any write
+            $sent = null;
             if ($workflow !== null) {
-                $refused = $this->governedRefusal($entry, $actor, $locale);
+                ['refusal' => $refused, 'sent' => $sent] = $this->governed($entry, $actor, $locale);
                 if ($refused === 'forbidden') {
                     throw new AuthorizationException(Cast::string(__('entries.move.err_forbidden')));
                 }
@@ -217,7 +229,7 @@ final readonly class MoveEntryToSection
 
             // Off the website first where the target reviews what goes on it: a live post never arrives
             // there unapproved (a post with no stage would stand at the published one).
-            $offline = $workflow !== null && in_array($entry->status, [EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value], true);
+            $offline = $workflow !== null && in_array($entry->status, self::TAKEN_OFF, true);
             if ($offline) {
                 if ($entry->status === EntryStatus::Scheduled->value) {
                     $this->statuses->unschedule($entry, $actor);
@@ -237,8 +249,8 @@ final readonly class MoveEntryToSection
                 if ($entry->workflow_state !== null) {
                     $entry->update(['workflow_state' => null]);
                 }
-                if ($entry->status === EntryStatus::Draft->value) {
-                    $this->transitions->handle($entry, $this->sendLocale($this->languages($entry), $locale), $actor, $send->key);
+                if ($sent !== null) {
+                    $this->transitions->handle($entry, $sent, $actor, $send->key);
                     $submitted = true;
                 }
             }
@@ -277,27 +289,40 @@ final readonly class MoveEntryToSection
     }
 
     /**
-     * Why a governed section may not take this post from this member, before anything is written, or
-     * null. forbidden: a scheduled or waiting post is taken off its schedule or its wait first, which is
-     * the publish right's (TransitionEntryStatus); a live one needs it already (refusalFor).
-     * languages_live: a language other than the one sent is published, so the approval of the one sent
-     * would put it live unreviewed (see the class). Reads the post's languages once.
+     * At a governed section, judged before anything is written: why it may not take this post from this
+     * member (refusal, null when it may), and the language the move sends for review (sent, null when it
+     * sends none). The one source of both for handle() and openSections(). Reads the post's languages once.
+     *
+     * sent: a post the move leaves a draft (a draft, or one it takes off the website) sends one language:
+     * the only one standing (published or waiting) when exactly one does, else the member's (sendLocale).
+     * Any other post (archived, or a retired status) sends none: it keeps its status.
+     *
+     * refusal, in order: forbidden, a scheduled or waiting post is taken off its schedule or its wait
+     * first, which is the publish right's (TransitionEntryStatus); a live one needs it already
+     * (refusalFor). languages_live, a language other than the one sent (any, when none is) stands
+     * published or waiting: the approval would put it live unreviewed (see the class).
+     *
+     * @return array{refusal: ?string, sent: ?string}
      */
-    private function governedRefusal(Entry $entry, User $actor, string $locale): ?string
+    private function governed(Entry $entry, User $actor, string $locale): array
     {
         if (in_array($entry->status, [EntryStatus::Scheduled->value, EntryStatus::Pending->value], true)
             && ! Gate::forUser($actor)->allows('publish', $entry)) {
-            return 'forbidden';
+            return ['refusal' => 'forbidden', 'sent' => null];
         }
-        $statuses = $this->languages($entry);
-        $sent = $this->sendLocale($statuses, $locale);
-        foreach ($statuses as $language => $status) {
-            if ($language !== $sent && $status === EntryStatus::Published->value) {
-                return 'languages_live';
+        $languages = $this->languages($entry);
+        $standing = array_keys(array_filter($languages, static fn (string $status): bool => in_array($status, self::STANDING, true)));
+        $sent = null;
+        if ($entry->status === EntryStatus::Draft->value || in_array($entry->status, self::TAKEN_OFF, true)) {
+            $sent = count($standing) === 1 ? $standing[0] : $this->sendLocale($languages, $locale);
+        }
+        foreach ($standing as $language) {
+            if ($language !== $sent) {
+                return ['refusal' => 'languages_live', 'sent' => $sent];
             }
         }
 
-        return null;
+        return ['refusal' => null, 'sent' => $sent];
     }
 
     /**
