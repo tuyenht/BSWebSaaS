@@ -298,16 +298,21 @@
     width: calc(44px * var(--pbx-i, 1));
     height: calc(44px * var(--pbx-i, 1));
 
+    /* the visitor's dot (sf-slider.css, board 27): white with a dark ring; the current one in the brand colour */
     & span {
         display: block;
+        box-sizing: border-box;
         width: calc(12px * var(--pbx-i, 1));
         height: calc(12px * var(--pbx-i, 1));
+        border: calc(1.5px * var(--pbx-i, 1)) solid rgb(15 23 42 / 0.7);
         border-radius: 9999px;
-        background: rgb(255 255 255 / 0.6);
+        background: #fff;
     }
 
     &[aria-current="true"] span {
+        border: calc(2px * var(--pbx-i, 1)) solid #fff;
         background: var(--color-primary, #fff);
+        box-shadow: 0 0 0 calc(1.5px * var(--pbx-i, 1)) rgb(15 23 42 / 0.7);
         transform: scale(1.25);
     }
 }

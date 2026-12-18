@@ -55,6 +55,10 @@ final class Index extends Component
     #[Url(as: 'plan', except: [])]
     public array $plans = [];
 
+    /** The list's order (CustomerDirectory::SORTS, board «Sắp xếp»); anything else reads as the default. */
+    #[Url(except: CustomerDirectory::SORT_NEW)]
+    public string $sort = CustomerDirectory::SORT_NEW;
+
     #[Url(except: '')]
     public string $after = '';
 
@@ -91,7 +95,7 @@ final class Index extends Component
     {
         $name = Str::before($property, '.');
         $this->clean();
-        if (in_array($name, ['search', 'tab', 'plans', 'per'], true)) {
+        if (in_array($name, ['search', 'tab', 'plans', 'per', 'sort'], true)) {
             $this->after = $this->before = '';
         }
         if ($name === 'per') {
@@ -100,6 +104,13 @@ final class Index extends Component
         if ($name === 'cols') {
             UserPreferences::set($this->member(), ['lists', self::PREFS, 'cols'], $this->cols);
         }
+    }
+
+    /** «Sắp xếp»: the list's order; the page goes back to the first. */
+    public function setSort(string $key): void
+    {
+        $this->sort = in_array($key, CustomerDirectory::SORTS, true) ? $key : CustomerDirectory::SORT_NEW;
+        $this->after = $this->before = '';
     }
 
     public function older(string $ulid): void
@@ -174,7 +185,7 @@ final class Index extends Component
                 $status = $this->tab === 'all' ? '' : $this->tab;
                 $narrowed = CustomerDirectory::searches($this->search) || $chosen !== [];
 
-                $page = $directory->page($this->search, $status, $chosen, $this->per, $this->after, $this->before);
+                $page = $directory->page($this->search, $status, $chosen, $this->per, $this->after, $this->before, $this->sort);
 
                 return [
                     'rows' => $page['rows'],
@@ -235,6 +246,7 @@ final class Index extends Component
         $this->plans = array_slice(array_values(array_unique(array_filter(Cast::strings($this->plans), fn (string $v): bool => $v !== '' && strlen($v) <= 64))), 0, 50);
         $this->per = in_array($this->per, CustomerDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->cols = self::known($this->cols, self::COLS);
+        $this->sort = in_array($this->sort, CustomerDirectory::SORTS, true) ? $this->sort : CustomerDirectory::SORT_NEW;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
     }
