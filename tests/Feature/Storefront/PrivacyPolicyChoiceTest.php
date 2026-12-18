@@ -2,6 +2,8 @@
 
 use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SettingsStamp;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
@@ -26,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function (): void {
     seedTenancy();
     truncateRbac();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
 });
@@ -254,4 +257,110 @@ it('reads the choice with the page\'s one settings read, the page in three queri
     });
 
     expect($counts)->toBe([1, 3, 0]);
+});
+
+/** The audit rows of the privacy-page choice on $site, oldest first: [from, to] of each. */
+function ppcAudits(int $site = 1): array
+{
+    return app(Tenancy::class)->enter($site, fn () => AuditLog::query()->where('action', 'settings.consent_policy_page.changed')
+        ->orderBy('id')->get(['meta'])->map(fn (AuditLog $row): mixed => $row->meta)->all());
+}
+
+it('leaves an audit row naming the earlier and the new page by their ulids each time the choice changes, and none when it stays', function (): void {
+    $first = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
+    $second = ppcPage([['vi', 'du-lieu', '/du-lieu']]);
+    $this->actingAs(ppcAdmin());
+
+    ppcChoose($first->ulid);
+    ppcChoose($second->ulid);
+    ppcChoose($second->ulid);
+    ppcChoose(null);
+    ppcChoose(null);
+
+    // stored as jsonb, which keeps its own key order
+    expect(ppcAudits())->toEqual([
+        ['from' => null, 'to' => $first->ulid],
+        ['from' => $first->ulid, 'to' => $second->ulid],
+        ['from' => $second->ulid, 'to' => null],
+    ]);
+});
+
+it('leaves no audit row for a refused choice', function (): void {
+    $post = ppcPage([['vi', 'bai-viet', '/bai-viet']], type: 'post');
+    $this->actingAs(ppcAdmin());
+
+    expect(fn () => ppcChoose($post->ulid))->toThrow(SettingsChangeRejected::class)
+        ->and(ppcAudits())->toBe([]);
+});
+
+it('moves «Cập nhật lần cuối» of the integrations section when the choice changes', function (): void {
+    $first = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
+    $second = ppcPage([['vi', 'du-lieu', '/du-lieu']]);
+    $admin = ppcAdmin();
+    $admin->forceFill(['name' => 'Chị Lan'])->save();
+    $this->actingAs($admin);
+    $stamp = fn (): ?array => app(Tenancy::class)->enter(1, fn (): ?array => app(SettingsStamp::class)->forSection('verification'));
+    expect($stamp())->toBeNull();
+
+    $this->travelTo('2026-12-01 08:00:00');
+    ppcChoose($first->ulid);
+    expect($stamp()['at']->toDateTimeString())->toBe('2026-12-01 08:00:00')
+        ->and($stamp()['by'])->toBe('Chị Lan');
+
+    $this->travelTo('2026-12-02 09:30:00');
+    ppcChoose($second->ulid);
+    expect($stamp()['at']->toDateTimeString())->toBe('2026-12-02 09:30:00');
+});
+
+it('refuses a published page with no published words in a language visitors can open, writing nothing', function (): void {
+    // a second language editors may write in but visitors cannot open yet
+    app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => false]));
+    $drafts = app(Tenancy::class)->enter(1, function (): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Chính sách', 'slug' => 'quy-dinh', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $entry;
+    });
+    $hiddenLanguage = ppcPage([['en', 'data-rules', '/data-rules']]);
+    $this->actingAs(ppcAdmin());
+
+    foreach ([$drafts->ulid, $hiddenLanguage->ulid] as $ulid) {
+        expect(fn () => ppcChoose($ulid))->toThrow(fn (SettingsChangeRejected $e) => expect([$e->reason, $e->field])->toBe(['choice_invalid', PrivacyPolicyLink::SETTING_KEY]));
+    }
+
+    expect(ppcStored())->toBeNull()
+        ->and(ppcAudits())->toBe([]);
+});
+
+it('takes a page published only in a second language visitors can open', function (): void {
+    ppcEnglish();
+    $enOnly = ppcPage([['en', 'data-rules', '/data-rules']]);
+    $this->actingAs(ppcAdmin());
+
+    ppcChoose($enOnly->ulid);
+
+    expect(ppcStored())->toBe(['ulid' => $enOnly->ulid]);
+});
+
+it('refuses a page past its end time that the sweep has not taken down yet, writing nothing', function (): void {
+    $expired = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->findOrFail($expired->id)->forceFill(['published_at' => now()->subDay(), 'expires_at' => now()->subMinute()])->save());
+    $this->actingAs(ppcAdmin());
+
+    expect(fn () => ppcChoose($expired->ulid))->toThrow(fn (SettingsChangeRejected $e) => expect($e->reason)->toBe('choice_invalid'))
+        ->and(ppcStored())->toBeNull()
+        ->and(ppcAudits())->toBe([]);
+});
+
+it('falls back once the chosen page passes its end time, before the sweep takes it down', function (): void {
+    ppcPage([['vi', 'chinh-sach-bao-mat', '/chinh-sach-bao-mat']]);
+    $chosen = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->findOrFail($chosen->id)->forceFill(['expires_at' => now()->addHour()])->save());
+    $this->actingAs(ppcAdmin());
+    ppcChoose($chosen->ulid);
+    expect(ppcUrl('vi'))->toBe('/quy-dinh-du-lieu');
+
+    $this->travel(2)->hours();
+
+    expect(ppcUrl('vi'))->toBe('/chinh-sach-bao-mat');
 });

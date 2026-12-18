@@ -21,9 +21,11 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * published, else in the site's default language.
  *
  * The page is the one the website chose (site setting SETTING_GROUP.SETTING_KEY, `{"ulid": …}`,
- * written by the admin's SetConsentPolicyPage) while it is still a published page of this website with
- * a published translation in one of those two languages; otherwise the page found by its
- * default-language slug (config cms.privacy_page_slugs). A choice that is gone, unpublished, in the
+ * written by the admin's SetConsentPolicyPage) while it is still showable (showable(): a published
+ * page of this website, not past its end time, with a published translation in one of those two
+ * languages); otherwise the page found by its default-language slug (config cms.privacy_page_slugs),
+ * itself published and not past its end time. A choice that is gone, unpublished, past its end time
+ * (before the sweep takes it down: the storefront already answers 404 for it, RouteResolver), in the
  * trash, a post or another website's (RLS and the site scope never return one) is passed over, never
  * an error. Nothing found → null, and the sentence shows no link. The public URL goes through
  * PathBuilder (the stored route when there is one, the composed path otherwise), so the language
@@ -59,6 +61,23 @@ final class PrivacyPolicyLink
         return is_string($ulid) && $ulid !== '' ? $ulid : null;
     }
 
+    /**
+     * Narrows $query to the pages a privacy link may point at, for a visitor whose language is one of
+     * $locales: a published page, not past its end time, with a published translation in one of them.
+     * The reader asks it of the chosen page; the writer asks it, over every language visitors can
+     * open, before it saves a choice, so a choice it accepts is one the reader follows.
+     *
+     * @param  Builder<Entry>  $query
+     * @param  list<string>  $locales
+     * @return Builder<Entry>
+     */
+    public static function showable(Builder $query, array $locales): Builder
+    {
+        return self::live($query)->whereHas('translations', fn (Builder $query) => $query
+            ->whereIn('locale', $locales)
+            ->where('status', 'published'));
+    }
+
     public function url(string $locale): ?string
     {
         if (! $this->current->hasId()) {
@@ -83,26 +102,19 @@ final class PrivacyPolicyLink
         $default = $this->locales->default();
         $locales = array_values(array_unique([$locale, $default]));
 
-        $bySlug = static fn (Builder $query): Builder => $query->whereHas('translations', fn (Builder $query) => $query
+        $bySlug = static fn (Builder $query): Builder => self::live($query)->whereHas('translations', fn (Builder $query) => $query
             ->where('locale', $default)
             ->where('status', 'published')
             ->whereIn('slug', $slugs));
 
-        $query = Entry::query()
-            ->select(['id', 'type', 'parent_id'])
-            ->where('type', 'page')
-            ->where('status', 'published');
+        $query = Entry::query()->select(['id', 'type', 'parent_id']);
 
         if ($chosen === null) {
             $query->where($bySlug);
         } else {
             // the chosen page when it can still be shown in one of the two languages, else the slug page
             $query->where(static fn (Builder $query): Builder => $query
-                ->where(static fn (Builder $query): Builder => $query
-                    ->where('ulid', $chosen)
-                    ->whereHas('translations', fn (Builder $query) => $query
-                        ->whereIn('locale', $locales)
-                        ->where('status', 'published')))
+                ->where(static fn (Builder $query): Builder => self::showable($query->where('ulid', $chosen), $locales))
                 ->when($slugs !== [], static fn (Builder $query): Builder => $query->orWhere($bySlug)))
                 ->orderByRaw('(ulid = ?) desc', [$chosen]);
         }
@@ -138,5 +150,20 @@ final class PrivacyPolicyLink
         }
 
         return null;
+    }
+
+    /**
+     * A published page still on the website: its end time («Gỡ khỏi website lúc») not come yet, as
+     * RouteResolver serves it.
+     *
+     * @param  Builder<Entry>  $query
+     * @return Builder<Entry>
+     */
+    private static function live(Builder $query): Builder
+    {
+        return $query
+            ->where('type', 'page')
+            ->where('status', 'published')
+            ->where(static fn (Builder $query): Builder => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()));
     }
 }

@@ -61,8 +61,9 @@ final class SettingsSections
         // the ownership codes and the website-wide tracking choices; the tools (site_integrations) hold tokens, so a reset keeps them.
         // The tracking choices go back to their defaults rather than away: a page reads the website's Google tools only where
         // that row exists (Storefront\Tracking\GoogleTag), so deleting it would silence every tag of a tool still switched on.
+        // The chosen privacy page (its own row, SetConsentPolicyPage) is deleted: the page found by its usual slug comes back.
         'verification' => [
-            'settings' => [['storefront', 'verification'], ['tracking', 'config']],
+            'settings' => [['storefront', 'verification'], ['tracking', 'config'], ['tracking', 'consent_policy_page']],
             'defaults' => ['tracking.config' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]],
         ],
         // The mode, and the phone menu's products tab (one key of the header setting) saved on the same page.
