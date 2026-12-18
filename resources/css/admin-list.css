@@ -558,11 +558,11 @@
         align-items: center;
         gap: 0.25rem;
         padding: 1px 0.5rem;
-        border: 1px solid var(--color-accent);
+        border: 1px solid var(--color-primary-text);
         border-radius: 0.75rem;
-        background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
-        color: var(--color-accent);
-        font-size: calc(0.75rem + var(--user-text-boost));
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+        color: var(--color-primary-text);
+        font-size: var(--text-caption);
         font-weight: 600;
         line-height: 1.5;
         white-space: nowrap;
@@ -571,7 +571,7 @@
     .list-tl > .list-home {
         flex: none;
         margin-inline-start: 0.5rem;
-        margin-top: max(0px, calc((var(--list-tap) - (0.75rem + var(--user-text-boost)) * 1.5 - 4px) / 2));
+        margin-top: max(0px, calc((var(--list-tap) - var(--text-caption) * 1.5 - 4px) / 2));
     }
 
     .list-m[data-for='home'] {
