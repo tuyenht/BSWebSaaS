@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\ProductImage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -1251,7 +1252,7 @@ it('names the two own sources as board 13 does: «Ảnh trong máy» and «Chụ
     $user = pickerManager(['media.upload']);
     app()->setLocale('vi');
     $label = fn (string $html, string $key): string => trim((string) HTMLDocument::createFromString($html, LIBXML_NOERROR)
-        ->querySelector('button[wire\\:key="mp-src-'.$key.'"] > span:last-child')?->textContent);
+        ->querySelector('button[data-mp-big="'.$key.'"]')?->textContent);
 
     app(Tenancy::class)->enter(1, function () use ($user, $label): void {
         $page = Livewire::actingAs($user)->test(Editor::class)
@@ -1265,5 +1266,128 @@ it('names the two own sources as board 13 does: «Ảnh trong máy» and «Chụ
         $pane = $page->call('openPickerSource', 'device')->html();
         expect(HTMLDocument::createFromString($pane, LIBXML_NOERROR)->querySelector('[data-picker-root]')?->textContent)->toContain('Ảnh trong máy')
             ->not->toContain('Thiết bị của tôi');
+    });
+});
+
+it('draws board 13\'s source screen: two big buttons, the narrow-box line and only the six clouds in the grid', function (): void {
+    $user = pickerManager(['media.upload']);
+    app()->setLocale('vi');
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $html = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->call('setPickerTab', 'upload')
+            ->html();
+        $doc = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+        $device = $doc->querySelector('button[data-mp-big="device"]');
+        $camera = $doc->querySelector('button[data-mp-big="camera"]');
+        expect($device?->getAttribute('wire:click'))->toBe("openPickerSource('device')")
+            ->and($camera?->getAttribute('wire:click'))->toBe("openPickerSource('camera')")
+            ->and($device?->hasAttribute('disabled'))->toBeFalse()
+            ->and($camera?->hasAttribute('disabled'))->toBeFalse()
+            // the two buttons come before the drop block, and the line under them is the board's
+            ->and($doc->querySelector('.mp-mob > button[data-mp-big="device"] + button[data-mp-big="camera"]'))->not->toBeNull()
+            ->and(trim((string) $doc->querySelector('.mp-mob > .mp-mobnote')?->textContent))->toBe('Hoặc lấy từ nguồn khác bên dưới')
+            ->and(trim((string) $doc->querySelector('.mp-dnd')?->textContent))->toContain('Kéo & thả ảnh vào đây', 'hoặc lấy từ nguồn khác bên dưới')
+            ->and($html)->not->toContain('quickInput')
+            ->and($html)->not->toContain('chọn tệp');
+
+        // the grid is announced as the list «Nguồn ảnh»: one list item per cloud, each an inert button
+        $grid = $doc->querySelector('.mp-srcstrip');
+        $items = iterator_to_array($doc->querySelectorAll('.mp-srcstrip > [role="listitem"]'));
+        expect($grid?->getAttribute('role'))->toBe('list')
+            ->and($grid?->getAttribute('aria-label'))->toBe('Nguồn ảnh')
+            ->and($grid?->children->length)->toBe(count($items))
+            ->and(array_map(fn ($i): string => (string) $i->getAttribute('wire:key'), $items))
+            ->toBe(['mp-src-dropbox', 'mp-src-gdrive', 'mp-src-gphotos', 'mp-src-onedrive', 'mp-src-unsplash', 'mp-src-box'])
+            ->and(array_map(fn ($i): bool => (bool) $i->firstElementChild?->matches('button[disabled]'), $items))
+            ->toBe(array_fill(0, 6, true));
+    });
+});
+
+it('refuses the «Chụp ảnh» pane to a view-only actor (a shot writes real media)', function (): void {
+    $user = pickerManager(); // media.view only
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->call('openPickerSource', 'camera')
+            ->assertStatus(403);
+    });
+});
+
+it('opens the «Chụp ảnh» pane with the board\'s viewfinder, buttons and script hooks, and the uploader it hands shots to still reports to the library', function (): void {
+    $user = pickerManager(['media.upload']);
+    app()->setLocale('vi');
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->call('setPickerTab', 'upload')
+            ->call('openPickerSource', 'camera')
+            ->assertSet('pickerSource', 'camera');
+        $doc = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR);
+        $pane = $doc->querySelector('[data-picker-camera]');
+
+        expect($pane?->getAttribute('x-data'))->toBe('pickerCamera')
+            ->and($pane?->hasAttribute('wire:ignore'))->toBeTrue()
+            ->and(trim((string) $doc->querySelector('[data-cam-wait] > span')?->textContent))->toBe('Đang xem trước máy ảnh…')
+            ->and($doc->querySelector('[data-cam-switch]')?->getAttribute('aria-label'))->toBe('Đổi camera')
+            ->and($doc->querySelector('[data-cam-shoot]')?->getAttribute('aria-label'))->toBe('Chụp')
+            ->and($doc->querySelector('[data-cam-shoot]')?->getAttribute('class'))->toContain('mp-cam-shoot')
+            ->and($doc->querySelector('button[aria-label="Bộ đếm giờ"]')?->hasAttribute('disabled'))->toBeTrue()
+            ->and(trim((string) $doc->querySelector('.mp-cam-shots-h')?->textContent))->toBe('Ảnh đã chụp')
+            // the hooks resources/js/media-picker-camera.js reads; until the camera is on, the live
+            // badge and the video stay hidden and «Đổi camera» is off (it turns on with 2+ cameras)
+            ->and($doc->querySelector('[data-picker-camera] video[data-cam-video][playsinline][muted]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-live]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-wait][role="status"]'))->not->toBeNull()
+            ->and($doc->querySelector('[data-picker-camera] button[data-cam-switch]')?->hasAttribute('disabled'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-shots]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($doc->querySelector('[data-picker-camera] [data-cam-row] > button[data-cam-add]'))->not->toBeNull()
+            // the pane sits inside the picker root whose `shut` the island watches to turn the camera off
+            ->and($doc->querySelector('[data-picker-root] [data-picker-camera]'))->not->toBeNull();
+
+        // one state at a time, the live one first; each with the board's words and buttons
+        $text = fn (string $selector): string => trim((string) preg_replace('/\s+/u', ' ', (string) $doc->querySelector($selector)?->textContent));
+        $hidden = [];
+        foreach ($doc->querySelectorAll('[data-picker-camera] > [data-cam-state]') as $state) {
+            $hidden[$state->getAttribute('data-cam-state')] = $state->hasAttribute('hidden');
+        }
+        expect($hidden)->toBe(['live' => false, 'shot' => true, 'denied' => true, 'none' => true])
+            ->and($doc->querySelector('[data-cam-add]')?->getAttribute('aria-label'))->toBe('Chụp thêm ảnh')
+            ->and($text('[data-cam-state="shot"]'))->toBe('Ảnh vừa chụp Ảnh sẽ tải lên Thư viện như ảnh chọn từ máy (cùng giới hạn 10 MB và cùng bước kiểm tra). Chụp lại Dùng ảnh này')
+            ->and($text('[data-cam-state="shot"] button[data-cam-retake]'))->toBe('Chụp lại')
+            ->and($text('[data-cam-state="shot"] button[data-cam-use]'))->toBe('Dùng ảnh này')
+            ->and($doc->querySelector('[data-cam-state="shot"] img[data-cam-photo]'))->not->toBeNull()
+            ->and($text('[data-cam-state="denied"] > [role="alert"]'))->toBe('Chưa được dùng máy ảnh Trình duyệt đang chặn máy ảnh cho trang này. Bấm biểu tượng ổ khóa cạnh địa chỉ trang, chọn cho phép Máy ảnh rồi bấm Thử lại. Hoặc chọn ảnh có sẵn trong máy. Thử lại Ảnh trong máy')
+            ->and($text('[data-cam-state="denied"] button[data-cam-retry]'))->toBe('Thử lại')
+            ->and($text('[data-cam-state="none"] > [role="status"]'))->toBe('Máy này không có máy ảnh Không tìm thấy máy ảnh trên thiết bị. Chụp bằng điện thoại rồi chọn «Ảnh trong máy», hoặc lấy ảnh từ nguồn khác. Ảnh trong máy');
+        foreach (['denied', 'none'] as $state) {
+            expect($text('[data-cam-state="'.$state.'"] button[wire\\:click="openPickerSource(\'device\')"]'))->toBe('Ảnh trong máy');
+        }
+
+        // the island hands the shot to the device pane's uploader, which reports the batch as usual
+        $page->call('openPickerSource', 'device')
+            ->assertSet('pickerSource', 'device')
+            ->dispatch('media-uploaded')
+            ->assertSet('pickerTab', 'library')
+            ->assertSet('pickerSource', null);
+    });
+});
+
+it('lets the «Ảnh trong máy» file input offer exactly the types the server accepts', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $html = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->call('setPickerTab', 'upload')
+            ->call('openPickerSource', 'device')
+            ->html();
+
+        expect(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('input[data-input]')?->getAttribute('accept'))
+            ->toBe(implode(',', array_keys(UploadMedia::MIME_EXT)));
     });
 });
