@@ -268,6 +268,10 @@ it('prints the day the emails come back as day and month, in the reader\'s langu
     expect(ltsPage($owner))->toContain('tạm dừng đến ngày 01/12.');
     $owner->forceFill(['preferences' => ['locale' => 'en']])->save();
     expect(ltsPage($owner->fresh() ?? $owner))->toContain('pause until Dec 1.')->not->toContain('01/12');
+    foreach (['ja', 'zh'] as $locale) {
+        $owner->forceFill(['preferences' => ['locale' => $locale]])->save();
+        expect(ltsPage($owner->fresh() ?? $owner))->toContain('12月1日')->not->toContain('01/12');
+    }
 });
 
 it('keeps the owner\'s page on a trial website within the inbox budget, warm and cold', function (): void {
