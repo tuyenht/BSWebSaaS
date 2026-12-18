@@ -5,21 +5,20 @@ namespace App\Modules\Admin\Livewire\Platform\Audit;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
-use App\Modules\Tenancy\Registry\FeatureRegistry;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
@@ -40,11 +39,13 @@ use Livewire\Component;
  * - The "Người làm" choices come from the newest rows that match the other filters, not from a
  *   scan of the whole table; the Website choices are searched by name.
  *
- * Search ignores diacritics and case, and looks at the action's sentence, the people's names and
- * emails, the website's name, the IP address and the row's details.
+ * The search, the filters and the order are an AuditLogFilter, shared with the download.
  *
- * The platform super-admin also gets "Dọn nhật ký" (CleanupDialog, which checks that again on every
- * request); a month deleted there brings the list back to its first page, where its own row is.
+ * The head's main button «Tải về bảng tính (CSV)» downloads the rows the search and filters select,
+ * in the order shown (AuditExportController); it stays, locked with why, when there is no row or
+ * during a support session. The platform super-admin also gets "Dọn nhật ký" in the head's ⋮
+ * (CleanupDialog, which checks that again on every request); a month deleted there brings the list
+ * back to its first page, where its own row is.
  */
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
@@ -55,14 +56,14 @@ final class Index extends Component
     public const array PER_PAGE = [10, 20, 50];
 
     /** The "Thời gian" choices; RANGE means the two dates below them are in use. */
-    public const array WHEN = ['', 'today', '7', '30', '90'];
+    public const array WHEN = AuditLogFilter::WHEN;
 
-    public const string RANGE = 'range';
+    public const string RANGE = AuditLogFilter::RANGE;
 
     /** The order of the list: newest first (default) or oldest first. */
-    public const string SORT_NEW = 'new';
+    public const string SORT_NEW = AuditLogFilter::SORT_NEW;
 
-    public const string SORT_OLD = 'old';
+    public const string SORT_OLD = AuditLogFilter::SORT_OLD;
 
     /** The "Người làm" choices are the people on this many newest matching rows. */
     public const int PEOPLE_SAMPLE = 500;
@@ -70,15 +71,7 @@ final class Index extends Component
     public const int SITE_CHOICES = 20;
 
     /** The value of the "Nền tảng" choice under Website: rows with no website. */
-    public const string NO_SITE = 'platform';
-
-    private const int SEARCH_MAX = 100;
-
-    /** At most this many people or websites can be chosen at once. */
-    private const int CHOSEN_MAX = 50;
-
-    /** The details searched: those the screen shows as written text (AuditEntryView). */
-    private const string SEARCHED_DETAILS = "concat_ws(' ', meta->>'reason', meta->>'hostname', meta->>'role', meta->>'name', meta->>'member', meta->>'was', meta->>'value')";
+    public const string NO_SITE = AuditLogFilter::NO_SITE;
 
     #[Url]
     public string $q = '';
@@ -133,13 +126,7 @@ final class Index extends Component
 
     public function boot(): void
     {
-        $user = auth()->user();
-        $platform = app(PlatformAccess::class);
-
-        abort_unless(
-            $user instanceof User && ($platform->isSuperAdmin($user) || $platform->can($user, 'platform.audit.view')),
-            403,
-        );
+        abort_unless(AuditLogFilter::mayRead(auth()->user()), 403);
     }
 
     public function updated(string $property): void
@@ -150,7 +137,7 @@ final class Index extends Component
         }
         if ($name === 'from' || $name === 'to') {
             // no preset radio stays checked while the dates decide
-            $this->when = self::dateOr($this->from) !== '' || self::dateOr($this->to) !== '' ? self::RANGE : '';
+            $this->when = AuditLogFilter::dateOr($this->from) !== '' || AuditLogFilter::dateOr($this->to) !== '' ? self::RANGE : '';
         }
         if (in_array($name, ['q', 'groups', 'sites', 'people', 'when', 'from', 'to', 'support', 'session', 'per'], true)) {
             $this->firstPage();
@@ -165,13 +152,13 @@ final class Index extends Component
 
     public function older(string $ulid): void
     {
-        $this->after = self::ulidOr($ulid);
+        $this->after = AuditLogFilter::ulidOr($ulid);
         $this->before = '';
     }
 
     public function newer(string $ulid): void
     {
-        $this->before = self::ulidOr($ulid);
+        $this->before = AuditLogFilter::ulidOr($ulid);
         $this->after = '';
     }
 
@@ -234,7 +221,7 @@ final class Index extends Component
 
     public function openDetail(string $ulid): void
     {
-        $this->open = self::ulidOr($ulid);
+        $this->open = AuditLogFilter::ulidOr($ulid);
     }
 
     public function closeDetail(): void
@@ -277,6 +264,8 @@ final class Index extends Component
             'siteTime' => app(SiteTime::class),
             'filtering' => $this->filtering(),
             'canPurge' => $this->canPurge(),
+            'exportLock' => $this->exportLock($data['rows']->isEmpty()),
+            'exportUrl' => route('platform.audit.export', $this->filter()->toQuery()),
         ]);
         $view->title(__('admin.platform_audit'));
 
@@ -380,14 +369,10 @@ final class Index extends Component
 
         // `older` and `newer` are the next and the previous page of the order in force: in the
         // oldest-first order the next page lies on the greater side of the anchor.
-        $ascending = ($this->sort === self::SORT_OLD) !== $newer;
+        $ascending = $this->filter()->ascending() !== $newer;
         $direction = $ascending ? 'asc' : 'desc';
         $rows = (clone $query)
-            // The plain bound on created_at repeats the row comparison so the planner can skip the
-            // months of the log on the far side of the anchor (it does not prune on a row value).
-            ->when($anchor !== null, fn (Builder $w) => $w
-                ->where('created_at', $ascending ? '>=' : '<=', $anchor?->getRawOriginal('created_at'))
-                ->whereRaw('(created_at, id) '.($ascending ? '>' : '<').' (?, ?)', [$anchor?->getRawOriginal('created_at'), $anchor?->getKey()]))
+            ->when($anchor !== null, fn (Builder $w) => AuditLogFilter::past($w, Cast::string($anchor?->getRawOriginal('created_at')), Cast::int($anchor?->getKey()), $ascending))
             ->orderBy('created_at', $direction)->orderBy('id', $direction)->limit($this->per + 1)
             ->get(['id', 'ulid', 'created_at', 'action', 'actor_id', 'actor_label', 'impersonator_id', 'impersonator_label',
                 'site_id', 'ip_address', 'user_agent', 'meta', 'support_session_ulid']);
@@ -415,96 +400,19 @@ final class Index extends Component
     }
 
     /**
-     * Every chosen filter as one query.
+     * Every chosen filter as one query (the same one the download reads).
      *
      * @return Builder<AuditLog>
      */
     private function filtered(AuditCatalog $catalog, bool $skipPeople = false): Builder
     {
-        $query = AuditLog::query();
-
-        if ($this->groups !== []) {
-            $query->whereIn('action', $catalog->codesIn($this->groups));
-        }
-
-        if ($this->sites !== []) {
-            $ids = Site::query()->whereIn('ulid', $this->sites)->pluck('id')->all();
-            $platform = in_array(self::NO_SITE, $this->sites, true);
-            $query->where(fn (Builder $w) => $w->whereIn('site_id', $ids)->when($platform, fn (Builder $o) => $o->orWhereNull('site_id')));
-        }
-
-        if (! $skipPeople && $this->people !== []) {
-            $ids = User::query()->whereIn('ulid', $this->people)->pluck('id')->all();
-            $query->where(fn (Builder $w) => $w->whereIn('actor_id', $ids)->orWhereIn('impersonator_id', $ids));
-        }
-
-        [$start, $end] = $this->period();
-        $query->when($start !== null, fn (Builder $w) => $w->where('created_at', '>=', $start))
-            ->when($end !== null, fn (Builder $w) => $w->where('created_at', '<', $end));
-
-        if ($this->support) {
-            // written exactly as the partial index for "Chỉ thao tác hỗ trợ" will be, so it can serve it
-            $query->whereRaw("(impersonator_id IS NOT NULL OR action LIKE 'support.%')");
-        }
-
-        if ($this->session !== '') {
-            $query->where('support_session_ulid', $this->session);
-        }
-
-        $needle = VietnameseFold::text(trim($this->q));
-        if ($needle !== '') {
-            $like = VietnameseFold::like($needle);
-            $codes = $catalog->codesMatching($needle);
-            // plan features are stored by key and shown by name: search the name (of those staff may see)
-            $features = array_keys(array_filter(FeatureRegistry::listed(), fn (array $f): bool => str_contains(VietnameseFold::text($f['name']), $needle)));
-            // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
-            // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
-            $users = fn () => User::query()->select('id')
-                ->where(fn (Builder $w) => $w->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like])->orWhereRaw('lower(email) LIKE ?', [$like]));
-            $sites = Site::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
-
-            $query->where(function (Builder $w) use ($like, $codes, $features, $users, $sites): void {
-                $w->whereRaw(VietnameseFold::sql("coalesce(actor_label, '')").' LIKE ?', [$like])
-                    ->orWhereRaw(VietnameseFold::sql("coalesce(impersonator_label, '')").' LIKE ?', [$like])
-                    ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [addcslashes(trim($this->q), '\\%_').'%'])
-                    // the values of the details the screen shows, not their keys ("reason" itself finds
-                    // nothing) and not the hidden ones (ids, codes); `->>` on a row stored as `[]` is NULL
-                    ->orWhereRaw(VietnameseFold::sql(self::SEARCHED_DETAILS).' LIKE ?', [$like])
-                    ->orWhereIn('actor_id', $users())->orWhereIn('impersonator_id', $users())
-                    ->orWhereIn('site_id', $sites);
-                if ($codes !== []) {
-                    $w->orWhereIn('action', $codes);
-                }
-                if ($features !== []) {
-                    $w->orWhereIn(DB::raw("meta->>'feature'"), $features);
-                }
-            });
-        }
-
-        return $query;
+        return $this->filter()->query($catalog, $skipPeople);
     }
 
-    /**
-     * The chosen time span as UTC bounds [start, end), days counted in the platform's zone.
-     *
-     * @return array{0: CarbonImmutable|null, 1: CarbonImmutable|null}
-     */
-    private function period(): array
+    /** The search, filters and order in force, as the list and its download read them. */
+    private function filter(): AuditLogFilter
     {
-        $zone = app(SiteTime::class)->zone();
-        $today = CarbonImmutable::now($zone)->startOfDay();
-
-        if ($this->when !== '' && $this->when !== self::RANGE) {
-            $start = $this->when === 'today' ? $today : $today->subDays(Cast::int($this->when) - 1);
-
-            return [$start->utc(), null];
-        }
-
-        $day = fn (string $date): ?CarbonImmutable => $date === '' ? null : CarbonImmutable::parse($date, $zone)->startOfDay();
-        $start = $day($this->from);
-        $end = $day($this->to)?->addDay();
-
-        return [$start?->utc(), $end?->utc()];
+        return AuditLogFilter::of($this->q, $this->groups, $this->sites, $this->people, $this->when, $this->from, $this->to, $this->support, $this->session, $this->sort);
     }
 
     /**
@@ -531,6 +439,19 @@ final class Index extends Component
         return $choices;
     }
 
+    /**
+     * Why the download is off, or null: never during a support session (the server refuses it too),
+     * and not while the search and filters select no row (an empty list or one that failed to load).
+     */
+    private function exportLock(bool $empty): ?string
+    {
+        if (app(SupportSession::class)->active()) {
+            return 'support';
+        }
+
+        return $empty ? 'empty' : null;
+    }
+
     private function canPurge(): bool
     {
         $user = auth()->user();
@@ -547,49 +468,25 @@ final class Index extends Component
     /** Public properties come from the browser: keep only values the screen knows. */
     private function clean(): void
     {
-        $this->q = mb_substr($this->q, 0, self::SEARCH_MAX);
-        $this->groups = array_values(array_intersect(array_keys(AuditCatalog::GROUPS), $this->strings($this->groups)));
-        $this->sites = array_slice(array_values(array_filter($this->strings($this->sites), fn (string $v): bool => $v === self::NO_SITE || Str::isUlid($v))), 0, self::CHOSEN_MAX);
-        $this->people = array_slice(array_values(array_filter($this->strings($this->people), fn (string $v): bool => Str::isUlid($v))), 0, self::CHOSEN_MAX);
-        $this->from = self::dateOr($this->from);
-        $this->to = self::dateOr($this->to);
-        if ($this->from !== '' && $this->to !== '' && $this->from > $this->to) {
-            // dates picked the wrong way round mean the same span
-            [$this->from, $this->to] = [$this->to, $this->from];
-        }
-        $ranged = $this->from !== '' || $this->to !== '';
-        $this->when = $ranged ? self::RANGE : (in_array($this->when, self::WHEN, true) ? $this->when : '');
-        $this->session = self::ulidOr($this->session);
-        $this->sort = $this->sort === self::SORT_OLD ? self::SORT_OLD : self::SORT_NEW;
-        $this->after = self::ulidOr($this->after);
-        $this->before = self::ulidOr($this->before);
+        $filter = $this->filter();
+        $this->q = $filter->q;
+        $this->groups = $filter->groups;
+        $this->sites = $filter->sites;
+        $this->people = $filter->people;
+        $this->when = $filter->when;
+        $this->from = $filter->from;
+        $this->to = $filter->to;
+        $this->session = $filter->session;
+        $this->sort = $filter->sort;
+        $this->after = AuditLogFilter::ulidOr($this->after);
+        $this->before = AuditLogFilter::ulidOr($this->before);
         $this->per = in_array($this->per, self::PER_PAGE, true) ? $this->per : 20;
-        $this->siteQuery = mb_substr($this->siteQuery, 0, self::SEARCH_MAX);
-        $this->open = self::ulidOr($this->open);
-    }
-
-    /**
-     * @param  array<mixed>  $values
-     * @return list<string>
-     */
-    private function strings(array $values): array
-    {
-        return array_values(array_unique(array_filter($values, 'is_string')));
+        $this->siteQuery = mb_substr($this->siteQuery, 0, AuditLogFilter::SEARCH_MAX);
+        $this->open = AuditLogFilter::ulidOr($this->open);
     }
 
     private function firstPage(): void
     {
         $this->after = $this->before = '';
-    }
-
-    private static function ulidOr(string $value): string
-    {
-        return Str::isUlid($value) ? $value : '';
-    }
-
-    /** "2026-10-08" as the date field sends it, a real day; anything else is dropped. */
-    private static function dateOr(string $value): string
-    {
-        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : '';
     }
 }

@@ -1,6 +1,12 @@
 <?php
 
 use App\Modules\Admin\Errors\ErrorReference;
+use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -16,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Js;
+use Illuminate\Support\Str;
 
 /*
  * The admin's error pages (design board 25 "Trang lỗi quản trị"): every fault on the admin plane
@@ -290,6 +297,18 @@ it('opens the sign-in straight from the ended-session dialog, still coming back 
         ->assertSessionMissing('url.intended');
 });
 
+it('opens the sign-in with no page to come back to after «Xoá và thoát», which sends no `to`', function (): void {
+    $this->get('http://a.test/admin/session-expired?signin=1')
+        ->assertRedirect(route('admin.login'))
+        ->assertSessionMissing('url.intended');
+
+    // nor one left from earlier (a page opened after the session ended)
+    $this->withSession(['url.intended' => 'http://a.test/admin/entries/e1/edit'])
+        ->get('http://a.test/admin/session-expired?signin=1')
+        ->assertRedirect(route('admin.login'))
+        ->assertSessionMissing('url.intended');
+});
+
 it('keeps the query of the page to come back to (a list\'s filter, the trash tab)', function (): void {
     $this->get('http://a.test/admin/session-expired?to='.urlencode('/admin/content?tab=trash&q=b%C3%A0n'))
         ->assertOk()
@@ -434,6 +453,58 @@ it('puts the session guard and the expired address in the admin frame', function
         ->assertSee(e(__('errors.warn.title')), false);
 });
 
+it('draws the session dialog\'s steps for text kept on this device, the exit asking the server first', function (): void {
+    $member = errorMember();
+
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin')->assertOk()->getContent();
+    $start = (int) strpos($html, 'id="te-w-t"');
+    $dialog = substr($html, $start, (int) strpos($html, 'x-ref="logoutForm"') - $start);
+    // the exit asks the session's state, then signs out through the user menu's own address
+    foreach (['state' => route('admin.session.state'), 'logout' => route('admin.logout')] as $key => $address) {
+        expect($html)->toContain(substr(Js::from([$key => $address])->toHtml(), strlen("JSON.parse('{"), -strlen("}')")));
+    }
+
+    expect($dialog)
+        // the second button: "Đăng xuất" before the end, «Xoá chữ và thoát» after it only when text is kept
+        ->toContain('<template x-if="! ended || kept">')
+        ->toContain('x-on:click="secondary()"')
+        ->toContain(e(__('errors.warn.wipe_exit')))
+        ->not->toContain('x-on:click="logout()"')
+        // the line says the text is kept only when it is
+        ->toContain('x-show="ended && ! kept">'.e(__('errors.warn.ended_line')).'</span>')
+        ->toContain('x-show="ended && kept">'.e(__('errors.warn.ended_line_kept')).'</span>')
+        // the step that asks: «Quay lại» takes the focus, the red button clears
+        ->toContain('<template x-if="asking">')
+        ->toContain(e(__('errors.warn.wipe_ask')))
+        ->toContain(e(__('errors.warn.wipe_exit_ask')))
+        ->toContain(e(__('errors.warn.wipe_exit_note')))
+        ->toContain('x-on:click="wipe()"')
+        ->toContain(e(__('errors.warn.wipe_exit_go')))
+        // busy while the exit waits for the server; nothing changes how it looks
+        ->toContain('x-on:click="wipe()" x-bind:aria-busy="exiting ? \'true\' : null"')
+        ->toContain(e(__('admin.back')));
+    // a failed exit is said to a screen reader, in the member's language
+    expect($html)->toContain(substr(Js::from(['exitFailed' => __('errors.warn.wipe_exit_failed')])->toHtml(), strlen("JSON.parse('{"), -strlen("}')")));
+    expect(substr_count($dialog, 'data-te-first="data-te-first"'))->toBe(2); // one per step, each step in its own x-if
+    expect(preg_match('/<button[^>]*data-te-first[^>]*x-on:click="back\(\)"|<button[^>]*x-on:click="back\(\)"[^>]*data-te-first/', $dialog))->toBe(1);
+    // «Quay lại» is described by the question, so a screen reader says it as the step appears
+    expect(preg_match('/<button[^>]*aria-describedby="te-w-d"[^>]*x-on:click="back\(\)"/', $dialog))->toBe(1);
+});
+
+it('leaves a place on the sign-in for the one-time «text cleared» notice, read in the browser only', function (): void {
+    $this->get('http://a.test/admin/login')->assertOk()
+        ->assertSee('style="margin-bottom:14px;display:none" x-data="bsWiped" x-show="on || false" wire:ignore.self>'.e(__('errors.warn.wiped')).'</div>', false);
+});
+
+it('shows a step\'s confirmation in that box over the «text cleared» notice when both arrive', function (): void {
+    // a password reset finished in this tab after «Xoá và thoát»: the box says the reset worked (the
+    // flag is still read and dropped, so the cleared-text words do not come back later)
+    $done = __('auth.reset_done');
+    $this->withSession(['status' => $done])->get('http://a.test/admin/login')->assertOk()
+        ->assertSee('style="margin-bottom:14px" x-data="bsWiped" x-show="on || true" wire:ignore.self>'.e($done).'</div>', false)
+        ->assertDontSee(e(__('errors.warn.wiped')), false);
+});
+
 it('leaves the session-ending dialog out while support is signed in as the member', function (): void {
     $member = errorMember();
     $staff = User::factory()->create();
@@ -458,6 +529,109 @@ it('keeps the session alive for a member and not for a guest', function (): void
     $this->actingAs($member)->post('http://a.test/admin/session/ping')->assertNoContent();
     auth()->logout();
     $this->post('http://a.test/admin/session/ping')->assertRedirect('http://a.test/admin/login');
+});
+
+it('tells «Xoá và thoát» whether the session is still signed in here, with the form token only then', function (): void {
+    $member = errorMember();
+    $url = 'http://a.test/admin/session/state';
+
+    // a guest: an answer, not a redirect to the sign-in, with or without asking for JSON
+    $this->get($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
+    $this->getJson($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null])
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $this->getJson($url)->headers->get('Cache-Control'))->toContain('no-store');
+
+    // signed in: the session's own form token, which the sign-out request then carries
+    $answer = $this->actingAs($member)->getJson($url)->assertOk()->assertJson(['signedIn' => true]);
+    expect($answer->json('token'))->toBe(session()->token())->not->toBe('');
+    expect((string) $answer->headers->get('Cache-Control'))->toContain('no-store');
+    $this->post('http://a.test/admin/logout', ['_token' => $answer->json('token')])->assertRedirect(route('admin.login'));
+    expect(auth()->check())->toBeFalse();
+    $this->getJson($url)->assertExactJson(['signedIn' => false, 'token' => null]);
+});
+
+it('limits how often the session\'s state can be asked, like the other small requests of the admin', function (): void {
+    foreach (['admin.session.state', 'platform.session.state'] as $name) {
+        expect(Route::getRoutes()->getByName($name)?->gatherMiddleware())->toContain('throttle:60,1,session-state');
+    }
+});
+
+it('answers anyone signed in on this website\'s host as signed in, member or not, and lets them sign out', function (): void {
+    // a member of another website only, or a member whose role here was taken away while signed in:
+    // still a session to end, so the exit gets its own token and the sign-out takes it
+    $other = User::factory()->create();
+    app(Tenancy::class)->enter(2, fn () => grantRole($other, 'editor', ['entries.view']));
+    app(TeamContext::class)->forget();
+    $url = 'http://a.test/admin/session/state';
+
+    $answer = $this->actingAs($other)->getJson($url)->assertOk()->assertJson(['signedIn' => true]);
+    expect($answer->json('token'))->toBe(session()->token())->not->toBe('');
+    $this->get('http://a.test/admin')->assertForbidden(); // still no admin page here
+    $this->post('http://a.test/admin/logout', ['_token' => $answer->json('token')])->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+    $this->getJson($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
+});
+
+it('signs a member out from the user menu as before, and leaves the sign-out open to anyone signed in, whatever the website\'s state or the address', function (): void {
+    $member = errorMember();
+    $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+
+    // a guest is sent to the sign-in, as before
+    $this->post('http://a.test/admin/logout')->assertRedirect('http://a.test/admin/login');
+
+    $logout = Route::getRoutes()->getByName('admin.logout')?->gatherMiddleware() ?? [];
+    expect($logout)->toContain('auth', 'auth.session', SetCurrentSite::class, EnforceSupportSession::class, TrackSignedInDevice::class)
+        ->not->toContain('tenant.member', ResumePausedSite::class, RecordAdminVisit::class, RestrictAdminAddress::class, 'site.active', 'site.active:paused');
+    $console = Route::getRoutes()->getByName('platform.logout')?->gatherMiddleware() ?? [];
+    expect($console)->toContain('auth', 'auth.session', TrackSignedInDevice::class)
+        ->not->toContain('platform', RequireConsoleAuthenticator::class);
+
+    // a website that is no longer open still lets its signed-in member out
+    siteStatus('suspended');
+    $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+});
+
+it('answers on the console for anyone signed in there, operator or not, and lets them sign out', function (): void {
+    $platform = 'http://'.config('tenancy.platform_host');
+    $operator = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    $this->getJson($platform.'/session/state')->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
+    $this->actingAs($operator)->getJson($platform.'/session/state')->assertOk()->assertJson(['signedIn' => true]);
+    auth()->logout();
+
+    // no platform role (taken away while signed in): still a session to end
+    $answer = $this->actingAs(errorMember())->getJson($platform.'/session/state')->assertOk()->assertJson(['signedIn' => true]);
+    expect($answer->json('token'))->toBe(session()->token());
+    $this->post($platform.'/logout', ['_token' => $answer->json('token')])->assertRedirect(route('platform.login'));
+    $this->assertGuest();
+    $this->getJson($platform.'/session/state')->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
+});
+
+it('changes nothing when asked for the session\'s state, and no other website can read it', function (): void {
+    $member = errorMember();
+    $writes = [];
+    DB::listen(function ($query) use (&$writes): void {
+        if (preg_match('/^\s*(insert|update|delete)\b/i', $query->sql) === 1) {
+            $writes[] = $query->sql;
+        }
+    });
+
+    $this->actingAs($member)->withHeaders(['Origin' => 'https://evil.test'])
+        ->getJson('http://a.test/admin/session/state')->assertOk()
+        ->assertHeaderMissing('Access-Control-Allow-Origin')
+        ->assertHeaderMissing('Access-Control-Allow-Credentials');
+    expect($writes)->toBe([]);
+    expect(auth()->check())->toBeTrue();
+
+    // a preflight from another website is not answered with leave to read it either
+    $this->withHeaders(['Origin' => 'https://evil.test', 'Access-Control-Request-Method' => 'GET'])
+        ->call('OPTIONS', 'http://a.test/admin/session/state')
+        ->assertHeaderMissing('Access-Control-Allow-Origin');
+    expect(collect((array) config('cors.paths'))->contains(fn ($path): bool => Str::is((string) $path, 'admin/session/state')))->toBeFalse();
 });
 
 it('sends a console operator\'s unknown address to the customer list', function (): void {
