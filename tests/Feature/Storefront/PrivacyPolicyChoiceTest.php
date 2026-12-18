@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Settings\ResetSettingsSection;
 use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
@@ -312,7 +313,7 @@ it('moves «Cập nhật lần cuối» of the integrations section when the cho
     expect($stamp()['at']->toDateTimeString())->toBe('2026-12-02 09:30:00');
 });
 
-it('refuses a published page with no published words in a language visitors can open, writing nothing', function (): void {
+it('refuses a published page with no published words in the website\'s default language, writing nothing', function (): void {
     // a second language editors may write in but visitors cannot open yet
     app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => false]));
     $drafts = app(Tenancy::class)->enter(1, function (): Entry {
@@ -332,14 +333,32 @@ it('refuses a published page with no published words in a language visitors can 
         ->and(ppcAudits())->toBe([]);
 });
 
-it('takes a page published only in a second language visitors can open', function (): void {
+it('refuses a page published only in a second language visitors can open, since visitors in the default language would never see it', function (): void {
     ppcEnglish();
     $enOnly = ppcPage([['en', 'data-rules', '/data-rules']]);
     $this->actingAs(ppcAdmin());
 
-    ppcChoose($enOnly->ulid);
+    expect(fn () => ppcChoose($enOnly->ulid))->toThrow(fn (SettingsChangeRejected $e) => expect([$e->reason, $e->field])->toBe(['choice_invalid', PrivacyPolicyLink::SETTING_KEY]))
+        ->and(ppcStored())->toBeNull()
+        ->and(ppcAudits())->toBe([]);
+});
 
-    expect(ppcStored())->toBe(['ulid' => $enOnly->ulid]);
+it('drops the choice with «Khôi phục mặc định» of the integrations section, and «Hoàn tác» brings it back', function (): void {
+    ppcPage([['vi', 'chinh-sach-bao-mat', '/chinh-sach-bao-mat']]);
+    $chosen = ppcPage([['vi', 'quy-dinh-du-lieu', '/quy-dinh-du-lieu']]);
+    $this->actingAs(ppcAdmin());
+    ppcChoose($chosen->ulid);
+    expect(ppcUrl('vi'))->toBe('/quy-dinh-du-lieu');
+
+    $undo = app(Tenancy::class)->enter(1, fn (): array => app(ResetSettingsSection::class)->reset('verification'));
+
+    expect(ppcStored())->toBeNull()
+        ->and(ppcUrl('vi'))->toBe('/chinh-sach-bao-mat');
+
+    app(Tenancy::class)->enter(1, fn () => app(ResetSettingsSection::class)->undo($undo));
+
+    expect(ppcStored())->toBe(['ulid' => $chosen->ulid])
+        ->and(ppcUrl('vi'))->toBe('/quy-dinh-du-lieu');
 });
 
 it('refuses a page past its end time that the sweep has not taken down yet, writing nothing', function (): void {

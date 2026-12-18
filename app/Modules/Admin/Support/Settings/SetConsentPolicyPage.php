@@ -15,16 +15,18 @@ use Illuminate\Support\Facades\Gate;
 /**
  * Saves the website's privacy page (site setting `tracking.consent_policy_page`, `{"ulid": …}`, read by
  * PrivacyPolicyLink): the page the consent bar, its footer link and every lead form's consent sentence
- * point at. Only a page the reader would show is taken (PrivacyPolicyLink::showable() over every
- * language visitors can open): the ulid is looked up through the site's scope (BelongsToSite, under
- * RLS), so another website's page, a post, a page that is not published, one past its end time, one
- * with no published words in a language visitors can open, one in the trash or an unknown (or empty)
- * id throws a SettingsChangeRejected (choice_invalid) and nothing is written. The admin is never told
- * a choice was saved that the storefront then ignores. The row's own ulid is stored, never the value
- * as sent. Null removes the choice, which brings back the page found by its usual slug.
+ * point at. Only a page the reader shows to every visitor is taken (PrivacyPolicyLink::showable() in
+ * the site's default language, the language the reader falls back to for a visitor whose own has no
+ * published words): the ulid is looked up through the site's scope (BelongsToSite, under RLS), so
+ * another website's page, a post, a page that is not published, one past its end time, one with no
+ * published words in the default language (even when another language has them), one in the trash or
+ * an unknown (or empty) id throws a SettingsChangeRejected (choice_invalid) and nothing is written.
+ * The admin is never told a choice was saved that the storefront then ignores, in any language. The
+ * row's own ulid is stored, never the value as sent. Null removes the choice, which brings back the
+ * page found by its usual slug.
  *
- * A page unpublished or deleted later is not followed here: the reader passes over a choice it can no
- * longer show and falls back by itself. Behind the settings permission, in the site's settings
+ * A page unpublished or deleted later, or a default language changed later, is not followed here: the
+ * reader passes over a choice it can no longer show and falls back by itself. Behind the settings permission, in the site's settings
  * transaction (SettingsWrite). A change of choice leaves an audit row (best-effort) naming the earlier
  * and the new page by their ulids; saving the same choice again, or clearing none, leaves none.
  */
@@ -51,7 +53,7 @@ final class SetConsentPolicyPage
 
             $page = Entry::query()
                 ->where('ulid', $ulid)
-                ->where(fn ($query) => PrivacyPolicyLink::showable($query, app(SiteLocale::class)->public()))
+                ->where(fn ($query) => PrivacyPolicyLink::showable($query, [app(SiteLocale::class)->default()]))
                 ->first(['id', 'ulid'])
                 ?? throw new SettingsChangeRejected('choice_invalid', PrivacyPolicyLink::SETTING_KEY);
 

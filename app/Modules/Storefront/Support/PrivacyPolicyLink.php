@@ -64,8 +64,9 @@ final class PrivacyPolicyLink
     /**
      * Narrows $query to the pages a privacy link may point at, for a visitor whose language is one of
      * $locales: a published page, not past its end time, with a published translation in one of them.
-     * The reader asks it of the chosen page; the writer asks it, over every language visitors can
-     * open, before it saves a choice, so a choice it accepts is one the reader follows.
+     * The reader asks it of the chosen page; the writer asks it, in the site's default language (the
+     * reader's fallback for every visitor), before it saves a choice, so a choice it accepts is one
+     * the reader follows in every language.
      *
      * @param  Builder<Entry>  $query
      * @param  list<string>  $locales
