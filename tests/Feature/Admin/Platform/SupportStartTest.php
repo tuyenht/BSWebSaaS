@@ -123,7 +123,7 @@ function stIssued(): int
 
 // ── who may start one ───────────────────────────────────────────────────────────────
 
-it('draws «Đăng nhập dưới tên khách hàng» and the box only for staff who may sign in as a customer', function (): void {
+it('draws «Đăng nhập hỗ trợ» and the box only for staff who may sign in as a customer', function (): void {
     stMember(1, 'owner');
     $ulid = stUlid(1);
 
@@ -131,7 +131,10 @@ it('draws «Đăng nhập dưới tên khách hàng» and the box only for staff
         $staff = stStaff($role);
         $this->actingAs($staff)->get(stHost().'/sites')->assertOk()
             ->assertSee('data-sup-btn', false)->assertSee('data-xm="rb"', false)->assertSee('data-support-start', false)
-            ->assertSee(__('admin.support.start_title'));
+            ->assertSee(__('admin.support.start_title'))
+            // the row's button names its website for a screen reader, and says the session is logged
+            ->assertSee('aria-label="'.e(__('admin.psites.support_aria', ['name' => (string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('name')])).'"', false)
+            ->assertSee('title="'.e(__('admin.psites.support_hint')).'"', false);
         $this->actingAs($staff)->get(stHost().'/sites/'.$ulid)->assertOk()
             ->assertSee('data-sup-btn', false)->assertSee('data-support-start', false);
     }

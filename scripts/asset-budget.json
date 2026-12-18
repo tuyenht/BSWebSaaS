@@ -6,11 +6,11 @@
     },
     "resources/css/admin-account.css": {
       "js": 0,
-      "css": 2654
+      "css": 2948
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 4800
+      "css": 5299
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -86,7 +86,7 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2317
+      "css": 2490
     },
     "resources/css/sf-consent.css": {
       "js": 0,
@@ -97,7 +97,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 28521,
+      "js": 29439,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -191,11 +191,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 48008,
+      "js": 48828,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 37814,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 222211,
+      "js": 225010,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -219,7 +219,7 @@
       "css": 0
     },
     "resources/js/admin-editor.js": {
-      "js": 2642,
+      "js": 2750,
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
@@ -227,7 +227,7 @@
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 109996,
+      "js": 110816,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -243,7 +243,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 11131,
+      "js": 11571,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
@@ -275,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-search-page.js": {
-      "js": 571,
+      "js": 786,
       "css": 0
     },
     "resources/js/admin-guide.js": {
@@ -287,7 +287,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1326,
+      "js": 1617,
       "css": 0
     }
   }

@@ -55,10 +55,9 @@ final class MailTemplateMail
         $all = $this->values($template['locale'], $values);
         $look = $this->brand->current();
         $color = $look['color'] ?? MailBrand::FALLBACK_COLOR;
-        $ink = $look['text'] ?? '#ffffff';
         // as on save: the links the mail needs are never sent inside a style that could hide them
         $links = array_values(array_filter(MailTemplateCatalog::get($key)['required'] ?? [], MailTemplateCatalog::isLinkVar(...)));
-        $html = $this->renderer->html(MailTemplateRenderer::exposeLinks($template['body'], $links), $all, $color, $ink);
+        $html = $this->renderer->html(MailTemplateRenderer::exposeLinks($template['body'], $links), $all, $color);
 
         return (new MailMessage)
             ->subject($this->renderer->subject($template['subject'], $all))

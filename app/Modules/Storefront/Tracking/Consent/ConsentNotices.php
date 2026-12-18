@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Tracking\Consent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -310,7 +311,8 @@ final class ConsentNotices
 
     /**
      * The tools the website switched on that wait for consent, by banner group (GROUPS), each with
-     * their names in catalog order; only groups with a tool. One query.
+     * their names in catalog order; only groups with a tool. None on a website whose plan lacks
+     * `tracking.integrations`, as none of its tools is printed (read in the same query).
      *
      * @return array<string, list<string>>
      */
@@ -324,13 +326,22 @@ final class ConsentNotices
         }
 
         $on = [];
+        if (! app(CurrentSite::class)->hasId()) {
+            return [];
+        }
+        // the plan's tracking.integrations rides the same read: without it no tool is printed, so none is asked for
+        [$allowed, $bindings] = SiteIntegrations::allowedColumn();
         $rows = SiteIntegration::query()
             ->select(['id', 'provider', 'public_id'])
+            ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
             ->whereIn('provider', array_keys($byGroup))
             ->whereNotNull('public_id')
             ->get();
         foreach ($rows as $row) {
+            if (! SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'))) {
+                return [];
+            }
             // checked again here, as GoogleTag does: a hand-edited row never asks for anything
             if (TrackingProviders::accepts($row->provider, (string) $row->public_id)) {
                 $on[$row->provider] = true;

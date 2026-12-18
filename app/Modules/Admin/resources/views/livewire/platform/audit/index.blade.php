@@ -27,8 +27,10 @@
             'options' => array_map(fn (string $v): array => ['value' => $v, 'label' => $whenLabels[$v]], Index::WHEN),
             'range' => ['from' => 'from', 'to' => 'to', 'from_label' => __('admin.audit.from'), 'to_label' => __('admin.audit.to')]]
             + ($when === Index::RANGE ? ['on' => true, 'summary' => $whenText, 'suffix' => ': '.$whenText] : []),
+        ['key' => 'support', 'label' => __('admin.audit.f_support'), 'icon' => 'ri-user-shared', 'model' => 'support',
+            'toggle' => ['call' => '$toggle(\'support\')', 'on' => $support, 'label' => __('admin.audit.support_only')]],
     ];
-    $active = count($groups) + count($sites) + count($people) + ($when !== '' ? 1 : 0);
+    $active = count($groups) + count($sites) + count($people) + ($when !== '' ? 1 : 0) + ($support ? 1 : 0);
 
     // remove calls are fixed method names with Js::from() arguments, never raw input (filter-status contract)
     $chips = [];
@@ -67,13 +69,9 @@
             <x-bs-admin::search :label="__('admin.audit.search_label')" :placeholder="__('admin.audit.search_hint')" wire:model.live.debounce.400ms="q" data-guide="search" />
         </div>
         <x-bs-admin::filter-panel opens="dropdown" :sections="$sections" :active="$active" :results="__('admin.audit.show_results')" clear="clearFilters" />
-        <button type="button" data-guide="support" wire:click="$toggle('support')" aria-pressed="{{ $support ? 'true' : 'false' }}"
-                class="hit-area inline-flex min-h-control shrink-0 items-center gap-1.5 rounded border px-3 text-body transition-colors any-pointer-coarse:min-h-hit {{ $support ? 'border-primary-text bg-primary/10 font-semibold text-primary-text' : 'border-border-input bg-surface text-text-strong hover:bg-surface-hover' }}">
-            <x-bs-admin::icon name="ri-user-shared" class="size-4 shrink-0" />
-            <span>{{ __('admin.audit.support_only') }}</span>
-        </button>
+        <x-bs-admin::sort-menu :options="[['key' => Index::SORT_NEW, 'label' => __('admin.audit.sort_new')], ['key' => Index::SORT_OLD, 'label' => __('admin.audit.sort_old')]]" :active="$sort" :lit="$sort !== Index::SORT_NEW" set="setSort" named />
         @if ($canPurge)
-            <div class="ms-auto flex max-w-full flex-wrap justify-end gap-3">
+            <div class="ms-auto flex max-w-full shrink-0 justify-end gap-3">
                 <x-bs-admin::button id="audit-cleanup-open" variant="outline" color="secondary" aria-haspopup="dialog" x-on:click="$dispatch('open-audit-cleanup')">
                     <x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('admin.audit.purge.open') }}
                 </x-bs-admin::button>
@@ -164,10 +162,10 @@
                 </label>
                 <nav class="flex gap-2" aria-label="{{ __('admin.audit.pager') }}">
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$newer === null" wire:click="newer({{ Js::from((string) $newer) }})">
-                        <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.audit.prev') }}
+                        <x-bs-admin::icon name="chevron-left" class="size-4" />{{ __('admin.audit.'.($sort === Index::SORT_OLD ? 'prev_old' : 'prev')) }}
                     </x-bs-admin::button>
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" :disabled="$older === null" wire:click="older({{ Js::from((string) $older) }})">
-                        {{ __('admin.audit.next') }}<x-bs-admin::icon name="chevron-right" class="size-4" />
+                        {{ __('admin.audit.'.($sort === Index::SORT_OLD ? 'next_old' : 'next')) }}<x-bs-admin::icon name="chevron-right" class="size-4" />
                     </x-bs-admin::button>
                 </nav>
             </div>

@@ -467,6 +467,7 @@ final readonly class EntrySource implements SearchSource
                 $count && $n > AdminSearch::CAP,
                 $walk,
                 $held ? $last : $edge,
+                $section['type'],
             );
         }
 

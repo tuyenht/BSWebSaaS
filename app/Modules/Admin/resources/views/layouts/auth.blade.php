@@ -12,7 +12,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <meta name="description" content="{{ $metaDescription ?? config('admin.brand.name').' — '.config('admin.brand.tagline') }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=16">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=17">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
     <style>html{font-size:14px}</style>
     {{-- Text size before sign-in («Cỡ chữ», top right). The level lives in this browser under
@@ -40,6 +40,10 @@
                 var o = prefs();
                 o.fontSize = v;
                 try { localStorage.setItem('bs-ui', JSON.stringify(o)); } catch (e) { /* storage off: the level lasts this page */ }
+            }
+            // An explicit pick (never the page load) leaves a one-time mark the admin reads after sign-in.
+            function mark(v) {
+                try { localStorage.setItem('bs-text-size-picked', v); } catch (e) { /* storage off: nothing to hand over */ }
             }
             var current = level();
             apply(current);
@@ -77,6 +81,7 @@
                 current = v;
                 apply(v);
                 save(v);
+                mark(v);
                 var p = parts();
                 if (p.pop) { sync(p.pop); }
             }
