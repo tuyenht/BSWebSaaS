@@ -31,7 +31,7 @@ use Tests\Fixtures\ModelWriteBypasses;
 const SITE_WORDS_ALLOWED = [
     'app/Modules/Cms/Console/ResanitizePageBodies.php' => 'save without events',
     'app/Modules/Cms/Console/BlockCategoryKeys.php' => 'save without events',
-    'app/Modules/Cms/Console/SliderSlideButtons.php' => 'save without events',
+    'app/Modules/Admin/Console/SliderSlideButtons.php' => 'save without events',
     'app/Modules/Admin/Support/MediaBackfill/PageBodyWriter.php' => 'save without events',
     'app/Modules/Shared/Support/SiteSearchWords.php' => 'raw SQL delete from a computed table',
     'app/Modules/Cms/Routing/CategoryRelinker.php' => 'raw SQL delete from a computed table',

@@ -1,18 +1,23 @@
 <?php
 
+use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /*
  * cms:slider-slide-buttons: every «Băng chuyển ảnh» (hero_slider) block saved with one pair of buttons
  * for the whole band gives each slide that holds none of its own a copy of them and drops the band's,
- * in page and post bodies, in pending changes (each language's body) and in reusable blocks. Other
+ * in page and post bodies, in pending changes (each language's body), in reusable blocks, in the saved
+ * versions of a page, and in the site's and a category's block slots (each slot's languages). Other
  * blocks and sliders already in the new shape are left as they are; the page's updated_at does not
  * move. --dry-run writes nothing; a second run moves nothing.
  */
@@ -256,4 +261,114 @@ it('names a row it cannot move, moves the others and ends as failed', function (
         expect($props($broken))->toHaveKey('cta_label', 'Báo giá')
             ->and($props($fine))->toEqual($moved);
     });
+});
+
+/**
+ * A page with one saved version (entry_revisions) whose body holds $blocks, the site's slots
+ * (storefront.layout_blocks) and a category's own slots (meta.layout_blocks, next to another key and a
+ * slot hidden with "none"), each holding $blocks in two languages. Made in the current site.
+ *
+ * @param  array<array-key, mixed>  $blocks
+ * @return array{revision: int, setting: int, category: int}
+ */
+function ssbStores(array $blocks, string $mark = 'A'): array
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+    $revision = EntryRevision::query()->create(['entry_id' => $page->id, 'locale' => 'vi', 'kind' => RevisionKind::Edit, 'snapshot' => [
+        'v' => 1, 'title' => 'Trang '.$mark, 'slug' => 'trang', 'body' => ['blocks' => $blocks], 'meta' => [],
+    ]]);
+    $slots = ['after_list' => ['vi' => ['blocks' => $blocks], 'en' => ['blocks' => $blocks]], 'post_aside' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => $mark]]]]]];
+    $setting = SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => $slots]);
+    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'meta' => ['keep_me' => $mark, 'layout_blocks' => $slots + ['after_post' => 'none']]]);
+
+    return ['revision' => $revision->id, 'setting' => $setting->id, 'category' => $category->id];
+}
+
+it('moves the sliders of saved versions and of the site\'s and a category\'s slots, leaving their dates and other keys', function (array $blocks): void {
+    $made = app(Tenancy::class)->enter(1, function () use ($blocks): array {
+        $made = ssbStores($blocks);
+        SiteSetting::query()->whereKey($made['setting'])->update(['updated_at' => now()->subDay()]);
+        Taxonomy::query()->whereKey($made['category'])->update(['updated_at' => now()->subDay()]);
+
+        return $made;
+    });
+    $stamps = fn (): array => app(Tenancy::class)->enter(1, fn (): array => [
+        (string) SiteSetting::query()->whereKey($made['setting'])->value('updated_at'),
+        (string) Taxonomy::query()->whereKey($made['category'])->value('updated_at'),
+    ]);
+    $before = $stamps();
+
+    // one version + two languages of the site's slot + two of the category's
+    $this->artisan('cms:slider-slide-buttons', ['--dry-run' => true])
+        ->expectsOutputToContain('would have moved the buttons of 5 slider(s) in 3 row(s)')
+        ->assertSuccessful();
+    expect(app(Tenancy::class)->enter(1, fn () => array_values(EntryRevision::query()->findOrFail($made['revision'])->snapshot['body']['blocks'])[0]))->toEqual(ssbOldSlider());
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 5 slider(s) in 3 row(s)')
+        ->assertSuccessful();
+
+    app(Tenancy::class)->enter(1, function () use ($made): void {
+        $first = static fn (mixed $blocks): array => array_values($blocks)[0]['props'];
+        $revision = EntryRevision::query()->findOrFail($made['revision']);
+        $setting = SiteSetting::query()->findOrFail($made['setting'])->value;
+        $meta = Taxonomy::query()->findOrFail($made['category'])->meta;
+        expect($first($revision->snapshot['body']['blocks']))->toEqual(ssbMovedProps())
+            ->and($revision->snapshot['title'])->toBe('Trang A')
+            ->and($first($setting['after_list']['vi']['blocks']))->toEqual(ssbMovedProps())
+            ->and($first($setting['after_list']['en']['blocks']))->toEqual(ssbMovedProps())
+            ->and($setting['post_aside']['vi']['blocks'][0])->toBe(['type' => 'cta', 'props' => ['heading' => 'A']])
+            ->and($first($meta['layout_blocks']['after_list']['vi']['blocks']))->toEqual(ssbMovedProps())
+            ->and($first($meta['layout_blocks']['after_list']['en']['blocks']))->toEqual(ssbMovedProps())
+            ->and($meta['layout_blocks']['after_post'])->toBe('none')
+            ->and($meta['keep_me'])->toBe('A');
+    });
+    expect($stamps())->toBe($before);
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 0 slider(s) in 0 row(s)')
+        ->assertSuccessful();
+})->with([
+    'blocks kept as a list' => [[ssbOldSlider()]],
+    'blocks kept as an object keyed by place' => [['1' => ssbOldSlider()]],
+]);
+
+it('moves the versions and slots of each site inside that site', function (): void {
+    $slider = function (string $mark): array {
+        $slider = ssbOldSlider();
+        $slider['props']['slides'][0]['heading'] = $mark;
+
+        return [$slider];
+    };
+    $a = app(Tenancy::class)->enter(1, fn (): array => ssbStores($slider('A'), 'A'));
+    $b = app(Tenancy::class)->enter(2, fn (): array => ssbStores($slider('B'), 'B'));
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('Checked 2 site(s); moved the buttons of 10 slider(s) in 6 row(s)')
+        ->assertSuccessful();
+
+    foreach ([[1, 'A', $a, $b], [2, 'B', $b, $a]] as [$site, $mark, $own, $other]) {
+        app(Tenancy::class)->enter($site, function () use ($mark, $own, $other): void {
+            $expected = ssbMovedProps();
+            $expected['slides'][0]['heading'] = $mark;
+            expect(EntryRevision::query()->findOrFail($own['revision'])->snapshot['body']['blocks'][0]['props'])->toEqual($expected)
+                ->and(SiteSetting::query()->findOrFail($own['setting'])->value['after_list']['vi']['blocks'][0]['props'])->toEqual($expected)
+                ->and(Taxonomy::query()->findOrFail($own['category'])->meta['layout_blocks']['after_list']['en']['blocks'][0]['props'])->toEqual($expected)
+                // the other site's rows stay out of reach (RLS and the site scope)
+                ->and(EntryRevision::query()->whereKey($other['revision'])->exists())->toBeFalse()
+                ->and(SiteSetting::query()->whereKey($other['setting'])->exists())->toBeFalse()
+                ->and(Taxonomy::query()->whereKey($other['category'])->exists())->toBeFalse();
+        });
+    }
+});
+
+it('leaves settings other than the slots alone, even one shaped like them', function (): void {
+    $id = app(Tenancy::class)->enter(1, fn (): int => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'not_slots', 'value' => [
+        'after_list' => ['vi' => ['blocks' => [ssbOldSlider()]]],
+    ]])->id);
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 0 slider(s) in 0 row(s)')
+        ->assertSuccessful();
+    expect(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->findOrFail($id)->value['after_list']['vi']['blocks'][0]))->toEqual(ssbOldSlider());
 });

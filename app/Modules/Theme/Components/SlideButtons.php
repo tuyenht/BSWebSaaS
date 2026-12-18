@@ -90,6 +90,59 @@ final class SlideButtons
     }
 
     /**
+     * $value with every slider's buttons lifted back onto the band, as a body saved before they moved to
+     * the slides held them: per button group the value most slides hold (the first on a tie) becomes the
+     * band's and leaves the slides that hold it. $rank picks the next most common distinct value instead
+     * (0 = the most common; past the last one, the last), so a caller can try every value a slide holds.
+     * Anything that is no slider comes back as it was. Only used to recognise a stored content-pack hash
+     * taken in that older shape.
+     */
+    public static function liftToBand(mixed $value, int $rank = 0): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        foreach ($value as $key => $child) {
+            $value[$key] = self::liftToBand($child, $rank);
+        }
+        if (($value['type'] ?? null) !== self::TYPE || ! is_array($value['props'] ?? null) || ! is_array($value['props']['slides'] ?? null)) {
+            return $value;
+        }
+
+        $props = $value['props'];
+        $slides = $props['slides'];
+        foreach (self::GROUPS as $group) {
+            $tally = [];
+            $first = [];
+            foreach ($slides as $slide) {
+                if (! is_array($slide) || ! self::holdsAny($slide, $group)) {
+                    continue;
+                }
+                $held = array_intersect_key($slide, array_flip($group));
+                $id = json_encode($held);
+                $tally[$id] = ($tally[$id] ?? 0) + 1;
+                $first[$id] ??= $held;
+            }
+            if ($tally === []) {
+                continue;
+            }
+            arsort($tally);
+            $ids = array_keys($tally);
+            $band = $first[$ids[min($rank, count($ids) - 1)]];
+            foreach ($slides as $n => $slide) {
+                if (is_array($slide) && self::holdsAny($slide, $group) && array_intersect_key($slide, array_flip($group)) === $band) {
+                    $slides[$n] = array_diff_key($slide, $band);
+                }
+            }
+            $props = $band + $props;
+        }
+        $props['slides'] = $slides;
+        $value['props'] = $props;
+
+        return $value;
+    }
+
+    /**
      * A block list with every slider's buttons moved (move()), and how many blocks changed.
      *
      * @param  array<array-key, mixed>  $blocks
