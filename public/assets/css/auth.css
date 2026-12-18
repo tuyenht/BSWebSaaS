@@ -1580,3 +1580,62 @@ label.text-base {
 .auth-fs-opt:hover {
   background: #f1f5f9;
 }
+
+/* ============================================================================
+   18/12 (#1804) — «Cỡ chữ» Lớn/Rất lớn/Cực lớn trên điện thoại 320–390
+   Đo trên av1.baoson.net (TT3): nút Google/Facebook tràn thẻ; chữ mẫu ô Tài khoản chạy dưới «@»;
+   hàng ngôn ngữ 28px, chữ 10px, trắng 60% (2,6–3,8:1).
+   ============================================================================ */
+/* 1. Hai nút đăng nhập nhanh: đứng cạnh nhau khi mỗi nút còn ≥ 112px (biểu tượng 18 + khe 10 +
+      «Facebook» ~56 + lề 28); hẹp hơn thì mỗi nút một hàng, rộng đủ thẻ. Không cắt chữ. */
+.auth-social-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+}
+.auth-social-grid--one {
+  grid-template-columns: 1fr;
+}
+.auth-social-btn {
+  min-height: 44px;
+  min-width: 0;
+}
+.auth-social-btn span {
+  white-space: nowrap;
+}
+/* 2. Ô có ký hiệu/nút ở cuối («@», con mắt): vùng cuối = right 12 + hộp 32 = 44px, nên lề phải
+      48px (trước 38,5px → chữ lấn 5,5px). Ô không có nút cuối vẫn dùng --no-action-right (12px). */
+.auth-input {
+  padding-right: 48px;
+}
+.auth-input--no-action-right {
+  padding-right: 12px;
+}
+/* 3. Hàng ngôn ngữ: chữ trắng đặc trên viên thuốc đậm hơn (slate-900 45%): ≥ 4,5:1 ở mọi điểm của
+      nền xanh (tệ nhất blue-400). Nút 44×44 trên điện thoại và màn chạm; chuột trên máy tính giữ 32px.
+      Chữ ≥ 12px và lớn theo «Cỡ chữ» (--auth-zoom đặt ở <html>). */
+.auth-lang-pill {
+  background: rgba(15, 23, 42, 0.45);
+}
+.auth-lang-btn {
+  width: 44px;
+  height: 44px;
+  font-size: calc(13px * var(--auth-zoom, 1));
+  color: #ffffff;
+  text-decoration: none;
+}
+.auth-lang-btn--active {
+  color: #1d4ed8;
+}
+@media (min-width: 768px) {
+  .auth-lang-btn {
+    width: 44px;
+    height: 44px;
+    font-size: calc(13px * var(--auth-zoom, 1));
+  }
+}
+@media (min-width: 768px) and (pointer: fine) {
+  .auth-lang-btn {
+    width: 32px;
+    height: 32px;
+    font-size: calc(12px * var(--auth-zoom, 1));
+  }
+}
