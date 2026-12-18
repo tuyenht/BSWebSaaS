@@ -100,7 +100,12 @@
     $steps = $start !== null && $start['ok'] ? $start['data'] : [];
     $stepsLeft = array_values(array_filter($steps, fn (array $s): bool => ! $s['done']));
     $stepsDone = count($steps) - count($stepsLeft);
-    $startShow = $start !== null && ! $startHidden && (! $start['ok'] || $stepsLeft !== []);
+    // $startShow: decided in the component, which reads «Đưa website lên Google» only when it is off.
+
+    // Đưa website lên Google: for whoever runs the settings, once the «Bắt đầu» list is not showing
+    // (a brand-new website finds «Gắn tên miền riêng» there first); put away, «Cần giúp?» brings it back.
+    $ggOn = $google !== null && ! $startShow;
+    $ggAway = $ggOn && $google['data'] !== null && $google['data']['put_away'];
     $ringC = 2 * M_PI * 26;
     $ringDash = $steps === [] ? 0 : $ringC * $stepsDone / count($steps);
 
@@ -206,6 +211,14 @@
                 </div>
             @endif
         </section>
+    @endif
+
+    {{-- Đưa website lên Google (board 02, the shared ggView) --}}
+    @if ($ggOn && ! $ggAway)
+        @include('admin::partials.google-steps', [
+            'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
+            'ggSeoUrl' => route('admin.settings.seo'), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+        ])
     @endif
 
     {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
@@ -385,6 +398,10 @@
                     <button type="button" wire:click="showStart" wire:loading.attr="disabled" wire:target="showStart"
                             class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('dash.start_show') }}</button>
                 @endif
+                @if ($ggAway)
+                    <button type="button" id="tq-gg-show" wire:click="showGoogleSteps" wire:loading.attr="disabled" wire:target="showGoogleSteps"
+                            class="min-h-hit self-start px-1 text-body font-semibold text-primary-text underline underline-offset-2">{{ __('admin.gsteps.show') }}</button>
+                @endif
             </div>
         </section>
     </div>
@@ -554,5 +571,5 @@
         </div>
     @endif
 
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" :tone="$toastTone" dismiss="closeToast" :undo="$toastUndo ? 'showStart' : null" />
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" :tone="$toastTone" dismiss="closeToast" :undo="$toastUndo && $toastUndoAction !== '' ? $toastUndoAction : null" />
 </div>

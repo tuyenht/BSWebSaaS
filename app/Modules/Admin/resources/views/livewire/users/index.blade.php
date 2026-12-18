@@ -145,6 +145,12 @@
                 <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($groups)" :results="__('admin.members.f_see', ['n' => $num($matched), 'unit' => $unit])" clear="clearGroups" />
             @endif
+            @php
+                $sortKeys = $onInvites ? \App\Modules\Admin\Support\Members\InvitationDirectory::SORTS : MemberDirectory::SORTS;
+                $sortOn = $onInvites ? $invSort : $sort;
+            @endphp
+            <x-bs-admin::sort-menu :class="$sections === [] ? 'min-[900px]:ms-auto' : ''" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.members.sort_'.$k)], $sortKeys)"
+                :active="$sortOn" :lit="$sortOn !== $sortKeys[0]" set="setSort" />
         </div>
 
         <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1"

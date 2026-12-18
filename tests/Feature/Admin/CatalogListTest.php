@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Catalog\Index;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
@@ -729,6 +731,31 @@ it('offers the Cột and Hiện trên thẻ menus from the saved choice, with ev
         $test->set('cols', [])->set('card', ['sku']);
         expect($viewer->fresh()->preferences['lists']['catalog'])->toEqual(['cols' => [], 'card' => ['sku'], 'cat' => [], 'tr' => [], 'tag' => [], 'stock' => []]);
         Livewire::actingAs($viewer->fresh())->test(Index::class)->assertSet('cols', [])->assertSet('card', ['sku']);
+    });
+});
+
+it('saves no view choice of staff working in a member\'s account during a support session', function (): void {
+    $viewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($viewer): void {
+        grantRole($viewer, 'cat-viewer', ['catalog.view']);
+        listSeed();
+        // every Livewire request in the test carries the same session, as the browser's would
+        $session = app('session')->driver();
+        request()->setLaravelSession($session);
+        app()->rebinding('request', function ($app, Request $request) use ($session): void {
+            if (! $request->hasSession()) {
+                $request->setLaravelSession($session);
+            }
+        });
+        auth()->login($viewer);
+        app(SupportSession::class)->start($viewer, $viewer, 1, 'Kiểm tra', now()->addMinutes(30));
+
+        // the choice still applies on the screen, for this visit
+        Livewire::actingAs($viewer->fresh())->test(Index::class)
+            ->set('cols', [])->assertSet('cols', [])
+            ->set('card', ['sku'])->assertSet('card', ['sku']);
+        expect($viewer->fresh()->preferences['lists'] ?? null)->toBeNull();
     });
 });
 

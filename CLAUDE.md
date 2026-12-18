@@ -174,6 +174,10 @@ The owner (Tuyền) is director + senior reviewer; the agent executes. The `/bs:
 
 Never go below `opus` for §2, money or migrations. Verify delegated output yourself; when it fails, move up a tier.
 
+**Token use** <!-- owner 18/12/2026: «phản hồi vừa đủ, ngắn gọn … tiết kiệm token», then «áp dụng toàn cục cho mọi phiên của dự án này» --> (every session, cloud ones included; the full wording is in `~/.claude/CLAUDE.md` where that file exists):
+- Replies to the owner are 1–3 short lines: what changed, what waits. No recaps, no repeated status lists; evidence goes to files and the hand-off.
+- Before briefing a builder, check for the same work (local branches, open and merged PRs, `git log origin/main` on the target files) and put a `Duplicate check:` line in the brief. A CI-fix brief lists every red job. A build brief carries the reviewer's usual checklist for that area. All fixes, LOW findings included, go in one commit and one delta review.
+
 ### 10.1 🚦 Autonomy gate — classify every request first
 
 - **ACT** (do it, report after): anything that doesn't touch schema/contracts/architecture — behavior-preserving refactors · tests · app-level bug fixes · Larastan/Pint/Rector fixes · code against an agreed contract · docs · tasks inside an approved plan/issue.

@@ -140,3 +140,26 @@ it('gives the stored name of the current site, untrimmed', function (): void {
     expect(app(Tenancy::class)->enter(1, fn (): string => app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class))))->toBe('A')
         ->and(app(Tenancy::class)->enter(2, fn (): string => app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class))))->toBe('  Bảo Sơn B ');
 });
+
+it('names a website\'s own primary domain only while the website is served on it', function (): void {
+    $own = fn (): ?string => app(SiteDirectory::class)->ownPrimaryOf(1);
+    $domains = DB::connection('pgsql_admin')->table('domains');
+    expect($own())->toBeNull(); // the platform subdomain is the primary one
+
+    (clone $domains)->where('site_id', 1)->update(['is_primary' => false]);
+    expect($own())->toBeNull();
+
+    (clone $domains)->insert(['site_id' => 1, 'hostname' => 'own.test', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    expect($own())->toBe('own.test')
+        ->and(app(SiteDirectory::class)->ownPrimaryOf(2))->toBeNull();
+
+    $row = (clone $domains)->where('hostname', 'own.test');
+    (clone $row)->update(['failing_since' => now()]);
+    expect($own())->toBeNull();
+
+    (clone $row)->update(['failing_since' => null, 'verified_at' => null]);
+    expect($own())->toBeNull();
+
+    (clone $row)->update(['verified_at' => now(), 'is_primary' => false]);
+    expect($own())->toBeNull();
+});
