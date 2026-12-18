@@ -599,6 +599,57 @@ lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên d�
 lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
 lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
 
+// The language row on the same gradient: its buttons' text over the pill's see-through slate. Only
+// rules outside @media count (parseRules flattens media blocks), and the last such rule for each
+// selector is the one that applies (auth.css adds the large-text block at its end).
+const authBaseRules = parseRules(read('public/assets/css/auth.css').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, ''));
+const authDeclLast = (selector, property) => authBaseRules.findLast((rule) => rule.selector === selector && rule.declarations[property] !== undefined)?.declarations[property];
+const pillBg = parseColor(authDeclLast('.auth-lang-pill', 'background'), {});
+const langText = parseColor(authDeclLast('.auth-lang-btn', 'color'), {});
+const langSamples = Array.from({ length: 101 }, (_, k) => {
+    const bg = over(pillBg, authPoint(k / 100));
+    return { value: ratio(over(langText, bg), bg), bg: hex(bg) };
+});
+const langWorst = langSamples.reduce((low, sample) => (sample.value < low.value ? sample : low));
+if (!passes(langWorst, 4.5)) failures++;
+lines.push('', '**Màn đăng nhập — hàng ngôn ngữ** (chữ `.auth-lang-btn` trên viên thuốc `.auth-lang-pill` phủ dải `.auth-bg`; 101 điểm, báo điểm kém nhất).', '');
+lines.push('| Chữ | Nền viên thuốc | Điểm kém nhất | Ngưỡng |', '|---|---|---|---|');
+lines.push(`| \`${authDeclLast('.auth-lang-btn', 'color')}\` | \`${authDeclLast('.auth-lang-pill', 'background')}\` | ${shown(langWorst.value)}:1 trên \`${langWorst.bg}\` ${passes(langWorst, 4.5) ? '✅' : '❌'} | 4.5 |`);
+
+// Slider dots (sf-slider.css, board 27): a dot sits on any photo or background, so the dot is read on
+// every grey from black to white. A control reaches 3:1 (WCAG 1.4.11) when its fill or its ring does
+// against the background around it; the current dot's outer rings are the white border and the dark shadow.
+const sliderRules = parseRules(read('resources/css/sf-slider.css'));
+const sliderDecl = (selector, property) => sliderRules.find((rule) => rule.selector === selector)?.declarations[property];
+const ringColor = (value) => parseColor(value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, ''), {});
+const dotMark = '.sf-slider__dot-mark';
+const dotCurrent = '.sf-slider__dot[aria-current="true"] .sf-slider__dot-mark';
+const dotLayers = {
+    'chấm chưa chọn': [parseColor(sliderDecl(dotMark, 'background'), {}), ringColor(sliderDecl(dotMark, 'border'))],
+    'chấm đang chọn (viền ngoài)': [ringColor(sliderDecl(dotCurrent, 'border')), ringColor(sliderDecl(dotCurrent, 'box-shadow'))],
+};
+// The builder preview draws its own copy of the dots (.pbx-sl-dot, scaled with the frame): it must keep
+// the same fill and ring colours, so a change on one side only fails here.
+const bridge = stripComments(read('resources/css/sf-builder-bridge.css'));
+const bridgeDot = bridge.slice(bridge.indexOf('.pbx-sl-dot {'), bridge.indexOf('\n}', bridge.indexOf('.pbx-sl-dot {')));
+const ringText = (value) => value.replace(/^(?:0\s+){0,3}[\d.]+px\s+(?:solid\s+)?/, '');
+const dotColours = [sliderDecl(dotMark, 'background'), ringText(sliderDecl(dotMark, 'border')), ringText(sliderDecl(dotCurrent, 'border')), ringText(sliderDecl(dotCurrent, 'box-shadow'))];
+const missingInBridge = dotColours.filter((colour) => bridgeDot === '' || !bridgeDot.includes(colour));
+if (missingInBridge.length > 0) failures++;
+lines.push('', '**Storefront — chấm chuyển ảnh** (`sf-slider.css`, bảng 27; đo trên 256 mức xám từ đen tới trắng, đạt khi ruột hoặc viền ≥ 3:1).', '');
+lines.push('| Chấm | Mức xám kém nhất | Ngưỡng |', '|---|---|---|');
+for (const [name, layers] of Object.entries(dotLayers)) {
+    const worst = Array.from({ length: 256 }, (_, g) => {
+        const bg = rgba(g, g, g);
+        return { value: Math.max(...layers.map((layer) => ratio(over(layer, bg), bg))), bg: hex(bg) };
+    }).reduce((low, sample) => (sample.value < low.value ? sample : low));
+    if (!passes(worst, 3)) failures++;
+    lines.push(`| ${name} | ${shown(worst.value)}:1 trên \`${worst.bg}\` ${passes(worst, 3) ? '✅' : '❌'} | 3 |`);
+}
+lines.push('', missingInBridge.length === 0
+    ? 'Bản xem trước trong trình dựng (`.pbx-sl-dot`, `sf-builder-bridge.css`) dùng đúng các màu đó. ✅'
+    : `Bản xem trước trong trình dựng (\`.pbx-sl-dot\`) thiếu màu: ${missingInBridge.join(' · ')} ❌`);
+
 lines.push('', failures === 0 ? '**Kết quả:** mọi cặp được gác đều đạt ngưỡng.' : `**Kết quả:** ${failures} cặp được gác chưa đạt.`);
 console.log(lines.join('\n'));
 process.exitCode = failures === 0 ? 0 : 1;

@@ -1355,16 +1355,20 @@ it('opens the «Chụp ảnh» pane with the board\'s viewfinder, buttons and sc
         foreach ($doc->querySelectorAll('[data-picker-camera] > [data-cam-state]') as $state) {
             $hidden[$state->getAttribute('data-cam-state')] = $state->hasAttribute('hidden');
         }
-        expect($hidden)->toBe(['live' => false, 'shot' => true, 'denied' => true, 'none' => true])
+        expect($hidden)->toBe(['live' => false, 'shot' => true, 'denied' => true, 'busy' => true, 'none' => true])
             ->and($doc->querySelector('[data-cam-add]')?->getAttribute('aria-label'))->toBe('Chụp thêm ảnh')
-            ->and($text('[data-cam-state="shot"]'))->toBe('Ảnh vừa chụp Ảnh sẽ tải lên Thư viện như ảnh chọn từ máy (cùng giới hạn 10 MB và cùng bước kiểm tra). Chụp lại Dùng ảnh này')
+            ->and($text('[data-cam-state="shot"]'))->toBe('Ảnh vừa chụp Ảnh sẽ tải lên Thư viện như ảnh chọn từ máy (cùng giới hạn 10 MB và cùng bước kiểm tra). Chưa gửi được ảnh. Mạng có thể vừa chập chờn. Ảnh vừa chụp vẫn còn — bấm «Dùng ảnh này» để gửi lại. Chụp lại Dùng ảnh này')
             ->and($text('[data-cam-state="shot"] button[data-cam-retake]'))->toBe('Chụp lại')
             ->and($text('[data-cam-state="shot"] button[data-cam-use]'))->toBe('Dùng ảnh này')
             ->and($doc->querySelector('[data-cam-state="shot"] img[data-cam-photo]'))->not->toBeNull()
             ->and($text('[data-cam-state="denied"] > [role="alert"]'))->toBe('Chưa được dùng máy ảnh Trình duyệt đang chặn máy ảnh cho trang này. Bấm biểu tượng ổ khóa cạnh địa chỉ trang, chọn cho phép Máy ảnh rồi bấm Thử lại. Hoặc chọn ảnh có sẵn trong máy. Thử lại Ảnh trong máy')
             ->and($text('[data-cam-state="denied"] button[data-cam-retry]'))->toBe('Thử lại')
+            ->and($doc->querySelector('[data-cam-state="shot"] [data-cam-send-err][role="alert"]')?->hasAttribute('hidden'))->toBeTrue()
+            ->and($text('[data-cam-state="shot"] [data-cam-send-err] b'))->toBe('Chưa gửi được ảnh.')
+            ->and($text('[data-cam-state="busy"] > [role="alert"]'))->toBe('Chưa mở được máy ảnh Máy ảnh đang được ứng dụng khác dùng (ví dụ Zalo, Zoom hoặc Google Meet) hoặc chưa sẵn sàng. Tắt ứng dụng đó rồi bấm Thử lại. Hoặc chọn ảnh có sẵn trong máy. Thử lại Ảnh trong máy')
+            ->and($text('[data-cam-state="busy"] button[data-cam-retry]'))->toBe('Thử lại')
             ->and($text('[data-cam-state="none"] > [role="status"]'))->toBe('Máy này không có máy ảnh Không tìm thấy máy ảnh trên thiết bị. Chụp bằng điện thoại rồi chọn «Ảnh trong máy», hoặc lấy ảnh từ nguồn khác. Ảnh trong máy');
-        foreach (['denied', 'none'] as $state) {
+        foreach (['denied', 'busy', 'none'] as $state) {
             expect($text('[data-cam-state="'.$state.'"] button[wire\\:click="openPickerSource(\'device\')"]'))->toBe('Ảnh trong máy');
         }
 
