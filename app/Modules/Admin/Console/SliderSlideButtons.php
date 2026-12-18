@@ -246,7 +246,7 @@ final class SliderSlideButtons extends Command
             TaxonomyTree::lock($siteId);
         }
         // Only the id, the language and the value moved: the quiet save writes that value alone (SiteSearchWordsChokepointTest).
-        $row = $this->query($table)->whereKey($id)->lockForUpdate()->first(self::columns($table));
+        $row = $this->query($table)->whereKey($id)->lock('for no key update')->first(self::columns($table));
         if ($row === null) {
             return 0;
         }

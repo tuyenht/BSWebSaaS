@@ -552,7 +552,7 @@ final class Planner
         $skip = null;
         if ($draftPending) {
             $skip = [PlanItem::SKIP_DRAFT, 'a staff draft is waiting; overwriting would make it stale'];
-        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true)) {
+        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current), ...self::bandButtonHashes($current, $ledger, $desired)], true)) {
             $skip = [PlanItem::SKIP_EDITED, 'edited by staff since the last load'];
         } elseif ($ledger === null && $evidence !== null) {
             $skip = [PlanItem::SKIP_EDITED, $evidence];
@@ -625,6 +625,23 @@ final class Planner
         $older = array_diff_key($current, ['mask_ulid' => true, 'mask_media' => true]);
 
         return [CanonicalHash::of($older), CanonicalHash::of(['mask_media' => ''] + $older)];
+    }
+
+    /**
+     * The hashes a ledger line may hold for a state whose «Băng chuyển ảnh» buttons sit on each slide:
+     * the state with them on the band, as a load recorded it before cms:slider-slide-buttons moved a
+     * stored body's buttons onto the slides (the move is not a staff edit). None when no slider changes.
+     *
+     * @param  array<string, mixed>  $current
+     * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
+     * @param  array<string, mixed>|null  $desired
+     * @return list<string>
+     */
+    private static function bandButtonHashes(array $current, array $ledger, ?array $desired): array
+    {
+        $lifted = SlideButtons::liftToBand($current);
+
+        return is_array($lifted) && $lifted !== $current ? self::ledgerHashes(Cast::arr($lifted), $ledger, $desired) : [];
     }
 
     /**
