@@ -13,6 +13,8 @@ use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Security\AccountSecurity;
+use App\Modules\Identity\Security\SecurityTask;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -45,7 +47,9 @@ use Livewire\Attributes\Locked;
  * safest first: a passkey for this host right here (AccountPasskeys::optionsAfterSignIn(), no
  * password; only when they hold none here, the browser can make one and this device did not ask
  * «Không hỏi lại»), else the authenticator app instead of the emailed code, else a new set of
- * recovery codes when fewer than FEW_RECOVERY_CODES are left. The last two open «Tài khoản của tôi ›
+ * recovery codes when fewer than SecurityCheck::FEW_CODES are left (three levels: a few left, the
+ * last one, none). What is missing comes from AccountSecurity, the source the account menu's
+ * reminder and «Tài khoản của tôi › Bảo mật» read too. The last two open «Tài khoản của tôi ›
  * Bảo mật», whose own dialogs ask for the password. Never in a support session, never after a
  * passkey sign-in, never to console staff without the app (the console sends them to «Bảo mật»),
  * and not while the member's «Để sau» holds (LATER_DAYS, kept in their own preferences, so it
@@ -62,9 +66,6 @@ trait PasskeySecondStep
 
     /** How long «Để sau» keeps every reminder after the step away from the member (days). */
     public const int LATER_DAYS = 7;
-
-    /** Fewer unused recovery codes than this, and the step reminds the member to make a new set. */
-    public const int FEW_RECOVERY_CODES = 3;
 
     /**
      * Where «Để sau» is kept in the member's own users.preferences: when the reminders may show again
@@ -384,7 +385,8 @@ trait PasskeySecondStep
             return $this->continueSignedIn();
         }
 
-        if ($this->offerFits($user)) {
+        $security = app(AccountSecurity::class)->check($user, request()->getHost());
+        if ($security->needs(SecurityTask::Passkey) && $this->offerFits()) {
             $options = app(AccountPasskeys::class)->optionsAfterSignIn($user);
             if ($options !== null) {
                 $this->offerOptions = $options;
@@ -395,10 +397,9 @@ trait PasskeySecondStep
             }
         }
 
-        $left = count(Cast::strings($user->two_factor_recovery_codes));
         $kind = match (true) {
-            $this->codeByEmail() => 'app',
-            $left < self::FEW_RECOVERY_CODES => 'rc',
+            $security->needs(SecurityTask::AuthenticatorApp) => 'app',
+            $security->needs(SecurityTask::RecoveryCodes) => 'rc',
             default => '',
         };
         if ($kind === '' || ! $this->accountReminderFits($user)) {
@@ -408,7 +409,7 @@ trait PasskeySecondStep
         // no passkey is offered: the grant for adding one without the password ends here
         session()->forget([PasskeyService::REGISTER, AccountPasskeys::FRESH_GRANT]);
         $this->offerKind = $kind;
-        $this->offerCodesLeft = $kind === 'rc' ? $left : 0;
+        $this->offerCodesLeft = $kind === 'rc' ? $security->codesLeft : 0;
         $this->phase = 'offer';
 
         return null;
@@ -444,12 +445,12 @@ trait PasskeySecondStep
         }
     }
 
-    private function offerFits(User $user): bool
+    /** The member holds no passkey here (AccountSecurity said so): whether this browser and session may make one now. */
+    private function offerFits(): bool
     {
         return $this->pkSupported
             && request()->cookie(self::NO_OFFER_COOKIE) === null
-            && ! app(SupportSession::class)->active()
-            && ! app(PasskeyService::class)->has($user, request()->getHost());
+            && ! app(SupportSession::class)->active();
     }
 
     /** «Tạo khóa truy cập» with options at hand: the browser's prompt opens, the screen says it waits. */

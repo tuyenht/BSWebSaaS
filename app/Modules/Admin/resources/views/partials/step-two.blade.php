@@ -54,11 +54,15 @@
             </div>
         @elseif ($phase === 'offer')
             @php
-                // the one reminder after a passed code (PasskeySecondStep::afterCodePassed): glyph, bold title, line, button
-                [$nudgeIcon, $nudgeTitle, $nudgeLine, $nudgeButton] = match ($offerKind) {
-                    'app' => ['ri-smartphone', __('auth.step2_nudge_app_title'), __('auth.step2_nudge_app_line'), __('auth.step2_nudge_app_btn')],
-                    'rc' => ['ri-key-2', trans_choice('auth.step2_nudge_rc_title', $offerCodesLeft, ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
-                    default => ['ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
+                // the one reminder after a passed code (PasskeySecondStep::afterCodePassed): tone, glyph, bold title,
+                // line, button. Recovery codes have three levels (board «Bước 2 khi đăng nhập»): a few left (info),
+                // the last one (warn), none (error); each says so in its own title, never by colour alone.
+                [$nudgeTone, $nudgeIcon, $nudgeTitle, $nudgeLine, $nudgeButton] = match (true) {
+                    $offerKind === 'app' => ['info', 'ri-smartphone', __('auth.step2_nudge_app_title'), __('auth.step2_nudge_app_line'), __('auth.step2_nudge_app_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 0 => ['error', 'ri-alarm-warning', __('auth.step2_nudge_rc_none_title'), __('auth.step2_nudge_rc_none_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 1 => ['warn', 'ri-error-warning', trans_choice('auth.step2_nudge_rc_title', 1, ['count' => 1]), __('auth.step2_nudge_rc_last_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' => ['info', 'ri-key-2', trans_choice('auth.step2_nudge_rc_title', $offerCodesLeft, ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
+                    default => ['info', 'ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
                 };
                 $nudgePasskey = $offerKind === 'pk';
             @endphp
@@ -66,7 +70,7 @@
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>
-            <div class="auth-alert auth-alert--info auth-alert--icon">
+            <div class="auth-alert auth-alert--{{ $nudgeTone }} auth-alert--icon">
                 <x-bs-admin::icon :name="$nudgeIcon" />
                 <span><b>{{ $nudgeTitle }}</b> {{ $nudgeLine }}</span>
             </div>

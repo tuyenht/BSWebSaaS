@@ -132,21 +132,48 @@ it('reminds a member who came in by the emailed code to turn on the authenticato
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
-it('reminds a member with fewer than three recovery codes to make a new set, with the real count', function (int $left): void {
+it('reminds a member with fewer than three recovery codes to make a new set, louder as they run out', function (int $left, string $tone, string $title, string $line): void {
     [$user, $secret] = ndAppMember($left);
+    $others = array_values(array_diff(['auth.step2_nudge_rc_line', 'auth.step2_nudge_rc_last_line', 'auth.step2_nudge_rc_none_line'], [$line]));
 
-    ndPassApp($user, $secret)
+    $screen = ndPassApp($user, $secret)
         ->assertNoRedirect()
         ->assertSet('offerKind', 'rc')
         ->assertSet('offerCodesLeft', $left)
-        ->assertSee(trans_choice('auth.step2_nudge_rc_title', $left, ['count' => $left]))
-        ->assertSee(__('auth.step2_nudge_rc_line'))
+        // the level is said in words (its own title and line), the colour only follows it
+        ->assertSeeHtml('class="auth-alert auth-alert--'.$tone.' auth-alert--icon"')
+        ->assertSee($title === 'auth.step2_nudge_rc_title' ? trans_choice($title, $left, ['count' => $left]) : __($title))
+        ->assertSee(__($line))
+        ->assertDontSee(__($others[0]))
+        ->assertDontSee(__($others[1]))
         ->assertSee(__('auth.step2_nudge_rc_btn'))
+        ->assertSee(__('auth.step2_offer_later'))
         ->assertSee(__('auth.step2_offer_later_hint', ['days' => 7]))
-        ->assertDontSee(__('auth.step2_offer_no_ask'))
-        ->call('offerOpen')
+        ->assertDontSee(__('auth.step2_offer_no_ask'));
+    if ($left > 0) {
+        $screen->assertDontSee(__('auth.step2_nudge_rc_none_title'));
+    }
+    $screen->call('offerOpen')
         ->assertRedirect(ndAccountSecurity());
-})->with([2, 1]);
+})->with([
+    'two left: a tip' => [2, 'info', 'auth.step2_nudge_rc_title', 'auth.step2_nudge_rc_line'],
+    'the last one: a warning' => [1, 'warn', 'auth.step2_nudge_rc_title', 'auth.step2_nudge_rc_last_line'],
+    'none left: an error' => [0, 'error', 'auth.step2_nudge_rc_none_title', 'auth.step2_nudge_rc_none_line'],
+]);
+
+it('keeps «Để sau» to seven days when no recovery code is left too', function (): void {
+    $this->freezeSecond();
+    [$user, $secret] = ndAppMember(0);
+
+    ndPassApp($user, $secret, 0)
+        ->assertSet('offerKind', 'rc')
+        ->call('offerLater')
+        ->assertRedirect(route('admin.dashboard'));
+    $this->assertAuthenticatedAs($user);
+    expect(ndLaterMark($user))->toBe(now()->addDays(7)->utc()->toIso8601ZuluString());
+
+    ndPassApp($user->fresh(), $secret, 1)->assertSet('phase', 'done')->assertSet('offerKind', '')->assertRedirect(route('admin.dashboard'));
+});
 
 it('counts the recovery code just used to pass the step', function (): void {
     [$user] = ndAppMember(3);
