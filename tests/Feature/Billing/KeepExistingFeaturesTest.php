@@ -159,7 +159,7 @@ function kfCount(string $command, array $options = []): string
 }
 
 it('declares the catalog\'s keys: switches off, one page, no AI image, and the images pooled like the words', function (): void {
-    $sections = ['sections.news', 'sections.services', 'sections.projects', 'sections.jobs', 'sections.documents'];
+    $sections = ['sections.news', 'sections.services', 'sections.projects', 'sections.jobs', 'sections.documents', 'sections.legal_documents'];
     foreach ([...$sections, 'module.catalog', 'module.contacts', 'contact.floating', 'tracking.integrations'] as $key) {
         expect(FeatureRegistry::all()[$key] ?? null)->toMatchArray(['kind' => 'boolean', 'default' => false, 'scope' => 'site'])
             ->and(FeatureRegistry::onPlans())->toHaveKey($key);
@@ -168,7 +168,7 @@ it('declares the catalog\'s keys: switches off, one page, no AI image, and the i
         ->and(FeatureRegistry::all()['ai.images_monthly'])->toMatchArray(['kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => FeatureRegistry::AI_PER_WEBSITE])
         ->and(FeatureRegistry::onPlans())->toHaveKeys(['site.pages_max', 'ai.images_monthly'])
         // still waiting for their own decision or step
-        ->and(array_filter(['sections.legal_documents', 'forms.cv'], FeatureRegistry::has(...)))->toBe([])
+        ->and(array_filter(['forms.cv'], FeatureRegistry::has(...)))->toBe([])
         // every kept key is one a plan and a website may hold
         ->and(array_filter(array_keys(KeepExistingFeatures::KEPT), fn (string $k): bool => FeatureRegistry::refusal($k, KeepExistingFeatures::KEPT[$k]) !== null || FeatureRegistry::siteOnly($k) || FeatureRegistry::all()[$k]['scope'] !== 'site'))->toBe([]);
 });

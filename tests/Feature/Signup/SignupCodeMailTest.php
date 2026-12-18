@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
+use Illuminate\Mail\Markdown;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\SendQueuedNotifications;
@@ -71,6 +72,20 @@ it('goes out through the platform outbox with the code in the subject and the bo
         ->toContain('Mã hết hạn sau 10 phút. Không đưa mã này cho ai, kể cả người tự nhận là nhân viên Nền Tảng.')
         ->toContain('Bạn không đăng ký? Bỏ qua thư này, sẽ không có tài khoản nào được tạo.')
         ->and($signups->verify((string) $token, $code))->not->toBeInstanceOf(SignupRefusal::class);
+});
+
+it('signs with the brand, never the app\'s internal name, in both parts of the mail', function (): void {
+    app()->setLocale('vi');
+    config(['app.name' => 'TenNoiBo']);
+    $mail = (new SignupCodeNotification('An', '482913', 10))->toMail(new AnonymousNotifiable);
+    $html = (string) $mail->render();
+    $text = (string) app(Markdown::class)->renderText($mail->markdown, $mail->data());
+
+    expect($html)->not->toContain('TenNoiBo')
+        ->toContain('<title>Nền Tảng</title>')
+        ->toContain("Trân trọng,<br>\nNền Tảng")
+        ->toContain('© '.date('Y').' Nền Tảng.')
+        ->and($text)->not->toContain('TenNoiBo')->toContain('Nền Tảng');
 });
 
 it('fails, and the failure is audited, when the platform has no outbox: never sent through any other server', function (): void {

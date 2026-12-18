@@ -1,8 +1,17 @@
 // The consent banner (theme::partials.consent, board c-dong-y-cookie), loaded after the content only by a
 // page that prints it. The edge keeps one copy of the page for every visitor, so everything about this
 // visitor is decided here:
-//  - a visitor without a choice for this page's notice sees the bar (moved right after the skip link, so it
-//    is the next stop for Tab). A choice counts only for the notice it answered, per language: the
+//  - a visitor without a choice for this page's notice sees the bar (printed hidden right after the skip
+//    link, so it is the next stop for Tab: theme::partials.consent-bar). A fixed script right after it
+//    (StorefrontChrome::CONSENT_BAR_BOOT) already shows it before the first paint by the same cookie
+//    rules; this module is still the judge: it shows the bar when it finds no choice and hides it when it
+//    finds one, whatever that script did (a script blocked or out of step costs a misplaced bar, never a
+//    choice the visitor did not make). A tap on one of the bar's buttons before this module attached,
+//    which that script kept (data-sf-consent-wait), is carried out once the bar stays: it is not lost
+//    (a «Từ chối» even when the bar goes, as it grants nothing). This module marks the page
+//    (data-sf-consent-ready on <html>) when it takes the bar over; one that never ran (blocked, no
+//    network, an old browser) leaves no mark, and that script hides its bar again once the page loaded.
+//    A choice counts only for the notice it answered, per language: the
 //    `__Host-bs_consent` cookie names, beside the choice, the version of each language's notice it answers
 //    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
 //    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
@@ -207,12 +216,6 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
 
     const measure = () => root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
     const showBar = () => {
-        const skip = d.querySelector('.sf-skip');
-        if (skip) {
-            skip.after(bar);
-        } else {
-            d.body.prepend(bar);
-        }
         bar.hidden = false;
         if (room) {
             room.hidden = false;
@@ -453,13 +456,35 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     if (!plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
+    // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
+    // for a module that never ran is hidden again, so no button that does nothing stays)
+    root.setAttribute('data-sf-consent-ready', '');
+    // «Đã lưu» left by the page before a reload, read before a kept tap is carried out: a kept refusal that
+    // reloads leaves it for the page after it, never for this one to say on its way out
+    const said = take(SAID) === '1';
+    // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
+    const early = bar?.getAttribute('data-sf-consent-wait');
+    bar?.removeAttribute('data-sf-consent-wait');
+    const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
     const choice = valid();
     if (choice) {
-        signal(choice);
+        // a kept «Từ chối» is carried out all the same: it grants nothing, and withdrawing is never harder
+        // than granting (a grant or «Tùy chọn» goes with the bar the visitor should not have seen). It goes
+        // instead of passing on the choice found meanwhile, so that choice's grants never start on this page
+        if (button && early === 'reject') {
+            act({ target: button });
+        } else {
+            signal(choice);
+        }
+        hideBar();
     } else if (bar) {
         showBar();
+        // carried out on the bar the visitor still sees, as if it came now
+        if (button) {
+            act({ target: button });
+        }
     }
-    if (take(SAID) === '1') {
+    if (said) {
         say();
     }
 }

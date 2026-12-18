@@ -109,7 +109,7 @@ it('stays on the page with the thank-you card when the form names no thank-you p
 it('does not open the thank-you page for a send refused for too many attempts', function (): void {
     tyRedirectTo(tyPage(1, ['vi' => 'cam-on']));
     for ($i = 0; $i < 5; $i++) {
-        tySend()->assertStatus(303);
+        tySend(['company_website' => 'https://bot.example'])->assertStatus(303); // failed sends: the strict limit
     }
 
     tySend()->assertRedirect('http://a.test/lien-he')->assertSessionHasErrors('form')->assertSessionMissing('form_success');
@@ -136,7 +136,7 @@ it('answers a send it files as spam exactly like a real one, so a bot learns not
 })->with([
     'the hidden honeypot filled' => [fn (): array => ['company_website' => 'https://bot.example']],
     'Turnstile refusing the token' => [function (): array {
-        config(['services.turnstile.secret_key' => 'test-secret']);
+        config(['services.turnstile.secret_key' => 'test-secret', 'tenancy.base_domains' => ['test']]); // a.test: a host the widget serves
         Http::fake(['challenges.cloudflare.com/*' => Http::response(['success' => false])]);
 
         return ['cf-turnstile-response' => 'bad-token'];

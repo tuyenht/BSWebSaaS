@@ -6,6 +6,8 @@ namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\Webhook\WebhookAddress;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Closure;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
@@ -40,7 +42,41 @@ final readonly class SiteIntegrations
     /** The plan feature a token only the server copy uses needs (with the website's `server_side` switch). */
     public const string FEATURE_SERVER_SIDE = 'tracking.server_side';
 
+    /**
+     * The plan feature every tool needs (off on the free trial): without it no tool is switched on or
+     * given a token or address here, none is printed on the website (GoogleTag, the consent banner) and
+     * no lead is sent to one. What a website stored while it had the feature is kept as it is.
+     */
+    public const string FEATURE_INTEGRATIONS = 'tracking.integrations';
+
     public function __construct(private SecretBox $box) {}
+
+    /** Whether the current website may use its tools (FEATURE_INTEGRATIONS); never without a website. */
+    public static function allowed(): bool
+    {
+        return app(CurrentSite::class)->hasId() && app(Entitlement::class)->featureEnabled(self::FEATURE_INTEGRATIONS);
+    }
+
+    /**
+     * allowed() as a column of a query that already reads the website's tools, so a page pays no query
+     * for it: select it, then pass what a row holds to allowedFrom(). Only inside a website.
+     *
+     * @return array{0: literal-string, 1: list<int|string>} the SQL and its bindings
+     */
+    public static function allowedColumn(): array
+    {
+        [$sql, $bindings] = app(Entitlement::class)->featureValueExpression(self::FEATURE_INTEGRATIONS);
+        /** @var literal-string $column built from constants only; the key and the website go in the bindings */
+        $column = "({$sql}) as integrations_allowed";
+
+        return [$column, $bindings];
+    }
+
+    /** allowed() from the column allowedColumn() added (the stored jsonb, or null for the registry default). */
+    public static function allowedFrom(mixed $stored): bool
+    {
+        return (bool) app(Entitlement::class)->valueFrom($stored, self::FEATURE_INTEGRATIONS);
+    }
 
     /** @return array<string, SiteIntegration> the website's tools by key (one query; the ciphertext stays in the table) */
     public function all(): array
@@ -70,6 +106,10 @@ final readonly class SiteIntegrations
         abort_unless(Gate::allows('settings.manage'), 403);
 
         $tool = TrackingProviders::get($provider) ?? throw new InvalidArgumentException("Unknown tracking tool [{$provider}].");
+        // without the plan's feature a tool may only be switched off or lose its token
+        if (($enabled || ($secret !== null && trim($secret) !== '')) && ! self::allowed()) {
+            throw new InvalidArgumentException('The website\'s plan does not include tracking tools.');
+        }
         if ($provider === TrackingProviders::WEBHOOK) {
             throw new InvalidArgumentException('The webhook is saved with saveWebhook().');
         }
@@ -209,6 +249,10 @@ final readonly class SiteIntegrations
         abort_unless(Gate::allows('settings.manage'), 403);
 
         $url = $url === null ? null : trim($url);
+        // without the plan's feature the webhook may only be switched off
+        if (($enabled || $url !== null) && ! self::allowed()) {
+            throw new InvalidArgumentException('The website\'s plan does not include tracking tools.');
+        }
         if ($url !== null && WebhookAddress::problem($url) !== null) {
             throw new InvalidArgumentException('The webhook address is not one that may be saved.');
         }
