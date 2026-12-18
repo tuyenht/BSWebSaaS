@@ -17,6 +17,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
+use App\Modules\Forms\Support\LeadSpamReview;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
@@ -66,6 +67,9 @@ final class Inbox extends Component
 
     /** The most rows the list holds at once, and the most rows a tick can hold. */
     public const int MAX_ROWS = 300;
+
+    /** The key the spam not yet looked at is read under, beside the group counts. */
+    private const string SPAM_UNREAD = 'spam_unread';
 
     /** «Tải danh sách về máy»: at most this many files per member per hour. */
     public const int EXPORTS_PER_HOUR = 10;
@@ -142,6 +146,29 @@ final class Inbox extends Component
     #[Locked]
     public string $retentionError = '';
 
+    /**
+     * «Mới vào» on the rows of «Thư rác» filed after the member's previous look: set when this view
+     * first opens the tab (the look it records moves the member's mark to now), then kept while the
+     * screen stays open, as board 16 keeps it. $spamSince is that previous look (ISO 8601), null when
+     * the member had never opened the tab. $spamNew is how many they had not seen then: at most that
+     * many of the newest filed leads are marked, those from ($spamFloorAt, $spamFloorKey) on, by
+     * (created_at, ulid); no floor when fewer are filed now.
+     */
+    #[Locked]
+    public bool $spamFresh = false;
+
+    #[Locked]
+    public ?string $spamSince = null;
+
+    #[Locked]
+    public int $spamNew = 0;
+
+    #[Locked]
+    public ?string $spamFloorAt = null;
+
+    #[Locked]
+    public ?string $spamFloorKey = null;
+
     public function boot(): void
     {
         $user = Auth::user();
@@ -157,6 +184,12 @@ final class Inbox extends Component
         $this->clean();
         if ($this->lead !== '' && $this->entitled() && Gate::allows('forms.view')) {
             $this->markRead($this->lead);
+        }
+        // «Thư rác» opened by its address (a reload, a link): the look is recorded on this page load, the
+        // one write a GET of this screen makes. Once GET requests read in READ ONLY transactions, this
+        // write needs its own transaction.
+        if ($this->tab === 'spam') {
+            $this->sawSpam();
         }
         // a download that could not start (its pass expired or was already used) comes back here
         $notice = session('leads.notice');
@@ -178,6 +211,9 @@ final class Inbox extends Component
             $this->clean();
             $this->until = null;
             $this->selected = [];
+        }
+        if ($property === 'tab' && $this->tab === 'spam') {
+            $this->sawSpam();
         }
     }
 
@@ -702,7 +738,11 @@ final class Inbox extends Component
             $read = DB::transaction(function () use ($canManage): array {
                 [$forms, $hidden] = $this->knownForms();
                 $list = $this->listQuery($forms, $hidden);
-                $counts = $list->tabCounts();
+                // «Thư rác chưa xem lại» (the website's running number less this member's mark, at most the
+                // leads the filter filed that sit in «Thư rác» now) read with the group counts, in their statement
+                $counts = $list->tabCounts([self::SPAM_UNREAD => app(LeadSpamReview::class)->unreadSql(Cast::int($this->actingUser()->getKey()), LeadListQuery::leads($hidden))]);
+                $spamUnread = $counts[self::SPAM_UNREAD] ?? 0;
+                unset($counts[self::SPAM_UNREAD]);
                 $rows = $list->rows($this->tab, $this->until, self::PAGE, self::MAX_ROWS);
                 $open = $this->lead !== '' ? ($rows->firstWhere('ulid', $this->lead) ?? $this->findLead($this->lead, $hidden)) : $rows->first();
                 // the lead's «Tệp đính kèm», in the order they came: one read, none when its row
@@ -726,12 +766,13 @@ final class Inbox extends Component
                     'any' => $any,
                     // «Xem trang Liên hệ» on the empty card: a page visitors open the contact form on
                     'contactPage' => $any ? null : $this->contactPage($forms),
+                    'spamUnread' => $spamUnread,
                 ];
             });
         } catch (QueryException $e) {
             report($e);
             $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
-                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'failed' => true];
+                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
@@ -763,6 +804,9 @@ final class Inbox extends Component
             'cap' => LeadListQuery::CAP,
             'canCode' => $canManage && $this->actingUser()->two_factor_confirmed_at !== null,
             'inTrash' => $this->tab === LeadListQuery::TRASH,
+            'spamUnread' => $read['spamUnread'],
+            // «Mới vào»: only on «Thư rác», after this screen opened it
+            'isFresh' => $this->freshSpam(),
         ]));
     }
 
@@ -785,6 +829,54 @@ final class Inbox extends Component
         FormSubmission::query()->whereIn('id', $targets->pluck('id')->all())->update(['status' => $to, 'updated_at' => now()]);
         $this->selected = [];
         $this->say(__($doneKey, ['count' => count($undo)]), 'success', ['items' => $undo, 'set' => $to]);
+    }
+
+    /**
+     * The member opened «Thư rác»: what the filter has filed so far counts as seen (the count and the
+     * band go), and the first time on this screen the previous look is kept for «Mới vào». Anyone
+     * who may read leads, for themselves; nothing for a member without the plan or the permission.
+     */
+    private function sawSpam(): void
+    {
+        if (! $this->entitled() || ! Gate::allows('forms.view')) {
+            return;
+        }
+        $before = app(LeadSpamReview::class)->markSeen(Cast::int($this->actingUser()->getKey()), LeadListQuery::leads());
+        if (! $this->spamFresh) {
+            $this->spamFresh = true;
+            $this->spamSince = $before['at']?->format('Y-m-d\TH:i:s.uP');
+            $this->spamNew = $before['waiting'];
+            $this->spamFloorAt = $before['floor'] !== null ? $before['floor']['at']->format('Y-m-d\TH:i:s.uP') : null;
+            $this->spamFloorKey = $before['floor'] !== null ? $before['floor']['ulid'] : null;
+        }
+    }
+
+    /**
+     * Whether a row reads «Mới vào»: on «Thư rác» after this screen opened it, a lead the filter filed,
+     * from the previous look on and among the newest the member had not seen. Times compare from the
+     * start of their second: a lead's time is kept to the second, so one filed in the same second as
+     * the previous look is marked rather than missed.
+     *
+     * @return \Closure(FormSubmission): bool
+     */
+    private function freshSpam(): \Closure
+    {
+        $on = $this->spamFresh && $this->spamNew > 0 && $this->tab === 'spam';
+        $since = $this->spamSince !== null ? CarbonImmutable::parse($this->spamSince)->startOfSecond() : null;
+        $floor = $this->spamFloorAt !== null ? CarbonImmutable::parse($this->spamFloorAt)->startOfSecond() : null;
+        $floorKey = $this->spamFloorKey ?? '';
+
+        return static function (FormSubmission $lead) use ($on, $since, $floor, $floorKey): bool {
+            $at = $lead->created_at;
+            if (! $on || $lead->deleted_at !== null || $at === null || ! LeadSpamReview::filedForReview($lead)) {
+                return false;
+            }
+            if ($since !== null && $at->lessThan($since)) {
+                return false;
+            }
+
+            return $floor === null || $at->greaterThan($floor) || ($at->equalTo($floor) && strcmp($lead->ulid, $floorKey) >= 0);
+        };
     }
 
     /** A manager opening a new lead has read it; anyone else leaves it as it was. */
