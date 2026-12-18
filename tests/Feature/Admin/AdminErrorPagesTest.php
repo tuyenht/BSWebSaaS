@@ -546,7 +546,7 @@ it('tells «Xoá và thoát» whether the session is still signed in here, with 
 
 it('limits how often the session\'s state can be asked, like the other small requests of the admin', function (): void {
     foreach (['admin.session.state', 'platform.session.state'] as $name) {
-        expect(Route::getRoutes()->getByName($name)?->gatherMiddleware())->toContain('throttle:60,1');
+        expect(Route::getRoutes()->getByName($name)?->gatherMiddleware())->toContain('throttle:60,1,session-state');
     }
 });
 
