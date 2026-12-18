@@ -169,3 +169,72 @@ it('keeps a repaired answer that only holds a Vietnamese place name, over a firs
 
     expect($out)->toBe(['Our team in Hà Nội has experienced engineers.'])->and($calls)->toBe(2);
 });
+
+it('shortens a Google description the repair call left over its limit, with no further call', function (): void {
+    $description = 'Periodic occupational safety training for every workshop team: machines, fire drills and first aid, '
+        .'run on site by certified trainers, with a certificate for each worker and an annual refresher.';   // 194
+    TextTranslationAgent::fake(fn (): array => ['translations' => [$description]]);
+    Log::spy();
+    $context = new TranslationContext('post', roles: [0 => [TranslationRole::SeoDescription]]);
+
+    $out = (new AnthropicTextTranslator)->translate(['Huấn luyện an toàn lao động định kỳ cho mọi tổ đội xưởng.'], 'vi', 'en', $context);
+
+    expect(mb_strlen($description))->toBe(194)
+        ->and($out)->toBe(['Periodic occupational safety training for every workshop team: machines, fire drills and first aid, run on site by certified trainers, with a certificate'])
+        ->and(mb_strlen((string) $out[0]))->toBeLessThanOrEqual(160);
+    TextTranslationAgent::assertPromptedTimes(2);
+    TextTranslationAgent::assertPrompted(fn ($prompt): bool => str_contains((string) $prompt->agent->instructions(), 'The Google description has 194 characters, counting every letter, space and punctuation mark: write at most 160. Shorten it by at least 34 characters.'));
+    Log::shouldHaveReceived('info')->withArgs(fn (string $message, array $context): bool => $message === 'AI translation checked'
+        && $context['blocks_first'] === 1
+        && $context['blocks_after'] === 1
+        && $context['repaired'] === false
+        && $context['cut'] === 1
+        && ! str_contains((string) json_encode($context), 'safety'))->once();
+});
+
+it('shortens a Google title over its limit when no repair call is made', function (): void {
+    config(['bs-ai.translate.repair' => false]);
+    TextTranslationAgent::fake(fn (): array => ['translations' => ['Periodic Occupational Safety Training | Cơ Khí Chính Xác An Vinh']]);
+    $context = new TranslationContext('post', brand: 'Cơ Khí Chính Xác An Vinh', roles: [0 => [TranslationRole::SeoTitle]]);
+
+    expect((new AnthropicTextTranslator)->translate(['Huấn luyện an toàn định kỳ | Cơ Khí Chính Xác An Vinh'], 'vi', 'en', $context))
+        ->toBe(['Periodic Occupational Safety Training']);
+    TextTranslationAgent::assertPromptedTimes(1);
+});
+
+it('still shortens a Google description when the repair call fails, and logs counts only', function (): void {
+    $description = 'Periodic occupational safety training for every workshop team: machines, fire drills and first aid, '
+        .'run on site by certified trainers, with a certificate for each worker and an annual refresher.';
+    $calls = 0;
+    TextTranslationAgent::fake(function () use (&$calls, $description): array {
+        if (++$calls === 2) {
+            throw new RuntimeException('provider down');
+        }
+
+        return ['translations' => [$description]];
+    });
+    Log::spy();
+    $context = new TranslationContext('post', roles: [0 => [TranslationRole::SeoDescription]]);
+
+    $out = (new AnthropicTextTranslator)->translate(['Huấn luyện an toàn lao động định kỳ cho mọi tổ đội xưởng.'], 'vi', 'en', $context);
+
+    expect(mb_strlen((string) $out[0]))->toBeLessThanOrEqual(160)->toBeGreaterThan(100);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'AI translation repair failed'
+        && $context['cut'] === 1
+        && $context['blocks_cut'] === 0
+        && ! str_contains((string) json_encode($context), 'certificate'))->once();
+});
+
+it('logs the Block count left after the cut', function (): void {
+    $description = 'Periodic occupational safety training for every workshop team: 12 machines, fire drills and first aid, '
+        .'run on site by certified trainers, with a certificate for each of the 450 workers and an annual refresher.';
+    TextTranslationAgent::fake(fn (): array => ['translations' => [$description]]);
+    Log::spy();
+    $context = new TranslationContext('post', roles: [0 => [TranslationRole::SeoDescription]]);
+
+    (new AnthropicTextTranslator)->translate(['Đào tạo an toàn cho 12 máy và 450 công nhân.'], 'vi', 'en', $context);
+
+    Log::shouldHaveReceived('info')->withArgs(fn (string $message, array $context): bool => $message === 'AI translation checked'
+        && $context['cut'] === 1
+        && is_int($context['blocks_cut']))->once();
+});

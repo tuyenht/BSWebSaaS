@@ -242,16 +242,23 @@
     cursor: pointer;
 }
 
+/* Board 27: one look on every photo and background. A white dot with a dark ring: on any background
+   the white or the ring reaches 3:1 (scripts/contrast-check.mjs measures every grey). The current one
+   is the brand colour inside a white ring and a dark one. */
 .sf-slider__dot-mark {
+    box-sizing: border-box;
     width: 0.75rem;
     height: 0.75rem;
+    border: 1.5px solid rgb(15 23 42 / 0.7);
     border-radius: 9999px;
-    background: rgb(255 255 255 / 0.6);
+    background: #fff;
     transition: background 0.3s, transform 0.3s;
 }
 
 .sf-slider__dot[aria-current="true"] .sf-slider__dot-mark {
+    border: 2px solid #fff;
     background: var(--color-primary);
+    box-shadow: 0 0 0 1.5px rgb(15 23 42 / 0.7);
     transform: scale(1.25);
 }
 
@@ -333,13 +340,7 @@
         background: rgb(0 0 0 / 0.6);
     }
 
-    .sf-slider__dot:hover .sf-slider__dot-mark {
-        background: #fff;
-    }
-
-    .sf-slider__dot[aria-current="true"]:hover .sf-slider__dot-mark {
-        background: var(--color-primary);
-    }
+    /* the dots keep their look on hover (board 27 draws none): the hand pointer and the 44px target remain */
 }
 
 /* Touch screens: the new controls reach 44px. */

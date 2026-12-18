@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, readMinutes } from '../../resources/js/admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, readMinutes, showBarOnAutoplay } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -46,4 +46,25 @@ test('a colour or size on bold, italic or linked text moves onto a span inside i
     // nothing to move: the same string back, untouched
     const plain = '<p><span style="color: red;">a</span> <strong>b</strong></p>';
     assert.equal(moveInlineStyles(plain, doc), plain);
+});
+
+test('a frame saved with autoplay and a hidden bar shows the bar, as the storefront builds it', async () => {
+    const { JSDOM } = await import('jsdom');
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const wrap = (src) => `<p>a</p><div class="video-embed video-embed--4x3"><iframe src="${src.replaceAll('&', '&amp;')}" loading="lazy" allowfullscreen=""></iframe></div>`;
+    const yt = 'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&autoplay=1&mute=1&loop=1&playlist=SxwkhMy4Ywo';
+    assert.equal(showBarOnAutoplay(wrap(`${yt}&controls=0`), doc), wrap(yt));
+    assert.equal(
+        showBarOnAutoplay(wrap('https://player.vimeo.com/video/123456789?autoplay=1&muted=1&controls=0'), doc),
+        wrap('https://player.vimeo.com/video/123456789?autoplay=1&muted=1'),
+    );
+    // no autoplay: the hidden bar is the editor's choice and stays
+    const quiet = wrap('https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&controls=0');
+    assert.equal(showBarOnAutoplay(quiet, doc), quiet);
+    // not a known player, or no hidden bar: untouched
+    const other = wrap('https://evil.example/embed/x?autoplay=1&controls=0');
+    assert.equal(showBarOnAutoplay(other, doc), other);
+    const bar = wrap(yt);
+    assert.equal(showBarOnAutoplay(bar, doc), bar);
+    assert.equal(showBarOnAutoplay('', doc), '');
 });

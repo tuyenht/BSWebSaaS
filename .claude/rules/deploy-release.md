@@ -1,0 +1,15 @@
+---
+paths:
+  - "scripts/deploy/**"
+  - "docs/runbooks/prod-deploy.md"
+---
+
+# Deploy scripts and release files
+
+- Under `pipefail`, count with `grep -c` and read an HTTP status with `curl -w '%{http_code}'`; a pipeline never ends in `grep -q` or `head` (the early exit raises SIGPIPE).
+- A smoke line captures its value with `code=$(...)` (never `read … < <(...)`), asserts only what holds for any prod data, and matches an exact, place-specific marker. Re-check every line copied from the previous release file.
+- Every gate that tells a person how to clear a stop: check that the remedy brings the gate's count to 0.
+- After editing an engine `*_SQL` string or query, run `tests/Feature/Deploy/DeployEngineSqlTest.php`.
+- Before handing the owner a launch or resume line, run each SQL, path and check against the real target (plan mode, `git ls-tree`) from the folder it will run in, and move a stale `deploy-runs/<OLD7>-<TARGET8>` folder aside after checking prod is still at OLD.
+- An owner deploy script is checked with `bash -n` and its sha only; it is never executed, `DRY=1` included.
+- Content packs: restore a pack from its base commit before a second merge, and test a retiring change on a site loaded with the previous pack version.

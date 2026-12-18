@@ -17,6 +17,7 @@ use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -80,6 +81,7 @@ final readonly class RestoreEntryRevision
         }
 
         [$snapshot, $droppedBlocks] = $this->writer->withoutMissingBlocks($revision->snapshot);
+        $snapshot = self::slidesHoldButtons($snapshot);
         $content = $this->writer->read($snapshot, $entry->type, null, true, EntryContentRules::storedRefs($entry->ulid))
             ?? throw new RevisionRestoreRejectedException('snapshot_incompatible');
         $dropped = 0;
@@ -149,6 +151,26 @@ final readonly class RestoreEntryRevision
         ]);
 
         return $dropped;
+    }
+
+    /**
+     * The version with each slider that kept one pair of buttons for the whole band holding them on
+     * each slide (SlideButtons), as the editor stores it: a version saved before sliders held their
+     * buttons per slide comes back in the shape every save writes, on the website or in the change.
+     *
+     * @param  array<array-key, mixed>  $snapshot
+     * @return array<array-key, mixed>
+     */
+    private static function slidesHoldButtons(array $snapshot): array
+    {
+        $body = $snapshot['body'] ?? null;
+        if (! is_array($body) || ! is_array($body['blocks'] ?? null)) {
+            return $snapshot;
+        }
+        $body['blocks'] = SlideButtons::moveAll($body['blocks'])['blocks'];
+        $snapshot['body'] = $body;
+
+        return $snapshot;
     }
 
     /**

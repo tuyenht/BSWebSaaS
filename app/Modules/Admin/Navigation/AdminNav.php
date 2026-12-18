@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Navigation;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -234,6 +235,11 @@ final class AdminNav
             // Products now live in the Catalog feature module (leaf below), so the legacy 'products'
             // content_section is filtered here to avoid a double surface until P3 ETL removes the data.
             if ($section->key === 'products') {
+                continue;
+            }
+
+            // A section the website's plan does not include is hidden; its posts stay stored.
+            if (app(LegalDocumentSection::class)->hides($section->key)) {
                 continue;
             }
 

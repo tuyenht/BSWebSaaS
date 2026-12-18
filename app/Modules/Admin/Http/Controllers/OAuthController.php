@@ -247,6 +247,13 @@ final readonly class OAuthController
             return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')])->withCookie($forget);
         }
 
+        // A platform operator signs in on the console only, as on the password path (Login): on a
+        // website's host an operator's social sign-in ends like any failed one, before any code is
+        // mailed, so a website's page never opens a session for an account that opens every website.
+        if (! AdminPlane::isPlatform() && app(PlatformAccess::class)->isOperator($user)) {
+            return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')])->withCookie($forget);
+        }
+
         $provider = Cast::string($data['provider'] ?? null);
 
         // The second factor applies here exactly as after a password: the authenticator app when the

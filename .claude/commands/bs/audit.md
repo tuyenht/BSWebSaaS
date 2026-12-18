@@ -14,6 +14,7 @@ Audit kỹ vấn đề dưới đây theo Council Protocol (CLAUDE.md §10.2) v�
   - Đọc script/lệnh mình định đề xuất chạy (tác dụng phụ lên DB dùng chung, prod).
   - Tra quyết định cũ của owner (design.md, git log, memory) trước khi đề xuất đảo — nếu đảo, nêu quyết định gốc + lý do mới.
   - Đo thay vì ước lượng khi con số quyết định khuyến nghị.
+  - Trích quyết định hay việc của owner thì mở file nguồn (danh sách chờ ký, danh sách việc chờ anh) và ghi rõ ai đề xuất gì.
 - Báo cáo: chat = kết luận + bằng chứng then chốt. Chỉ ghi file `plans/reports/` khi cần bàn giao sang phiên khác; khi đó chat trỏ tới file, không chép lại toàn bộ.
 
 $ARGUMENTS

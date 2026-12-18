@@ -3,8 +3,11 @@
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
+use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
+use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
+use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -21,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\Livewire;
 
@@ -31,16 +35,22 @@ use Livewire\Livewire;
  * "Thử lại" while the others stay right.
  *
  * Read-only apart from one choice the member keeps: putting away the "Bắt đầu" list on this
- * website (users.preferences, this member only), which "Hiện lại danh sách Bắt đầu" brings back.
+ * website (users.preferences, this member only), which "Hiện lại danh sách Bắt đầu" brings back;
+ * and «Đưa website lên Google» (ManagesGoogleSteps), whose marks are the website's.
  */
 #[Layout('admin::layouts.app')]
 final class Dashboard extends Component
 {
+    use ManagesGoogleSteps;
+
     /**
      * The cards that read the database, each retried on its own, with the id the focus goes to once
      * it reads: its heading, or the card itself for a figure card (it has no heading).
      */
-    private const array CARDS = ['todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec'];
+    private const array CARDS = [
+        'todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'pages' => 'tq-m-pages', 'posts' => 'tq-m-posts', 'catalog' => 'tq-m-catalog',
+        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec',
+    ];
 
     public string $toastMsg = '';
 
@@ -48,11 +58,18 @@ final class Dashboard extends Component
 
     public bool $toastUndo = false;
 
+    /** What «Hoàn tác» in the toast calls: the list just put away comes back. */
+    #[Locked]
+    public string $toastUndoAction = '';
+
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
 
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
+
+    /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
+    private ?bool $invites = null;
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).
@@ -72,7 +89,7 @@ final class Dashboard extends Component
         $user = $this->actor();
         UserPreferences::set($user, $this->startPath($this->siteUlid()), true);
         UserPreferences::reload($user);
-        $this->say(__('dash.start_hidden_toast'), true);
+        $this->say(__('dash.start_hidden_toast'), 'showStart');
     }
 
     /** "Hiện lại danh sách Bắt đầu" (or "Hoàn tác" right after hiding it). */
@@ -82,9 +99,7 @@ final class Dashboard extends Component
         $user = $this->actor();
         UserPreferences::forget($user, $this->startPath($this->siteUlid()));
         UserPreferences::reload($user);
-        $this->toastMsg = '';
-        $this->toastUndo = false;
-        $this->toastTone = 'success';
+        $this->clearToast();
     }
 
     public function closeToast(int $seq): void
@@ -123,10 +138,23 @@ final class Dashboard extends Component
             ? $this->read(fn (): array => $reader->startSteps($user, $canDomains ? ($groups ?? $reader->domainGroups()) : null))
             : null;
 
+        // «Bắt đầu» shows while it reads wrong or a step is left, unless the member put it away here.
+        $startHidden = $site instanceof Site && $this->startHidden($user, $site->ulid);
+        $startShow = $start !== null && ! $startHidden
+            && (! $start['ok'] || array_filter($start['data'] ?? [], static fn (array $s): bool => ! $s['done']) !== []);
+
+        // Đưa website lên Google — for whoever runs the website's settings, once «Bắt đầu» is not
+        // showing (a brand-new website finds «Gắn tên miền riêng» there first): two reads, none before.
+        $google = $user->can('settings.manage') && ! $startShow ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
+
         // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
         // A link to the library only for those who may open it.
         $storage = $user->can('settings.manage') ? $this->storage(in_array('media', $modules, true), $user->can('media.view')) : null;
+
+        // Trang · Bài viết · Sản phẩm · Khách liên hệ · 7 ngày: the figure cards the member may open,
+        // locked while the website lacks the module, their totals read in one statement (StatCards).
+        $stats = $this->stats($user, $modules);
 
         // 3 · Duyệt bài / Bài của tôi / Nội dung gần đây
         $review = $isReviewer && $workflowOn ? $this->read(fn (): array => $reader->review($user)) : null;
@@ -137,15 +165,20 @@ final class Dashboard extends Component
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
 
-        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent], $editor);
+        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent]
+            + array_fill_keys(array_column(array_filter($stats['cards'], fn (array $c): bool => ! $c['locked']), 'key'), $stats['read']), $editor);
 
         $view = view('admin::livewire.dashboard', [
             'siteName' => $site instanceof Site ? $site->name : '',
             'todo' => $todo,
             'domains' => $groups !== null ? $reader->domainProblems($groups) : [],
             'start' => $start,
-            'startHidden' => $site instanceof Site && $this->startHidden($user, $site->ulid),
+            'startHidden' => $startHidden,
+            'startShow' => $startShow,
             'storage' => $storage,
+            'google' => $google,
+            'stats' => $stats,
+            'postSections' => $stats['read'] !== null && $user->can('entries.view') ? $reader->postSectionNames() : [],
             'review' => $review,
             'mine' => $mine,
             'workflowOn' => $workflowOn,
@@ -194,9 +227,7 @@ final class Dashboard extends Component
     private function storage(bool $mediaOn, bool $link): array
     {
         if (! $mediaOn) {
-            $invite = $this->read(fn (): bool => app(UpgradeInvitation::class)->isOn());
-
-            return ['locked' => true, 'upsell' => $invite['data'] === true, 'link' => false, 'read' => null];
+            return ['locked' => true, 'upsell' => $this->invites(), 'link' => false, 'read' => null];
         }
         $locale = app()->getLocale();
 
@@ -205,6 +236,47 @@ final class Dashboard extends Component
 
             return StorageCard::figures($usage['used'], $usage['limit'], $locale);
         })];
+    }
+
+    /**
+     * Whether a locked card offers the plans: while the platform invites upgrades, read once in a
+     * savepoint (when it cannot be read, the lock offers nothing).
+     */
+    private function invites(): bool
+    {
+        return $this->invites ??= $this->read(fn (): bool => app(UpgradeInvitation::class)->isOn())['data'] === true;
+    }
+
+    /**
+     * The figure cards, in the board's order, each only for a member with the permission of the list
+     * it opens: «Trang» and «Bài viết» (entries.view), «Sản phẩm» (catalog.view; locked while the
+     * website has no catalog), «Khách liên hệ · 7 ngày» (forms.view; locked while it has no contacts
+     * module). The totals of the open ones are read in one statement, in a savepoint like every card,
+     * so a failed read shows «Thử lại» on each of them; null when every card is locked or hidden.
+     *
+     * @param  list<string>  $modules
+     * @return array{cards: list<array{key: string, locked: bool}>, upsell: bool, read: array{ok: bool, data: array<string, int>|null}|null}
+     */
+    private function stats(User $user, array $modules): array
+    {
+        $cards = [];
+        if ($user->can('entries.view')) {
+            $cards[] = ['key' => 'pages', 'locked' => false];
+            $cards[] = ['key' => 'posts', 'locked' => false];
+        }
+        if ($user->can('catalog.view')) {
+            $cards[] = ['key' => 'catalog', 'locked' => ! in_array('catalog', $modules, true)];
+        }
+        if ($user->can('forms.view')) {
+            $cards[] = ['key' => 'contacts', 'locked' => ! in_array('contacts', $modules, true)];
+        }
+        $open = array_column(array_filter($cards, fn (array $card): bool => ! $card['locked']), 'key');
+        $read = $open === [] ? null : $this->read(fn (): array => app(StatCards::class)->read(
+            in_array('pages', $open, true), in_array('catalog', $open, true), in_array('contacts', $open, true),
+        ));
+        $locked = count($open) < count($cards);
+
+        return ['cards' => $cards, 'upsell' => $locked && $this->invites(), 'read' => $read];
     }
 
     /**
@@ -255,6 +327,10 @@ final class Dashboard extends Component
             'todo' => __('dash.todo_title'),
             'start' => __('dash.start_title'),
             'storage' => __('dash.st_label'),
+            'pages' => __('dash.m_pages'),
+            'posts' => __('dash.m_posts'),
+            'catalog' => __('dash.m_prod'),
+            'contacts' => __('dash.m_ct'),
             'review' => __('dash.rev_title'),
             'mine' => __('dash.wr_title'),
             default => __($editor ? 'dash.rec_title_edit' : 'dash.rec_title_view'),
@@ -295,12 +371,42 @@ final class Dashboard extends Component
         return Cast::string(Site::query()->whereKey(app(CurrentSite::class)->id())->value('ulid'));
     }
 
-    private function say(string $message, bool $undo = false, string $tone = 'success'): void
+    /** @param  string|null  $undo  the action «Hoàn tác» calls (none: no «Hoàn tác») */
+    private function say(string $message, ?string $undo = null, string $tone = 'success'): void
     {
         $this->toastMsg = $message;
-        $this->toastUndo = $undo;
+        $this->toastUndo = $undo !== null;
+        $this->toastUndoAction = $undo ?? '';
         $this->toastTone = $tone;
         $this->toastSeq++;
+    }
+
+    private function clearToast(): void
+    {
+        $this->toastMsg = '';
+        $this->toastUndo = false;
+        $this->toastUndoAction = '';
+        $this->toastTone = 'success';
+    }
+
+    protected function googleStepsSay(string $message, string $tone): void
+    {
+        $this->say($message, tone: $tone);
+    }
+
+    protected function googleStepsHidden(): void
+    {
+        $this->say(__('admin.gsteps.hidden_toast'), 'showGoogleSteps');
+    }
+
+    protected function googleStepsShown(): void
+    {
+        $this->clearToast();
+    }
+
+    protected function googleStepsFocus(string $target): void
+    {
+        $this->dispatch('dash-focus', id: $target === 'restore' ? 'tq-gg-show' : 'tq-h-gg');
     }
 
     private function actor(): User

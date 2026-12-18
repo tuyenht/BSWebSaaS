@@ -156,7 +156,7 @@ it('refuses a move for a member loaded before the secret changed, reading the ro
     [$user] = recoveryMember();
     $service = app(TwoFactorService::class);
     $stale = User::query()->findOrFail($user->id); // the request loaded the member here
-    $from = $service->fingerprint($stale->two_factor_secret);
+    $from = $service->fingerprint($stale);
 
     // meanwhile another request moved the app (or turned it off and on again)
     $changed = $service->generateSecret();
@@ -171,7 +171,7 @@ it('refuses a move with a recovery code used after the member was loaded, readin
     [$user, $codes] = recoveryMember();
     $service = app(TwoFactorService::class);
     $stale = User::query()->findOrFail($user->id);
-    $from = $service->fingerprint($stale->two_factor_secret);
+    $from = $service->fingerprint($stale);
 
     // the same code signs in elsewhere meanwhile
     expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), $codes[0]))->toBeTrue();
@@ -226,7 +226,7 @@ it('finishes a move started before codes were compared in capitals, taking the e
     $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
     $service = app(TwoFactorService::class);
     $member = User::query()->findOrFail($user->id);
-    $from = $service->fingerprint($member->two_factor_secret);
+    $from = $service->fingerprint($member);
     // what such a move kept in its session: the keyed hash of the code in small letters
     $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
 
@@ -240,7 +240,7 @@ it('refuses a move resumed with the earlier hash once that code was taken meanwh
     $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
     $service = app(TwoFactorService::class);
     $member = User::query()->findOrFail($user->id);
-    $from = $service->fingerprint($member->two_factor_secret);
+    $from = $service->fingerprint($member);
     $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
 
     expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), 'abcde-12345'))->toBeTrue();

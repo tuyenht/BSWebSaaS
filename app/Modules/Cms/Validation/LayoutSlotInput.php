@@ -8,6 +8,7 @@ use App\Modules\Cms\Casts\SanitizedPageBody;
 use App\Modules\Cms\Exceptions\LayoutBlocksRejectedException;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Closure;
 use Illuminate\Support\Facades\Validator;
@@ -19,7 +20,8 @@ use Illuminate\Support\Facades\Validator;
  * block types only a slot may hold (ValidPageJson::forSlots), in the current site's context, so a
  * button to another site's page or file is refused, within the slot's own block limit (a shared block is
  * not taken where LayoutSlots::NO_REFERENCES says). What passes comes back cleaned the way a page body is
- * stored (every formatted-text prop through the sanitizer, SanitizedPageBody) and reduced to
+ * stored (every formatted-text prop through the sanitizer, SanitizedPageBody; a slider's band buttons
+ * on each slide, SlideButtons) and reduced to
  * `{locale: {"blocks": […]}}` — nothing else the caller sent is kept.
  *
  * A slot's value may be null (no value of its own: the site shows nothing there, a category follows
@@ -119,7 +121,8 @@ final readonly class LayoutSlotInput
             }
 
             $clean = SanitizedPageBody::cleanBody(['blocks' => $blocks])['blocks'];
-            $checked[$locale] = ['blocks' => is_array($clean) ? array_values($clean) : []];
+            // a slider still holding one pair of buttons for the whole band is stored with each slide holding its own
+            $checked[$locale] = ['blocks' => is_array($clean) ? array_values(SlideButtons::moveAll($clean)['blocks']) : []];
         }
 
         return $checked === [] ? null : $checked;

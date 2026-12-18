@@ -7,13 +7,15 @@
     on the empty element at the end, so nothing here waits for its download).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
-    $code, $offerBusy, $offerError (+ $codeSent and $resent for the email).
+    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent and $resent for the email).
 --}}
 @php
     $recovery = $way === 'recovery';
     $showPk = $way === 'pk';
-    // the code shows on its own way, or under the passkey button once its prompt was cancelled or refused
+    // the code shows on its own way, or once the passkey prompt was cancelled or refused: then the code
+    // comes first and the passkey waits at the bottom as a retry
     $codeHere = ! $showPk || $pkFallback;
+    $pkRetry = $showPk && $pkFallback && ! $locked;
     $send = $email && $pkReady && $codeHere && ! $recovery && ! ($codeSent ?? true);
     $needSend = $send && ! $locked;
     $showForm = $codeHere && (($send === false && ! $locked) || ($locked && ! $showPk));
@@ -26,6 +28,7 @@
     };
     $sub = match (true) {
         $methodsOpen => __('auth.step2_sub_list', ['way' => $wayName]),
+        $pkRetry => $email ? __('auth.step2_sub_pk_fallback_email') : __('auth.step2_sub_pk_fallback_app'),
         $showPk => __('auth.step2_sub_pk'),
         $recovery => __('auth.step2_sub_recovery'),
         $email => $pkReady ? __('auth.step2_sub_email_ask', ['email' => $maskedEmail]) : __('auth.step2_sub_email', ['email' => $maskedEmail]),
@@ -50,31 +53,54 @@
                 <span>{{ __('auth.step2_opening') }}</span>
             </div>
         @elseif ($phase === 'offer')
+            @php
+                // the one reminder after a passed code (PasskeySecondStep::afterCodePassed): tone, glyph, bold title,
+                // line, button. Recovery codes have three levels (board «Bước 2 khi đăng nhập»): a few left (info),
+                // the last one (warn), none (error); each says so in its own title, never by colour alone.
+                [$nudgeTone, $nudgeIcon, $nudgeTitle, $nudgeLine, $nudgeButton] = match (true) {
+                    $offerKind === 'app' => ['info', 'ri-smartphone', __('auth.step2_nudge_app_title'), __('auth.step2_nudge_app_line'), __('auth.step2_nudge_app_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 0 => ['error', 'ri-alarm-warning', __('auth.step2_nudge_rc_none_title'), __('auth.step2_nudge_rc_none_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' && $offerCodesLeft === 1 => ['warn', 'ri-error-warning', trans_choice('auth.step2_nudge_rc_title', 1, ['count' => 1]), __('auth.step2_nudge_rc_last_line'), __('auth.step2_nudge_rc_btn')],
+                    $offerKind === 'rc' => ['info', 'ri-key-2', trans_choice('auth.step2_nudge_rc_title', $offerCodesLeft, ['count' => $offerCodesLeft]), __('auth.step2_nudge_rc_line'), __('auth.step2_nudge_rc_btn')],
+                    default => ['info', 'ri-fingerprint', __('auth.step2_offer_title'), __('auth.step2_offer_line', ['host' => $host]), __('auth.step2_offer_create')],
+                };
+                $nudgePasskey = $offerKind === 'pk';
+            @endphp
             <div class="auth-step-ok auth-step-ok--tight">
                 <x-bs-admin::icon name="ri-checkbox-circle-line" />
                 <strong>{{ __('auth.step2_done') }}</strong>
             </div>
-            <div class="auth-alert auth-alert--info auth-alert--icon">
-                <x-bs-admin::icon name="ri-fingerprint" />
-                <span>{{ __('auth.step2_offer_line', ['host' => $host]) }}</span>
+            <div class="auth-alert auth-alert--{{ $nudgeTone }} auth-alert--icon">
+                <x-bs-admin::icon :name="$nudgeIcon" />
+                <span><b>{{ $nudgeTitle }}</b> {{ $nudgeLine }}</span>
             </div>
-            @if ($offerError)
+            @if ($nudgePasskey && $offerError)
                 <p class="auth-step-err"><x-bs-admin::icon name="ri-error-warning" /><span>{{ __('auth.step2_offer_error') }}</span></p>
             @endif
             <div class="auth-step-block">
-                <button type="button" class="auth-submit auth-submit--big"
-                        x-on:click="$dispatch('step2-offer-create')"
-                        @if ($offerBusy) aria-busy="true" @endif>
-                    <x-bs-admin::icon name="ri-fingerprint" />
-                    <span>{{ $offerBusy ? __('auth.step2_waiting') : __('auth.step2_offer_create') }}</span>
-                </button>
+                @if ($nudgePasskey)
+                    <button type="button" class="auth-submit auth-submit--big"
+                            x-on:click="$dispatch('step2-offer-create')"
+                            @if ($offerBusy) aria-busy="true" @endif>
+                        <x-bs-admin::icon :name="$nudgeIcon" />
+                        <span>{{ $offerBusy ? __('auth.step2_waiting') : $nudgeButton }}</span>
+                    </button>
+                @else
+                    <button type="button" class="auth-submit auth-submit--big" wire:click="offerOpen" wire:loading.attr="aria-busy" wire:target="offerOpen">
+                        <x-bs-admin::icon :name="$nudgeIcon" />
+                        <span>{{ $nudgeButton }}</span>
+                    </button>
+                @endif
                 <button type="button" class="auth-submit auth-submit--secondary" wire:click="offerLater" wire:loading.attr="aria-busy" wire:target="offerLater">
                     <span>{{ __('auth.step2_offer_later') }}</span>
                 </button>
-                <label class="auth-step-check">
-                    <input type="checkbox" wire:model="offerNoAsk">
-                    <span>{{ __('auth.step2_offer_no_ask') }}</span>
-                </label>
+                <p class="auth-step-hint auth-step-hint--center">{{ __('auth.step2_offer_later_hint', ['days' => \App\Modules\Admin\Livewire\TwoFactorChallenge::LATER_DAYS]) }}</p>
+                @if ($nudgePasskey)
+                    <label class="auth-step-check">
+                        <input type="checkbox" wire:model="offerNoAsk">
+                        <span>{{ __('auth.step2_offer_no_ask') }}</span>
+                    </label>
+                @endif
             </div>
         @elseif ($methodsOpen)
             {{-- the list takes the body's place (no drop-down, so no aria-expanded) --}}
@@ -98,7 +124,7 @@
                 <button type="button" class="auth-step-link" wire:click="closeMethods">{{ __('auth.step2_list_back', ['way' => $wayName]) }}</button>
             </div>
         @else
-            @if ($showPk)
+            @if ($showPk && ! $pkRetry)
                 <div class="auth-step-block">
                     <button type="button" id="step2-pk" class="auth-submit auth-submit--big"
                             x-on:click="$dispatch('step2-passkey-start')"
@@ -129,13 +155,10 @@
             @if ($email && ($resent ?? '') === 'wait')
                 <div class="auth-alert auth-alert--error" role="alert">{{ __('auth.otp_resend_wait') }}</div>
             @endif
-            @if ($showPk && $pkFallback && ! $locked)
-                <div class="auth-step-or">{{ $email ? __('auth.step2_or_email') : __('auth.step2_or_app') }}</div>
-            @endif
 
             @if ($needSend)
                 <div class="auth-step-block">
-                    <button type="button" id="step2-send" @class(['auth-submit', 'auth-step-send', 'auth-submit--secondary' => $showPk]) wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
+                    <button type="button" id="step2-send" class="auth-submit auth-step-send" wire:click="sendCode" wire:loading.attr="aria-busy" wire:target="sendCode">
                         <x-bs-admin::icon name="ri-mail-send" />
                         <span>{{ __('auth.step2_send', ['email' => $maskedEmail]) }}</span>
                     </button>
@@ -157,7 +180,7 @@
                     @else
                         <p class="auth-step-hint" id="step2-code-help">{{ $recovery ? __('auth.step2_hint_recovery') : ($email ? __('auth.step2_hint_email') : __('auth.step2_hint_app')) }}</p>
                     @endif
-                    <button type="submit" @class(['auth-submit', 'auth-submit--secondary' => $showPk]) wire:loading.attr="aria-busy" wire:target="verify"
+                    <button type="submit" class="auth-submit" wire:loading.attr="aria-busy" wire:target="verify"
                             @if ($locked) aria-disabled="true" @endif>
                         <span>{{ __('auth.verify') }}</span>
                     </button>
@@ -167,6 +190,18 @@
                         </div>
                     @endif
                 </form>
+            @endif
+            @if ($pkRetry)
+                <div class="auth-step-or">{{ __('auth.step2_or') }}</div>
+                <div class="auth-step-block">
+                    <button type="button" id="step2-pk" class="auth-submit auth-submit--secondary"
+                            x-on:click="$dispatch('step2-passkey-start')"
+                            aria-describedby="step2-pk-hint">
+                        <x-bs-admin::icon name="ri-fingerprint" />
+                        <span>{{ __('auth.step2_pk_retry') }}</span>
+                    </button>
+                    <p class="auth-step-hint auth-step-hint--center" id="step2-pk-hint">{{ __('auth.step2_pk_retry_hint') }}</p>
+                </div>
             @endif
 
             <div class="auth-step-links">

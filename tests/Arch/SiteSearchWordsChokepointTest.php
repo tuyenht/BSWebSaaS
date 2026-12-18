@@ -19,8 +19,8 @@ use Tests\Fixtures\ModelWriteBypasses;
  * routes/ and the migrations that come after the word tables' own. `search:words` corrects what still
  * slips through, and its nightly run logs it.
  *
- * Listed bypasses (each writes none of the columns): `cms:resanitize-bodies`, `cms:block-category-keys`
- * and `media:refs-by-id` (PageBodyWriter) save a translation quietly after reading only its id and body
+ * Listed bypasses (each writes none of the columns): `cms:resanitize-bodies`, `cms:block-category-keys`,
+ * `cms:slider-slide-buttons` and `media:refs-by-id` (PageBodyWriter) save a translation quietly after reading only its id and body
  * (and language), so only the body is written; SiteSearchWords deletes
  * from the word table it is given (a computed table in a file that mentions products), never from a
  * translations table; CategoryRelinker deletes rows of the category pivot it is given
@@ -31,6 +31,7 @@ use Tests\Fixtures\ModelWriteBypasses;
 const SITE_WORDS_ALLOWED = [
     'app/Modules/Cms/Console/ResanitizePageBodies.php' => 'save without events',
     'app/Modules/Cms/Console/BlockCategoryKeys.php' => 'save without events',
+    'app/Modules/Admin/Console/SliderSlideButtons.php' => 'save without events',
     'app/Modules/Admin/Support/MediaBackfill/PageBodyWriter.php' => 'save without events',
     'app/Modules/Shared/Support/SiteSearchWords.php' => 'raw SQL delete from a computed table',
     'app/Modules/Cms/Routing/CategoryRelinker.php' => 'raw SQL delete from a computed table',

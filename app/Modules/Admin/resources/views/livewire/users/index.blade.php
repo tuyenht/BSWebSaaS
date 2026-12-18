@@ -145,6 +145,12 @@
                 <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($groups)" :results="__('admin.members.f_see', ['n' => $num($matched), 'unit' => $unit])" clear="clearGroups" />
             @endif
+            @php
+                $sortKeys = $onInvites ? \App\Modules\Admin\Support\Members\InvitationDirectory::SORTS : MemberDirectory::SORTS;
+                $sortOn = $onInvites ? $invSort : $sort;
+            @endphp
+            <x-bs-admin::sort-menu :class="$sections === [] ? 'min-[900px]:ms-auto' : ''" :options="array_map(fn (string $k): array => ['key' => $k, 'label' => __('admin.members.sort_'.$k)], $sortKeys)"
+                :active="$sortOn" :lit="$sortOn !== $sortKeys[0]" set="setSort" />
         </div>
 
         <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1"
@@ -242,10 +248,7 @@
                                 </span>
                                 @foreach ([\App\Modules\Cms\Support\CategoryScopes::POSTS => ['ri-article', 'admin.members.scope_posts'], \App\Modules\Cms\Support\CategoryScopes::PRODUCTS => ['ri-shopping-bag-3', 'admin.members.scope_products']] as $axis => [$axIcon, $axLine])
                                     @if (isset($limits[$axis]))
-                                        <span class="mt-1 flex items-start gap-1 text-small text-text-muted">
-                                            <x-bs-admin::icon :name="$axIcon" class="mt-0.5 size-4 shrink-0" />
-                                            <span class="min-w-0 [overflow-wrap:anywhere]">{{ __($axLine, ['names' => implode(', ', $limits[$axis]['names'])]).($limits[$axis]['off'] ? ' '.__('admin.members.scope_off') : '') }}</span>
-                                        </span>
+                                        <x-bs-admin::scope-line :icon="$axIcon" :line="$axLine" :names="$limits[$axis]['names']" :off="$limits[$axis]['off']" wire:key="scope-{{ $member->ulid }}-{{ $axis }}" />
                                     @endif
                                 @endforeach
                             </x-bs-admin::list.cell>
@@ -496,7 +499,7 @@
                     <div class="flex flex-col gap-1.5">
                         <label for="members-inv-email" class="text-body font-medium text-text-strong">{{ __('admin.members.inv_email') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.members.required') }}</span></label>
                         <textarea id="members-inv-email" rows="2" inputmode="email" autocomplete="off" spellcheck="false" wire:model.blur="inviteEmail"
-                            placeholder="ha.vu@anvinh.vn" aria-describedby="members-inv-email-h" @error('inviteEmail') aria-invalid="true" @enderror
+                            placeholder="thuha@congty.vn" aria-describedby="members-inv-email-h" @error('inviteEmail') aria-invalid="true" @enderror
                             class="field w-full rounded border border-border-input bg-surface px-3 py-2 text-text-strong"></textarea>
                         @error('inviteEmail')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
                         <p id="members-inv-email-h" class="m-0 text-small text-text-muted">{{ __('admin.members.inv_email_hint') }}</p>

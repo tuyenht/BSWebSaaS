@@ -28,7 +28,7 @@ use Livewire\Component;
  * platform.sites.view (super_admin passes via isSuperAdmin), re-checked on every later request
  * (livewire/update skips the route middleware).
  *
- * The status group, search, the type and plan filters and the page cursor live in the URL; the shown
+ * The status group, search, the type, plan and domain filters and the page cursor live in the URL; the shown
  * columns and the page size are the member's own (users.preferences.lists."platform.sites", each key
  * written on its own).
  */
@@ -61,6 +61,14 @@ final class Index extends Component
     /** @var list<string> plan keys */
     #[Url(as: 'plan', except: [])]
     public array $plans = [];
+
+    /** @var list<string> SiteDirectory::DOMAIN_STATES keys */
+    #[Url(as: 'domain', except: [])]
+    public array $domains = [];
+
+    /** The list's order (SiteDirectory::SORTS, board «Sắp xếp»); anything else reads as the default. */
+    #[Url(except: SiteDirectory::SORT_NEW)]
+    public string $sort = SiteDirectory::SORT_NEW;
 
     #[Url(except: '')]
     public string $after = '';
@@ -98,7 +106,7 @@ final class Index extends Component
     {
         $name = Str::before($property, '.');
         $this->clean();
-        if (in_array($name, ['search', 'tab', 'types', 'plans', 'per'], true)) {
+        if (in_array($name, ['search', 'tab', 'types', 'plans', 'domains', 'per', 'sort'], true)) {
             $this->after = $this->before = '';
         }
         if ($name === 'per') {
@@ -107,6 +115,13 @@ final class Index extends Component
         if ($name === 'cols') {
             UserPreferences::set($this->member(), ['lists', self::PREFS, 'cols'], $this->cols);
         }
+    }
+
+    /** «Sắp xếp»: the list's order; the page goes back to the first. */
+    public function setSort(string $key): void
+    {
+        $this->sort = in_array($key, SiteDirectory::SORTS, true) ? $key : SiteDirectory::SORT_NEW;
+        $this->after = $this->before = '';
     }
 
     public function older(string $ulid): void
@@ -128,6 +143,7 @@ final class Index extends Component
         $this->tab = 'all';
         $this->types = [];
         $this->plans = [];
+        $this->domains = [];
         $this->after = $this->before = '';
     }
 
@@ -143,6 +159,12 @@ final class Index extends Component
         $this->after = $this->before = '';
     }
 
+    public function clearDomains(): void
+    {
+        $this->domains = [];
+        $this->after = $this->before = '';
+    }
+
     public function removeType(string $key): void
     {
         $this->types = array_values(array_diff($this->types, [$key]));
@@ -152,6 +174,12 @@ final class Index extends Component
     public function removePlan(string $key): void
     {
         $this->plans = array_values(array_diff($this->plans, [$key]));
+        $this->after = $this->before = '';
+    }
+
+    public function removeDomain(string $key): void
+    {
+        $this->domains = array_values(array_diff($this->domains, [$key]));
         $this->after = $this->before = '';
     }
 
@@ -194,7 +222,7 @@ final class Index extends Component
                 $typeIds = array_values(array_map(fn (mixed $id): int => Cast::int($id), $types->whereIn('key', $this->types)->pluck('id')->all()));
                 $status = $this->tab === 'all' ? '' : $this->tab;
 
-                $page = $directory->page($this->search, $status, $typeIds, $planIds, $this->per, $this->after, $this->before);
+                $page = $directory->page($this->search, $status, $typeIds, $planIds, $this->per, $this->after, $this->before, $this->domains, $this->sort);
 
                 return [
                     'rows' => $page['rows'],
@@ -246,8 +274,10 @@ final class Index extends Component
         $this->search = mb_substr($this->search, 0, SiteDirectory::SEARCH_MAX);
         $this->types = self::keys($this->types);
         $this->plans = self::keys($this->plans);
+        $this->domains = self::known($this->domains, SiteDirectory::DOMAIN_STATES);
         $this->per = in_array($this->per, SiteDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->cols = self::known($this->cols, self::COLS);
+        $this->sort = in_array($this->sort, SiteDirectory::SORTS, true) ? $this->sort : SiteDirectory::SORT_NEW;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
     }
