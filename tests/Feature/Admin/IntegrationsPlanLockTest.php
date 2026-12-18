@@ -9,6 +9,8 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TestEvent;
+use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -18,6 +20,7 @@ use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 
 /*
@@ -366,4 +369,53 @@ it('saves and prints the embed code on a paid plan', function (): void {
     });
 
     expect(iplEmbedPrinted('b.test'))->toBeTrue();
+});
+
+it('shows a saved tool as connected only where the website prints it', function (): void {
+    iplTrialAndPaid();
+    iplStored(1);
+    iplStored(2);
+
+    foreach ([1 => false, 2 => true] as $siteId => $printed) {
+        $admin = iplAdmin($siteId);
+        app(Tenancy::class)->enter($siteId, function () use ($admin, $printed): void {
+            $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('on.ga4', true);
+            $printed ? $page->assertSee('Đã kết nối')->assertSee('Hợp lệ') : $page->assertDontSee('Đã kết nối')->assertDontSee('Hợp lệ');
+        });
+    }
+});
+
+it('sends no test event for a website whose plan lacks the tools, whoever calls it', function (): void {
+    iplTrialAndPaid();
+    iplStored(1);
+    Http::preventStrayRequests();
+    Http::fake();
+
+    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run('ga4')['outcome']);
+
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
+    Http::assertNothingSent();
+});
+
+it('lowers only the key it is told to, and leaves a plan alone that would lose a second key', function (): void {
+    test()->seed(BillingCatalogSeeder::class);
+    $admin = DB::connection('pgsql_admin');
+    $free = $admin->table('billing_items')->where('code', 'plan.free')->first(['id', 'plan_id']);
+    // the trial's table as composed before: the tools on, and one more key on that its grants now turn off
+    $admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->delete();
+    Artisan::call('billing:rederive-plans');
+    $other = (string) collect(PlanComposition::stored((int) $free->plan_id))->filter(fn ($v, $k): bool => $v === true && $k !== SiteIntegrations::FEATURE_INTEGRATIONS)->keys()->sort()->first();
+    expect($other)->not->toBe('');
+    $admin->table('billing_item_grants')->updateOrInsert(['item_id' => $free->id, 'feature_key' => $other], ['value' => 'false']);
+    $admin->table('billing_item_grants')->updateOrInsert(['item_id' => $free->id, 'feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS], ['value' => 'false']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $free->plan_id]);
+    Cache::flush();
+    $before = PlanComposition::stored((int) $free->plan_id);
+    expect($before[SiteIntegrations::FEATURE_INTEGRATIONS])->toBeTrue()->and($before[$other])->toBeTrue();
+
+    Artisan::call('billing:rederive-plans', ['--lower' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+
+    expect(Artisan::output())->toContain("plan.free: left as it is, its customers would lose {$other}.");
+    Cache::flush();
+    expect(PlanComposition::stored((int) $free->plan_id))->toBe($before);
 });

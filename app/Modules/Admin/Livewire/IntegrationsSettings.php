@@ -591,6 +591,8 @@ final class IntegrationsSettings extends Component
         $heavyNow = 0;
         $serverSavings = 0;
         $tools = [];
+        // a tool kept on a website whose plan lacks the feature is saved but not printed: not «connected» then
+        $allowed = $this->integrationsAllowed();
         if ($this->serverSide) {
             $cats['marketing'] = true;
         }
@@ -611,6 +613,7 @@ final class IntegrationsSettings extends Component
             $tools[$key] = [
                 'on' => $on,
                 'connected' => $connected,
+                'running' => $connected && $allowed,
                 'needsInput' => $needsInput,
                 'serverRun' => $serverRun,
                 'strategy' => $strategy,
