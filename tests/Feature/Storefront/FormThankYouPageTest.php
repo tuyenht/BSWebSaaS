@@ -32,10 +32,10 @@ beforeEach(function (): void {
 });
 
 /** A page of the site with its route per language; returns its ulid. @param array<string, string> $slugs locale → slug */
-function tyPage(int $site, array $slugs, string $status = 'published', bool $trashed = false): string
+function tyPage(int $site, array $slugs, string $status = 'published', bool $trashed = false, string $type = 'page'): string
 {
-    return app(Tenancy::class)->enter($site, function () use ($slugs, $status, $trashed): string {
-        $entry = Entry::query()->create(['type' => 'page', 'status' => $status, 'published_at' => now()]);
+    return app(Tenancy::class)->enter($site, function () use ($slugs, $status, $trashed, $type): string {
+        $entry = Entry::query()->create(['type' => $type, 'status' => $status, 'published_at' => now()]);
         foreach ($slugs as $locale => $slug) {
             $entry->translations()->create(['locale' => $locale, 'title' => 'Cảm ơn', 'slug' => $slug, 'status' => $status, 'body' => ['blocks' => []]]);
             SiteRoute::query()->create(['locale' => $locale, 'path' => '/'.$slug, 'entry_id' => $entry->id]);
@@ -84,6 +84,7 @@ it('stays on the page with the thank-you card when the page is not one a visitor
 })->with([
     'a draft' => [fn (): string => tyPage(1, ['vi' => 'cam-on'], 'draft')],
     'a page in the trash' => [fn (): string => tyPage(1, ['vi' => 'cam-on'], trashed: true)],
+    'a post' => [fn (): string => tyPage(1, ['vi' => 'cam-on'], type: 'post')],
     'another site\'s page' => [fn (): string => tyPage(2, ['vi' => 'cam-on'])],
     'a ulid that names nothing' => [fn (): string => '01JZ0000000000000000000000'],
 ]);
@@ -164,7 +165,7 @@ it('sends to a form with a thank-you page within its query budget', function ():
     // the lead's search words are one more statement (LeadSearchTerms::write); the lead's day on
     // «Khách liên hệ · 7 ngày» adds three: the website's time zone (SiteTime, read once per request),
     // the tenant-context check with the lock-wait bound in one statement at the commit, and the
-    // upsert of the day's row (SiteCounters::addAtCommit)
-    expect($count)->toBe(13);
+    // upsert of the day's row (SiteCounters::addAtCommit); the thank-you page's kind check is one more
+    expect($count)->toBe(14);
     Queue::assertPushed(SendLeadWebhook::class, 1);
 });
