@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -177,9 +177,9 @@ test('reads a written body with nothing to see as empty', () => {
 // would, with its options).
 let runs = 0;
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
-async function bridge(t, marks, { empty = [] } = {}) {
+async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
-    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const body = html ?? marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
     const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
         { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
     const w = dom.window;
@@ -2243,4 +2243,99 @@ test('«Soạn thảo» opened from a block is in that block\'s context until it
     await b.closeProse(2);
     assert.equal(b.sel, 2);
     assert.equal(log.at(-1), 'pick-2');
+});
+
+
+test('a slide shown with the page\'s arrows or dots is believed only as a block and a place in its list', () => {
+    const ok = { type: 'slide', nonce: 'a'.repeat(32), i: 2, n: 4 };
+    assert.deepEqual(trusted(msg(ok), ctx), ok);
+    assert.equal(trusted(msg({ ...ok, i: 3 }), ctx), null, 'no such block');
+    assert.equal(trusted(msg({ ...ok, n: -1 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 1.5 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 100 }), ctx), null);
+    assert.equal(trusted(msg(ok, { source: loadingWin }), ctx), null, 'the frame still loading');
+});
+
+test('a card of the right panel names its block, list and place', () => {
+    assert.deepEqual(itemOf('3.slides.1'), { i: 3, list: 'slides', n: 1 });
+    for (const bad of ['', '3.slides', 'x.slides.1', '3.Slides.1', '3.slides.1.cta', null, undefined]) {
+        assert.equal(itemOf(bad), null, String(bad));
+    }
+});
+
+test('a slide chosen on the page marks its own card in «Nội dung»', async () => {
+    const dom = new JSDOM(`<div id="p">${[0, 1].map((n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`).join('')}</div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.ok(at.classList.contains('pb-hit'));
+        assert.equal(w.document.querySelectorAll('.pb-hit').length, 1);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+// A slider of three drawn slides (the empty second slide of the list is not drawn) in block 0, with the
+// slider's own dots, which show their slide as sf-slider.js does.
+const SLIDER = `<section class="sf-slider" data-sf-slider data-interval="0" data-pb-i="0"><div class="sf-slider__controls">${[0, 1, 2].map((k) => `<button data-sf-dot="${k}"></button>`).join('')}</div><div class="sf-slider__viewport">${[0, 2, 3].map((n, k) => `<div class="sf-slide${k === 0 ? ' is-active' : ''}" data-pb-slide="${n}"></div>`).join('')}</div></section><section data-pb-i="1"><p>x</p></section>`;
+const SL_SAY = { ...SAY, slPrev: 'Ảnh trước', slNext: 'Ảnh sau', slGo: 'Xem ảnh :n/:total', slOf: 'Ảnh :n/:total', slGroup: 'Chọn ảnh' };
+
+async function sliderBridge(t) {
+    const b = await bridge(t, [0, 1], { html: SLIDER });
+    b.doc.querySelectorAll('[data-sf-dot]').forEach((dot) => dot.addEventListener('click', () => {
+        b.doc.querySelectorAll('.sf-slide').forEach((s, k) => s.classList.toggle('is-active', String(k) === dot.dataset.sfDot));
+    }));
+    b.tell({ type: 'init', names: ['Băng chuyển ảnh', 'Đoạn văn'], say: SL_SAY });
+
+    return { ...b, box: () => b.layer().querySelector('.pbx-sl[data-i="0"]'), active: () => b.doc.querySelector('.sf-slide.is-active').dataset.pbSlide };
+}
+
+test('a slider gets arrows, a named dot per slide and «Ảnh n/N» on the layer, over its block\'s button', async (t) => {
+    const { layer, box } = await sliderBridge(t);
+    const kids = Array.from(layer().children);
+    assert.ok(kids.indexOf(box()) > kids.indexOf(layer().querySelector('.pbx-pick[data-i="0"]')), 'drawn over the block\'s own button');
+    assert.equal(layer().querySelectorAll('.pbx-sl').length, 1, 'only the slider');
+    assert.deepEqual(Array.from(box().querySelectorAll('button'), (b) => b.getAttribute('aria-label')), ['Ảnh trước', 'Ảnh sau', 'Xem ảnh 1/3', 'Xem ảnh 2/3', 'Xem ảnh 3/3']);
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 1/3');
+    assert.equal(box().querySelector('.pbx-sl-count').getAttribute('aria-live'), 'polite');
+    assert.equal(box().querySelector('.pbx-sl-dots').getAttribute('aria-label'), 'Chọn ảnh');
+    assert.deepEqual(Array.from(box().querySelectorAll('.pbx-sl-dot'), (d) => d.getAttribute('aria-current')), ['true', 'false', 'false']);
+});
+
+test('the arrows and dots show another slide, wrap round, and say the slide\'s place in the list', async (t) => {
+    const { sent, box, active, w } = await sliderBridge(t);
+    const slides = () => sent.filter((s) => s.m.type === 'slide').map((s) => [s.m.i, s.m.n]);
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '2');
+    box().querySelector('.pbx-sl-dot:nth-child(3)').click();
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '0', 'past the last comes the first');
+    box().querySelector('.pbx-sl-prev').click();
+    assert.equal(active(), '3', 'before the first comes the last');
+    assert.deepEqual(slides(), [[0, 2], [0, 3], [0, 0], [0, 3]]);
+    assert.equal(sent.filter((s) => s.m.type === 'insert' || s.m.type === 'select').length, 0, 'not a block chosen, nothing inserted');
+    void w;
+});
+
+test('the editor\'s slide is shown, unless the page does not draw it', async (t) => {
+    const { tell, active, sent, box } = await sliderBridge(t);
+    tell({ type: 'slide', i: 0, n: 3 });
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    tell({ type: 'slide', i: 0, n: 1 });
+    assert.equal(active(), '3', 'slide 2 of the list is empty and not drawn');
+    tell({ type: 'slide', i: 1, n: 0 });
+    tell({ type: 'slide', i: 5, n: 0 });
+    assert.equal(active(), '3');
+    assert.equal(sent.filter((s) => s.m.type === 'slide').length, 0, 'the editor is not told back');
 });
