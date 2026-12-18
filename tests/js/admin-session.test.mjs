@@ -464,6 +464,56 @@ test('a new «Xoá và thoát» after going back and asking again runs on its ow
     assert.equal(g.exiting, false);
 });
 
+test('an older exit run that ends leaves the newer one busy: the red button stays busy until its own answer', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    let second;
+    let release;
+    let calls = 0;
+    const answers = () => {
+        calls += 1;
+        if (calls === 1) {
+            g.back();
+            g.secondary();
+            second = g.wipe();
+            return SIGNED_IN();
+        }
+        return new Promise((resolve) => {
+            release = () => resolve(SIGNED_OUT());
+        });
+    };
+    const t = guard({ answers: { [STATE]: answers } });
+    g = t.g;
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(g.exiting, true);
+    assert.equal(g._busy, true);
+    release();
+    await second;
+    assert.equal(g.exiting, false);
+    assert.equal(t.log.went.length, 1);
+});
+
+test('a ping still in flight when the time runs out blocks «Xoá và thoát»: nothing is asked or cleared', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    const t = guard({ answers: { '/admin/session/ping': () => new Promise(() => {}) } });
+    const g = t.g;
+    g.open = true;
+    g.extend();
+    assert.equal(t.log.fetch.filter((f) => f.url === '/admin/session/ping').length, 1);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(t.log.fetch.some((f) => f.url === STATE), false);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.deepEqual(t.log.went, []);
+});
+
 test('Esc while «Xoá và thoát» waits for the sign-out: nothing cleared, nowhere to go, nothing more sent', async () => {
     store.clear();
     sessionStorage.clear();
