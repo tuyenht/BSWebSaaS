@@ -13,6 +13,7 @@ use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
 use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -395,8 +396,8 @@ it('sends no test event for a tool saved on a website whose plan lacks the tools
 
     $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run('meta')['outcome']);
 
-    expect($outcome)->toBe(TestEventOutcome::NotConnected);
     Http::assertNothingSent();
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
 });
 
 it('sends no webhook test for a website whose plan lacks the tools, whoever calls it', function (): void {
@@ -406,13 +407,21 @@ it('sends no webhook test for a website whose plan lacks the tools, whoever call
         'secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://hooks.example.com/lead', 'key' => bin2hex(random_bytes(32))], JSON_THROW_ON_ERROR)),
         'secret_last4' => '.com',
     ]));
+    // the address resolves to a public host, so without the plan check the test would really be sent
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return ['93.184.216.34'];
+        }
+    });
     Http::preventStrayRequests();
     Http::fake(['*' => Http::response('', 200)]);
 
     $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run(TrackingProviders::WEBHOOK)['outcome']);
 
-    expect($outcome)->toBe(TestEventOutcome::NotConnected);
     Http::assertNothingSent();
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
 });
 
 it('refuses to lower a key when the plan would lose a second one, and leaves the plan untouched', function (): void {
