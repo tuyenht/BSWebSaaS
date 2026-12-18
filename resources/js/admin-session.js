@@ -62,7 +62,8 @@ window.bsSessionTouch = (answer) => {
 function readActivity() {
     try {
         const at = Number(localStorage.getItem(ACTIVITY_KEY));
-        return Number.isFinite(at) && at > 0 ? at : null;
+        // a time ahead of this clock (another clock, or a written value) would hold the countdown off for good
+        return Number.isFinite(at) && at > 0 && at <= Date.now() + 60_000 ? at : null;
     } catch {
         return null;
     }

@@ -363,3 +363,16 @@ test('kept text that goes while the dialog is open: the focus moves to the main 
     ended(g);
     assert.equal(document.activeElement?.id, 'first');
 });
+
+test('an activity time ahead of this clock is not trusted, so the countdown still ends', () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g } = guard();
+    g.lastAt = Date.now() - 1_200_000;
+    store.setItem('bs-admin-activity', String(Date.now() + 86_400_000)); // a day ahead
+    window.dispatchEvent(new window.StorageEvent('storage', { key: 'bs-admin-activity' }));
+    g.tick();
+    assert.equal(g.ended, true);
+    g.secondary();
+    assert.equal(g.asking, true);
+});

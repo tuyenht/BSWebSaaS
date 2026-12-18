@@ -71,6 +71,8 @@ it('keeps the post editor within its page weight', function (): void {
         ->and($weight['kb'])->toBeLessThanOrEqual(310.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
-        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>
-        ->and($weight['elements'])->toBeLessThanOrEqual(1410);
+        // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
+        // 1,431 with the session-expired dialog of board 25 on every admin page: the line for kept text,
+        // «Xoá chữ và thoát», and the step that asks with «Quay lại» and «Xoá và thoát» (21 elements, none per row)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1435);
 });
