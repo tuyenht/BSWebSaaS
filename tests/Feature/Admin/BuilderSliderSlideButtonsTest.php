@@ -86,6 +86,22 @@ it('opens a band-button slider with the buttons on each slide and saves that sha
     });
 });
 
+it('gives each slide its own buttons in a layout kept on this device before the move', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = bssMember();
+        $page = bssPage($member);
+
+        // text kept in the browser while the slider still held one pair for the whole band
+        $c = bssOpen($member, $page)->call('restoreKept', ['blocks' => [
+            ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Giữ']], 'cta_label' => 'Gọi ngay', 'cta_url' => '/goi', 'autoplay' => 0, 'overlay' => 60]],
+        ]]);
+
+        expect($c->get('blocks.0.props'))->not->toHaveKey('cta_label')
+            ->and($c->get('blocks.0.props.slides.0.cta_label'))->toBe('Gọi ngay')
+            ->and($c->get('blocks.0.props.slides.0.heading'))->toBe('Giữ');
+    });
+});
+
 it('gives a new slider no band button, and a new slide its own blank buttons', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bssMember();

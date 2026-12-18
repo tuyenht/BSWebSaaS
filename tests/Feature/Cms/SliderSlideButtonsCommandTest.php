@@ -57,9 +57,10 @@ it('changes nothing on a dry run, then gives each slide its own buttons everywhe
         $block = ContentBlock::query()->create(['key' => 'khoi-'.strtolower((string) Str::ulid()), 'name' => 'Băng', 'region' => 'inline', 'status' => ContentBlock::PUBLISHED]);
         ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [ssbOldSlider()]]]);
         EntryTranslation::query()->where('entry_id', $page->id)->update(['updated_at' => now()->subDay()]);
+        ContentBlock::query()->whereKey($block->id)->update(['updated_at' => now()->subDay()]);
         $stamp = EntryTranslation::query()->where('entry_id', $page->id)->value('updated_at');
 
-        return [$page, $draft, $block, $stamp];
+        return [$page, $draft, $block->fresh(), $stamp];
     });
 
     // read inside site 1's tenant context (never a context entered inside another)
@@ -78,13 +79,34 @@ it('changes nothing on a dry run, then gives each slide its own buttons everywhe
         expect($body())->toEqual([$kept, ['type' => 'hero_slider', 'props' => ssbMovedProps()], $new])
             ->and((string) EntryTranslation::query()->where('entry_id', $page->id)->value('updated_at'))->toBe((string) $stamp)
             ->and(EntryDraft::query()->findOrFail($draft->id)->content['locales']['vi']['body']['blocks'][0]['props'])->toEqual(ssbMovedProps())
-            ->and(ContentBlockTranslation::query()->where('content_block_id', $block->id)->firstOrFail()->body['blocks'][0]['props'])->toEqual(ssbMovedProps());
+            ->and(ContentBlockTranslation::query()->where('content_block_id', $block->id)->firstOrFail()->body['blocks'][0]['props'])->toEqual(ssbMovedProps())
+            // the reusable block its translation belongs to is not touched either
+            ->and((string) ContentBlock::query()->whereKey($block->id)->value('updated_at'))->toBe((string) $block->updated_at);
     });
 
     // a second run finds nothing left
     $this->artisan('cms:slider-slide-buttons')
         ->expectsOutputToContain('moved the buttons of 0 slider(s) in 0 row(s)')
         ->assertSuccessful();
+});
+
+it('finds and moves a slider in a body whose blocks were kept as an object keyed by place', function (): void {
+    $page = app(Tenancy::class)->enter(1, function (): Entry {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang-'.strtolower((string) Str::ulid()), 'status' => 'draft', 'body' => ['blocks' => []]]);
+        // written as stored by an older save: {"blocks": {"1": {...}}}
+        DB::table('entry_translations')->where('entry_id', $page->id)->update(['body' => json_encode(['blocks' => ['1' => ssbOldSlider()]])]);
+
+        return $page;
+    });
+    expect(json_decode((string) app(Tenancy::class)->enter(1, fn () => DB::table('entry_translations')->where('entry_id', $page->id)->value('body'))))->blocks->toBeObject();
+
+    $this->artisan('cms:slider-slide-buttons')
+        ->expectsOutputToContain('moved the buttons of 1 slider(s) in 1 row(s)')
+        ->assertSuccessful();
+
+    $blocks = app(Tenancy::class)->enter(1, fn (): array => EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks']);
+    expect(array_values($blocks)[0]['props'])->toEqual(ssbMovedProps());
 });
 
 /** A page holding an old slider in each of $locales, its headings naming $mark (the site). */

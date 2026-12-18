@@ -44,10 +44,16 @@ final class SliderSlideButtons extends Command
     /** @var list<string> the tables moved, in this order */
     private const array TABLES = ['entry_translations', 'entry_drafts', 'content_block_translations'];
 
-    /** The rows that hold a slider with a band button (jsonpath, sent as a binding). */
-    private const string BODY_PATH = '$.blocks[*] ? (@.type == "hero_slider" && (exists(@.props.cta_label) || exists(@.props.cta_url) || exists(@.props.cta_url_do) || exists(@.props.cta2_label) || exists(@.props.cta2_url) || exists(@.props.cta2_url_do)))';
+    /** The rows that hold a slider with a band button (jsonpath, sent as a binding): blocks kept as a list, or as an object keyed by place. */
+    private const string SLIDER_WITH_BAND = '(@.type == "hero_slider" && (exists(@.props.cta_label) || exists(@.props.cta_url) || exists(@.props.cta_url_do) || exists(@.props.cta2_label) || exists(@.props.cta2_url) || exists(@.props.cta2_url_do)))';
 
-    private const string DRAFT_PATH = '$.locales.*.body.blocks[*] ? (@.type == "hero_slider" && (exists(@.props.cta_label) || exists(@.props.cta_url) || exists(@.props.cta_url_do) || exists(@.props.cta2_label) || exists(@.props.cta2_url) || exists(@.props.cta2_url_do)))';
+    private const string BODY_PATH = '$.blocks[*] ? '.self::SLIDER_WITH_BAND;
+
+    private const string BODY_OBJECT_PATH = '$.blocks.* ? '.self::SLIDER_WITH_BAND;
+
+    private const string DRAFT_PATH = '$.locales.*.body.blocks[*] ? '.self::SLIDER_WITH_BAND;
+
+    private const string DRAFT_OBJECT_PATH = '$.locales.*.body.blocks.* ? '.self::SLIDER_WITH_BAND;
 
     #[\Override]
     protected $signature = 'cms:slider-slide-buttons {--dry-run : Report what would change, write nothing}';
@@ -116,7 +122,12 @@ final class SliderSlideButtons extends Command
     {
         $rows = $this->query($table)
             ->where('id', '>', $after)
-            ->whereRaw($table === 'entry_drafts' ? 'jsonb_path_exists(content::jsonb, ?::jsonpath)' : 'jsonb_path_exists(body::jsonb, ?::jsonpath)', [$table === 'entry_drafts' ? self::DRAFT_PATH : self::BODY_PATH])
+            ->whereRaw(
+                $table === 'entry_drafts'
+                    ? '(jsonb_path_exists(content::jsonb, ?::jsonpath) or jsonb_path_exists(content::jsonb, ?::jsonpath))'
+                    : '(jsonb_path_exists(body::jsonb, ?::jsonpath) or jsonb_path_exists(body::jsonb, ?::jsonpath))',
+                $table === 'entry_drafts' ? [self::DRAFT_PATH, self::DRAFT_OBJECT_PATH] : [self::BODY_PATH, self::BODY_OBJECT_PATH],
+            )
             ->orderBy('id')
             ->limit(self::CHUNK)
             ->get($table === 'entry_drafts' ? ['id', 'content'] : ['id', 'locale', 'body']);
@@ -147,8 +158,9 @@ final class SliderSlideButtons extends Command
             return 0;
         }
 
+        // no updated_at here, and none on the reusable block a translation belongs to ($touches)
         $row->timestamps = false;
-        $row->saveQuietly();
+        $row->saveQuietly(['touch' => false]);
 
         return $moved;
     }

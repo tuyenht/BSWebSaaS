@@ -1,6 +1,6 @@
 {{--
-    Hero slider (WAI-ARIA APG carousel). Up to five slides; a slide with neither a photo nor a
-    heading is skipped, none renders nothing, and one renders a still band with no controls (and
+    Hero slider (WAI-ARIA APG carousel). The first five slides that hold something (a photo or a
+    heading); an empty slide is skipped, none renders nothing, and one renders a still band with no controls (and
     the page loads no slider script). Slide headings are h2: the page's h1 stays the layout's.
     Every slide sits in the same grid cell, so the box is as tall as the tallest slide from the
     first paint and switching never moves the page. Slide 1's photo is the LCP image (eager, high
@@ -14,9 +14,10 @@
     band's on each slide that holds none of its own (SlideButtons).
     In the page builder's preview (BuilderPreview) nothing rotates, so the slide being edited stays,
     and each slide names its place in the block's list (data-pb-slide), for the builder's own arrows,
-    dots and «Ảnh n/N» (sf-builder-bridge.js). There a slide with neither a photo nor a heading is
-    drawn too (blank), so «Ảnh n/N» counts the slides of the list as board 27 does and a slide just
-    added can be shown; a list with nothing in any slide still draws nothing.
+    dots and «Ảnh n/N» (sf-builder-bridge.js). There each empty slide up to the fifth
+    that holds something is drawn too (blank), so a slide just added can be shown and each card in
+    «Nội dung» finds its slide; «Ảnh n/N» counts the slides drawn, every slide of the list until
+    five hold something. A list with nothing in any slide still draws nothing.
 --}}
 @php
     $sfSlides = [];
