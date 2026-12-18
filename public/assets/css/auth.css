@@ -1647,3 +1647,57 @@ label.text-base {
     font-size: calc(12px * var(--auth-zoom, 1));
   }
 }
+
+/* Reset password: a lock at the start of each field and a show-password button per field, which says
+   whether the password is shown (aria-pressed) — 40px with a mouse, 44px on any touch screen; the
+   field leaves room on its right so typed text never runs under the button. */
+.rp-pw .auth-input-icon {
+  display: flex;
+}
+
+.rp-pw .auth-input {
+  padding-right: 48px;
+}
+
+.rp-pw .auth-input-action {
+  right: 4px;
+}
+
+.rp-pw .auth-eye-btn {
+  width: 40px;
+  height: 40px;
+  color: #64748b;
+}
+
+.rp-pw .auth-eye-btn[aria-pressed="true"] {
+  color: #1d4ed8;
+}
+
+.rp-pw .auth-eye-btn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 0;
+}
+
+.rp-pw .auth-eye-ico {
+  display: flex;
+}
+
+@media (any-pointer: coarse) {
+  .rp-pw .auth-eye-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .rp-pw .auth-input-action {
+    right: 2px;
+  }
+
+  .rp-pw .auth-input {
+    padding-right: 50px;
+  }
+}
+
+.auth-form .rp-back {
+  align-self: center;
+  margin-top: 4px;
+}
