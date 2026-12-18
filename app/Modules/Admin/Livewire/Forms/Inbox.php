@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Leads\LeadCsvExport;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Leads\LeadFileRows;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\EraseLead;
@@ -18,6 +19,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadSpamReview;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\User;
@@ -723,7 +725,7 @@ final class Inbox extends Component
     {
         // The plan first, then the permission: either card, and no lead is read.
         if (! $this->entitled()) {
-            return $this->titled(view('admin::livewire.forms.plan', ['supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))]));
+            return $this->titled(view('admin::livewire.forms.plan', ['supportMail' => $this->supportMail()]));
         }
         if (! Gate::allows('forms.view')) {
             return $this->titled(view('admin::livewire.forms.noperm', ['role' => RoleLabel::topOf($this->actingUser()), 'viewRoles' => $this->viewRoles()]));
@@ -738,11 +740,19 @@ final class Inbox extends Component
             $read = DB::transaction(function () use ($canManage): array {
                 [$forms, $hidden] = $this->knownForms();
                 $list = $this->listQuery($forms, $hidden);
-                // «Thư rác chưa xem lại» (the website's running number less this member's mark, at most the
-                // leads the filter filed that sit in «Thư rác» now) read with the group counts, in their statement
-                $counts = $list->tabCounts([self::SPAM_UNREAD => app(LeadSpamReview::class)->unreadSql(Cast::int($this->actingUser()->getKey()), LeadListQuery::leads($hidden))]);
-                $spamUnread = $counts[self::SPAM_UNREAD] ?? 0;
-                unset($counts[self::SPAM_UNREAD]);
+                $trialMails = app(TrialLeadMails::class);
+                [$capSql, $trialSql] = $trialMails->noticeExpressions();
+                // read with the group counts, in their statement: «Thư rác chưa xem lại» (the website's running
+                // number less this member's mark, at most the leads the filter filed that sit in «Thư rác» now),
+                // and the trial strip's cap, whether the website is on the trial and the platform's upgrade
+                // invitation (a website off the trial or without a cap costs no further query)
+                [$counts, $also] = $list->tabCountsAnd([
+                    self::SPAM_UNREAD => app(LeadSpamReview::class)->unreadSql(Cast::int($this->actingUser()->getKey()), LeadListQuery::leads($hidden)),
+                    'trial_cap' => $capSql,
+                    'on_trial' => $trialSql,
+                    'upsell' => UpgradeInvitation::expression(),
+                ]);
+                $spamUnread = Cast::int($also[self::SPAM_UNREAD] ?? 0);
                 $rows = $list->rows($this->tab, $this->until, self::PAGE, self::MAX_ROWS);
                 $open = $this->lead !== '' ? ($rows->firstWhere('ulid', $this->lead) ?? $this->findLead($this->lead, $hidden)) : $rows->first();
                 // the lead's «Tệp đính kèm», in the order they came: one read, none when its row
@@ -767,12 +777,14 @@ final class Inbox extends Component
                     // «Xem trang Liên hệ» on the empty card: a page visitors open the contact form on
                     'contactPage' => $any ? null : $this->contactPage($forms),
                     'spamUnread' => $spamUnread,
+                    // its counts stop at the cap (TrialLeadMails::received), so a render reads at most twice the cap's rows
+                    'trialMail' => $this->trialMail($trialMails->noticeFrom($also['trial_cap'] ?? null, $also['on_trial'] ?? null), UpgradeInvitation::isOnFrom($also['upsell'] ?? null)),
                 ];
             });
         } catch (QueryException $e) {
             report($e);
             $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
-                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'failed' => true];
+                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'trialMail' => null, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
@@ -792,6 +804,7 @@ final class Inbox extends Component
             'picked' => $read['picked'],
             'empty' => ! $read['any'],
             'contactPage' => $read['contactPage'],
+            'trialMail' => $read['trialMail'],
             'failed' => $read['failed'] ?? false,
             'canManage' => $canManage,
             'support' => app(SupportSession::class)->active(),
@@ -1068,6 +1081,53 @@ final class Inbox extends Component
         $view->title(__('leads.title'));
 
         return $view;
+    }
+
+    /**
+     * Board 16's trial strip: on the free trial, which caps the month's lead emails (50), «Sắp hết» from 90% of
+     * the cap (45 of 50) and «Đã hết» once the next lead would go without its email; null below that, off the
+     * trial and on every plan without a cap. $month is TrialLeadMails::noticeFrom(), counted as the lead email
+     * itself counts. The website's owner gets «Xem gói nâng cấp» as the page's locked card offers it: only with
+     * the platform's upgrade invitation on ($upsell) and a support address to write to, else no button (and not
+     * the line asking the owner, which is for the other members). Any other member gets that line.
+     *
+     * @param  array{used: int, cap: int, from: CarbonImmutable, until: CarbonImmutable}|null  $month
+     * @return array{out: bool, used: int, cap: int, left: int, month: int, monthName: string, next: string, owner: bool, upgrade: string}|null
+     */
+    private function trialMail(?array $month, bool $upsell): ?array
+    {
+        if ($month === null) {
+            return null;
+        }
+        ['used' => $used, 'cap' => $cap] = $month;
+        $out = $used >= $cap;
+        if (! $out && $used * 10 < $cap * 9) {
+            return null;
+        }
+        $named = $month['from']->locale(app()->getLocale());
+        $until = $month['until']->locale(app()->getLocale());
+        $owner = $this->actingUser()->hasRole('owner');
+        $mail = $this->supportMail();
+
+        return [
+            'out' => $out,
+            'used' => $used,
+            'cap' => $cap,
+            'left' => max(0, $cap - $used),
+            'month' => $month['from']->month,
+            'monthName' => $named instanceof CarbonImmutable ? $named->isoFormat('MMMM') : (string) $month['from']->month,
+            // day and month only, in the reader's language's own order (leads.trial_date_format): the day is always
+            // the first of next month, so the year adds nothing
+            'next' => $until instanceof CarbonImmutable ? $until->isoFormat(__('leads.trial_date_format')) : $month['until']->format('d/m'),
+            'owner' => $owner,
+            'upgrade' => $owner && $upsell && $mail !== '' ? 'mailto:'.$mail : '',
+        ];
+    }
+
+    /** Where a website writes for a higher plan: the support mailbox, else the platform's sender address. */
+    private function supportMail(): string
+    {
+        return Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
     }
 
     private function actingUser(): User

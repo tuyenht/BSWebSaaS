@@ -188,8 +188,9 @@ trait WithMediaLibraryPicker
             ],
         );
         if ($options->fails()) {
-            foreach ($options->errors()->messages() as $field => $messages) {
-                $this->addError($field, $messages[0]);
+            // plain words, not the validator's field names: each wrong choice is named in the dialog
+            foreach (array_keys($options->errors()->messages()) as $field) {
+                $this->addError($field, __($field === 'videoRatio' ? 'catalog.video_ratio_invalid' : 'catalog.video_option_invalid'));
             }
 
             return;

@@ -76,7 +76,8 @@ Cạnh được arch test ép (ngoài "Tenancy không dùng module tính năng n
   `SiteTime`, `PermalinkConfig`, `SiteDirectory`, `SiteIdentity`, `BrandMediaIds`, `ContentSections`, `SiteSettings`
   (chỉ đọc nhóm trong `READABLE_GROUPS`; nhóm chứa thông tin đăng nhập như `email`, `oauth_social`
   không mở) — và đường ghi `Tenancy\Actions`,
-  vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói). Việc chạy nền quét mọi website đi qua
+  vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói, `RememberModuleState` giữ trạng thái riêng
+  của một module). Việc chạy nền quét mọi website đi qua
   `Tenancy::eachSite()` (vào ngữ cảnh từng site) hoặc `Tenancy::siteIds()` (chỉ lấy id theo keyset,
   không vào site) — không module nào tự nạp bảng `sites`. Ngoại lệ: shell `Admin` + orchestrator
   `Provisioning` được đọc model registry của Tenancy (vd `ContentSection`). Luật được ép
