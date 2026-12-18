@@ -18,8 +18,11 @@ use Illuminate\Support\Str;
  * (an empty field's example, length limits) stay as they were. A file field carries its kind
  * (`accept`, LeadFileKinds::KINDS) and its most files; any other field has '' and 0 there.
  *
+ * `redirect` is the thank-you page (`settings.redirect_entry`, a page's ulid; '' while page mode has none
+ * chosen yet) or null to show the thank-you sentence on the page; a draft without the key leaves it as stored.
+ *
  * @phpstan-type DraftField array{key: string, type: string, label: string, required: bool, choices: string, accept: string, max_files: int}
- * @phpstan-type Draft array{name: string, success: string, active: bool, emails: list<string>, fields: list<DraftField>}
+ * @phpstan-type Draft array{name: string, success: string, active: bool, emails: list<string>, fields: list<DraftField>, redirect?: string|null}
  */
 final class FormDraft
 {
@@ -79,6 +82,7 @@ final class FormDraft
             'active' => $form->status === 'active',
             'emails' => Cast::strings($form->notify_emails),
             'fields' => $fields,
+            'redirect' => self::redirectOf($form),
         ];
     }
 
@@ -107,6 +111,14 @@ final class FormDraft
         }
 
         return [...$draft, 'name' => self::own($form->name, $locale), 'success' => self::own($form->success_message, $locale)];
+    }
+
+    /** The thank-you page's ulid the form names, or null when it shows the thank-you sentence. */
+    public static function redirectOf(Form $form): ?string
+    {
+        $ulid = Cast::arr($form->settings)['redirect_entry'] ?? null;
+
+        return is_string($ulid) && $ulid !== '' ? $ulid : null;
     }
 
     /** A per-language text exactly as written in $locale ('' when it has none there), trimmed. */
@@ -142,6 +154,7 @@ final class FormDraft
             'name' => FormTemplates::name($purpose, $locale),
             'success' => '',
             'active' => true,
+            'redirect' => null,
             'emails' => [],
             'fields' => FormTemplates::fields($purpose, $locale),
         ];
