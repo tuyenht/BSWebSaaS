@@ -647,3 +647,27 @@ test('a countdown that ends after the list was closed asks nothing and reopens n
     h.advance(WAIT);
     assert.equal(h.calls.length, 2);
 });
+
+test('the live region reads the count, «none» or the lost answer, and the countdown line picks its form by the seconds left', async () => {
+    const { d, part } = await bar();
+    d.getElementById('root').dataset.quickText = JSON.stringify({
+        found: 'Có :count kết quả', none: 'Không thấy mục nào khớp.', error: 'Chưa tìm được.',
+        wait: ['Tìm lại được sau 1 giây.', 'Tìm lại được sau __N__ giây.'],
+    });
+    part.destroy();
+    part.init();
+    part.status = 'loading';
+    assert.equal(part.said(), '');
+    part.status = 'done';
+    part.rows = [{}, {}, {}];
+    assert.equal(part.said(), 'Có 3 kết quả');
+    part.rows = [];
+    assert.equal(part.said(), 'Không thấy mục nào khớp.');
+    part.status = 'error';
+    assert.equal(part.said(), 'Chưa tìm được.');
+    part.wait = 1;
+    assert.equal(part.waitText(), 'Tìm lại được sau 1 giây.');
+    part.wait = 7;
+    assert.equal(part.waitText(), 'Tìm lại được sau 7 giây.');
+    part.destroy();
+});

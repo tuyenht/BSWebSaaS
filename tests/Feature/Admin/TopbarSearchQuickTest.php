@@ -101,7 +101,8 @@ it('draws board 01\'s other states: hints with nothing typed, «Đang tìm…» 
     $error = $drop->querySelector('[x-show="status === \'error\'"]');
     $retry = $error?->querySelector('button');
     // the error line is still read out through the shared live region
-    expect($html)->toContain("(status === 'error' ? ")->toContain('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.');
+    // (said() in admin-top-search.js picks the words from data-quick-text; tests/js covers the choice)
+    expect($html)->toContain('x-text="said()"')->toContain('Chưa tìm được — mất kết nối hoặc máy chủ chưa trả lời.');
     // announced once: the visible line is not a second alert
     expect($error?->hasAttribute('role'))->toBeFalse()
         ->and($error?->getAttribute('class'))->toContain('text-danger-text')

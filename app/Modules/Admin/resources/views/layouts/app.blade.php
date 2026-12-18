@@ -245,6 +245,8 @@
                 $searchText = ['status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
                     ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all(),
                     'post' => __('admin.search_quick_post'),
+                    // what the shared live region reads (the count found, «none», the lost answer), read by both lists
+                    'found' => __('admin.search_quick_found'), 'none' => __('admin.search_quick_none'), 'error' => __('admin.search_quick_error'),
                     // the refused search's countdown line (one text for 1 second, one for the rest), read by both lists
                     'wait' => [trans_choice('admin.search_quick_limit_text', 1, ['seconds' => 1]), trans_choice('admin.search_quick_limit_text', 2, ['seconds' => '__N__'])]];
                 $searchAll = \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '';

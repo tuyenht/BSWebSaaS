@@ -127,6 +127,21 @@ function bsTopSearch() {
             this.ctl?.key(e);
         },
 
+        // What the lists' live region reads: how many rows came, that none did, or that the answer was lost.
+        said() {
+            const t = this.text;
+            if (this.status === 'done') {
+                return this.rows.length ? String(t.found || '').replace(':count', this.rows.length) : t.none || '';
+            }
+
+            return this.status === 'error' ? t.error || '' : '';
+        },
+
+        // The refused search's countdown line: one text for 1 second, one for the rest.
+        waitText() {
+            return String((this.text.wait || [])[this.wait === 1 ? 0 : 1] || '').replace('__N__', this.wait);
+        },
+
         // «Thử lại» on the error line: the cursor goes back to the field and the same words are asked again
         // (a lost download of the quick results' part is tried again).
         retry() {
