@@ -4434,11 +4434,7 @@ final class Editor extends Component
      */
     public static function offerableSections(EloquentCollection $rows): array
     {
-        $legal = app(LegalDocumentSection::class);
-
-        // the legal documents section counts only where its feature is on (the dialog skips it otherwise)
         return array_values($rows->filter(static fn (ContentSection $row): bool => $row->entry_type === 'post'
-            && ! $legal->hides($row->key)
             && CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')))->all());
     }
 
@@ -4450,6 +4446,12 @@ final class Editor extends Component
     private function hasOtherPostSection(): bool
     {
         $offer = self::offerableSections($this->sectionRows());
+        // the legal documents section counts only where its feature is on (the dialog skips it otherwise);
+        // asked only when the answer could turn on it, as asking reads the website's plan
+        $legal = array_filter($offer, static fn (ContentSection $row): bool => $row->key === LegalDocumentSection::KEY);
+        if ($legal !== [] && count($offer) <= 2 && app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY)) {
+            $offer = array_values(array_filter($offer, static fn (ContentSection $row): bool => $row->key !== LegalDocumentSection::KEY));
+        }
         if (count($offer) !== 1) {
             return count($offer) > 1;
         }

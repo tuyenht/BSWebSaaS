@@ -402,6 +402,25 @@ it('offers nothing to move when the only other section is the legal documents on
     });
 });
 
+it('asks about the legal documents feature only when the answer could change the offer', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    emdSection(LegalDocumentSection::KEY, 3);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+    $open = function () use ($member, $post): int {
+        app()->forgetScopedInstances();
+
+        return countQueries(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertSeeHtml('data-move-ask')));
+    };
+    $open();
+    $withLegal = $open();
+    app(Tenancy::class)->enter(1, fn () => ContentSection::query()->where('key', LegalDocumentSection::KEY)->update(['key' => 'khac']));
+
+    // three sections the dialog could offer: one is left whatever the feature says, so the plan is not read
+    expect($withLegal)->toBe($open());
+});
+
 it('offers the move to a post that belongs to no section, on a website with one section', function (): void {
     emdSection('tin-tuc');
     $member = emdMember(...emdRights());
