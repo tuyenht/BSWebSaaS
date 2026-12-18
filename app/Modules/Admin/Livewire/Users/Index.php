@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Livewire\Users;
 
 use App\Modules\Admin\Livewire\Users\Concerns\DrawsCategoryScopes;
+use App\Modules\Admin\Livewire\Users\Concerns\GatesMembersPlan;
 use App\Modules\Admin\Livewire\Users\Concerns\LimitsInvitationCategories;
 use App\Modules\Admin\Livewire\Users\Concerns\LimitsMemberCategories;
 use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
@@ -68,6 +69,8 @@ use Livewire\Component;
  *
  * A member without `users.manage` sees the no-permission card; nothing below is read for them, and
  * every public method checks it again (the livewire/update endpoint bypasses route middleware).
+ * Then the website's plan: without the `users` module the locked card, and every later request of the
+ * screen is refused before it reaches a method (GatesMembersPlan).
  *
  * `users` is global identity (D6, no RLS): a member is always addressed by ulid and resolved among
  * this site's members only (siteMember()), never by a bigint from the browser.
@@ -78,6 +81,7 @@ use Livewire\Component;
 final class Index extends Component
 {
     use DrawsCategoryScopes;
+    use GatesMembersPlan;
     use LimitsInvitationCategories;
     use LimitsMemberCategories;
     use ManagesInvitations;
@@ -151,7 +155,7 @@ final class Index extends Component
 
     public function mount(): void
     {
-        if (! $this->open()) {
+        if (! $this->open() || ! $this->membersInPlan()) {
             return;
         }
         $view = Cast::arr(Cast::arr(Cast::arr($this->actor()->preferences)['lists'] ?? null)[self::PREFS] ?? null);
@@ -685,6 +689,9 @@ final class Index extends Component
         $actor = $this->actor();
         if (! $this->open()) {
             return $this->page('admin::livewire.users.noperm', $title, ['role' => RoleLabel::topOf($actor)]);
+        }
+        if (! $this->membersInPlan()) {
+            return $this->page('admin::livewire.users.plan', $title, []);
         }
 
         $this->clean();

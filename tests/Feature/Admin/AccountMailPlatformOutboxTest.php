@@ -50,6 +50,7 @@ beforeEach(function (): void {
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
