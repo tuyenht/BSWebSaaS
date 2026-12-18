@@ -176,7 +176,7 @@ final class AdminErrorPages
         return array_merge([
             'key' => $key, 'tone' => '', 'icon' => 'ri-error-warning', 'num' => null, 'title' => $title, 'line' => $line,
             'groups' => [], 'primary' => null, 'secondary' => [], 'why' => null, 'code' => null, 'support' => null,
-            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null,
+            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null, 'exit' => null,
         ], $extra);
     }
 
@@ -279,12 +279,24 @@ final class AdminErrorPages
         return self::expiredPage();
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * "Phiên đã hết hạn". Drawn as for a device that keeps no unsaved text: only this device knows that
+     * (the session dialog's «Xoá chữ và thoát»), so the page carries the addresses that exit needs and
+     * admin-session.js shows its states when some is kept. No request is made before it is pressed.
+     *
+     * @return array<string, mixed>
+     */
     public static function expiredPage(): array
     {
         return self::page('expired', __('errors.expired.title'), __('errors.expired.line'), [
             'icon' => 'ri-time',
             'primary' => self::action(__('errors.expired.login'), 'ri-login-box', AdminPlane::route('login')),
+            'exit' => [
+                'state' => AdminPlane::route('session.state'),
+                'logout' => AdminPlane::route('logout'),
+                // no page to come back to: whoever signs in next on this device starts at the first page
+                'signin' => AdminPlane::route('session.expired').'?signin=1',
+            ],
         ]);
     }
 

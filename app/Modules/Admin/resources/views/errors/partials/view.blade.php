@@ -3,18 +3,23 @@
     a heading, one plain line, then exactly one main action (+ a quiet second one), the reason a
     button is off, the fault's reference and the support channels. Every sentence comes from
     AdminErrorPages — fixed words in the member's language, never an exception's text.
+    "Phiên đã hết hạn" (`exit`) also carries, hidden, the states admin-session.js (expiredExit) shows
+    when this device keeps unsaved text: «Xoá chữ và thoát», its step that asks, the wiped state.
 --}}
 @php
     /** @var array<string, mixed> $page */
     $primary = $page['primary'];
     $whyId = $page['why'] !== null ? 'te-why-'.$page['key'] : null;
     $codeSpell = $page['code'] !== null ? __('errors.code_spell', ['letters' => implode(' ', str_split(str_replace('-', '', $page['code'])))]) : null;
+    $exit = $page['exit'] ?? null;
 @endphp
 <div class="te-v" data-te-page="{{ $page['key'] }}"
      @if ($page['retryAfter'] !== null) data-te-retry="{{ $page['retryAfter'] }}"
          data-te-wait="{{ __('errors.rate.wait', ['seconds' => '__N__']) }}" data-te-done="{{ __('errors.rate.done') }}"
          data-te-btn-wait="{{ __('errors.rate.btn_wait', ['seconds' => '__N__']) }}" data-te-btn-ready="{{ __('errors.rate.btn_ready') }}"
-         data-te-live-done="{{ __('errors.rate.live_done') }}" @endif>
+         data-te-live-done="{{ __('errors.rate.live_done') }}" @endif
+     @if ($exit !== null) data-te-exit-state="{{ $exit['state'] }}" data-te-exit-logout="{{ $exit['logout'] }}"
+         data-te-line-kept="{{ __('errors.warn.ended_line_kept') }}" data-te-line-wiped="{{ __('errors.expired.wiped_line') }}" @endif>
     <div class="te-ic" @if ($page['tone'] !== '') data-tone="{{ $page['tone'] }}" @endif aria-hidden="true">
         <x-bs-admin::icon :name="$page['icon']" class="size-7" />
     </div>
@@ -46,7 +51,7 @@
             @endif
             @if ($primary !== null)
                 @if ($primary['href'] !== null)
-                    <x-bs-admin::button :href="$primary['href']" :navigate="false">
+                    <x-bs-admin::button :href="$primary['href']" :navigate="false" :data-te-login="$exit !== null ? '' : null">
                         <x-bs-admin::icon :name="$primary['icon']" class="size-4" /><span>{{ $primary['label'] }}</span>
                     </x-bs-admin::button>
                 @else
@@ -58,12 +63,26 @@
                     </x-bs-admin::button>
                 @endif
             @endif
+            @if ($exit !== null)
+                <x-bs-admin::button :href="$exit['signin']" :navigate="false" data-te-open-login hidden>
+                    <x-bs-admin::icon name="ri-login-box" class="size-4" /><span>{{ __('errors.expired.open_login') }}</span>
+                </x-bs-admin::button>
+            @endif
             @foreach ($page['secondary'] as $second)
                 <x-bs-admin::button variant="ghost" :href="$second['href']" :navigate="false">
                     <x-bs-admin::icon :name="$second['icon']" class="size-4" /><span>{{ $second['label'] }}</span>
                 </x-bs-admin::button>
             @endforeach
+            @if ($exit !== null)
+                <x-bs-admin::button variant="ghost" data-te-exit-ask hidden>
+                    <x-bs-admin::icon name="ri-delete-bin" class="size-4" /><span>{{ __('errors.warn.wipe_exit') }}</span>
+                </x-bs-admin::button>
+            @endif
         </div>
+    @endif
+
+    @if ($exit !== null)
+        @include('admin::errors.partials.expired-exit')
     @endif
 
     @if ($page['why'] !== null)

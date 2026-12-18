@@ -8,7 +8,7 @@
         second button «Xoá chữ và thoát» asks, then asks the server whether the session is still
         signed in: it clears the text and opens the sign-in, signing out first when it is (`asking` =
         the step that asks; «Quay lại» or Esc goes back). While it waits the red button is aria-busy;
-        when the server cannot say, the live region says nothing was cleared. Tab stays inside, and focus
+        when the server cannot say, a red line above the two buttons says nothing was cleared. Tab stays inside, and focus
         goes back where it was when it closes. Activity in any tab of this admin counts. Never shown
         while a support person is signed in as the member (the support bar reminds them).
       - offline: a strip at the top of the content, not over the save bar, with "Kiểm tra lại";
@@ -37,7 +37,6 @@
             'logoutWiped' => __('errors.warn.logged_out_wiped'),
             'ended' => __('errors.expired.title'),
             'endedAsk' => __('errors.warn.wipe_exit_ask'),
-            'exitFailed' => __('errors.warn.wipe_exit_failed'),
             'back' => __('errors.offline.back'),
             'still' => __('errors.offline.still'),
             'notice' => is_string($notice) ? $notice : null,
@@ -94,6 +93,12 @@
                         <p class="te-l" id="te-w-d">
                             <span x-show="! ended"><b>{{ __('errors.warn.wipe_ask') }}</b> {{ __('errors.warn.wipe_ask_note') }}</span>
                             <span x-show="ended"><b>{{ __('errors.warn.wipe_exit_ask') }}</b> {{ __('errors.warn.wipe_exit_note') }}</span>
+                        </p>
+                    </template>
+                    {{-- «Xoá và thoát» could not get the server's word: nothing was cleared (gone while it tries again). --}}
+                    <template x-if="asking && exitFailed">
+                        <p class="te-werr" role="alert">
+                            <x-bs-admin::icon name="ri-wifi-off" class="size-5 shrink-0" /><span>{{ __('errors.warn.wipe_exit_failed') }}</span>
                         </p>
                     </template>
                     <template x-if="asking">
