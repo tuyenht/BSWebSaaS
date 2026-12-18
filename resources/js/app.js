@@ -28,6 +28,7 @@ import './admin-lazy.js';
 
 // The shared name-column rule of table-style lists (window.bsListFold): side columns fold under the name.
 import './admin-list-fold.js';
+import './admin-list-tools.js';
 
 // A shared list's states (Alpine.data 'bsListState'): a list request that did not come back gives way to
 // «Chưa tải được danh sách … Thử lại».
@@ -142,6 +143,12 @@ document.addEventListener('livewire:navigated', mountRichEditors);
 // A form that brings its writing area onto the page without a navigation (the post/page editor, when
 // removing a block leaves only written text) asks for the editors to be started again.
 document.addEventListener('bs-rich-editors-remount', mountRichEditors);
+// The page builder's «Soạn thảo» asks for its writing areas on the same engine (proseAreas): loaded
+// here, so the builder's own chunk stays free of it; the answer goes to detail.done.
+document.addEventListener('bs-prose-areas', async (e) => {
+    const { proseAreas } = await import('./admin-rich-editor.js');
+    e.detail?.done?.(proseAreas(e.detail.root));
+});
 
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains

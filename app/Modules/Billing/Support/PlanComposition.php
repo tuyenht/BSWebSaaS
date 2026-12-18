@@ -176,13 +176,17 @@ final class PlanComposition
      *    the registry's default (lost(); plan_customers_lose_features, naming the plans and the keys): what a plan gives the customers
      *    already on it never shrinks without a rule for it (billing-pricing-spec §12.10).
      *
+     * $mayLower names keys whose lowering is not counted as a loss here: only a release step passes them
+     * (`billing:rederive-plans --lower`, for a key whose lowering keeps what the customers stored, §12.10).
+     *
      * Each plan costs the same few queries whatever the number of keys it grants.
      *
      * @param  list<int>  $planItemIds
+     * @param  list<string>  $mayLower
      *
      * @throws CatalogChangeRejected unknown_feature · wrong_kind · plan_customers_lose_features
      */
-    public static function rederive(array $planItemIds): int
+    public static function rederive(array $planItemIds, array $mayLower = []): int
     {
         if ($planItemIds === []) {
             return 0;
@@ -202,7 +206,7 @@ final class PlanComposition
             if ($table === $stored) {
                 continue;
             }
-            $lost = self::lost($stored, $table);
+            $lost = array_values(array_diff(self::lost($stored, $table), $mayLower));
             if ($lost !== []) {
                 $losses[$itemId] = ['code' => Cast::string($plan->code), 'keys' => $lost];
             }
