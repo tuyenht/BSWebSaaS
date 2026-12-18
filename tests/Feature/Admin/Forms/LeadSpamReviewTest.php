@@ -331,6 +331,28 @@ it('counts the filed leads among the newest in «Thư rác» when newer ones the
     });
 });
 
+it('reads at most the newest leads in «Thư rác» for the count and for opening the tab', function (): void {
+    $a = srMember();
+    srSubmit('SEO VIP 2026', spam: true);
+    $bounded = '/limit '.LeadSpamReview::MOST.'\) AS newest/';
+    // the statements that read the member's mark: the list's count, then opening «Thư rác»
+    $marks = fn (): array => array_values(array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, 'lead_spam_seen')));
+
+    app(Tenancy::class)->enter(1, function () use ($a, $bounded, $marks): void {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $page = Livewire::actingAs($a)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 1]));
+        $count = $marks();
+        DB::flushQueryLog();
+        $page->set('tab', 'spam');
+        $seen = array_values(array_filter($marks(), fn (string $sql): bool => str_contains($sql, 'INSERT INTO lead_spam_seen')));
+        DB::disableQueryLog();
+
+        expect($count)->not->toBeEmpty()->each->toMatch($bounded)
+            ->and($seen)->toHaveCount(1)->each->toMatch($bounded);
+    });
+});
+
 /** Whether $lead, read again, is still one the filter filed: the rule on the model and the one in SQL agree. */
 function srStillFiled(FormSubmission $lead): bool
 {

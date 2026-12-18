@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,7 +48,7 @@ final readonly class LeadSpamReview
      * created_at). A lead held back past the website's ceiling is stored «Mới» with the review flag:
      * a member moving it into «Thư rác» later changes its updated_at, so it never reads as filed here,
      * as it never raised the number. A filed lead a member moved out and back reads as seen.
-     * filed() is the same rule in SQL (unreadSql() splits it around its bounded scan).
+     * filed() is the same rule in SQL (unreadSql() and markSeen() split it around their bounded scan).
      */
     public static function filedForReview(FormSubmission $lead): bool
     {
@@ -101,10 +102,7 @@ final readonly class LeadSpamReview
     public function unreadSql(int $userId, ?Builder $leads = null): array
     {
         [$diff, $diffBindings] = $this->diffSql($userId);
-        $newest = ($leads ?? FormSubmission::query()->whereNull('form_submissions.deleted_at'))
-            ->where('form_submissions.status', 'spam')->toBase()
-            ->select(['form_submissions.is_spam', 'form_submissions.created_at', 'form_submissions.updated_at'])
-            ->orderByDesc('form_submissions.created_at')->orderByDesc('form_submissions.ulid')->limit(self::MOST);
+        $newest = self::newestSpam($leads, ['form_submissions.is_spam', 'form_submissions.created_at', 'form_submissions.updated_at']);
 
         return [
             'SELECT count(*) FROM (SELECT 1 FROM ('.$newest->toSql().') AS newest'
@@ -118,7 +116,8 @@ final readonly class LeadSpamReview
      * The member opened «Thư rác»: what the website has filed so far counts as seen, as of now. One
      * upsert (two members, or two tabs of one, never lose a write; the number kept never goes back),
      * which reads in the same statement what the member had not seen until now: «Mới vào» marks at
-     * most that many of the newest filed leads. Returns whether they had opened it before and when;
+     * most that many of the newest filed leads, looked for among the MOST newest in «Thư rác» only
+     * (as unreadSql() counts them). Returns whether they had opened it before and when;
      * how many they had not seen (the website's number less their mark, at most MOST); and the oldest
      * of the newest `waiting` filed leads by (created_at, ulid), null when fewer are filed now.
      *
@@ -129,13 +128,14 @@ final readonly class LeadSpamReview
     {
         $site = $this->current->id();
         [$diff, $diffBindings] = $this->diffSql($userId);
-        $filed = self::filed($leads ?? FormSubmission::query()->whereNull('form_submissions.deleted_at'))->toBase()
-            ->select(['form_submissions.created_at', 'form_submissions.ulid'])
-            ->orderByDesc('form_submissions.created_at')->orderByDesc('form_submissions.ulid');
+        $newest = self::newestSpam($leads, ['form_submissions.is_spam', 'form_submissions.created_at', 'form_submissions.updated_at', 'form_submissions.ulid']);
         $row = (array) DB::selectOne(
             'WITH waiting AS (SELECT LEAST('.$diff.', '.self::MOST.') AS n),
             prev AS (SELECT spam_seen_at FROM lead_spam_seen WHERE site_id = ? AND user_id = ?),
-            oldest_new AS ('.$filed->toSql().' LIMIT LEAST((SELECT n FROM waiting), 1) OFFSET GREATEST((SELECT n FROM waiting) - 1, 0)),
+            oldest_new AS (SELECT newest.created_at, newest.ulid FROM ('.$newest->toSql().') AS newest
+                WHERE newest.is_spam AND newest.updated_at = newest.created_at
+                ORDER BY newest.created_at DESC, newest.ulid DESC
+                LIMIT LEAST((SELECT n FROM waiting), 1) OFFSET GREATEST((SELECT n FROM waiting) - 1, 0)),
             up AS (
                 INSERT INTO lead_spam_seen (site_id, user_id, spam_seen_count, spam_seen_at, created_at, updated_at)
                 VALUES (?, ?, coalesce((SELECT value FROM site_counters WHERE site_id = ? AND metric = ? AND subject_id = 0), 0), now(), now(), now())
@@ -146,7 +146,7 @@ final readonly class LeadSpamReview
             )
             SELECT (SELECT spam_seen_at FROM prev) AS before, (SELECT n FROM waiting) AS waiting,
                 (SELECT created_at FROM oldest_new) AS floor_at, (SELECT ulid FROM oldest_new) AS floor_ulid, (SELECT count(*) FROM up) AS written',
-            [...$diffBindings, $site, $userId, ...self::bindings($filed->getBindings()), $site, $userId, $site, self::ARRIVED],
+            [...$diffBindings, $site, $userId, ...self::bindings($newest->getBindings()), $site, $userId, $site, self::ARRIVED],
         );
         $before = $row['before'] ?? null;
         $floorAt = $row['floor_at'] ?? null;
@@ -158,6 +158,21 @@ final readonly class LeadSpamReview
             'waiting' => max(0, Cast::int($row['waiting'] ?? 0)),
             'floor' => $floorAt !== null && $floorUlid !== null ? ['at' => CarbonImmutable::parse(Cast::string($floorAt))->utc(), 'ulid' => Cast::string($floorUlid)] : null,
         ];
+    }
+
+    /**
+     * The MOST newest leads in «Thư rác» among $leads, in the order of the status index (newest first,
+     * ulid breaking ties): the bounded set unreadSql() and markSeen() check filed()'s other two
+     * conditions on, so neither reads more than MOST rows however many «Thư rác» holds.
+     *
+     * @param  Builder<FormSubmission>|null  $leads  the leads a screen may show (the kept ones by default)
+     * @param  list<string>  $columns
+     */
+    private static function newestSpam(?Builder $leads, array $columns): QueryBuilder
+    {
+        return ($leads ?? FormSubmission::query()->whereNull('form_submissions.deleted_at'))
+            ->where('form_submissions.status', 'spam')->toBase()->select($columns)
+            ->orderByDesc('form_submissions.created_at')->orderByDesc('form_submissions.ulid')->limit(self::MOST);
     }
 
     /**
