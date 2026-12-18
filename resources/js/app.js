@@ -323,11 +323,14 @@ function applyThemeAttributes(attributes) {
 
 async function postTheme(url, method, body) {
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
-    return fetch(url, {
+    const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, Accept: 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
     });
+    // an answer under this session counts for the session dialog (admin-session.js)
+    window.bsSessionTouch?.(response);
+    return response;
 }
 
 document.addEventListener('alpine:init', () => {

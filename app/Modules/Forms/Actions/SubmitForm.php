@@ -11,6 +11,8 @@ use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadCounts;
+use App\Modules\Forms\Support\LeadSpamReview;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
@@ -43,6 +45,11 @@ use Throwable;
  * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
  * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
  * hour, or, on a form that mails nobody, one bell notice for the hour (LeadMailCeiling::heldBack).
+ * On a plan that limits the leads a month that email the owner (the free trial's
+ * `trial.form_submissions_monthly`, TrialLeadMails), a lead past it is kept, listed and rung in the
+ * bell as any other, and the visitor sees the usual thank-you; only its email is not sent (and takes
+ * none of the hour's mails). Who the email may go to is checked again when it is sent
+ * (NotifyRecipients::narrow, in the notice).
  * site_id is stamped by BelongsToSite from the current
  * tenant context (RLS).
  *
@@ -103,6 +110,9 @@ final readonly class SubmitForm
         // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day. Recorded now,
         // written when the request's transaction commits (SiteCounterBatch), after the files and notices
         app(LeadCounts::class)->received($submission);
+        // «Thư rác chưa xem lại» on Khách liên hệ: a lead the filter filed as spam raises the website's
+        // number, in this same transaction (written at its commit, like the day count above)
+        app(LeadSpamReview::class)->received($submission);
 
         $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
         if (! $isSpam) {
@@ -268,6 +278,10 @@ final readonly class SubmitForm
     {
         $recipients = Cast::strings($form->notify_emails);
         if ($recipients === []) {
+            return;
+        }
+        // Past the plan's leads a month that email the owner: kept and listed, not emailed.
+        if (! app(TrialLeadMails::class)->allows($submission)) {
             return;
         }
         if (! LeadMailCeiling::take($form)) {

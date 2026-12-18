@@ -140,6 +140,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('platform.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
@@ -270,7 +272,13 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::post('/hint-preference', [HintPreferenceController::class, 'store'])->name('platform.hint.dismiss');
         // "Tiếp tục làm việc" in the session-ending dialog: a signed-in request keeps the session.
         Route::post('/session/ping', [SessionController::class, 'ping'])->name('platform.session.ping');
+    });
 
+// Console sign-out: anyone signed in on this host may sign out, operator or not (a platform role
+// removed while signed in), with only `auth` and the form token; it still drops this device's entry.
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', 'auth', 'auth.session', SetLocale::class, TrackSignedInDevice::class])
+    ->group(function (): void {
         Route::post('/logout', function () {
             Auth::logout();
             request()->session()->invalidate();
@@ -319,6 +327,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('admin.session.state');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->name('admin.otp.challenge');
 
         // Member invitation link (mailed). Open to guests AND signed-in users: the page itself
@@ -555,7 +565,17 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/media/upload', [MediaUploadController::class, 'upload'])->middleware('can:media.upload')->name('admin.media.upload');
 
         Route::post('/support/leave', [SupportSignInController::class, 'leave'])->name('admin.support.leave');
+    });
 
+// ── Tenant admin — sign-out. Anyone signed in on this host may sign out, member of this website or
+//    not (a role removed while signed in, a session «Xoá và thoát» finds still signed in): it needs
+//    only `auth` and the form token. It runs in the website's context (SetCurrentSite: the support
+//    session's end is recorded there), still ends a support session that is over and still drops this
+//    device's entry (TrackSignedInDevice), but no address limit, no state of the website (paused,
+//    suspended) and no membership stops it, and it resumes or records nothing. ─────────────────────
+Route::prefix(config('admin.prefix', 'admin'))
+    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, 'auth', 'auth.session', SetLocale::class, TrackSignedInDevice::class])
+    ->group(function (): void {
         Route::post('/logout', function () {
             if (app(SupportSession::class)->active()) {
                 Audit::record('support.session.ended', ['meta' => ['why' => 'logged_out']]);
