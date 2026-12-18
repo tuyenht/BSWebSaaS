@@ -195,7 +195,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 37814,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -275,7 +275,7 @@
       "css": 0
     },
     "resources/js/admin-search-page.js": {
-      "js": 571,
+      "js": 786,
       "css": 0
     },
     "resources/js/admin-guide.js": {
@@ -287,7 +287,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1326,
+      "js": 1617,
       "css": 0
     }
   }

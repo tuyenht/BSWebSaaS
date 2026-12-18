@@ -11,6 +11,7 @@
     'tally' => null,
     'look' => 'pill',
     'rowFrom' => 'screen',
+    'showChoice' => null,
 ])
 @php
     // The filters of a record list (canvas [data-lf] / .lf-* / .ql-pop, K69 + K46), two surfaces from one list of sections:
@@ -74,7 +75,10 @@
     //            the card fill, a light grey on hover). Either way a section that filters, or whose panel is open, is
     //            outlined in the accent colour, and the «Lọc» button below 900 stays a pill.
     // $rowFrom: the width the section buttons stand on the row from — 'screen' (default: a 900px screen) or 'list' (a list
-    //            at least 40rem wide, measured on the host's @container/lt, as boards 05 and 08 draw it).
+    //            at least 40rem wide, measured on the host's @container/lt, as boards 05 and 08 draw it) or 'always' (every width).
+    // $showChoice: off (null) by default. A text, e.g. «mọi thể loại»: a single-choice section's button then reads the
+    //            chosen option's label (else the section's label) on one line up to 9em, cut with «…» only when it
+    //            is longer (board 17), and its name says «<section>: <chosen option, or this text when none is chosen>».
     //
     // Keyboard: opening focuses the first option; Esc or a click outside closes and focus returns to the button; Tab
     // stays inside the sheet.
@@ -99,8 +103,9 @@
     $fmt = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
     $moreLabel = __('admin.list.filter_more');
     // the buttons' turning point: the host's list width, or the screen's
-    $secAt = $rowFrom === 'list' ? '@min-[40rem]/lt:block' : 'min-[900px]:block';
-    $oneOff = $rowFrom === 'list' ? '@min-[40rem]/lt:hidden' : 'min-[900px]:hidden';
+    // 'always': the section buttons stand on the row at every width and the «Lọc» button never shows (a narrow column such as the review inbox's)
+    $secAt = match ($rowFrom) {'list' => 'hidden @min-[40rem]/lt:block', 'always' => 'block', default => 'hidden min-[900px]:block'};
+    $oneOff = match ($rowFrom) {'list' => '@min-[40rem]/lt:hidden', 'always' => 'hidden', default => 'min-[900px]:hidden'};
     $view = [];
     foreach ($sections as $section) {
         if ($section['toggle'] ?? null) {
@@ -165,7 +170,7 @@
      x-init="$nextTick(() => { watch(); fit(); }); try { stopMorph = $wire.interceptMessage(({ onSuccess }) => onSuccess(({ onMorphed }) => onMorphed(() => { watch(); fit(); }))); } catch (e) {}">
     @foreach ($onRow as $section)
         @if ($section['toggle'] ?? null)
-            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec x-data="{ open: false }">
+            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec x-data="{ open: false }">
                 <button type="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}" aria-pressed="{{ $section['on'] ? 'true' : 'false' }}"
                         wire:click="{{ $section['toggle']['call'] }}" class="{{ $secPill }} {{ $secState($section['on']) }}">
                     @if ($section['icon'] ?? null)
@@ -177,7 +182,7 @@
             @continue
         @endif
         {{-- data-guide: a screen's guide step «Lọc» points at the first one shown (below 900, the «Lọc» button) --}}
-        <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-sec
+        <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative shrink-0 {{ $secAt }} {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-sec
              x-data="{
                  open: false,
                  tally(on) { {{ $tallyJs }} },
@@ -199,11 +204,16 @@
             <button type="button" x-ref="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}"
                     @click="open ? hide() : show()"
                     :aria-expanded="open ? 'true' : 'false'" aria-controls="lfs-{{ $uid }}-{{ $section['key'] }}"
+                    @if ($showChoice !== null && ! $section['multiple']) aria-label="{{ $section['label'].': '.($section['on'] ? $section['summary'] : $showChoice) }}" @endif
                     class="{{ $secPill }} {{ $secState($section['on']) }}">
                 @if ($section['icon'] ?? null)
                     <x-bs-admin::icon :name="$section['icon']" class="{{ $pillIcon($section['on']) }}" />
                 @endif
-                <span>{{ $section['label'] }}</span>
+                @if ($showChoice !== null && ! $section['multiple'])
+                    <span class="max-w-[9em] truncate">{{ $section['on'] ? $section['summary'] : $section['label'] }}</span>
+                @else
+                    <span>{{ $section['label'] }}</span>
+                @endif
                 <x-bs-admin::icon name="chevron-down" class="{{ $pillIcon($section['on']) }}" />
             </button>
             <div x-show="open" x-cloak x-ref="panel" data-lf-pop id="lfs-{{ $uid }}-{{ $section['key'] }}" role="group" aria-label="{{ $section['label'] }}"
