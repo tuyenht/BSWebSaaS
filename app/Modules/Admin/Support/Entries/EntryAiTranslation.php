@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Identity\Models\User;
 
 /**
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the content editor (board 07): one EMPTY language version of
@@ -27,7 +28,8 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
- *    block pictures are indexed as for any save (EntryBlockMediaReconciler).
+ *    block pictures are indexed as for any save (EntryBlockMediaReconciler). «Dịch lại bản X» over a
+ *    version that holds text writes as the member's own save would (EntryAiItem::replace).
  *
  * Livewire\Concerns\TranslatesWithAi authorizes (EntryPolicy update) and refuses an editor with unsaved
  * changes first. Every read and write runs in the current site's tenant context. Holds no state.
@@ -89,9 +91,12 @@ final readonly class EntryAiTranslation
         AiTranslationRun::forget(static fn (int $siteId, string $locale): string => EntryAiItem::markKeyOf($siteId, $ulid, $locale), $locale);
     }
 
-    /** $entry as the AI run fills it (Livewire\Concerns\TranslatesWithAi). */
-    public function item(Entry $entry): EntryAiItem
+    /**
+     * $entry as the AI run fills it (Livewire\Concerns\TranslatesWithAi); $actor, the member a version
+     * is translated again for («Dịch lại bản X», written as their own save would be).
+     */
+    public function item(Entry $entry, ?User $actor = null): EntryAiItem
     {
-        return new EntryAiItem($entry, $this->layout, $this->slugs, $this->media, $this->context);
+        return new EntryAiItem($entry, $this->layout, $this->slugs, $this->media, $this->context, $actor);
     }
 }

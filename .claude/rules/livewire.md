@@ -29,3 +29,10 @@ paths:
   - Always set `sourceEditor: 'area'` (the default loads ACE from a CDN at runtime — CSP/white-label).
   - `askBeforePasteHTML`/`defaultActionOnPaste` need the `paste` plugin.
   - The sanitizer must allow what resizer/indent write (`hr`, `table[style]`, `margin-left`, `padding-left`, `width`, `height`).
+- Colour classes take their names from `docs/notes/design-tokens.md` §7 (`text-text`, `text-text-muted`, `text-text-strong`, `text-primary-text`, `bg-warning-soft`…), never from a neighbouring line. Before pushing Blade or CSS lines, run `node scripts/check-legacy-tokens.mjs` (CI's "No old token names in new lines").
+- After any admin Blade change, run `tests/Arch` and `tests/Feature/Admin` before pushing: the shared-part, focus, control-size, page-weight, icon-size and list-row guards live there.
+- Inputs and selects carry the shared `field` class written literally, with no extra height, padding or text-size classes.
+- A new `role="switch"` raises the switch count in `AdminControlSizeTest` in the same commit.
+- PHP values go into `<x-…>` tag attributes as `{{ \Illuminate\Support\Js::from(...) }}` (`BladeComponentAttributeJsTest`).
+- Controls keep the shared `:focus-visible` outline; `outline-none` only with a ring that `AdminFaintFocusGuardTest` lists.
+- A port step merges when every element of that board area is ported, or is listed to the owner as blocked with its reason.

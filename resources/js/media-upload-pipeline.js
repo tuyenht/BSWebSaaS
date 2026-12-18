@@ -68,6 +68,8 @@ export async function presign(presignUrl, file, extra = {}, signal = undefined) 
         },
         body: JSON.stringify({ filename: file.name, mime: file.type, size: file.size, ...extra }),
     });
+    // an answer under this session counts for the session dialog (admin-session.js)
+    globalThis.bsSessionTouch?.(res);
     if (!res.ok) {
         throw await rejection(res, 'Không tạo được phiên tải lên.');
     }
@@ -124,6 +126,7 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
             // the server's answer to a refused file becomes the error Uppy reports (its reason code and
             // sentence); without this Uppy reports only the HTTP status text
             onAfterResponse(xhr) {
+                globalThis.bsSessionTouch?.(xhr);
                 if (xhr.status < 400) {
                     return;
                 }
@@ -158,6 +161,7 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
                 folder: file.meta.folder || null,
             }),
         });
+        globalThis.bsSessionTouch?.(res);
         if (!res.ok) {
             throw await rejection(res, 'Không lưu được tệp.');
         }

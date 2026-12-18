@@ -1,7 +1,7 @@
 {{-- The full-screen builder's top (board 27:401-467). First the context bar: what is being edited and
      what a save does to the website (the editor's own save route: $builder['note']), with «Thu nhỏ»
      (back to the editor, the changes kept) and «Lưu & thu nhỏ». Then the bar: the page's one h1 (the
-     visible title is the same words, hidden from readers), the language of the content (each chip
+     visible title is the same words, hidden from readers), «Soạn thảo | Trình dựng», the language of the content (each chip
      opens that language's editor, in the builder, through the shared unsaved-changes question), the
      frame size, the save state (the editor's own pill, mirrored) and «⋯»: «Mã trang (chữ để dịch)»
      (builder/code) always, and the frame sizes at 1023px and below, where the size buttons and both
@@ -32,6 +32,16 @@
         <span class="pb-title__h">{{ __('entries.pb.h1', ['site' => $builder['host']]) }}</span>
         <span class="pb-title__pn">{{ __('entries.pb.editing', ['name' => $pageName]) }}</span>
         <span class="pb-title__s"><x-bs-admin::icon name="ri-shield-check" class="size-[calc(0.75rem+var(--user-text-boost)*0.5)] shrink-0 text-success-text" />{{ __('entries.pb.sub') }}</span>
+    </div>
+    {{-- «Soạn thảo | Trình dựng» (board 27:464-469): the page as writing areas, or as its layout. Hidden
+         while «Soạn thảo» was opened from one block's «Mở trình soạn đầy đủ»: its «Quay lại bố cục» goes back --}}
+    <div class="pb-seg pb-modeseg" x-show="!pvCtx" data-pb-mode>
+        <button type="button" class="pb-seg__b" x-ref="pvTab" x-on:click="mode(true, $el)" x-bind:aria-pressed="writing ? 'true' : 'false'" aria-pressed="false" data-pb-tab="prose">
+            <x-bs-admin::icon name="ri-edit-2" :class="$tbGlyph" />{{ __('entries.pb.pv_view') }}
+        </button>
+        <button type="button" class="pb-seg__b" x-on:click="mode(false, $el)" x-bind:aria-pressed="writing ? 'false' : 'true'" aria-pressed="true" data-pb-tab="builder">
+            <x-bs-admin::icon name="ri-layout-grid" :class="$tbGlyph" />{{ __('entries.ed.builder_tab') }}
+        </button>
     </div>
 
     @php $tbLang = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp

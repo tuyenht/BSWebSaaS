@@ -549,6 +549,35 @@
         height: calc(1rem + var(--user-text-boost));
     }
 
+    /* The «Trang chủ» chip of the website's Home page (board 05): text and icon, never colour alone. In the
+       title row it sits after the name, its middle level with the name's first line; below 600 it is
+       hidden there and its copy leads the card's detail line (data-for="home", hidden from 600 up). */
+    .list-home {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 1px 0.5rem;
+        border: 1px solid var(--color-primary-text);
+        border-radius: 0.75rem;
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+        color: var(--color-primary-text);
+        font-size: var(--text-caption);
+        font-weight: 600;
+        line-height: 1.5;
+        white-space: nowrap;
+    }
+
+    .list-tl > .list-home {
+        flex: none;
+        margin-inline-start: 0.5rem;
+        margin-top: max(0px, calc((var(--list-tap) - var(--text-caption) * 1.5 - 4px) / 2));
+    }
+
+    .list-m[data-for='home'] {
+        display: none;
+    }
+
     /* The title field that replaces the name while it is being edited. */
     .list-in {
         box-sizing: border-box;
@@ -1168,27 +1197,111 @@
         flex-shrink: 0;
     }
 
-    /* From a 900 screen the filters are one button per section (<x-bs-admin::filter-panel>), but with the side menu
-       open the list stays below 900 up to a ~1200 screen, and one line cannot hold them. As board 05 draws it there:
-       the filter buttons go first on their own line(s), wrapping (K42: «xuống hàng gọn, không cuộn ngang»), then
-       «Chọn tất cả» at the start and Sắp xếp at the end of the next line, 12px between lines. The host lets the filter
-       group shrink and wrap (min-[900px]:flex-wrap). */
+    /* The filter buttons of the one-row toolbar (<x-bs-admin::filter-panel>, measured by resources/js/admin-list-tools.js):
+       a button with no room left carries data-ov and the one button then stands beside them as «Lọc thêm» (data-fmore).
+       !important: the buttons' own show / hide utilities sit in a later layer and would win. */
+    .list-filters > [data-ov] {
+        display: none !important;
+    }
+
+    .list-filters[data-fmore='1'] > [data-lf-one] {
+        display: block !important;
+    }
+
+    .list-filters[data-fmore='1'] [data-lf-t='one'],
+    .list-filters:not([data-fmore='1']) [data-lf-t='more'] {
+        display: none;
+    }
+
+    /* «Lọc thêm» keeps the room of the count a first choice puts on it (the badge's own width and the gap before it), so
+       choosing never widens it under the member's hand. A count that shows steps back into that room; the one of the
+       other width is not displayed and takes nothing. */
+    .list-filters[data-fmore='1'] [data-lf] [data-lf-t='more'] {
+        margin-inline-end: 1.625rem;
+    }
+
+    .list-filters[data-fmore='1'] [data-lf] [data-lf-n] {
+        margin-inline-start: -1.625rem;
+    }
+
+    /* icons only: the label is gone and its room with it, so the count stays beside the icon */
+    .list-tools-row:is([data-fit='2'], [data-fit='3']) .list-filters[data-fmore='1'] [data-lf] [data-lf-n] {
+        margin-inline-start: 0;
+    }
+
+    /* The filters take the room left on the line and ask for none of their own, but for «Lọc thêm» when it shows
+       (--list-more-w, set by the script); a tools row around them is never narrower than what it must hold. */
+    .list-filters[data-fmore='1'] {
+        width: 0;
+        min-width: var(--list-more-w, 0) !important;
+    }
+
+    /* Beside Sắp xếp / Cột in a tools row, «Lọc thêm» stands next to them, at the end of the filters' room. */
+    .list-tools-row > .list-filters > [data-lf-one] {
+        margin-inline-start: auto;
+    }
+
+    /* From a 900 screen the toolbar of a list is one line: [search, 260 down to 180] [the filters, in the room left]
+       [its other buttons, at the end]. !important: as above, over the hosts' phone layout utilities. */
     @media (min-width: 900px) {
-        @container lt (width < 56.25rem) {
-            .list-tools-row {
-                flex-wrap: wrap;
-                row-gap: 0.75rem;
+        .list-filters[data-row-from='screen'] {
+            flex: 1 1 0 !important;
+            flex-wrap: nowrap !important;
+            min-width: 0;
+            margin-inline-start: 0 !important;
+        }
+
+        :not(.list-tools-row):has(> .list-filters[data-row-from='screen']) {
+            flex-wrap: nowrap !important;
+        }
+
+        :not(.list-tools-row):has(> .list-filters[data-row-from='screen']) > :first-child:not(.list-filters) {
+            flex: 0 1 16.25rem !important;
+            min-width: 11.25rem;
+        }
+
+        /* The leads list (board 16) the same, until it is the narrow column beside the lead being read. */
+        @container kl (width < 58.75rem) {
+            .list-filters[data-row-from='split'] {
+                flex: 1 1 0 !important;
+                flex-wrap: nowrap !important;
             }
 
-            .list-tools-row > .list-filters {
-                order: -1;
-                flex-basis: 100%;
+            :has(> .list-filters[data-row-from='split']) {
+                flex-wrap: nowrap !important;
             }
 
-            /* Sắp xếp (next after the filters in the source) goes to the line's end, with or without «Chọn tất cả» */
-            .list-tools-row > .list-filters + * {
-                margin-inline-start: auto;
+            :has(> .list-filters[data-row-from='split']) > :first-child {
+                flex: 0 1 16.25rem !important;
+                min-width: 11.25rem;
             }
+        }
+    }
+
+    /* A filter panel scrolls with a thin 8px bar and no arrows; the bar takes room only while there is something to scroll. */
+    .list-pop-scroll::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-thumb {
+        border-radius: 8px;
+        background: color-mix(in srgb, var(--color-text-muted) 45%, transparent);
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .list-pop-scroll::-webkit-scrollbar-button {
+        display: none;
+        height: 0;
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .list-pop-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--color-text-muted) 45%, transparent) transparent;
         }
     }
 
@@ -1225,6 +1338,16 @@
             display: flex;
             flex: 0 0 var(--spacing-hit);
             margin: 0 0 0 calc((1.125rem - var(--spacing-hit)) / 2);
+        }
+
+        /* The «Trang chủ» chip leaves the title row and leads the detail line. */
+        .list-tl > .list-home {
+            display: none;
+        }
+
+        .list-m[data-for='home'] {
+            display: block;
+            order: -2;
         }
 
         /* One detail line: author · date · views. */
@@ -1825,8 +1948,8 @@
         }
     }
 
-    /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
-       the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
+    /* With «Đăng nhập hỗ trợ» on the rows too (data-sup: the member may sign in as a customer),
+       the actions column holds [Mở website][⋮] over [Đăng nhập hỗ trợ], so the ⋮ never sits
        alone; from board 04's wide table (1180 = 73.75rem) at the default text size the three sit on one
        line (board 04 .wn-cact). When the row has no room for that column beside the others at their least
        widths (the name 11.25rem, the customer 7.5rem), the whole column, its header «Thao tác» too, moves
@@ -3030,4 +3153,12 @@
     to {
         visibility: visible;
     }
+}
+
+/* The «Trang chủ» chip's icon (board 05: 13px at the default text size, growing with it). Outside the
+   layers on purpose: <x-bs-admin::icon> carries the utility size-5, which a component-layer rule cannot beat. */
+.list-home .list-home-i {
+    flex: none;
+    width: calc(0.8125rem + var(--user-text-boost));
+    height: calc(0.8125rem + var(--user-text-boost));
 }

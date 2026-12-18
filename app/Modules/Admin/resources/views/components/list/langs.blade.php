@@ -36,7 +36,7 @@
     $anyLocked = collect($locales)->contains(fn (string $lc): bool => ! $canEdit($lc));
     // Short name ("Anh"), the name inside a sentence ("tiếng Anh") and on its own ("Tiếng Anh");
     // a locale without a short name reads as its upper-case code.
-    $short = fn (string $lc): string => \Illuminate\Support\Facades\Lang::has('entries.lang_short_'.$lc) ? __('entries.lang_short_'.$lc) : strtoupper($lc);
+    $short = fn (string $lc): string => \App\Modules\Admin\Support\LangName::short($lc);
     $langLow = fn (string $lc): string => __('entries.lang_inline', ['name' => $short($lc)]);
     $langName = function (string $lc) use ($langLow): string {
         if (\Illuminate\Support\Facades\Lang::has('entries.language_'.$lc)) {

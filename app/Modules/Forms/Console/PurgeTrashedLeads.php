@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Console;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadNotices;
 use App\Modules\Forms\Support\LeadTrash;
 use App\Modules\Shared\Support\Cast;
@@ -68,8 +69,9 @@ final class PurgeTrashedLeads extends Command
                                     return 0;
                                 }
                                 LeadNotices::deleteFor($chunk->all());
-                                FormSubmission::query()->whereIn('id', $chunk->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all())
-                                    ->toBase()->delete();
+                                $ids = array_values($chunk->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
+                                app(LeadCounts::class)->removing($ids);
+                                FormSubmission::query()->whereIn('id', $ids)->toBase()->delete();
 
                                 return $chunk->count();
                             });

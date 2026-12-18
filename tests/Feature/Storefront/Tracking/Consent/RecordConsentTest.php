@@ -19,6 +19,7 @@ const RC_KEY = 'k3y_Of-A-Visitor-0123456789';
 
 beforeEach(function (): void {
     seedTenancy();
+    enableTrackingIntegrations(1, 2); // both websites may use tracking tools, as a paid plan gives
     foreach (['127.0.0.1', '203.0.113.7', '203.0.113.9', '203.0.113.10'] as $ip) {
         RateLimiter::clear('consent-ip:'.$ip);
         RateLimiter::clear('consent:1:'.$ip);
@@ -222,7 +223,9 @@ it('limits each address on each website, and another website keeps its own count
     rcPost($this, rcJson(['choices' => ['analytics' => false, 'ads' => false, 'functional' => false]]))->assertStatus(429);
     rcPost($this, rcJson(['version' => 'b1']), host: 'b.test')->assertNoContent();
 
-    expect(rcRows())->toHaveCount(2);
+    // the refused «Từ chối» stored nothing, so the daily tally holds no refusal either
+    expect(rcRows())->toHaveCount(2)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('rejected'))->toBe(0);
 });
 
 it('limits each address across every website, whatever website it names', function (): void {
@@ -317,4 +320,43 @@ it('adds no query to an ordinary page request', function (): void {
 
     expect($sql)->not->toBeEmpty()
         ->and(array_filter($sql, fn (string $q): bool => str_contains($q, 'consent_')))->toBe([]);
+});
+
+it('counts a stored choice in the daily tally inside the same transaction, after the visitor’s lock and the record', function (): void {
+    $queries = [];
+    DB::listen(function (QueryExecuted $q) use (&$queries): void {
+        $queries[] = [$q->sql, DB::connection($q->connectionName)->transactionLevel()];
+    });
+
+    rcPost($this, rcJson())->assertNoContent();
+
+    $at = fn (string $needle): int|false => array_search(true, array_map(fn (array $q): bool => str_contains($q[0], $needle), $queries), true);
+    $lock = $at('pg_advisory_xact_lock');
+    $record = $at('insert into "consent_records"');
+    $tally = $at('insert into consent_choice_daily');
+    expect($lock)->toBeInt()
+        ->and($record)->toBeInt()
+        ->and($tally)->toBeInt()
+        ->and($lock)->toBeLessThan($record)
+        ->and($record)->toBeLessThan($tally)
+        ->and($queries[$tally][1])->toBeGreaterThanOrEqual(1)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('accepted'))->toBe(1);
+});
+
+it('stores no record when its tally cannot be counted: the two commit or roll back together', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // a day already at the largest count an integer holds: one more fails
+    $admin->statement("insert into consent_choice_daily (site_id, day, accepted) values (1, (now() at time zone 'Asia/Ho_Chi_Minh')::date, 2147483647)");
+
+    rcPost($this, rcJson())->assertStatus(500);
+
+    expect(rcRows())->toBe([])
+        ->and($admin->table('consent_choice_daily')->pluck('accepted')->all())->toBe([2147483647]);
+});
+
+it('counts nothing for a repeat it does not store', function (): void {
+    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson())->assertNoContent();
+
+    expect((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->sum('accepted'))->toBe(1);
 });
