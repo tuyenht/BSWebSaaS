@@ -244,6 +244,23 @@ it('tells the browser which passkey this host no longer knows, so it can forget 
     $this->assertGuest();
 })->with(['app code' => [true], 'emailed code' => [false]]);
 
+it('sends the emailed code and puts the cursor in its field when the refused key was the last one', function (): void {
+    Notification::fake();
+    [$user] = s2Member(false);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($user, $key): void {
+        $page = Livewire::test(s2Screen(false))->call('passkeyBegin');
+        $answer = $key->get($page->get('pkOptions'));
+        DB::connection('pgsql_admin')->table('user_passkeys')->where('user_id', $user->id)->delete();
+        $page->call('passkeyAnswer', $answer)
+            ->assertDispatched('auth-focus', field: 'code')
+            ->assertNotDispatched('auth-focus', field: 'step2-send');
+    });
+    $this->assertGuest();
+});
+
 it('pauses step two once the shared budget is spent, closing the code field too', function (bool $app): void {
     Notification::fake();
     [$user] = s2Member($app);
@@ -451,7 +468,8 @@ it('keeps the first look before any passkey try: the big button and its hint, no
             ->assertDontSee('Try the passkey again')
             ->assertDontSeeHtml('class="auth-step-or"')
             ->assertDontSeeHtml('role="alert"')
-            ->assertDontSeeHtml($app ? 'id="code"' : 'id="step2-send"');
+            ->assertDontSeeHtml($app ? 'id="code"' : 'id="step2-send"')
+            ->assertNotDispatched('auth-focus');
         expect($page->html())->toMatch('/<button type="button" id="step2-pk" class="auth-submit auth-submit--big"/');
     });
 })->with(['app code' => [true], 'emailed code' => [false]]);
