@@ -407,6 +407,50 @@ test('a legacy key with an identical copy under the code answers 301 there, kept
   assert.equal(head.headers.get('Location'), '/zpvjzx/banner-1a2b.webp');
 });
 
+test('an svg keeps the sandbox on its 206, 304, internal and legacy-301 answers, and never reaches a transform', async () => {
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked++;
+    return new Response('img', { headers: { 'Content-Type': 'image/webp' } });
+  };
+  try {
+    const k = 'a/library/zalo-1a2b.svg';
+    const e = env({ [k]: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    const svgSafe = (res, label) => {
+      assert.equal(res.headers.get('Content-Type'), 'image/svg+xml', `${label}: type`);
+      assertSafe(res, label);
+    };
+
+    const partial = await get(`/${k}`, e, { Range: 'bytes=0-3' });
+    assert.equal(partial.status, 206);
+    svgSafe(partial, '206');
+
+    const notModified = await get(`/${k}`, e, { 'If-None-Match': ETAG });
+    assert.equal(notModified.status, 304);
+    svgSafe(notModified, '304');
+
+    const internal = await get(`/__origin/${k}`, e);
+    assert.equal(internal.status, 200);
+    svgSafe(internal, '__origin');
+
+    // Legacy 301 with a width: the redirect carries the safety headers and keeps ?w=; it has no body, so
+    // no type of its own. The target it points to is then served as the svg itself.
+    const legacy = env({ 'an-vinh/hero/x-1a2b.svg': '<svg/>', 'zpvjzx/x-1a2b.svg': '<svg/>' }, LEGACY);
+    const moved = await get('/an-vinh/hero/x-1a2b.svg?w=320', legacy);
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.get('Location'), '/zpvjzx/x-1a2b.svg?w=320');
+    assertSafe(moved, 'legacy 301');
+    const target = await get(moved.headers.get('Location'), legacy, { Accept: 'image/avif,image/webp' });
+    assert.equal(target.status, 200);
+    svgSafe(target, 'legacy target');
+
+    assert.equal(asked, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('a legacy key with no copy under the code is served as before, never sent to a 404', async () => {
   // A shared demo seed file that only exists under its old folder.
   const e = env({ 'an-vinh/seed/xuong-0a1b.jpg': 'seed' }, LEGACY);
