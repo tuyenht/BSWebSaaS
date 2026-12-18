@@ -156,3 +156,8 @@ it('keeps a lone capital that names a variant in a Title Case or all-caps title'
     expect(SeoTextCutter::fit('Compare Pricing Options Between Every Tier With Plan A Tomorrowland', [30, 60], 'en', true))->toEndWith('With Plan A')
         ->and(SeoTextCutter::fit('COMPARE PRICING OPTIONS BETWEEN EVERY TIER WITH PLAN A TOMORROWLAND', [30, 60], 'en', true))->toEndWith('WITH PLAN A');
 });
+
+it('drops a capitalised one-letter linking word that names no variant', function (): void {
+    expect(SeoTextCutter::fit('Best Safety Training Courses For Every Workshop Team And A Visit Tomorrow', [30, 60], 'en', true))->toBe('Best Safety Training Courses For Every Workshop Team')
+        ->and(SeoTextCutter::fit('COMPARAR PRECIOS DE SERVICIOS PROFESIONALES DE LIMPIEZA Y MANTENIMIENTO', [30, 60], 'es', true))->toEndWith('LIMPIEZA');
+});

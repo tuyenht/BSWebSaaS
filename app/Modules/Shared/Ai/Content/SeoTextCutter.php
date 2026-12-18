@@ -210,10 +210,17 @@ final class SeoTextCutter
             $kept = (string) preg_replace(self::TRAILING, '', $kept);
             $space = mb_strrpos($kept, ' ');
             $last = mb_substr($kept, $space === false ? 0 : $space + 1);
-            // a linking word is one written in lower case, or any case in a Title Case text, except a lone
-            // capital that names a variant («… With Plan A» and «… with Plan A» keep their «A»; «… Team In The»
-            // loses «In The»)
-            if ($space === false || (($titleCase ? mb_strlen($last) === 1 : true) && $last !== mb_strtolower($last)) || ! in_array(mb_strtolower($last), $linking, true)) {
+            if ($space === false || ! in_array(mb_strtolower($last), $linking, true)) {
+                break;
+            }
+            // a capitalised word is a linking word only in a Title Case text, and there not as an English
+            // lone capital after a word that is not one itself: that names a variant («… with Plan A» and
+            // «… With Plan A» keep their «A»; «… Team In The» and «… Team And A» lose theirs)
+            $before = mb_substr($kept, 0, $space);
+            $gap = mb_strrpos($before, ' ');
+            $previous = $gap === false ? $before : mb_substr($before, $gap + 1);
+            $variant = mb_strlen($last) === 1 && TranslationRules::base($language) === 'en' && ! in_array(mb_strtolower($previous), $linking, true);
+            if ($last !== mb_strtolower($last) && (! $titleCase || $variant)) {
                 break;
             }
             $kept = mb_substr($kept, 0, $space);
