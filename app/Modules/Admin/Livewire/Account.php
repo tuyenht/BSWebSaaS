@@ -226,7 +226,7 @@ final class Account extends Component
 
     public bool $dialogOpen = false;
 
-    /** '' | 'enable' | 'regen' | 'codes' | 'disable' | 'unlink' */
+    /** '' | 'enable' | 'regen' | 'codes' | 'disable' | 'unlink' | 'email' | a passkey dialog */
     #[Locked]
     public string $dialog = '';
 
@@ -877,6 +877,11 @@ final class Account extends Component
 
     public function closeDialog(): void
     {
+        if ($this->dialog === 'email') {
+            // only the change pending in this browser session is dropped (EmailChange::cancel)
+            app(EmailChange::class)->cancel($this->member(), session()->getId());
+            $this->resetEmailChange();
+        }
         $this->endPasskeyDialog();
         $this->dialogOpen = false;
         $this->dialog = '';
@@ -1160,10 +1165,13 @@ final class Account extends Component
         $this->closeDialog();
     }
 
-    /** The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog ends as «Hủy» would. */
+    /**
+     * The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog or the
+     * email change ends as «Hủy» would.
+     */
     public function updatedDialogOpen(bool $open): void
     {
-        if (! $open && in_array($this->dialog, ['pkAdd', 'pkRen', 'pkDel'], true)) {
+        if (! $open && in_array($this->dialog, ['pkAdd', 'pkRen', 'pkDel', 'email'], true)) {
             $this->closeDialog();
         }
     }
@@ -1171,8 +1179,8 @@ final class Account extends Component
     // ───────────────────────────── sign-in email ─────────────────────────────
 
     /**
-     * "Đổi email": open the change at its first step. An account without a password cannot
-     * change its email (it would pass with no secret at all); it sets one first.
+     * "Đổi email": open the «Đổi email đăng nhập» dialog at its first step. An account without a
+     * password cannot change its email (it would pass with no secret at all); it sets one first.
      */
     public function openEmailChange(): void
     {
@@ -1187,6 +1195,27 @@ final class Account extends Component
         }
 
         $this->emailStep = 1;
+        $this->dialog = 'email';
+        $this->dialogProvider = '';
+        $this->dialogOpen = true;
+        $this->focus('ac-em-new');
+    }
+
+    /**
+     * Step 2 with the authenticator app: «Dùng mã khôi phục» ↔ «Dùng mã trên ứng dụng». The field
+     * and its error start empty again; which code is checked is still decided by verifyEmailFactor.
+     */
+    public function toggleEmailRecovery(): void
+    {
+        $this->writable();
+        if ($this->emailStep !== 2 || $this->emailFactor !== EmailChange::FACTOR_APP) {
+            return;
+        }
+
+        $this->emailUseRecovery = ! $this->emailUseRecovery;
+        $this->reset('emailFactorCode');
+        $this->resetErrorBag('emailFactorCode');
+        $this->focus('ac-em-f');
     }
 
     /** Checked when the member leaves the field. */
@@ -1213,12 +1242,13 @@ final class Account extends Component
         }
 
         $new = $this->checkNewEmail($user);
-        if ($this->emailPassword === '') {
+        $pwMissing = $this->emailPassword === '';
+        if ($pwMissing) {
             $this->addError('emailPassword', __('admin.account.dlg_pw_required'));
-
-            return;
         }
-        if ($new === null || ! $this->passwordMatches($user, $this->emailPassword, 'emailPassword', __('admin.account.dlg_pw_wrong'))) {
+        if ($pwMissing || $new === null || ! $this->passwordMatches($user, $this->emailPassword, 'emailPassword', __('admin.account.dlg_pw_wrong'))) {
+            $this->focus($new === null ? 'ac-em-new' : 'ac-em-pw');
+
             return;
         }
 
@@ -1234,6 +1264,7 @@ final class Account extends Component
             }
         }
         $this->emailStep = 2;
+        $this->focus('ac-em-f');
     }
 
     /** Step 2: the code of the second step; once it passes, a code goes to the new address. */
@@ -1250,6 +1281,7 @@ final class Account extends Component
         $code = $recovery ? trim($this->emailFactorCode) : (string) preg_replace('/\s+/', '', $this->emailFactorCode);
         if ($recovery ? $code === '' : preg_match('/^\d{6}$/', $code) !== 1) {
             $this->addError('emailFactorCode', $recovery ? __('admin.account.em_recovery_wrong') : __('admin.account.tfa_code_format'));
+            $this->focus('ac-em-f');
 
             return;
         }
@@ -1265,10 +1297,12 @@ final class Account extends Component
         if ($recovery) {
             // a recovery code was used up: the top bar's reminder may now ask for a new set
             $this->securityChanged($user);
+            $this->notify(__('admin.account.em_rc_used', ['count' => count($user->recoveryCodes())]));
         }
         $this->emailSentTo = (string) $change->newAddress($user, session()->getId());
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
+        $this->focus('ac-em-code');
         if ($change->sendCode($user, session()->getId(), toNew: true) !== EmailChange::SENT) {
             $this->notify(__('admin.account.em_wait'), 'info');
         }
@@ -1310,6 +1344,7 @@ final class Account extends Component
         $code = (string) preg_replace('/\s+/', '', $this->emailCode);
         if (preg_match('/^\d{6}$/', $code) !== 1) {
             $this->addError('emailCode', __('admin.account.tfa_code_format'));
+            $this->focus('ac-em-code');
 
             return;
         }
@@ -1317,6 +1352,7 @@ final class Account extends Component
         $result = app(EmailChange::class)->confirm($user, session()->getId(), $code);
         if ($result === EmailChange::TAKEN) {
             $this->addError('emailCode', __('admin.account.em_taken'));
+            $this->focus('ac-em-code');
 
             return;
         }
@@ -1340,6 +1376,7 @@ final class Account extends Component
         }
         session()->regenerate(true);
         $this->resetEmailChange();
+        $this->closeEmailDialog();
         match (true) {
             $others === null => $this->notify(__('admin.account.em_done_others_kept'), 'error'),
             $others > 0 => $this->notify(__('admin.account.em_done_others', ['count' => $others])),
@@ -1360,13 +1397,16 @@ final class Account extends Component
         $this->resetEmailChange();
         $this->newEmail = $new;
         $this->emailStep = 1;
+        $this->focus('ac-em-pw');
     }
 
+    /** «Hủy»: drop the change and close the dialog. */
     public function cancelEmailChange(): void
     {
         $this->writable();
         app(EmailChange::class)->cancel($this->member(), session()->getId());
         $this->resetEmailChange();
+        $this->closeEmailDialog();
     }
 
     // ───────────────────────────── preferences ─────────────────────────────
@@ -2030,6 +2070,9 @@ final class Account extends Component
             EmailChange::EXPIRED => $this->addError($field, __('admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
+        if ($this->emailStep !== 1) {
+            $this->focus($field === 'emailFactorCode' ? 'ac-em-f' : 'ac-em-code');
+        }
     }
 
     /** The pending change is gone (expired, another session, the account changed): start again from the address. */
@@ -2040,6 +2083,16 @@ final class Account extends Component
         $this->newEmail = $new;
         $this->emailStep = 1;
         $this->notify(__('admin.account.em_gone'), 'info');
+        $this->focus('ac-em-pw');
+    }
+
+    /** The «Đổi email đăng nhập» dialog is shut once the change ends (done or «Hủy»); any other dialog stays. */
+    private function closeEmailDialog(): void
+    {
+        if ($this->dialog === 'email') {
+            $this->dialogOpen = false;
+            $this->dialog = '';
+        }
     }
 
     private function resetEmailChange(): void

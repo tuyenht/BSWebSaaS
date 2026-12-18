@@ -11,6 +11,8 @@
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
     «Chuyển sang điện thoại mới» ($mvStep 1–4) moves the authenticator app while two-step sign-in stays on; its
     steps replace the «Đang bật» block. The server moves focus between its steps (account-focus, board 23's order).
+    «Đổi email» (beside the sign-in email) opens the «Đổi email đăng nhập» dialog in the shared modal below
+    ($dialog 'email', its step in $emailStep 1–3); closing it any way drops the pending change.
     «Khóa truy cập (passkey)» lists this host's passkeys; its add / rename / remove dialogs share the modal below.
     The server cannot tell whether the browser makes passkeys: admin-passkey.js (lazy part bsPasskey) sets
     $pkUnsupported, runs the browser's prompt when the server asks (account-passkey-create) and hands the
@@ -156,7 +158,12 @@
                                 <div class="m-0 h-px bg-border"></div>
                                 <div>
                                     <div class="ac-lab" id="ac-email-l">{{ $t('email') }}</div>
-                                    <span class="ac-mono block tracking-normal" aria-labelledby="ac-email-l">{{ $user->email }}</span>
+                                    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                        <span class="ac-mono min-w-0 flex-[1_1_200px] tracking-normal [overflow-wrap:anywhere]" aria-labelledby="ac-email-l">{{ $user->email }}</span>
+                                        <x-bs-admin::button variant="outline" color="secondary" id="ac-em-open" wire:click="openEmailChange" :disabled="$readOnly" :aria-describedby="$lockId">
+                                            <x-bs-admin::icon name="ri-mail-settings" class="{{ $small }}" />{{ $t('em_open') }}
+                                        </x-bs-admin::button>
+                                    </div>
                                     <p class="ac-hint">{{ $t('email_hint') }}</p>
                                 </div>
                             </div>
@@ -860,7 +867,7 @@
         </div>
     </div>
 
-    {{-- turn two-factor on · regenerate codes · turn it off · unlink a provider · add, rename or remove a passkey --}}
+    {{-- turn two-factor on · regenerate codes · turn it off · unlink a provider · add, rename or remove a passkey · change the sign-in email --}}
     <x-bs-admin::modal model="dialogOpen" size="md" :close-label="__('admin.close')">
         <x-slot:heading>
             @if ($dialog === 'enable')
@@ -879,6 +886,8 @@
                 {{ $t('dlg_pk_ren_title') }}
             @elseif ($dialog === 'pkDel')
                 {{ $t('dlg_pk_del_title') }}
+            @elseif ($dialog === 'email')
+                {{ $t('em_title') }}
             @endif
         </x-slot:heading>
 
@@ -954,10 +963,119 @@
             @elseif ($pkStep === 'confirm' && $passkeyTarget !== null)
                 <p class="ac-rule">{{ $t('dlg_pk_del_text', ['name' => $passkeyTarget['name'], 'host' => $passkeyHost, 'provider' => $passkeyTarget['provider'] ?? $t('pk_provider_unknown')]) }}</p>
             @endif
+        @elseif ($dialog === 'email')
+            {{-- «Đổi email đăng nhập», three steps: 1 the new address + the password · 2 «Xác nhận là bạn» (the
+                 authenticator app or a recovery code when two-step sign-in is on, else a code mailed to the current
+                 address) · 3 the code mailed to the new address. «Quay lại» in steps 2 and 3 starts again at step 1,
+                 keeping the address. The server moves focus to each step's field and to a field it refused. --}}
+            @php($emRecovery = $emailFactor === 'app' && $emailUseRecovery)
+            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t('em_step2_mail', ['email' => $emailSentTo]), 3 => $t('em_step3', ['email' => $emailSentTo]), default => '' })
+            <div class="flex items-start gap-3">
+                <span class="ac-dic"><x-bs-admin::icon name="ri-mail-settings" class="size-5" /></span>
+                <p class="ac-rule">{{ $emStepText }}</p>
+            </div>
+            @if ($emailStep === 1)
+                <div>
+                    <label class="ac-lab" for="ac-em-new">{{ $t('em_new_label') }}</label>
+                    <input id="ac-em-new" class="field ac-in" type="email" inputmode="email" autocomplete="email" placeholder="ten@congty.vn" autofocus
+                           wire:model.live.blur="newEmail" wire:keydown.enter="startEmailChange"
+                           @error('newEmail') aria-invalid="true" aria-describedby="ac-em-new-h" @enderror>
+                    @error('newEmail')
+                        <p class="ac-err" id="ac-em-new-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @enderror
+                </div>
+                <div>
+                    <label class="ac-lab" for="ac-em-pw">{{ $t('pw_current') }}</label>
+                    <div class="ac-pw">
+                        <input id="ac-em-pw" class="field" type="password" autocomplete="current-password"
+                               wire:model="emailPassword" wire:keydown.enter="startEmailChange"
+                               @error('emailPassword') aria-invalid="true" aria-describedby="ac-em-pw-h" @enderror>
+                    </div>
+                    @error('emailPassword')
+                        <p class="ac-err" id="ac-em-pw-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @enderror
+                </div>
+                <p class="ac-rule">{{ $twoFactorOn ? $t('em_next_app') : $t('em_next_mail') }}</p>
+            @elseif ($emailStep === 2)
+                <div>
+                    @if ($emailFactor === 'app')
+                        <label class="ac-lab" for="ac-em-f">{{ $emRecovery ? $t('em_rc_label') : $t('em_app_label') }}</label>
+                        <input id="ac-em-f" class="field ac-in ac-mono max-w-[220px]" inputmode="{{ $emRecovery ? 'text' : 'numeric' }}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"
+                               maxlength="{{ $emRecovery ? 12 : 7 }}" placeholder="{{ $emRecovery ? 'ABCD-2345' : '123 456' }}"
+                               wire:model="emailFactorCode" wire:keydown.enter="verifyEmailFactor"
+                               @error('emailFactorCode') aria-invalid="true" @enderror aria-describedby="ac-em-f-h">
+                    @else
+                        <label class="ac-lab" for="ac-em-f">{{ $t('em_mail_label') }}</label>
+                        <input id="ac-em-f" class="field ac-in ac-mono max-w-[220px]" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"
+                               wire:model="emailFactorCode" wire:keydown.enter="verifyEmailFactor"
+                               @error('emailFactorCode') aria-invalid="true" @enderror aria-describedby="ac-em-f-h">
+                    @endif
+                    @error('emailFactorCode')
+                        <p class="ac-err" id="ac-em-f-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @else
+                        <p class="ac-hint" id="ac-em-f-h">{{ $emailFactor === 'app' ? ($emRecovery ? $t('em_rc_hint') : $t('em_app_hint')) : $t('em_mail_hint') }}</p>
+                    @enderror
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    @if ($emailFactor === 'app')
+                        <x-bs-admin::button variant="ghost" size="sm" wire:click="toggleEmailRecovery" wire:loading.attr="disabled" wire:target="toggleEmailRecovery">
+                            <x-bs-admin::icon :name="$emRecovery ? 'ri-smartphone' : 'ri-key-2'" class="{{ $small }}" />{{ $emRecovery ? $t('em_use_app') : $t('em_use_rc') }}
+                        </x-bs-admin::button>
+                    @else
+                        <x-bs-admin::button variant="ghost" size="sm" wire:click="resendEmailCode" wire:loading.attr="disabled" wire:target="resendEmailCode">
+                            <x-bs-admin::icon name="ri-mail-send" class="{{ $small }}" />
+                            <span wire:loading.remove wire:target="resendEmailCode">{{ $t('em_resend') }}</span>
+                            <span wire:loading wire:target="resendEmailCode">{{ $t('em_sending') }}</span>
+                        </x-bs-admin::button>
+                    @endif
+                </div>
+            @elseif ($emailStep === 3)
+                <div>
+                    <label class="ac-lab" for="ac-em-code">{{ $t('em_mail_label') }}</label>
+                    <input id="ac-em-code" class="field ac-in ac-mono max-w-[220px]" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"
+                           wire:model="emailCode" wire:keydown.enter="confirmEmailChange"
+                           @error('emailCode') aria-invalid="true" @enderror aria-describedby="ac-em-code-h">
+                    @error('emailCode')
+                        <p class="ac-err" id="ac-em-code-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @else
+                        <p class="ac-hint" id="ac-em-code-h">{{ $t('em_mail_hint') }}</p>
+                    @enderror
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <x-bs-admin::button variant="ghost" size="sm" wire:click="resendEmailCode" wire:loading.attr="disabled" wire:target="resendEmailCode">
+                        <x-bs-admin::icon name="ri-mail-send" class="{{ $small }}" />{{ $t('em_resend') }}
+                    </x-bs-admin::button>
+                </div>
+            @endif
         @endif
 
         <x-slot:footer>
-            @if ($dialog === 'codes')
+            @if ($dialog === 'email')
+                @if ($emailStep === 1)
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelEmailChange">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button wire:click="startEmailChange" wire:loading.attr="disabled" wire:target="startEmailChange">
+                        <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />
+                        <span wire:loading.remove wire:target="startEmailChange">{{ $t('next') }}</span>
+                        <span wire:loading wire:target="startEmailChange">{{ $t('em_checking') }}</span>
+                    </x-bs-admin::button>
+                @else
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="backEmailChange">
+                        <x-bs-admin::icon name="ri-arrow-left" class="{{ $small }}" />{{ $t('back') }}
+                    </x-bs-admin::button>
+                    @if ($emailStep === 2)
+                        <x-bs-admin::button wire:click="verifyEmailFactor" wire:loading.attr="disabled" wire:target="verifyEmailFactor">
+                            <span wire:loading.remove wire:target="verifyEmailFactor">{{ $t('next') }}</span>
+                            <span wire:loading wire:target="verifyEmailFactor">{{ $t('em_checking') }}</span>
+                            <x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
+                        </x-bs-admin::button>
+                    @else
+                        <x-bs-admin::button wire:click="confirmEmailChange" wire:loading.attr="disabled" wire:target="confirmEmailChange">
+                            <span wire:loading.remove wire:target="confirmEmailChange">{{ $t('em_confirm') }}</span>
+                            <span wire:loading wire:target="confirmEmailChange">{{ $t('em_confirming') }}</span>
+                        </x-bs-admin::button>
+                    @endif
+                @endif
+            @elseif ($dialog === 'codes')
                 <x-bs-admin::button wire:click="closeDialog">{{ $t('done') }}</x-bs-admin::button>
             @elseif ($dialog === 'pkAdd' || $dialog === 'pkRen' || $dialog === 'pkDel')
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="closeDialog">{{ $dialog === 'pkAdd' && $pkStep === 'name' ? $t('pk_skip') : __('admin.cancel') }}</x-bs-admin::button>
