@@ -328,3 +328,53 @@ it('keeps this form\'s share image on «Giữ bản của tôi» when another sa
             ->and($page->fresh()->translationFor('vi')->title)->toBe('Trang A mới');
     });
 });
+
+it('puts a kept share image and cover back only when the kept form had changed them', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $theirs = sieMedia('anh-cua-ban');
+        $old = sieMedia('anh-cu');
+        $page = siePage(null, $theirs);
+        $page->update(['cover_media_id' => $theirs->id]);
+        $open = fn () => Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('shareUlid', $theirs->ulid)->assertSet('coverUlid', $theirs->ulid);
+
+        // the kept form had no picture and left it so, another member set one since: theirs stays
+        foreach ([['shareTouched' => false, 'coverTouched' => false], []] as $said) {
+            $open()->call('restoreKept', ['title' => 'Chữ giữ lại', 'shareUlid' => '', 'coverUlid' => '', ...$said])
+                ->assertSet('title', 'Chữ giữ lại')
+                ->assertSet('shareUlid', $theirs->ulid)->assertSet('shareTouched', false)
+                ->assertSet('coverUlid', $theirs->ulid)->assertSet('coverTouched', false);
+        }
+        // a picture it held but never changed does not come back over theirs either
+        $open()->call('restoreKept', ['shareUlid' => $old->ulid, 'shareTouched' => false, 'coverUlid' => $old->ulid, 'coverTouched' => false])
+            ->assertSet('shareUlid', $theirs->ulid)->assertSet('coverUlid', $theirs->ulid);
+        // taken off in the kept form, or picked there: put back as it was
+        $open()->call('restoreKept', ['shareUlid' => '', 'shareTouched' => true, 'coverUlid' => '', 'coverTouched' => true])
+            ->assertSet('shareUlid', '')->assertSet('shareTouched', true)
+            ->assertSet('coverUlid', '')->assertSet('coverTouched', true);
+        $open()->call('restoreKept', ['shareUlid' => $old->ulid, 'shareTouched' => true, 'coverUlid' => $old->ulid, 'coverTouched' => true])
+            ->assertSet('shareUlid', $old->ulid)->assertSet('coverUlid', $old->ulid);
+    });
+});
+
+it('does not ask about the share image in a language where it is locked', function (): void {
+    $member = sieMember();
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        'site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $kept = sieMedia('anh-cu');
+        $page = siePage();
+        $page->translations()->create(['locale' => 'en', 'title' => 'Page A', 'slug' => 'page-a', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        $form = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en']);
+        $page->translations()->where('locale', 'en')->update(['og_image_id' => $kept->id]);
+        $form->set('title', 'Page A, again')->call('save')->assertHasNoErrors()->assertSet('stale', null);
+
+        expect($page->translations()->where('locale', 'en')->value('title'))->toBe('Page A, again')
+            ->and(sieShareOf($page, 'en'))->toBe($kept->id);
+    });
+});

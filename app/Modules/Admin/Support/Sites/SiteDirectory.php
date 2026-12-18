@@ -28,7 +28,10 @@ use Illuminate\Support\Facades\DB;
  * - a page reads only the columns its rows show, then its customers, types and domains in one query
  *   each (eager loads), whatever the page size;
  * - the status groups and the type and plan filters' counts come from one GROUP BY over the
- *   websites matching the search (statuses x types x plans: a handful of groups), summed here.
+ *   websites matching the search (statuses x types x plans: a handful of groups), summed here;
+ * - the domain filter is the row badge's own rule (domainState) as EXISTS tests on the website's
+ *   domains, each served by the (site_id, hostname) index; its options carry no counts (a count per
+ *   state would be one more pass over every website's domains).
  *
  * Search ignores diacritics and case (VietnameseFold) over the website's name (the trigram index on
  * sites.name) and its customer's name (the trigram index on tenants.name); a six-character text is
@@ -43,6 +46,15 @@ final class SiteDirectory
     public const array PER_PAGE = [10, 20, 50];
 
     public const int SEARCH_MAX = 100;
+
+    /**
+     * The domain filter's options, in the board's order: the four states a row's badge says
+     * (domainState), and `sub`, a website with no customer name of its own (only its platform address).
+     */
+    public const array DOMAIN_STATES = ['ip', 'wait', 'broken', 'stopped', 'sub'];
+
+    /** A customer name of the website that serves it (not a spelling that only redirects): what domainState() reads. */
+    private const string OWN_NAME = "domains.site_id = sites.id and domains.kind = 'custom' and not domains.is_redirect";
 
     /** How many letters or digits in a row a trigram index can look up. */
     private const int TRIGRAM = 3;
@@ -79,9 +91,10 @@ final class SiteDirectory
      *
      * @param  list<int>  $types  site type ids
      * @param  list<int>  $plans  plan ids (the customer's plan)
+     * @param  list<string>  $domains  DOMAIN_STATES keys: a website whose badge says one of them
      * @return array{rows: Collection<int, Site>, older: string|null, newer: string|null, groups: array<string, int>, types: array<int, int>, plans: array<int, int>}
      */
-    public function page(string $search, string $status, array $types, array $plans, int $per, string $after, string $before): array
+    public function page(string $search, string $status, array $types, array $plans, int $per, string $after, string $before, array $domains = []): array
     {
         $anchorUlid = $before !== '' ? $before : $after;
         $newer = $before !== '';
@@ -90,11 +103,13 @@ final class SiteDirectory
             $newer = false;
         }
         $direction = $newer ? 'asc' : 'desc';
+        $domainTest = self::domainTest($domains);
 
         $rows = $this->filtered($search)
             ->when($status !== '', fn (Builder $w) => $w->where('sites.status', $status))
             ->when($types !== [], fn (Builder $w) => $w->whereIn('sites.site_type_id', $types))
             ->when($plans !== [], fn (Builder $w) => $w->whereIn('sites.tenant_id', Tenant::query()->withTrashed()->select('id')->whereIn('plan_id', $plans)))
+            ->when($domainTest !== null, fn (Builder $w) => $w->whereRaw($domainTest ?? 'true'))
             ->when($anchor !== null, fn (Builder $w) => $w->where('sites.id', $newer ? '>' : '<', Cast::int($anchor)))
             ->select(self::PICKED)
             ->with([
@@ -108,7 +123,7 @@ final class SiteDirectory
 
         if ($anchor !== null && $rows->isEmpty()) {
             // a page link gone stale (nothing older or newer any more): the first page
-            return $this->page($search, $status, $types, $plans, $per, '', '');
+            return $this->page($search, $status, $types, $plans, $per, '', '', $domains);
         }
 
         $more = $rows->count() > $per;
@@ -125,7 +140,7 @@ final class SiteDirectory
             'rows' => $rows,
             'older' => $hasOlder && $rows->isNotEmpty() ? $rows->last()->ulid : null,
             'newer' => $hasNewer && $rows->isNotEmpty() ? $rows->first()->ulid : null,
-            ...$this->tally($this->groups($search), $types, $plans),
+            ...$this->tally($this->groups($search, $domains), $types, $plans),
         ];
     }
 
@@ -445,6 +460,44 @@ final class SiteDirectory
         return null;
     }
 
+    /**
+     * The domain filter as one SQL test on `sites` (null for no filter): the states chosen, OR-ed, each the
+     * same rule as domainState() — a website's badge is its most urgent name (stopped, broken, wait, ip), so
+     * each state is "has a name in it and none in a more urgent one". Only fixed text: the keys are
+     * matched against DOMAIN_STATES, never put in the SQL.
+     *
+     * @param  list<string>  $states
+     * @return literal-string|null
+     */
+    private static function domainTest(array $states): ?string
+    {
+        $has = self::hasOwnName(...);
+        $stopped = 'domains.verified_at is null and domains.failing_since is not null';
+        $tests = [
+            'stopped' => $has($stopped),
+            'broken' => $has('domains.verified_at is not null and domains.failing_since is not null').' and not '.$has($stopped),
+            // stopped or broken: any failing streak
+            'wait' => $has('domains.verified_at is null and domains.failing_since is null').' and not '.$has('domains.failing_since is not null'),
+            'ip' => $has("domains.verified_at is not null and domains.failing_since is null and domains.pointing_method = 'a_record'")
+                .' and not '.$has('(domains.verified_at is null or domains.failing_since is not null)'),
+            'sub' => 'not exists (select 1 from domains where '.self::OWN_NAME.')',
+        ];
+        $chosen = array_values(array_intersect_key($tests, array_flip($states)));
+
+        return $chosen === [] ? null : '(('.implode(') or (', $chosen).'))';
+    }
+
+    /**
+     * Whether the website has a name of its own (OWN_NAME) passing $test.
+     *
+     * @param  literal-string  $test
+     * @return literal-string
+     */
+    private static function hasOwnName(string $test): string
+    {
+        return 'exists (select 1 from domains where '.self::OWN_NAME.' and '.$test.')';
+    }
+
     /** Typed, but too long a text is cut to SEARCH_MAX. */
     public static function needle(string $search): string
     {
@@ -487,13 +540,17 @@ final class SiteDirectory
     }
 
     /**
-     * How many websites match $search in each (status, type, customer plan): one GROUP BY.
+     * How many websites match $search (and the domain filter) in each (status, type, customer plan): one GROUP BY.
      *
+     * @param  list<string>  $domains
      * @return list<array{status: string, type: int|null, plan: int|null, n: int}>
      */
-    private function groups(string $search): array
+    private function groups(string $search, array $domains): array
     {
-        $rows = $this->filtered($search)->toBase()
+        $domainTest = self::domainTest($domains);
+        $rows = $this->filtered($search)
+            ->when($domainTest !== null, fn (Builder $w) => $w->whereRaw($domainTest ?? 'true'))
+            ->toBase()
             ->leftJoin('tenants', 'tenants.id', '=', 'sites.tenant_id')
             ->selectRaw('sites.status, sites.site_type_id, tenants.plan_id, count(*) as n')
             ->groupBy('sites.status', 'sites.site_type_id', 'tenants.plan_id')

@@ -133,6 +133,8 @@
     --color-topbar-search-focus: #131c33;
     --color-topbar-user: #24304d;
     --color-topbar-user-fg: #eef2fa;
+    --color-topbar-warn: #f7b84b;                      /* security dot (board 01, dark) */
+    --color-topbar-note: #6fc3ef;
     --color-topbar-user-block: rgb(255 255 255 / 0.08); /* user slab */
     --color-topbar-button-hover: rgb(255 255 255 / 0.08);
     --color-topbar-press: rgb(255 255 255 / 0.08);    /* a pressed icon button keeps the hover fill (board 01) */
@@ -195,6 +197,8 @@
     --color-topbar-user-block: rgb(255 255 255 / 0.08); /* user slab */
     --color-topbar-user: rgb(255 255 255 / 0.08);      /* avatar on the slab: white initial >= 4.7 */
     --color-topbar-user-fg: #ffffff;
+    --color-topbar-warn: #f7b84b;                      /* security dot: the light pair, the deep amber sinks into the brand fill */
+    --color-topbar-note: #6fc3ef;
 }
 
 /* Automatic topbar (the default): the same brand fill below 1024px, where the sidebar is a drawer
@@ -219,6 +223,8 @@
         --color-topbar-user-block: rgb(255 255 255 / 0.08); /* user slab */
         --color-topbar-user: color-mix(in oklab, var(--color-primary-text) 12%, #ffffff);
         --color-topbar-user-fg: var(--color-primary-text);
+        --color-topbar-warn: #f7b84b;
+        --color-topbar-note: #6fc3ef;
     }
 }
 

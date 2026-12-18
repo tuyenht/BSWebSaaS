@@ -15,6 +15,11 @@
 @php
     $planeFields = \App\Modules\Admin\Theme\AdminChromeResolver::planeFields();
     $axes = [];
+    $signedIn = \Illuminate\Support\Facades\Auth::user();
+    $prefs = $signedIn instanceof \App\Modules\Identity\Models\User ? \App\Modules\Shared\Support\Cast::arr($signedIn->preferences['theme'] ?? null) : [];
+    // the member's OWN text size (same reading as the account page); a support session never takes one over
+    $ownTextSize = in_array($prefs['text_size'] ?? null, \App\Modules\Admin\Theme\AdminChromeResolver::FIELDS['text_size'], true);
+    $supportSession = app(\App\Modules\Identity\Support\SupportSession::class)->active();
     foreach ($planeFields as $field) {
         $axes[$field] = [
             'attr' => \App\Modules\Admin\Theme\AdminChromeResolver::ATTRIBUTES[$field],
@@ -27,7 +32,30 @@
         axes: @js($axes),
         saveUrl: @js(\App\Modules\Admin\Support\AdminPlane::route('theme.save')),
         resetUrl: @js(\App\Modules\Admin\Support\AdminPlane::route('theme.reset')),
+        ownTextSize: @js($ownTextSize),
+        supportSession: @js($supportSession),
     };
+    // A text size picked on the sign-in page leaves a one-time mark. A member with no size of their own
+    // adopts it: it joins the pending buffer (a text size already there wins), which the block below
+    // applies before paint and the launcher saves through the usual route. A member with their own size,
+    // or a support session, keeps what they have. The mark is removed either way, so a shared computer
+    // never hands it to the next member.
+    (function () {
+        try {
+            var cfg = window.__adminTheme;
+            var mark = localStorage.getItem('bs-text-size-picked');
+            if (mark === null) return;
+            localStorage.removeItem('bs-text-size-picked');
+            var axis = cfg.axes.text_size;
+            if (!axis || cfg.ownTextSize || cfg.supportSession || axis.values.indexOf(mark) === -1) return;
+            var pending = null;
+            try { pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null'); } catch (e) { /* corrupt buffer → start a new one */ }
+            if (!pending || typeof pending !== 'object' || Array.isArray(pending)) pending = {};
+            if (pending.text_size !== undefined) return;
+            pending.text_size = mark;
+            localStorage.setItem('bs-admin-theme-pending', JSON.stringify(pending));
+        } catch (e) { /* storage blocked or corrupt → nothing is handed over */ }
+    })();
     (function () {
         try {
             var pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null');
