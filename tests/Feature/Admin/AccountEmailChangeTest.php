@@ -281,7 +281,7 @@ it('does not start for an account that has no password', function (): void {
     $user = $user->fresh();
 
     app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openEmailChange')
-        ->assertSet('emailStep', 0)
+        ->assertSet('emailStep', 0)->assertSet('dialogOpen', false)->assertSet('dialog', '')
         ->assertSee('Tài khoản này chưa có mật khẩu nên chưa đổi được email.'));
 });
 
@@ -621,7 +621,7 @@ it('only lets support staff look: the email change is refused during a support s
         ->assertForbidden());
 
     expect($user->fresh()->getAttributes())->toBe($before)->and(emCodeMails($user->email))->toBe([]);
-})->with(['openEmailChange', 'startEmailChange', 'verifyEmailFactor', 'resendEmailCode', 'confirmEmailChange', 'backEmailChange', 'cancelEmailChange']);
+})->with(['openEmailChange', 'startEmailChange', 'verifyEmailFactor', 'resendEmailCode', 'confirmEmailChange', 'backEmailChange', 'cancelEmailChange', 'toggleEmailRecovery', 'dismissDialog']);
 
 it('drops a change half an hour after it began, however often its code was sent again', function (): void {
     $user = emMember();
@@ -695,4 +695,329 @@ it('says so when the other devices could not be signed out after the change', fu
 
     expect($user->fresh()->email)->toBe($new);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Valkey went away');
+});
+
+// ── the «Đổi email đăng nhập» dialog ─────────────────────────────────────────
+
+/** The opening tag of the element with $id in the page as drawn now. */
+function emTag(mixed $page, string $id): string
+{
+    preg_match('/<[a-z]+\b[^>]*\bid="'.preg_quote($id, '/').'"[^>]*>/', $page->html(), $m);
+
+    return $m[0] ?? '';
+}
+
+it('opens «Đổi email đăng nhập» at step 1 from the button beside the sign-in email', function (): void {
+    $user = emMember();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emPage($user)->assertSeeHtml('wire:click="openEmailChange"')->assertSee('Đổi email')
+            ->assertSee('Đổi email cần mật khẩu và mã xác minh gửi tới địa chỉ mới.')
+            ->assertDontSee('Bước 1/3');
+        expect(emTag($page, 'ac-em-open'))->not->toMatch('/\sdisabled(="[^"]*")?[\s>]/');
+
+        $page->call('openEmailChange')
+            ->assertSet('dialogOpen', true)->assertSet('dialog', 'email')->assertSet('emailStep', 1)
+            ->assertDispatched('account-focus', id: 'ac-em-new')
+            ->assertSee('Đổi email đăng nhập')
+            ->assertSee('Bước 1/3 · Nhập email mới và mật khẩu hiện tại.')
+            ->assertSee('Email mới')->assertSee('Mật khẩu hiện tại')
+            ->assertSee('Tiếp theo: xác nhận là bạn (mã gửi tới email hiện tại), rồi nhập mã 6 số gửi tới email mới.')
+            ->assertSeeHtml('wire:click="cancelEmailChange"')->assertSeeHtml('wire:click="startEmailChange"');
+        expect(emTag($page, 'ac-em-new'))->toContain('type="email"')->toContain('autocomplete="email"')->toContain('autofocus')
+            ->and(emTag($page, 'ac-em-pw'))->toContain('autocomplete="current-password"');
+    });
+});
+
+it('names the authenticator app as the next step on an account that has it on', function (): void {
+    $user = emWithApp(emMember());
+
+    app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openEmailChange')
+        ->assertSee('Tiếp theo: xác nhận là bạn (mã trên ứng dụng xác thực), rồi nhập mã 6 số gửi tới email mới.'));
+});
+
+it('shows step 1\'s errors under their fields, linked and announced, and focuses the first one', function (): void {
+    $user = emMember();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', 'khong-dung')->call('startEmailChange')
+            ->assertDispatched('account-focus', id: 'ac-em-new')
+            ->assertSee('Email chưa đúng dạng, ví dụ ten@congty.vn.')
+            ->assertSee('Nhập mật khẩu bạn đang dùng để xác nhận là bạn.');
+        expect(emTag($page, 'ac-em-new'))->toContain('aria-invalid="true"')->toContain('aria-describedby="ac-em-new-h"')
+            ->and(emTag($page, 'ac-em-new-h'))->toContain('role="alert"')
+            ->and(emTag($page, 'ac-em-pw-h'))->toContain('role="alert"');
+
+        $page->set('newEmail', emNewAddress())->set('emailPassword', 'wrong-password-1')->call('startEmailChange')
+            ->assertDispatched('account-focus', id: 'ac-em-pw')
+            ->assertSee('Mật khẩu chưa đúng. Gõ lại — chú ý chữ hoa và bộ gõ tiếng Việt.')
+            ->assertSet('emailStep', 1);
+    });
+});
+
+it('draws step 2 with a code mailed to the current address, «Gửi lại mã» and «Quay lại»', function (): void {
+    $user = emMember();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailStep', 2)
+            ->assertDispatched('account-focus', id: 'ac-em-f')
+            ->assertSee('Bước 2/3 · Xác nhận là bạn: đã gửi mã 6 số tới email hiện tại '.$user->email.'.')
+            ->assertSee('Mã 6 số trong thư')
+            ->assertSee('Không thấy thư? Xem thư mục Quảng cáo hoặc Thư rác, rồi bấm Gửi lại mã.')
+            ->assertSee('Gửi lại mã')->assertSee('Đang gửi…')->assertSee('Quay lại')->assertSee('Đang kiểm…')
+            ->assertSeeHtml('wire:click="resendEmailCode"')->assertSeeHtml('wire:click="verifyEmailFactor"')
+            ->assertSeeHtml('wire:click="backEmailChange"')
+            ->assertDontSee('Dùng mã khôi phục');
+        expect(emTag($page, 'ac-em-f'))->toContain('maxlength="7"')->toContain('placeholder="123 456"')
+            ->toContain('inputmode="numeric"')->toContain('max-w-[220px]')->toContain('aria-describedby="ac-em-f-h"');
+    });
+});
+
+it('shows each refusal of the mailed second-step code in the dialog, on the code field', function (): void {
+    $user = emMember();
+    $old = $user->email;
+
+    app(Tenancy::class)->enter(1, function () use ($user, $old): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailStep', 2);
+        $right = emCode($old);
+        $wrong = $right === '111111' ? '222222' : '111111';
+
+        $page->set('emailFactorCode', '12 34')->call('verifyEmailFactor')
+            ->assertSee('Mã gồm đúng 6 số, ví dụ 123 456.')->assertDispatched('account-focus', id: 'ac-em-f');
+        expect(emTag($page, 'ac-em-f-h'))->toContain('role="alert"')
+            ->and(emTag($page, 'ac-em-f'))->toContain('aria-invalid="true"');
+
+        $page->set('emailFactorCode', $wrong)->call('verifyEmailFactor')
+            ->assertSee('Mã chưa đúng. Mở thư mới nhất gửi tới '.$old.' và nhập 6 số trong thư.');
+
+        // resent too soon: a passing notice, as the server always said it
+        $page->call('resendEmailCode')->assertSee('Vừa gửi mã xong. Đợi một chút rồi bấm Gửi lại mã.')->assertSet('emailStep', 2);
+
+        foreach (range(1, EmailChange::MAX_TRIES) as $_) {
+            $page->set('emailFactorCode', $wrong)->call('verifyEmailFactor');
+        }
+        $page->assertSee('Bạn đã nhập sai nhiều lần. Bấm Gửi lại mã để nhận mã mới.')->assertSet('emailStep', 2);
+
+        $this->travel(61)->seconds();
+        $page->call('resendEmailCode')->assertSee('Đã gửi lại mã tới '.$old.'.');
+        // the code is over ten minutes old while the change itself is still kept (the test cache drops
+        // the whole record at the same moment, so its send time is moved back instead of the clock)
+        $key = 'email-change:'.$user->id;
+        Cache::put($key, [...Cache::get($key), 'sent_at' => now()->getTimestamp() - EmailChange::TTL_SECONDS - 1], EmailChange::TTL_SECONDS);
+        $page->set('emailFactorCode', emCode($old))->call('verifyEmailFactor')
+            ->assertSee('Mã đã hết hạn. Bấm Gửi lại mã để nhận mã mới.')->assertSet('emailStep', 2);
+    });
+});
+
+it('switches the app\'s code to a recovery code and back, with the board\'s label, hint and field', function (): void {
+    $user = emWithApp(emMember());
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailFactor', 'app')
+            ->assertSee('Bước 2/3 · Xác nhận là bạn bằng ứng dụng xác thực.')
+            ->assertSee('Mã 6 số trên ứng dụng xác thực')
+            ->assertSee('Mở ứng dụng xác thực trên điện thoại và nhập 6 số đang hiện.')
+            ->assertSee('Dùng mã khôi phục')->assertDontSee('Gửi lại mã');
+        expect(emTag($page, 'ac-em-f'))->toContain('maxlength="7"')->toContain('placeholder="123 456"')->toContain('max-w-[220px]');
+
+        $page->set('emailFactorCode', '12')->call('verifyEmailFactor')->assertHasErrors('emailFactorCode')
+            ->call('toggleEmailRecovery')
+            ->assertSet('emailUseRecovery', true)->assertSet('emailFactorCode', '')->assertHasNoErrors()
+            ->assertDispatched('account-focus', id: 'ac-em-f')
+            ->assertSee('Mã khôi phục')
+            ->assertSee('Nhập một trong các mã khôi phục bạn đã cất. Mỗi mã chỉ dùng được một lần.')
+            ->assertSee('Dùng mã trên ứng dụng');
+        expect(emTag($page, 'ac-em-f'))->toContain('maxlength="12"')->toContain('placeholder="ABCD-2345"')->toContain('inputmode="text"');
+
+        $page->call('toggleEmailRecovery')->assertSet('emailUseRecovery', false)->assertSee('Dùng mã khôi phục');
+    });
+});
+
+it('lets the recovery switch work only in step 2 of an account with the app', function (): void {
+    $mail = emMember();
+    $app = emWithApp(emMember());
+
+    app(Tenancy::class)->enter(1, function () use ($mail, $app): void {
+        emPage($mail)->call('openEmailChange')->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailFactor', 'mail')
+            ->call('toggleEmailRecovery')->assertSet('emailUseRecovery', false);
+        emPage($app)->call('openEmailChange')->call('toggleEmailRecovery')->assertSet('emailUseRecovery', false);
+    });
+});
+
+it('shows each refusal of the app step in the dialog, on the code field', function (): void {
+    $user = emWithApp(emMember());
+    $secret = (string) $user->two_factor_secret;
+    $recovery = $user->two_factor_recovery_codes[0];
+
+    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange');
+        $right = totpCode($secret);
+        $wrong = $right === '111111' ? '222222' : '111111';
+
+        $page->set('emailFactorCode', $wrong)->call('verifyEmailFactor')
+            ->assertSee('Mã không hợp lệ. Mở ứng dụng và nhập 6 số đang hiện — mã đổi sau mỗi 30 giây.');
+
+        $page->call('toggleEmailRecovery')->call('verifyEmailFactor')
+            ->assertSee('Mã khôi phục chưa đúng hoặc đã dùng rồi. Mỗi mã chỉ dùng được một lần.');
+
+        foreach (range(1, EmailChange::MAX_TRIES) as $_) {
+            $page->set('emailFactorCode', 'ABCD-0000')->call('verifyEmailFactor');
+        }
+        $page->set('emailFactorCode', $recovery)->call('verifyEmailFactor')
+            ->assertSee('Bạn đã thử sai nhiều lần. Hãy thử lại sau')->assertSet('emailStep', 2);
+    });
+
+    expect($user->fresh()->two_factor_recovery_codes)->toContain($recovery);
+});
+
+it('says how many recovery codes are left once one passed the second step, then draws step 3', function (): void {
+    $user = emWithApp(emMember());
+    $codes = $user->two_factor_recovery_codes;
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $codes, $new): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->call('toggleEmailRecovery')
+            ->set('emailFactorCode', $codes[0])->call('verifyEmailFactor')
+            ->assertHasNoErrors()->assertSet('emailStep', 3)
+            ->assertSee('Đã dùng 1 mã khôi phục — còn '.(count($codes) - 1).' mã.')
+            ->assertDispatched('account-focus', id: 'ac-em-code')
+            ->assertSee('Bước 3/3 · Đã gửi mã 6 số tới email mới '.$new.'.')
+            ->assertSee('Xác nhận đổi email')->assertSee('Đang đổi…')
+            ->assertSeeHtml('wire:click="confirmEmailChange"')->assertSeeHtml('wire:click="backEmailChange"');
+        expect(emTag($page, 'ac-em-code'))->toContain('maxlength="7"')->toContain('max-w-[220px]')->toContain('aria-describedby="ac-em-code-h"');
+
+        $page->set('emailCode', '000 000')->call('confirmEmailChange')
+            ->assertDispatched('account-focus', id: 'ac-em-code');
+        if (emCode($new) !== '000000') {
+            $page->assertSee('Mã chưa đúng. Mở thư mới nhất gửi tới '.$new.' và nhập 6 số trong thư.');
+        }
+    });
+});
+
+it('still says how many recovery codes are left when the code to the new address must wait', function (): void {
+    $user = emWithApp(emMember());
+    $codes = $user->two_factor_recovery_codes;
+    $new = emNewAddress();
+    foreach (range(1, EmailChange::MAX_SENDS_PER_HOUR_PER_ADDRESS) as $_) {
+        RateLimiter::hit('email-change-send-to:new:'.sha1($new), 3600);
+    }
+
+    app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+        ->call('startEmailChange')->call('toggleEmailRecovery')
+        ->set('emailFactorCode', $codes[0])->call('verifyEmailFactor')
+        ->assertHasNoErrors()->assertSet('emailStep', 3)
+        ->assertSee('Đã dùng 1 mã khôi phục — còn '.(count($codes) - 1).' mã.')
+        ->assertSee('Vừa gửi mã xong. Đợi một chút rồi bấm Gửi lại mã.'));
+
+    expect(emCodeMails($new))->toBe([]);
+});
+
+it('goes back to step 1 from steps 2 and 3, keeping the new address and clearing the password', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailStep', 2)
+            ->call('backEmailChange')
+            ->assertSet('emailStep', 1)->assertSet('dialogOpen', true)->assertSet('newEmail', $new)->assertSet('emailPassword', '')
+            ->assertDispatched('account-focus', id: 'ac-em-pw')
+            ->assertSee('Bước 1/3 · Nhập email mới và mật khẩu hiện tại.');
+
+        $this->travel(61)->seconds();
+        $page->set('emailPassword', 'old-password-123')->call('startEmailChange')
+            ->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor')->assertSet('emailStep', 3)
+            ->call('backEmailChange')
+            ->assertSet('emailStep', 1)->assertSet('dialogOpen', true)->assertSet('newEmail', $new)->assertSet('emailPassword', '');
+    });
+
+    expect(Cache::get('email-change:'.$user->id))->toBeNull();
+});
+
+it('drops the pending change however the dialog closes: «Hủy», Escape or ✕, and after the change', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $start = fn () => emPage($user->fresh())->call('openEmailChange')->set('newEmail', emNewAddress())
+            ->set('emailPassword', 'old-password-123')->call('startEmailChange')->assertSet('emailStep', 2);
+
+        $start()->call('cancelEmailChange')
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
+        expect(Cache::get('email-change:'.$user->id))->toBeNull();
+
+        // Escape, the backdrop or ✕ hide it in the browser, which sends the closed state with the
+        // modal's dismiss call in one request at once
+        $start()->update(calls: [['method' => 'dismissDialog', 'params' => [], 'path' => '']], updates: ['dialogOpen' => false])
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
+        expect(Cache::get('email-change:'.$user->id))->toBeNull();
+
+        // the dismiss call alone cancels too, whatever the open state reads on the server
+        $start()->call('dismissDialog')
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
+        expect(Cache::get('email-change:'.$user->id))->toBeNull();
+
+        $this->travel(61)->seconds();
+        emToLastStep($user->fresh(), $new)->assertSet('dialogOpen', true)
+            ->set('emailCode', emCode($new))->call('confirmEmailChange')
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0);
+    });
+
+    expect($user->fresh()->email)->toBe($new);
+});
+
+it('has the shared dialog call the server as soon as ✕, Escape or the backdrop hides it', function (): void {
+    $view = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/account.blade.php'));
+
+    expect($view)->toContain('<x-bs-admin::modal model="dialogOpen" dismiss="dismissDialog"');
+});
+
+it('leaves any other dialog to its own close when the shared dialog is dismissed', function (): void {
+    $user = emMember();
+
+    app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openDialog', 'enable')->assertSet('dialog', 'enable')
+        ->call('dismissDialog')->assertSet('dialog', 'enable')->assertSet('dialogOpen', true));
+});
+
+it('puts a code error in as a new node in place of the hint, so it is announced', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailStep', 2);
+        expect(emTag($page, 'ac-em-f-h'))->toContain('wire:key="ac-em-f-hint"')->not->toContain('role="alert"');
+        $page->set('emailFactorCode', '12')->call('verifyEmailFactor');
+        expect(emTag($page, 'ac-em-f-h'))->toContain('wire:key="ac-em-f-error"')->toContain('role="alert"');
+
+        $page->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor')->assertSet('emailStep', 3);
+        expect(emTag($page, 'ac-em-code-h'))->toContain('wire:key="ac-em-code-hint"')->not->toContain('role="alert"');
+        $page->set('emailCode', '12')->call('confirmEmailChange');
+        expect(emTag($page, 'ac-em-code-h'))->toContain('wire:key="ac-em-code-error"')->toContain('role="alert"');
+    });
+});
+
+it('draws «Đổi email» disabled, with the reason, while support staff are signed in for a member', function (): void {
+    $user = emMember();
+
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($user);
+    app(SupportSession::class)->start($user, $user, 1, 'Kiểm tra', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emPage($user)->assertSet('dialogOpen', false);
+        expect(emTag($page, 'ac-em-open'))->toMatch('/\sdisabled(="[^"]*")?[\s>]/')->toContain('aria-describedby="ac-lockwhy"');
+    });
 });

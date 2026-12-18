@@ -28,6 +28,9 @@
         aria-label="{{ $label }}"
         placeholder="{{ $placeholder ?? $label }}"
         autocomplete="off"
+        {{-- a search box, not a sign-in field: saved-login fillers (the browser's and the common extensions')
+             otherwise put the member's own email in it when its label mentions email --}}
+        data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"
         @if ($kbd) aria-keyshortcuts="/" @endif
         {{ $attributes->merge(['class' => 'min-h-control min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-body text-text placeholder:text-placeholder any-pointer-coarse:min-h-hit']) }}
     >
