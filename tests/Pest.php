@@ -357,6 +357,22 @@ function enableFormAttachments(int $siteId = 1): void
     );
 }
 
+/**
+ * Gives each website of $siteIds `tracking.integrations` as its own value (written on the privileged
+ * connection), as a paid plan gives it: without it a website switches on, prints and sends no tracking
+ * tool, and seedTenancy's websites have no plan.
+ */
+function enableTrackingIntegrations(int ...$siteIds): void
+{
+    foreach ($siteIds === [] ? [1] : $siteIds as $siteId) {
+        DB::connection('pgsql_admin')->table('site_features')->upsert(
+            [['site_id' => $siteId, 'feature_key' => 'tracking.integrations', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+            ['site_id', 'feature_key'],
+            ['value', 'updated_at'],
+        );
+    }
+}
+
 /*
 |--------------------------------------------------------------------------
 | RBAC reset helper (P0.3)
