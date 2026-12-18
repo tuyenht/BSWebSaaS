@@ -53,3 +53,18 @@ PR B — quản trị (mục 5 bảng): khối «Thông báo cookie» trong Tíc
 PR C — dòng 176 (owner duyệt 12/12/2026 23:27 «Ok đồng ý xoá»): bỏ «Facebook Messenger Chat» khỏi danh mục công cụ (Meta đã ngừng plugin chat). Website đã lưu Page ID: không in script nữa, chuyển Page ID thành kênh Messenger (m.me/<Page ID>) của Nút liên hệ nổi nếu kênh đó đang trống, ghi Audit, hiện thông báo một lần trong Tích hợp & theo dõi «Facebook đã ngừng khung chat Messenger; đã chuyển sang nút Messenger trong Nút liên hệ nổi». Không sửa canvas c-integrations-panel (dòng messenger còn trên bảng: báo owner trong danh sách việc).
 Không thiết kế màn hình; chỗ bảng thiếu ghi «⏸ chờ owner thiết kế».
 ```
+
+## Việc 4. Port các bảng canvas vẽ ngày 18/12 (owner 18/12/2026 17:06)
+
+- **Issue:** #1812, #1780, #1760, #1763, #1762, #1742, #1740 (báo cáo bằng comment vào từng issue)
+- **Điều kiện bắt đầu:** ngay; port theo bản canvas mới nhất (`chung.md`).
+- **Xong khi:** mỗi issue có PR đã merge theo đúng tầng, hoặc comment ghi rõ đang chờ gì.
+
+```
+Thứ tự (lỗi người dùng gặp thật trước):
+1) #1812 — bước 2 đăng nhập sau khi khóa truy cập không dùng được (owner gặp trên điện thoại 18/12): câu báo nói cả «máy chưa có khóa», ô mã lên trên làm nút chính, «Thử lại khóa truy cập» thành nút phụ. §2 → tầng owner.
+2) #1780 — đổi email 3 bước (xác nhận là bạn ở giữa), lời lỗi nguyên văn lang. §2 → tầng owner.
+3) #1760 — liên hệ «Bị giữ lại»: nhãn riêng, «Đưa vào hộp thư», câu «tệp không được giữ». Cờ phân biệt «bị giữ» với «thư rác» là schema → COUNCIL (đề xuất + 1 khuyến nghị trên issue rồi làm). Phòng TT3 (#1818) cần cờ này để tính liên hệ bị giữ vào số báo «chưa xem lại» — comment cho TT3 khi cờ đã có trên main.
+4) #1763 — các trạng thái khối «Thông báo cookie» (mục 5b bảng cookie).
+5) #1762 (60 lần/phút), #1742 (3 mức nhắc mã khôi phục, thêm .auth-alert--warn vào auth.css), #1740 (ổ khoá + nút mắt + «← Quay lại đăng nhập»).
+```

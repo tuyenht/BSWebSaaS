@@ -24,7 +24,7 @@ it('passes an escaped Alpine binding through as a plain Alpine binding', functio
 
     expect($html)->toContain(' :class="open && \'rotate-180\'"')
         ->and($html)->not->toContain('::class')
-        ->and($html)->toContain('class="size-5 size-4"');
+        ->and($html)->toContain('class="size-4"'); // the named size alone: a default beside it would win in the built CSS
 });
 
 it('keeps bound props, merged classes and slots', function (): void {

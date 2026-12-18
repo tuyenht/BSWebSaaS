@@ -18,6 +18,7 @@ use Dom\HTMLDocument;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');

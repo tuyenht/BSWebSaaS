@@ -5,6 +5,10 @@
 // (scripts/cwv-Caddyfile, `tls internal`, HTTP/2), as production serves them over HTTP/2 + TLS.
 const host = process.env.CWV_HOST || 'cwv-ci.test';
 const origin = `https://${host}`;
+// The second measurement site: the same pages plus one tool that waits for consent, so its home shows the
+// consent bar to every Lighthouse run (a fresh profile has no choice saved).
+const consentHost = process.env.CWV_CONSENT_HOST || 'cwv-consent-ci.test';
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The storefront budgets CLAUDE.md fixes (LCP <= 1.5s, JS <= 30KB), per page, median of the 3 runs
 // (one slow run cannot fail it alone). A page joins at 'warn' and is promoted to 'error' only
@@ -32,7 +36,7 @@ module.exports = {
       // contact cards) and /ban-tin (a news card grid with child-category chips).
       url: [`${origin}/`, `${origin}/lien-he`, `${origin}/tin-tuc`, `${origin}/do-kiem`, `${origin}/ban-tin`,
         `${origin}/khanh-thanh-xuong-moi`, `${origin}/do-kiem-gioi-thieu`, `${origin}/do-kiem-noi-dung`, `${origin}/do-kiem-thuong-mai`,
-        `${origin}/dao-tao-may-5-truc`, `${origin}/do-ga-kiem-tap-lo`],
+        `${origin}/dao-tao-may-5-truc`, `${origin}/do-ga-kiem-tap-lo`, `https://${consentHost}/`],
       numberOfRuns: 3,
       // No startServerCommand: the job's "Serve the storefront over HTTP/2 + TLS" step has already
       // started PHP's built-in server behind scripts/cwv-serve.php (gzips HTML, CSS and JS the way
@@ -50,13 +54,19 @@ module.exports = {
       // each — LCP 750–1055 ms (two clusters from simulated throttling), JS 0 bytes, axe clean.
       // A page added later joins at 'warn' with the same budgets and is promoted to 'error' once its own
       // CI samples show headroom: /do-kiem since 02/11; /ban-tin promoted after 18 CI samples of 01/12
-      // (6 runs): LCP 1351–1422 ms, JS at most 4.9 KB.
+      // (6 runs): LCP 1351–1422 ms, JS at most 4.9 KB. These numbers predate Lighthouse 13.8, which
+      // simulates a page whose LCP is an image about 150–220 ms lower than 13.6 did; numbers for a change
+      // made since come from that pull request's own CI run, not from these.
       assertMatrix: [
         { matchingUrlPattern: '/do-kiem$', assertions: budgets('warn') },
         // Joined 08/12 at the owner's request: a post in a child category and a product's page. LCP and JS warn until
         // their own CI samples show headroom; accessibility, best practices and SEO gate at 100 from today.
         { matchingUrlPattern: '/(dao-tao-may-5-truc|do-ga-kiem-tap-lo)$', assertions: budgets('warn') },
-        { matchingUrlPattern: '^https?://[^/]+(/|/lien-he|/tin-tuc|/ban-tin|/khanh-thanh-xuong-moi|/do-kiem-gioi-thieu|/do-kiem-noi-dung|/do-kiem-thuong-mai)$', assertions: budgets('error') },
+        // Joined with the consent bar's site: its home, with the bar a first-time visitor sees. LCP and JS warn until its
+        // own CI samples show headroom.
+        { matchingUrlPattern: `^https://${esc(consentHost)}/$`, assertions: budgets('warn') },
+        // Tied to the main measurement site's host, so a page of the consent site never gates at 'error' by its path alone.
+        { matchingUrlPattern: `^https://${esc(host)}(/|/lien-he|/tin-tuc|/ban-tin|/khanh-thanh-xuong-moi|/do-kiem-gioi-thieu|/do-kiem-noi-dung|/do-kiem-thuong-mai)$`, assertions: budgets('error') },
       ],
     },
     upload: {

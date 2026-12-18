@@ -86,15 +86,22 @@ function auditPageQuery(array $filters): array
 /**
  * The indexes Postgres plans to read for $sql when a full table read is ruled out. The audit log
  * is one table per month, so the plan reads each month's copy of an index; each is named here by
- * the index on audit_logs it belongs to.
+ * the index on audit_logs it belongs to. With $bitmapOnly the index and index-only reads are ruled out
+ * too, for a LIKE whose trigram (GIN) index is only ever read by bitmap: on a handful of rows the planner
+ * would otherwise read a whole small btree on the same column (the customers' A → Z index) and test the
+ * LIKE row by row, which it stops doing long before a real directory's size.
  *
  * @param  array<int, mixed>  $bindings
  * @return list<string>
  */
-function auditPlannedIndexes(string $sql, array $bindings): array
+function auditPlannedIndexes(string $sql, array $bindings, bool $bitmapOnly = false): array
 {
-    $names = DB::transaction(function () use ($sql, $bindings): array {
+    $names = DB::transaction(function () use ($sql, $bindings, $bitmapOnly): array {
         DB::statement('SET LOCAL enable_seqscan = off');
+        if ($bitmapOnly) {
+            DB::statement('SET LOCAL enable_indexscan = off');
+            DB::statement('SET LOCAL enable_indexonlyscan = off');
+        }
         $plan = (array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sql, $bindings);
         preg_match_all('/"Index Name":\s*"([a-z0-9_]+)"/', (string) reset($plan), $names);
 
@@ -291,7 +298,7 @@ it('plans the console\'s website lookup on the name, customer and address indexe
     ];
     foreach ($lookups as $index => $lookup) {
         expect($sent['sql'])->toContain(substr($lookup, strpos($lookup, ' where ') + 7))
-            ->and(auditPlannedIndexes($lookup, [$like]))->toBe([$index]);
+            ->and(auditPlannedIndexes($lookup, [$like], bitmapOnly: true))->toBe([$index]);
     }
 });
 
@@ -365,5 +372,5 @@ it('plans the website list search on the website name trigram index', function (
         ->and($sent['sql'])->toContain($byCustomer)
         ->and($sent['sql'])->toContain(' and "sites"."deleted_at" is null')
         ->and(auditPlannedIndexes($byName, [$sent['bindings'][0]]))->toBe(['sites_name_fold_trgm_index'])
-        ->and(auditPlannedIndexes($byCustomer, [$sent['bindings'][1]]))->toBe(['tenants_name_fold_trgm_index']);
+        ->and(auditPlannedIndexes($byCustomer, [$sent['bindings'][1]], bitmapOnly: true))->toBe(['tenants_name_fold_trgm_index']);
 });

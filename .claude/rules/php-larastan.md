@@ -18,3 +18,4 @@ paths:
 - A guard that reads state a transaction then writes: take `lockForUpdate` FIRST, then read the guarded value inside the transaction. Refresh-then-lock lets two callers pass.
 - A domain condition gets its own exception class — never catch `RuntimeException` for it. `QueryException` extends it, so DB failures would surface as the domain message.
 - Import classes instead of inline FQCNs in signatures/PHPDoc (Pint `fully_qualified_strict_types`).
+- After any PHP edit (review fixes and main merges included), run the full phpstan and `pint --test` over every changed path, tests included, before pushing; read the whole output.

@@ -378,7 +378,7 @@ it('carries the reviewer down the list, not back to the top', function (): void 
         grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
         $categoryId = inboxCollection();
 
-        // Submitted oldest → newest, so the list (updated_at desc) reads C, B, A.
+        // Submitted oldest → newest, so the list (longest-waiting first) reads A, B, C.
         $a = submittedPost($categoryId, $author, 'Bài A', 'bai-a');
         $b = submittedPost($categoryId, $author, 'Bài B', 'bai-b');
         $c = submittedPost($categoryId, $author, 'Bài C', 'bai-c');
@@ -388,11 +388,11 @@ it('carries the reviewer down the list, not back to the top', function (): void 
             ->call('open', $b->ulid)
             ->call('apply', 'approve')
             ->assertHasNoErrors()
-            // After handling B the reader must hold A — the one BELOW it — not C at the top.
-            ->assertSet('current', $a->ulid);
+            // After handling B the reader must hold C — the one BELOW it — not A at the top.
+            ->assertSet('current', $c->ulid);
 
         expect($b->fresh()->status)->toBe('published')
-            ->and($c->fresh()->workflow_state)->toBe('pending');
+            ->and($a->fresh()->workflow_state)->toBe('pending');
     });
 });
 
@@ -475,7 +475,7 @@ it('opens the post a link names (?bai=…) — only one waiting for this reviewe
         grantRole($author, 'author', ['entries.create', 'entries.edit.own', 'entries.submit']);
         grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
         $category = inboxCollection();
-        // the first one sent waits longest: seventh in the list, past its first five rows
+        // the first one sent waits longest: seventh in the newest-first list, past its first five rows
         $oldest = submittedPost($category, $author->fresh(), 'Bài gửi sớm nhất', 'bai-som-nhat');
         Entry::query()->whereKey($oldest->id)->update(['updated_at' => now()->subDays(2)]);
         foreach (range(1, 6) as $i) {
@@ -485,7 +485,7 @@ it('opens the post a link names (?bai=…) — only one waiting for this reviewe
         $draft->translations()->create(['locale' => 'vi', 'title' => 'Nháp chưa gửi', 'slug' => 'nhap-chua-gui', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $draft->assignCategories([$category]);
 
-        Livewire::withQueryParams(['bai' => $oldest->ulid])->actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+        Livewire::withQueryParams(['bai' => $oldest->ulid, 'sort' => 'new'])->actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
             ->assertSet('current', $oldest->ulid)
             ->assertSet('detail', true)
             ->assertSet('shown', 10)
@@ -519,7 +519,7 @@ it('approves the ticked posts one engine move each, and lists the one that could
         $first = submittedPost($categoryId, $author, 'Bài đầu', 'trung-duong-dan');
 
         $inbox = Livewire::actingAs($approver->fresh())
-            ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', 'new')
             ->call('togglePick', $first->ulid)
             ->call('togglePick', $other->ulid)
             ->call('togglePick', $clash->ulid)
@@ -1314,4 +1314,123 @@ it('says above the list, not under the next post\'s boxes, that a post left the 
             ->assertSet('seoTitle', '');
         expect(EntryTranslation::query()->where('entry_id', $next->id)->value('seo_title'))->toBeNull();
     });
+});
+
+/** The titles of the listed rows, top to bottom.
+ *
+ * @return list<string>
+ */
+function inboxRowTitles(mixed $page): array
+{
+    return array_values(array_map(fn (array $row): string => $row['title'], $page->viewData('rows')));
+}
+
+/** Two sections, each with posts, aged apart: «Xưa» waited longest, «Nay» the shortest. Returns the reviewer. */
+function inboxAgedQueue(): User
+{
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $news = inboxCollection();
+
+        $services = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $services->translations()->create(['locale' => 'vi', 'name' => 'Dịch vụ', 'slug' => 'dich-vu']);
+        ContentSection::query()->create(['key' => 'services', 'label' => 'Dịch vụ', 'entry_type' => 'post', 'taxonomy_id' => $services->id, 'sort_order' => 2]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'services', active: true);
+
+        $oldest = submittedPost($news, $author->fresh(), 'Bài Xưa', 'bai-xua');
+        $middle = submittedPost($services->id, $author->fresh(), 'Bài Giữa', 'bai-giua');
+        $newest = submittedPost($news, $author->fresh(), 'Bài Nay', 'bai-nay');
+        foreach ([[$oldest, 3], [$middle, 2], [$newest, 1]] as [$entry, $days]) {
+            Entry::query()->whereKey($entry->id)->toBase()->update(['updated_at' => now()->subDays($days)]);
+        }
+    });
+
+    return $reviewer->fresh();
+}
+
+it('lists the post that has waited longest first, and «Mới gửi trước» flips the order', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSet('sort', 'wait')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']))
+            ->call('setSort', 'new')
+            ->assertSet('sort', 'new')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Nay', 'Bài Giữa', 'Bài Xưa']))
+            ->call('setSort', 'wait')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']));
+    });
+});
+
+it('falls back to the default order and to every section for values the address bar makes up', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        Livewire::withQueryParams(['tab' => 'queue', 'sort' => 'bogus', 'type' => 'nope'])
+            ->actingAs($reviewer)->test(ReviewInbox::class)
+            ->assertSet('sort', 'bogus')
+            ->tap(fn ($page) => expect(inboxRowTitles($page))->toBe(['Bài Xưa', 'Bài Giữa', 'Bài Nay']));
+
+        Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', 'bogus')->assertSet('sort', 'wait');
+    });
+});
+
+it('narrows by section from the «Thể loại» panel, which counts the waiting posts of each one, with no native select', function (): void {
+    $reviewer = inboxAgedQueue();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        $page = Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertDontSeeHtml('<select')
+            ->assertSee(__('admin.inbox.type_label'))
+            ->assertSee(__('admin.inbox.all_types'))
+            ->assertSee(__('admin.inbox.sort_wait'))
+            ->assertSee(__('admin.inbox.sort_new'));
+
+        $html = $page->html();
+        foreach (['-:3', '-posts:2', '-services:1'] as $pair) {
+            [$key, $n] = explode(':', $pair);
+            // the count sits in the SAME option row as its key, never a later row's
+            expect($html)->toMatch('/wire:key="lfs-[0-9a-f]+-type'.preg_quote($key, '/').'"(?:(?!<\/label>).)*?text-text-muted">'.$n.'<\/span>(?:\s|<!--.*?-->)*<\/label>/s');
+        }
+
+        // the guide step «Lọc theo thể loại» finds its element, and the button names the choice (board 17)
+        expect($html)->toContain('data-guide="filter-button"')
+            ->and($html)->toContain('aria-label="'.__('admin.inbox.type_label').': '.__('admin.inbox.any_type').'"');
+
+        $page->set('sectionFilter', 'services')
+            ->assertSee('Bài Giữa')
+            ->assertDontSee('Bài Xưa')
+            ->assertDontSee('Bài Nay')
+            ->assertSeeHtml('aria-label="'.__('admin.inbox.type_label').': Services"');
+    });
+});
+
+it('keeps the query count flat as the queue grows, in either order', function (): void {
+    $reviewer = inboxAgedQueue();
+    $count = function () use ($reviewer): array {
+        $out = [];
+        foreach (['wait', 'new'] as $sort) {
+            $out[] = countQueries(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($reviewer)->test(ReviewInbox::class)->set('tab', 'queue')->call('setSort', $sort)));
+        }
+
+        return $out;
+    };
+
+    $count();   // warm the permission cache
+    $lean = $count();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        $author = User::query()->whereKeyNot($reviewer->id)->orderByDesc('id')->firstOrFail();
+        $category = Taxonomy::query()->where('vocabulary', 'post_cat')->orderBy('id')->firstOrFail();
+        foreach (range(1, 6) as $i) {
+            submittedPost($category->id, $author, "Thêm {$i}", "them-{$i}");
+        }
+    });
+
+    expect($count())->toBe($lean);
 });

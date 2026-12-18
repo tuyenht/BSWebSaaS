@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Support\Facades\Blade;
+
 /*
  * Icon sizes that grow with the member's text size come from one set of tokens (`size-ic-sm`,
  * `size-ic`, `size-ic-lg`, `size-ic-xl` in app.css), not from a calc() written out on each icon.
@@ -20,3 +22,19 @@ it('draws the notifications page’s icons with the shared sizes, none written o
     expect($view)->not->toContain('size-[calc(')
         ->and(substr_count($view, 'size-ic'))->toBe(10); // «Tùy chọn thông báo» added the tenth
 });
+
+it('draws an icon at the size its caller names, and at 20px only when none is named', function (string $class, string $expected): void {
+    $svg = Blade::render('<x-bs-admin::icon name="ri-error-warning" :class="$c" />', ['c' => $class]);
+
+    preg_match('/<svg class="([^"]*)"/', $svg, $m);
+    $classes = preg_split('/\s+/', trim($m[1] ?? '')) ?: [];
+    // two single-class size rules on one icon: the later one in the built CSS wins, whatever the caller asked
+    expect(array_values(array_filter($classes, fn (string $c): bool => str_starts_with($c, 'size-'))))->toBe([$expected]);
+})->with([
+    'no class at all' => ['', 'size-5'],
+    'no size named' => ['shrink-0', 'size-5'],
+    'an important size, which wins over the default anyway' => ['!size-4', 'size-5'],
+    'a smaller size' => ['mt-0.5 size-4 shrink-0', 'size-4'],
+    'the text-size token' => ['size-ic-sm', 'size-ic-sm'],
+    'a size in em' => ['size-[1.15em] shrink-0', 'size-[1.15em]'],
+]);

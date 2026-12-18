@@ -23,6 +23,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -47,6 +48,8 @@ use Illuminate\Support\Facades\DB;
  * permissions and approval workflow (section_changed). Posts whose section runs an active approval
  * workflow never leave it this way, confirmed or not (workflow_governed): the editor refuses the same
  * re-filing post by post, and a category change must not be the way around it.
+ * Published posts (in the Trash too) that the delete would leave as official documents without what one
+ * must have stop it, confirmed or not (documents_incomplete, LegalDocumentPublication).
  *
  * Members limited to a deleted category (member_category_scopes) never end up limited to nothing —
  * which reads as "every category": with a target their limit moves onto it, without one (items
@@ -84,6 +87,7 @@ final readonly class DeleteTaxonomy
         private CategoryScopes $scopes,
         private CategoryLimitGuard $limits,
         private BlockMediaUsage $usage,
+        private LegalDocumentPublication $documents,
     ) {}
 
     /**
@@ -135,6 +139,8 @@ final readonly class DeleteTaxonomy
                 throw new TaxonomyChangeRejectedException('section_changed');
             }
 
+            $unfinished = $this->documents->unfinishedOnline();
+
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
             $retired = SiteRoute::query()->whereIn('taxonomy_id', $deleted)->get(['locale', 'path']);
             // Where visitors of a deleted category page land: the target, else the nearest remaining category above.
@@ -152,9 +158,9 @@ final readonly class DeleteTaxonomy
                 $liftedBranches = array_merge([], ...array_map(static fn (int $child): array => array_keys(TaxonomyTree::branchOf($child)), $lifted));
                 $routesMoved = $refiled['routes'] + $this->relinker->relink($liftedBranches, CategoryChange::Moved);
             } catch (RouteConflictException) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
                 throw new TaxonomyChangeRejectedException('path_taken');
             }
-
             $landingPaths = [];
             foreach ($retired as $route) {
                 $landingPaths[$route->locale] ??= $this->landingPath($landings, $route->locale);
@@ -190,6 +196,13 @@ final readonly class DeleteTaxonomy
 
             // The category rows go last; their translations, routes and (now empty) pivot rows cascade.
             $count = Cast::int(Taxonomy::query()->whereKey($deleted)->delete());
+            // Asked of the result, once the rows are gone: the delete waited for a save that was filing a post there
+            // (its pivot row holds the category), and no later one can. What was published since this began counts too.
+            $left = $this->documents->newlyUnfinished($unfinished);
+            if ($left > 0) {
+                $this->sections->flush();   // what it remembers now is the tree that rolls back
+                throw new TaxonomyChangeRejectedException('documents_incomplete', count: $left);
+            }
             // Their block slots' "in use" rows in the library are polymorphic (no foreign key): dropped
             // here, after the rows, so a slot save that held a category row has committed and is seen.
             $this->usage->forget('taxonomy', $deleted);

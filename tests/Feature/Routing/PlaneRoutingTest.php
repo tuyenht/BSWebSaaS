@@ -132,11 +132,15 @@ it('guards every authenticated platform-host route with the platform middleware'
         ->filter(fn (Route $route): bool => $route->getDomain() === $platformHost)
         ->filter(fn (Route $route): bool => $has($route, 'auth', Authenticate::class))
         ->reject(fn (Route $route): bool => $has($route, 'platform', EnsurePlatformAccess::class))
+        // the one exception, named: signing out needs no role (one taken away while signed in still
+        // leaves a session to end), and it only ends the caller's own session
+        ->reject(fn (Route $route): bool => $route->getName() === 'platform.logout')
         ->map(fn (Route $route): string => $route->uri())
         ->values()
         ->all();
 
     expect($unguarded)->toBe([]);
+    expect(app('router')->getRoutes()->getByName('platform.logout')?->methods())->toBe(['POST']);
 });
 
 it('keeps the console host\'s open (no sign-in) routes to an exact list', function (): void {
@@ -165,6 +169,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.password.request',
         'platform.password.reset',
         'platform.session.expired',
+        'platform.session.state',
         'platform.two-factor.challenge',
         'platform.unknown',
         'platform.verification.verify',

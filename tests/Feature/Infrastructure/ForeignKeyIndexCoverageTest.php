@@ -43,6 +43,8 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'einvoices.corrected_by', 'einvoices.issued_by',
             // who recorded and who resolved a payment to handle by hand (staff)
             'billing_attention_items.created_by', 'billing_attention_items.resolved_by',
+            // who published a cookie notice version (staff)
+            'consent_notices.published_by',
             // who started an import run
             'import_runs.started_by_id',
         ],
