@@ -85,8 +85,9 @@
                         </button>
                     @endforeach
                 </div>
-                {{-- The picked swatch's note, readable without hovering: whether the mail button keeps this colour or is darkened for white text. --}}
-                <p role="status" data-sw-note class="mt-2 text-[calc(0.8125rem+var(--user-text-boost))] font-semibold leading-normal text-text">{{ collect($sign['swatches'])->firstWhere('on', true)['label'] ?? '' }}</p>
+                {{-- The picked swatch's note, readable without hovering: whether the mail button keeps this colour or is darkened for white text.
+                     Not a live region: the picked radio's own name already carries this note, so a screen reader would hear it twice. --}}
+                <p data-sw-note class="mt-2 text-[calc(0.8125rem+var(--user-text-boost))] font-semibold leading-normal text-text">{{ collect($sign['swatches'])->firstWhere('on', true)['label'] ?? '' }}</p>
                 <p class="mt-1 text-[calc(0.75rem+var(--user-text-boost))] leading-normal text-text-muted">{!! __('admin.em_brand_color_hint', ['all' => '<b>'.e(__('admin.em_brand_color_all')).'</b>']) !!}</p>
                 @error('brandColor')<x-bs-admin::field-error class="mt-2">{{ $message }}</x-bs-admin::field-error>@enderror
             </div>
