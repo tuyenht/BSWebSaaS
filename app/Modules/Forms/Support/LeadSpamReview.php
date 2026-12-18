@@ -47,7 +47,7 @@ final readonly class LeadSpamReview
      * created_at). A lead held back past the website's ceiling is stored «Mới» with the review flag:
      * a member moving it into «Thư rác» later changes its updated_at, so it never reads as filed here,
      * as it never raised the number. A filed lead a member moved out and back reads as seen.
-     * filed() is the same rule in SQL.
+     * filed() is the same rule in SQL (unreadSql() splits it around its bounded scan).
      */
     public static function filedForReview(FormSubmission $lead): bool
     {
@@ -89,17 +89,28 @@ final readonly class LeadSpamReview
      * rows by their unique keys), then the leads filed in «Thư rác» now, counted only up to that
      * difference (none at all when it is 0) and never past MOST.
      *
+     * The scan is bounded too: only the MOST newest leads in «Thư rác» are read, in the order of the
+     * status index, and filed()'s two other conditions are checked on those. Without that bound, a
+     * website whose «Thư rác» holds mostly leads members moved there would be read in full on every
+     * render while the difference is above what is filed. A filed lead older than the MOST newest in
+     * «Thư rác» is not counted, as the screen's own group counts stop at the same number.
+     *
      * @param  Builder<FormSubmission>|null  $leads  the leads a screen may show (the kept ones by default)
      * @return array{0: string, 1: list<int|string>} the SQL and its bindings
      */
     public function unreadSql(int $userId, ?Builder $leads = null): array
     {
         [$diff, $diffBindings] = $this->diffSql($userId);
-        $filed = self::filed($leads ?? FormSubmission::query()->whereNull('form_submissions.deleted_at'))->toBase()->selectRaw('1');
+        $newest = ($leads ?? FormSubmission::query()->whereNull('form_submissions.deleted_at'))
+            ->where('form_submissions.status', 'spam')->toBase()
+            ->select(['form_submissions.is_spam', 'form_submissions.created_at', 'form_submissions.updated_at'])
+            ->orderByDesc('form_submissions.created_at')->orderByDesc('form_submissions.ulid')->limit(self::MOST);
 
         return [
-            'SELECT count(*) FROM ('.$filed->toSql().' LIMIT LEAST('.$diff.', '.self::MOST.')) AS filed_now',
-            [...self::bindings($filed->getBindings()), ...$diffBindings],
+            'SELECT count(*) FROM (SELECT 1 FROM ('.$newest->toSql().') AS newest'
+                .' WHERE newest.is_spam AND newest.updated_at = newest.created_at'
+                .' LIMIT LEAST('.$diff.', '.self::MOST.')) AS filed_now',
+            [...self::bindings($newest->getBindings()), ...$diffBindings],
         ];
     }
 

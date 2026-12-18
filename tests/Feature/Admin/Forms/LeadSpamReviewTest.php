@@ -303,6 +303,109 @@ it('never reads a held-back lead a member moved into «Thư rác» as filed by t
     });
 });
 
+it('counts the filed leads among the newest in «Thư rác» when newer ones there were put by members', function (): void {
+    $a = srMember();
+    $b = srMember();
+    $filed = [srFiled('Quảng cáo cũ', now()->subDays(3)), srFiled('Khuyến mãi cũ', now()->subDays(2))];
+    srFiled('Thư rác web khác', now()->subHour(), site: 2);
+    $form = srForm();
+    app(Tenancy::class)->enter(1, function () use ($form): void {
+        $add = fn (string $name, array $values) => $form->submissions()->create(['name' => $name, 'data' => ['name' => $name], 'status' => 'spam'] + $values);
+        // newer than the filed ones: leads members moved into «Thư rác» (one held back with the flag first)
+        foreach ([1, 2, 3] as $hours) {
+            $add('Chuyển tay '.$hours, ['is_spam' => false, 'created_at' => now()->subHours($hours), 'updated_at' => now()->subHours($hours)]);
+        }
+        $add('Giữ lại rồi chuyển', ['is_spam' => true, 'created_at' => now()->subHours(4), 'updated_at' => now()->subMinutes(30)]);
+        // filed by the filter, then put in the Trash: not in «Thư rác» now
+        $add('Trong thùng rác', ['is_spam' => true, 'created_at' => now()->subHours(5), 'updated_at' => now()->subHours(5), 'deleted_at' => now()]);
+        app(SiteCounters::class)->add(LeadSpamReview::ARRIVED, 50);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b, $filed): void {
+        expect(app(LeadSpamReview::class)->unread($a->id))->toBe(count($filed));
+        Livewire::actingAs($a)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 2]));
+        // a mark one short of the website's number still counts one
+        app(LeadSpamReview::class)->markSeen($b->id);
+        LeadSpamSeen::query()->where('user_id', $b->id)->update(['spam_seen_count' => 49]);
+        expect(app(LeadSpamReview::class)->unread($b->id))->toBe(1);
+    });
+});
+
+/** Whether $lead, read again, is still one the filter filed: the rule on the model and the one in SQL agree. */
+function srStillFiled(FormSubmission $lead): bool
+{
+    $fresh = FormSubmission::query()->whereKey($lead->id)->firstOrFail();
+    $inSql = LeadSpamReview::filed(FormSubmission::query()->whereKey($lead->id))->exists();
+    expect($inSql)->toBe(LeadSpamReview::filedForReview($fresh));
+
+    return $inSql;
+}
+
+/** As if the lead had not been touched since it was stored, so the next action alone decides. */
+function srUntouched(FormSubmission $lead): void
+{
+    FormSubmission::query()->whereKey($lead->id)->update(['updated_at' => DB::raw('created_at')]);
+}
+
+it('keeps a lead filed by the filter only until a member action changes it', function (): void {
+    $m = srMember();
+    $colleague = srMember();
+    $names = ['opened', 'saved', 'undone', 'bulk', 'trashed', 'untrashed'];
+    $leads = [];
+    foreach ($names as $i => $name) {
+        $leads[$name] = srFiled('Thư rác '.$name, now()->subHours($i + 1));
+    }
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(LeadSpamReview::ARRIVED, count($names)));
+
+    app(Tenancy::class)->enter(1, function () use ($m, $colleague, $leads): void {
+        $page = Livewire::actingAs($m)->test(Inbox::class);
+
+        // opening a lead and the bulk actions that skip spam leave it as the filter filed it
+        $page->call('openLead', $leads['opened']->ulid)
+            ->call('toggleSelect', [$leads['opened']->ulid])->call('bulkRead')->call('bulkDone')->call('clearSelection');
+        expect(srStillFiled($leads['opened']))->toBeTrue();
+
+        // a status saved on the lead: out of «Thư rác», then back in
+        $page->call('setStatus', $leads['saved']->ulid, 'read')->assertSet('toastMsg', __('leads.toast_not_spam'));
+        expect(srStillFiled($leads['saved']))->toBeFalse();
+        srUntouched($leads['saved']);
+        $page->call('setStatus', $leads['saved']->ulid, 'spam')->assertSet('toastMsg', __('leads.toast_spam'));
+        expect(srStillFiled($leads['saved']))->toBeFalse();
+
+        // «Hoàn tác» of a status puts it back in «Thư rác» as a member's move
+        $page->call('setStatus', $leads['undone']->ulid, 'read')->assertSet('toastMsg', __('leads.toast_not_spam'));
+        srUntouched($leads['undone']);
+        $page->call('undoLast')->assertSet('toastMsg', __('leads.toast_undone'));
+        expect(FormSubmission::query()->whereKey($leads['undone']->id)->value('status'))->toBe('spam')
+            ->and(srStillFiled($leads['undone']))->toBeFalse();
+
+        // «Là thư rác (N)» on a lead taken out of «Thư rác»
+        $page->call('setStatus', $leads['bulk']->ulid, 'read')->assertSet('toastMsg', __('leads.toast_not_spam'));
+        srUntouched($leads['bulk']);
+        $page->call('toggleSelect', [$leads['bulk']->ulid])->call('bulkSpam')->assertSet('toastMsg', __('leads.bulk_done_spam', ['count' => 1]));
+        expect(FormSubmission::query()->whereKey($leads['bulk']->id)->value('status'))->toBe('spam')
+            ->and(srStillFiled($leads['bulk']))->toBeFalse();
+
+        // the Trash, then «Khôi phục»
+        $page->call('moveToTrash', $leads['trashed']->ulid)->assertSet('toastMsg', __('leads.toast_trashed'));
+        expect(srStillFiled($leads['trashed']))->toBeFalse();
+        srUntouched($leads['trashed']);
+        $page->call('restoreLead', $leads['trashed']->ulid)->assertSet('toastMsg', __('leads.toast_restored'));
+        expect(FormSubmission::query()->whereKey($leads['trashed']->id)->value('deleted_at'))->toBeNull()
+            ->and(srStillFiled($leads['trashed']))->toBeFalse();
+
+        // the Trash, then «Hoàn tác»
+        $page->call('moveToTrash', $leads['untrashed']->ulid)->assertSet('toastMsg', __('leads.toast_trashed'));
+        srUntouched($leads['untrashed']);
+        $page->call('undoLast')->assertSet('toastMsg', __('leads.toast_undone'));
+        expect(FormSubmission::query()->whereKey($leads['untrashed']->id)->value('deleted_at'))->toBeNull()
+            ->and(srStillFiled($leads['untrashed']))->toBeFalse();
+
+        // a colleague who never opened «Thư rác» has only the untouched one to look at
+        expect(app(LeadSpamReview::class)->unread($colleague->id))->toBe(1);
+    });
+});
+
 it('cannot be told when the previous look was, or what it left unseen, from the browser', function (): void {
     $a = srMember();
 
