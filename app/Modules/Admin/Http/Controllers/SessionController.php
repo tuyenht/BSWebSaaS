@@ -10,7 +10,9 @@ use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\Response as BaseResponse;
@@ -19,6 +21,11 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  * The admin session's own endpoints (design board 25):
  *  - ping: "Tiếp tục làm việc" in the session-ending dialog — any signed-in request keeps the
  *    session, so this one only answers "204, still yours".
+ *  - state: asked by «Xoá và thoát» at the moment of the exit, because the dialog's countdown only
+ *    sees this browser's requests. It answers whether this host's session is still signed in to this
+ *    admin (a member of this website, an operator on the console) and, only then, the session's form
+ *    token, so the exit can make the normal sign-out request. It changes nothing; a guest gets
+ *    `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS covers it.
  *  - expired: the "Phiên làm việc đã hết" page a Livewire request refused with 419 opens. It
  *    remembers the admin page the member was on, on this host only, so signing in again lands
  *    there. The dialog at 0:00 has already said the session ended, so its "Đăng nhập lại" asks
@@ -32,6 +39,19 @@ final class SessionController
         return response()->noContent();
     }
 
+    public function state(Request $request, EnsureTenantMember $member, PlatformAccess $platform): JsonResponse
+    {
+        $user = $request->user();
+        $signedIn = $user instanceof User
+            && (AdminPlane::isPlatform() ? $platform->isOperator($user) : $member->admits($user));
+
+        return response()->json(
+            ['signedIn' => $signedIn, 'token' => $signedIn ? $request->session()->token() : null],
+            200,
+            ['Cache-Control' => 'no-store, private', 'X-Content-Type-Options' => 'nosniff'],
+        );
+    }
+
     public function expired(Request $request): BaseResponse
     {
         $back = AdminErrorPages::safeReturnPath($request, Cast::string($request->query('to')));
@@ -39,6 +59,12 @@ final class SessionController
             $request->session()->put('url.intended', $request->getSchemeAndHttpHost().$back);
         }
         if ($request->query('signin') === '1') {
+            // The exit («Xoá và thoát») asks with no page to come back to: none left from earlier
+            // either, so whoever signs in next on this device starts at the first page.
+            if ($back === null) {
+                $request->session()->forget('url.intended');
+            }
+
             return redirect()->to(AdminPlane::route('login'));
         }
 

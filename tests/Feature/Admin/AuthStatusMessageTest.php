@@ -30,7 +30,11 @@ it('confirms a completed password reset on the login page', function (): void {
 
         Livewire::test(Login::class)
             ->assertSee(__('auth.reset_done'))
-            ->assertSeeHtml('role="status"');
+            ->assertSeeHtml('role="status"')
+            // a wrong password re-renders the page after the flash is gone: the notice keeps its words
+            ->set('email', $user->email)->set('password', 'not-the-password')->call('login')
+            ->assertSee(__('auth.reset_done'))
+            ->assertDontSee(__('errors.warn.wiped'));
     });
 });
 

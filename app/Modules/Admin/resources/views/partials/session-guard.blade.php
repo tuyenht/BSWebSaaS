@@ -5,8 +5,9 @@
         "Tiếp tục làm việc" (keeps the session; Esc does the same) and "Đăng xuất"; at 0:00 it says
         the session has ended and "Đăng nhập lại" (Esc too) opens the sign-in again. When this device
         keeps unsaved text (`kept`), the line says so, "Đăng xuất" asks first, and after the end a
-        second button «Xoá chữ và thoát» asks, then clears it without a request to the server
-        (`asking` = the step that asks; «Quay lại» or Esc goes back). Tab stays inside, and focus
+        second button «Xoá chữ và thoát» asks, then asks the server whether the session is still
+        signed in: it clears the text and opens the sign-in, signing out first when it is (`asking` =
+        the step that asks; «Quay lại» or Esc goes back). Tab stays inside, and focus
         goes back where it was when it closes. Activity in any tab of this admin counts. Never shown
         while a support person is signed in as the member (the support bar reminds them).
       - offline: a strip at the top of the content, not over the save bar, with "Kiểm tra lại";
@@ -27,10 +28,14 @@
         'warn' => $warn,
         'ping' => $guardUser !== null ? \App\Modules\Admin\Support\AdminPlane::route('session.ping') : null,
         'expired' => \App\Modules\Admin\Support\AdminPlane::route('session.expired'),
+        'state' => \App\Modules\Admin\Support\AdminPlane::route('session.state'),
+        'logout' => \App\Modules\Admin\Support\AdminPlane::route('logout'),
         'words' => [
             'extended' => __('errors.warn.extended'),
             'logout' => __('errors.warn.logged_out'),
             'logoutWiped' => __('errors.warn.logged_out_wiped'),
+            'ended' => __('errors.expired.title'),
+            'endedAsk' => __('errors.warn.wipe_exit_ask'),
             'back' => __('errors.offline.back'),
             'still' => __('errors.offline.still'),
             'notice' => is_string($notice) ? $notice : null,

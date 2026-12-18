@@ -1,7 +1,8 @@
 // The session dialog (resources/js/admin-session.js) without a browser: which step and buttons it
 // offers with and without unsaved text kept on this device, what «Xoá và thoát» does after the
-// session ended (clears only the kept records, sends nothing, opens the sign-in without a page to come
-// back to), Esc, the end giving way to newer activity from another tab or another script's request,
+// session ended (asks the server first: signs out only a session still signed in, clears only the
+// kept records, opens the sign-in without a page to come back to; clears nothing and stays when the
+// server cannot say), a "Tiếp tục làm việc" answered 419, the end said at 0:00, Esc, the end giving way to newer activity from another tab or another script's request,
 // where the focus goes when kept text goes meanwhile, and the one-time notice the sign-in page reads. `node --test tests/js/admin-session.test.mjs`.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
@@ -31,27 +32,44 @@ afterEach(() => {
     });
 });
 
+const STATE = '/admin/session/state';
+const LOGOUT = '/admin/logout';
+
+// What the server answers: an object, or a function returning one (or throwing: no network).
+function answer({ status = 200, body = null, type = 'basic', redirected = false } = {}) {
+    return { ok: status >= 200 && status < 300, status, type, redirected, json: async () => body };
+}
+const SIGNED_OUT = () => answer({ body: { signedIn: false, token: null } });
+const SIGNED_IN = () => answer({ body: { signedIn: true, token: 'fresh-token' } });
+const SIGNED_OFF_REDIRECT = () => answer({ status: 0, type: 'opaqueredirect' }); // the sign-out's redirect, not followed
+
 // One guard as Alpine would hold it: the dialog's buttons, the hidden sign-out form, and every
-// request or navigation it makes written down.
-function guard() {
+// request or navigation it makes written down. `answers` sets what the server says per address.
+function guard({ answers = {}, words = {} } = {}) {
     document.body.innerHTML = `<div id="dlg"><button id="sec">sec</button><button id="first" data-te-first>first</button></div>
         <form id="out" data-bs-signout method="POST" action="/admin/logout"></form>`;
-    const log = { fetch: [], submit: 0, went: [] };
+    const log = { fetch: [], tokens: [], submit: 0, went: [], replaced: [] };
+    const server = { [STATE]: SIGNED_OUT, [LOGOUT]: SIGNED_OFF_REDIRECT, ...answers };
     window.fetch = globalThis.fetch = async (url, init) => {
         log.fetch.push({ url, method: init?.method });
-        return { ok: true, status: 204 };
+        log.tokens.push(init?.headers?.['X-CSRF-TOKEN'] ?? null);
+        const reply = server[url];
+        return reply ? reply() : { ok: true, status: 204 };
     };
     const form = document.getElementById('out');
     form.requestSubmit = () => {
         log.submit += 1;
         form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     };
-    const g = sessionGuard({ lifetime: 600, warn: true, ping: '/admin/session/ping', expired: '/admin/session/expired', words: {} });
+    const g = sessionGuard({ lifetime: 600, warn: true, ping: '/admin/session/ping', expired: '/admin/session/expired', state: STATE, logout: LOGOUT, words });
     Object.assign(g, {
         $refs: { dlg: document.getElementById('dlg'), logoutForm: form },
         $nextTick: (fn) => fn(),
     });
-    g.go = (url) => log.went.push(url);
+    g.go = (url, replace = false) => {
+        log.went.push(url);
+        log.replaced.push(replace);
+    };
     g.show();
     made.push(g);
 
@@ -103,23 +121,107 @@ test('the step that asks takes the focus although the clicked step, and its refs
     assert.equal(document.activeElement?.id, 'first');
 });
 
-test('«Xoá và thoát» clears only the kept records, sends no request and opens the sign-in with a one-time flag and no page to come back to', () => {
+test('«Xoá và thoát» over a session the server says is over: one question, no sign-out request, only the kept records go, the sign-in opens with a one-time flag and no page to come back to', async () => {
     store.clear();
     window.sessionStorage.clear();
     store.setItem(KEPT, '{}');
     store.setItem('bs-entry-kept:m2:e9:en', '{}');
-    store.setItem('bs-admin-activity', '1');
     store.setItem('bs-ui', '{"fontSize":"lg"}');
     const { g, log } = guard();
     ended(g);
+    const activity = store.getItem('bs-admin-activity');
     g.secondary();
-    g.wipe();
+    await g.wipe();
     assert.deepEqual(Object.keys(store).sort(), ['bs-admin-activity', 'bs-ui']);
-    assert.equal(log.fetch.length, 0);
+    assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }]);
     assert.equal(log.submit, 0);
-    // no `to=`: whoever signs in next on this device starts at the first page, not on this member's
+    // no `to=`: whoever signs in next on this device starts at the first page, not on this member's;
+    // the page left is dropped from this tab's history (Back does not return to it)
+    assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
+    assert.deepEqual(log.replaced, [true]);
+    assert.equal(window.sessionStorage.getItem(WIPED_KEY), '1');
+    // asking is a read, not activity: no tab's countdown starts over for it
+    assert.equal(store.getItem('bs-admin-activity'), activity);
+});
+
+test('«Xoá và thoát» over a session still signed in (renewed by a request this tab never saw): the normal sign-out with the token the answer carries, then the same exit', async () => {
+    store.clear();
+    window.sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }, { url: LOGOUT, method: 'POST' }]);
+    assert.equal(log.tokens[1], 'fresh-token');
+    assert.equal(store.getItem(KEPT), null);
     assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), '1');
+});
+
+test('«Xoá và thoát» when the server cannot say (no network, a fault, a strange answer): nothing cleared, no sign-out, nowhere to go; the dialog stays on its step with the lost-connection line', async () => {
+    const failures = {
+        network: () => {
+            throw new TypeError('Failed to fetch');
+        },
+        fault: () => answer({ status: 500 }),
+        unavailable: () => answer({ status: 503 }),
+        redirected: () => answer({ status: 0, type: 'opaqueredirect' }),
+        notState: () => answer({ body: { message: 'x' } }),
+        noToken: () => answer({ body: { signedIn: true, token: '' } }),
+        notJson: () => ({ ok: true, status: 200, json: async () => JSON.parse('<!doctype html>') }),
+    };
+    for (const [name, reply] of Object.entries(failures)) {
+        store.clear();
+        window.sessionStorage.clear();
+        store.setItem(KEPT, '{}');
+        const { g, log } = guard({ answers: { [STATE]: reply } });
+        ended(g);
+        g.secondary();
+        await g.wipe();
+        assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }], name);
+        assert.equal(store.getItem(KEPT), '{}', name);
+        assert.deepEqual(log.went, [], name);
+        assert.equal(window.sessionStorage.getItem(WIPED_KEY), null, name);
+        assert.equal(g.open && g.ended && g.asking, true, name);
+        assert.equal(g.net, 'off', name);
+    }
+});
+
+test('«Xoá và thoát» whose sign-out does not go through stays, and trying again asks the server once more', async () => {
+    for (const refused of [() => answer({ status: 419 }), () => answer({ status: 500 }), () => {
+        throw new TypeError('Failed to fetch');
+    }]) {
+        store.clear();
+        window.sessionStorage.clear();
+        store.setItem(KEPT, '{}');
+        let state = SIGNED_IN;
+        const { g, log } = guard({ answers: { [STATE]: () => state(), [LOGOUT]: refused } });
+        ended(g);
+        g.secondary();
+        await g.wipe();
+        assert.equal(store.getItem(KEPT), '{}');
+        assert.deepEqual(log.went, []);
+        assert.equal(g.net, 'off');
+        assert.equal(g.asking, true);
+        // the session ended meanwhile: the second try leaves with no sign-out request
+        state = SIGNED_OUT;
+        await g.wipe();
+        assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT, STATE]);
+        assert.equal(store.getItem(KEPT), null);
+        assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
+    }
+});
+
+test('a second click on «Xoá và thoát» while the first is asking sends nothing more', async () => {
+    store.clear();
+    store.setItem(KEPT, '{}');
+    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
+    ended(g);
+    g.secondary();
+    await Promise.all([g.wipe(), g.wipe()]);
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.equal(log.went.length, 1);
 });
 
 test('«Đăng nhập lại» after the end leaves the kept text for «Khôi phục»', () => {
@@ -230,21 +332,20 @@ test('after the end, the member signing in again in another tab closes this tab\
     }
 });
 
-test('a tab that missed the other tab\'s news (frozen, late storage event) checks again before the exit: nothing cleared, nowhere to go', () => {
+test('a tab that missed the other tab\'s news (frozen, late storage event): the exit goes by the server\'s answer, and the dialog checks again before it asks', async () => {
     store.clear();
     store.setItem(KEPT, '{}');
-    const { g, log } = guard();
+    const { g, log } = guard({ answers: { [STATE]: SIGNED_IN } });
     ended(g);
     g.secondary();
     store.setItem('bs-admin-activity', String(Date.now())); // written by another tab, no event here
-    g.wipe();
-    assert.equal(g.open, false);
-    assert.equal(g.ended, false);
-    assert.equal(store.getItem(KEPT), '{}');
-    assert.deepEqual(log.went, []);
-    assert.equal(log.fetch.length, 0);
-    assert.equal(log.submit, 0);
-    // the same check before «Xoá chữ và thoát» asks
+    await g.wipe();
+    // signed in again there: the session is live, so the exit signs it out
+    assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.equal(store.getItem(KEPT), null);
+    assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
+    // before «Xoá chữ và thoát» asks, the dialog itself gives way to the newer activity
+    store.setItem(KEPT, '{}');
     for (const act of ['secondary']) {
         const t = guard();
         ended(t.g);
@@ -256,7 +357,7 @@ test('a tab that missed the other tab\'s news (frozen, late storage event) check
     }
 });
 
-test('activity newer than this tab saw but itself older than a session lasts does not undo the end', () => {
+test('activity newer than this tab saw but itself older than a session lasts does not undo the end', async () => {
     store.clear();
     store.setItem(KEPT, '{}');
     const { g, log } = guard();
@@ -267,8 +368,32 @@ test('activity newer than this tab saw but itself older than a session lasts doe
     g.secondary();
     assert.equal(g.ended, true);
     assert.equal(g.asking, true);
-    g.wipe();
+    await g.wipe();
     assert.deepEqual(log.went, ['/admin/session/expired?signin=1']);
+});
+
+test('"Tiếp tục làm việc" answered 419 opens "Phiên đã hết hạn" (like a Livewire 419), never this dialog\'s end', async () => {
+    store.clear();
+    const { g, log } = guard({ answers: { '/admin/session/ping': () => answer({ status: 419 }) } });
+    await g.extend();
+    assert.deepEqual(log.went, ['/admin/session/expired?to=%2Fadmin%2Fentries%2Fe1%2Fedit%3Flang%3Dvi']);
+    assert.equal(g.ended, false);
+    assert.equal(log.submit, 0);
+});
+
+test('0:00 under an open dialog says the end, and the new question while it asks', () => {
+    store.clear();
+    let { g } = guard({ words: { ended: 'Ended', endedAsk: 'Clear and leave?' } });
+    ended(g);
+    assert.equal(g.live, 'Ended');
+
+    store.setItem(KEPT, '{}');
+    ({ g } = guard({ words: { ended: 'Ended', endedAsk: 'Clear and leave?' } }));
+    g.secondary();
+    assert.equal(g.asking, true);
+    ended(g);
+    assert.equal(g.asking, true);
+    assert.equal(g.live, 'Ended. Clear and leave?');
 });
 
 test('another script\'s request under this session counts as activity (not 401, 419, a redirect, nor on a page without a member)', () => {

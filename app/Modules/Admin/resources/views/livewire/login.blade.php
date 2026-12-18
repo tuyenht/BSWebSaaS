@@ -5,8 +5,7 @@
          email verified), or, after «Xoá và thoát» in the ended-session dialog, the cleared-text notice
          (a flag in this tab's sessionStorage, read and dropped by Alpine.data('bsWiped') in admin-session.js;
          nothing goes to the server). wire:ignore.self keeps it shown when the form re-renders. --}}
-    @php $status = session('status'); @endphp
-    <div class="auth-alert auth-alert--success" role="status" style="margin-bottom:14px{{ $status ? '' : ';display:none' }}" x-data="bsWiped" x-show="on || @js((bool) $status)" wire:ignore.self>{{ $status ?: __('errors.warn.wiped') }}</div>
+    <div class="auth-alert auth-alert--success" role="status" style="margin-bottom:14px{{ $status !== '' ? '' : ';display:none' }}" x-data="bsWiped" x-show="on || @js($status !== '')" wire:ignore.self>{{ $status !== '' ? $status : __('errors.warn.wiped') }}</div>
 
     <form wire:submit="login" class="auth-form">
         {{-- Account / Email --}}

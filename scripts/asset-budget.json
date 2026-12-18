@@ -97,7 +97,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 29879,
+      "js": 30118,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -191,11 +191,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 49268,
+      "js": 49506,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 37354,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 222211,
+      "js": 222889,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -223,11 +223,11 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 62473,
+      "js": 63185,
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 111291,
+      "js": 111524,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -247,7 +247,7 @@
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 2764,
+      "js": 2798,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {
@@ -255,7 +255,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 38457,
+      "js": 39133,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -287,7 +287,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1326,
+      "js": 1344,
       "css": 0
     }
   }

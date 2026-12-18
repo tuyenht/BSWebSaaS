@@ -138,6 +138,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('platform.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->name('platform.session.state');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
@@ -314,6 +316,8 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
+        // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
+        Route::get('/session/state', [SessionController::class, 'state'])->name('admin.session.state');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->name('admin.otp.challenge');
 
         // Member invitation link (mailed). Open to guests AND signed-in users: the page itself
