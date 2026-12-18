@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -371,5 +372,66 @@ it('forgets what the dialog read once it is closed, and reads it again when it o
 
         $editor->call('askMove');
         expect($editor->get('moveOffer'))->not->toBe([]);
+    });
+});
+
+it('offers nothing to move when the only other section has no entry type, as the dialog lists post sections only', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+    $root = emdCategory('ghi-chu');
+    app(Tenancy::class)->enter(1, function () use ($root): void {
+        ContentSection::query()->create(['key' => 'ghi-chu', 'label' => 'Ghi chú', 'entry_type' => null, 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertDontSeeHtml('data-move-ask');
+    });
+});
+
+it('offers the move to a post that belongs to no section, on a website with one section', function (): void {
+    emdSection('tin-tuc');
+    $member = emdMember(...emdRights());
+    $post = app(Tenancy::class)->enter(1, function (): Entry {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Bài chưa xếp', 'slug' => 'bai-chua-xep', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $post->fresh() ?? $post;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])->assertSeeHtml('data-move-ask');
+    });
+});
+
+it('reads a content section as a post section the same way in PHP and in SQL', function (): void {
+    $shapes = [
+        'normal' => ['entry_type' => 'post', 'root' => true, 'covered' => true],
+        'no-root' => ['entry_type' => 'post', 'root' => false, 'covered' => false],
+        'uncovered' => ['entry_type' => 'post', 'root' => true, 'covered' => false],
+        'products' => ['entry_type' => 'post', 'root' => true, 'covered' => true],
+        'a-page' => ['entry_type' => 'page', 'root' => true, 'covered' => true],
+        'untyped' => ['entry_type' => null, 'root' => true, 'covered' => true],
+    ];
+    $order = 1;
+    app(Tenancy::class)->enter(1, function () use ($shapes, &$order): void {
+        foreach ($shapes as $key => $shape) {
+            $root = $shape['root'] ? Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]) : null;
+            $section = ContentSection::query()->create(['key' => $key, 'label' => $key, 'entry_type' => $shape['entry_type'], 'taxonomy_id' => $root?->id, 'permission_prefix' => 'entries', 'sort_order' => $order++]);
+            if ($root !== null && ! $shape['covered']) {
+                DB::table('content_section_categories')->where('content_section_id', $section->id)->delete();
+            }
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $viaSql = array_column(app(CategorySections::class)->postSections(), 'key');
+        $viaPhp = ContentSection::query()
+            ->selectRaw('content_sections.*, exists (select 1 from content_section_categories as csc where csc.content_section_id = content_sections.id and csc.site_id = content_sections.site_id and csc.taxonomy_id = content_sections.taxonomy_id) as root_covered')
+            ->orderBy('sort_order')->get()
+            ->filter(fn (ContentSection $row): bool => CategorySections::isPostSection($row->key, $row->taxonomy_id, $row->entry_type, (bool) $row->getAttribute('root_covered')))
+            ->pluck('key')->all();
+
+        expect($viaSql)->toBe($viaPhp)->and($viaSql)->toBe(['normal', 'untyped']);
     });
 });
