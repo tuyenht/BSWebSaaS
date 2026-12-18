@@ -57,8 +57,8 @@ final class EdgeCachePurges
         // a product language's draft waiting for «Đăng»: publishing it writes product_translations
         'product_translation_drafts',
         // what visitors sent through a form, its words for the inbox search, the files sent with it
-        // and where it came from: the admin's inbox
-        'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms',
+        // and where it came from, and when each member last looked at Thư rác: the admin's inbox
+        'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms', 'lead_spam_seen',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
         // the website's mail log, its day counts and its mail templates: the admin's email settings
