@@ -1166,6 +1166,20 @@ final class Account extends Component
     }
 
     /**
+     * The shared dialog's `dismiss`: Escape, the backdrop or ✕ hid it in the browser, which sends the
+     * closed state (updatedDialogOpen) with this call at once, so a pending email change is dropped
+     * then and not at its expiry. Any other dialog is left to updatedDialogOpen. Not #[Renderless]:
+     * closing a passkey dialog may raise the toast, which is drawn outside the dialog.
+     */
+    public function dismissDialog(): void
+    {
+        $this->writable();
+        if ($this->dialog === 'email') {
+            $this->closeDialog();
+        }
+    }
+
+    /**
      * The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog or the
      * email change ends as «Hủy» would.
      */
@@ -1297,14 +1311,19 @@ final class Account extends Component
         if ($recovery) {
             // a recovery code was used up: the top bar's reminder may now ask for a new set
             $this->securityChanged($user);
-            $this->notify(__('admin.account.em_rc_used', ['count' => count($user->recoveryCodes())]));
         }
         $this->emailSentTo = (string) $change->newAddress($user, session()->getId());
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
         $this->focus('ac-em-code');
-        if ($change->sendCode($user, session()->getId(), toNew: true) !== EmailChange::SENT) {
-            $this->notify(__('admin.account.em_wait'), 'info');
+        $sent = $change->sendCode($user, session()->getId(), toNew: true) === EmailChange::SENT;
+        // one toast at a time: when the code must wait, the member still learns how many recovery codes are left
+        $said = array_filter([
+            $recovery ? __('admin.account.em_rc_used', ['count' => count($user->recoveryCodes())]) : '',
+            $sent ? '' : __('admin.account.em_wait'),
+        ]);
+        if ($said !== []) {
+            $this->notify(implode(' ', $said), $sent ? 'success' : 'info');
         }
     }
 

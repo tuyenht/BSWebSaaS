@@ -621,7 +621,7 @@ it('only lets support staff look: the email change is refused during a support s
         ->assertForbidden());
 
     expect($user->fresh()->getAttributes())->toBe($before)->and(emCodeMails($user->email))->toBe([]);
-})->with(['openEmailChange', 'startEmailChange', 'verifyEmailFactor', 'resendEmailCode', 'confirmEmailChange', 'backEmailChange', 'cancelEmailChange', 'toggleEmailRecovery']);
+})->with(['openEmailChange', 'startEmailChange', 'verifyEmailFactor', 'resendEmailCode', 'confirmEmailChange', 'backEmailChange', 'cancelEmailChange', 'toggleEmailRecovery', 'dismissDialog']);
 
 it('drops a change half an hour after it began, however often its code was sent again', function (): void {
     $user = emMember();
@@ -900,6 +900,24 @@ it('says how many recovery codes are left once one passed the second step, then 
     });
 });
 
+it('still says how many recovery codes are left when the code to the new address must wait', function (): void {
+    $user = emWithApp(emMember());
+    $codes = $user->two_factor_recovery_codes;
+    $new = emNewAddress();
+    foreach (range(1, EmailChange::MAX_SENDS_PER_HOUR_PER_ADDRESS) as $_) {
+        RateLimiter::hit('email-change-send-to:new:'.sha1($new), 3600);
+    }
+
+    app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+        ->call('startEmailChange')->call('toggleEmailRecovery')
+        ->set('emailFactorCode', $codes[0])->call('verifyEmailFactor')
+        ->assertHasNoErrors()->assertSet('emailStep', 3)
+        ->assertSee('Đã dùng 1 mã khôi phục — còn '.(count($codes) - 1).' mã.')
+        ->assertSee('Vừa gửi mã xong. Đợi một chút rồi bấm Gửi lại mã.'));
+
+    expect(emCodeMails($new))->toBe([]);
+});
+
 it('goes back to step 1 from steps 2 and 3, keeping the new address and clearing the password', function (): void {
     $user = emMember();
     $new = emNewAddress();
@@ -934,9 +952,15 @@ it('drops the pending change however the dialog closes: «Hủy», Escape or ✕
             ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
         expect(Cache::get('email-change:'.$user->id))->toBeNull();
 
-        // Escape, the backdrop or ✕ close it in the browser; the server reads that with the next request
-        $start()->set('dialogOpen', false)
-            ->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
+        // Escape, the backdrop or ✕ hide it in the browser, which sends the closed state with the
+        // modal's dismiss call in one request at once
+        $start()->update(calls: [['method' => 'dismissDialog', 'params' => [], 'path' => '']], updates: ['dialogOpen' => false])
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
+        expect(Cache::get('email-change:'.$user->id))->toBeNull();
+
+        // the dismiss call alone cancels too, whatever the open state reads on the server
+        $start()->call('dismissDialog')
+            ->assertSet('dialogOpen', false)->assertSet('dialog', '')->assertSet('emailStep', 0)->assertSet('newEmail', '');
         expect(Cache::get('email-change:'.$user->id))->toBeNull();
 
         $this->travel(61)->seconds();
@@ -946,6 +970,37 @@ it('drops the pending change however the dialog closes: «Hủy», Escape or ✕
     });
 
     expect($user->fresh()->email)->toBe($new);
+});
+
+it('has the shared dialog call the server as soon as ✕, Escape or the backdrop hides it', function (): void {
+    $view = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/account.blade.php'));
+
+    expect($view)->toContain('<x-bs-admin::modal model="dialogOpen" dismiss="dismissDialog"');
+});
+
+it('leaves any other dialog to its own close when the shared dialog is dismissed', function (): void {
+    $user = emMember();
+
+    app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openDialog', 'enable')->assertSet('dialog', 'enable')
+        ->call('dismissDialog')->assertSet('dialog', 'enable')->assertSet('dialogOpen', true));
+});
+
+it('puts a code error in as a new node in place of the hint, so it is announced', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emPage($user)->call('openEmailChange')->set('newEmail', $new)->set('emailPassword', 'old-password-123')
+            ->call('startEmailChange')->assertSet('emailStep', 2);
+        expect(emTag($page, 'ac-em-f-h'))->toContain('wire:key="ac-em-f-hint"')->not->toContain('role="alert"');
+        $page->set('emailFactorCode', '12')->call('verifyEmailFactor');
+        expect(emTag($page, 'ac-em-f-h'))->toContain('wire:key="ac-em-f-error"')->toContain('role="alert"');
+
+        $page->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor')->assertSet('emailStep', 3);
+        expect(emTag($page, 'ac-em-code-h'))->toContain('wire:key="ac-em-code-hint"')->not->toContain('role="alert"');
+        $page->set('emailCode', '12')->call('confirmEmailChange');
+        expect(emTag($page, 'ac-em-code-h'))->toContain('wire:key="ac-em-code-error"')->toContain('role="alert"');
+    });
 });
 
 it('draws «Đổi email» disabled, with the reason, while support staff are signed in for a member', function (): void {

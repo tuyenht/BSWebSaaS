@@ -868,7 +868,7 @@
     </div>
 
     {{-- turn two-factor on · regenerate codes · turn it off · unlink a provider · add, rename or remove a passkey · change the sign-in email --}}
-    <x-bs-admin::modal model="dialogOpen" size="md" :close-label="__('admin.close')">
+    <x-bs-admin::modal model="dialogOpen" dismiss="dismissDialog" size="md" :close-label="__('admin.close')">
         <x-slot:heading>
             @if ($dialog === 'enable')
                 {{ $t('dlg_enable_title') }}
@@ -1010,10 +1010,11 @@
                                wire:model="emailFactorCode" wire:keydown.enter="verifyEmailFactor"
                                @error('emailFactorCode') aria-invalid="true" @enderror aria-describedby="ac-em-f-h">
                     @endif
+                    {{-- hint and error carry their own wire:key: the error goes in as a new node, so its role="alert" is read out --}}
                     @error('emailFactorCode')
-                        <p class="ac-err" id="ac-em-f-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <p class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
                     @else
-                        <p class="ac-hint" id="ac-em-f-h">{{ $emailFactor === 'app' ? ($emRecovery ? $t('em_rc_hint') : $t('em_app_hint')) : $t('em_mail_hint') }}</p>
+                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">{{ $emailFactor === 'app' ? ($emRecovery ? $t('em_rc_hint') : $t('em_app_hint')) : $t('em_mail_hint') }}</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1036,9 +1037,9 @@
                            wire:model="emailCode" wire:keydown.enter="confirmEmailChange"
                            @error('emailCode') aria-invalid="true" @enderror aria-describedby="ac-em-code-h">
                     @error('emailCode')
-                        <p class="ac-err" id="ac-em-code-h" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                        <p class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error" role="alert"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
                     @else
-                        <p class="ac-hint" id="ac-em-code-h">{{ $t('em_mail_hint') }}</p>
+                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">{{ $t('em_mail_hint') }}</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
