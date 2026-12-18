@@ -31,7 +31,9 @@ it('draws an icon at the size its caller names, and at 20px only when none is na
     // two single-class size rules on one icon: the later one in the built CSS wins, whatever the caller asked
     expect(array_values(array_filter($classes, fn (string $c): bool => str_starts_with($c, 'size-'))))->toBe([$expected]);
 })->with([
+    'no class at all' => ['', 'size-5'],
     'no size named' => ['shrink-0', 'size-5'],
+    'an important size, which wins over the default anyway' => ['!size-4', 'size-5'],
     'a smaller size' => ['mt-0.5 size-4 shrink-0', 'size-4'],
     'the text-size token' => ['size-ic-sm', 'size-ic-sm'],
     'a size in em' => ['size-[1.15em] shrink-0', 'size-[1.15em]'],
