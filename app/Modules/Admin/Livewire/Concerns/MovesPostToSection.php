@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Concerns;
+
+use App\Modules\Admin\Support\Entries\PostCategoryChoices;
+use App\Modules\Cms\Actions\MoveEntryToSection;
+use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Workflow\Exceptions\InvalidTransitionException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Js;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * «Chuyển sang mục khác…» in the post editor's ⋮ (board 07): one saved post moves to another content
+ * section, under a main category of it (MoveEntryToSection does the move and every check on the
+ * stored post; the form's unsaved text is not part of it). What the dialog offers is read only when
+ * it opens (moveChoices), so drawing the editor costs nothing more. A refusal is put under `move`,
+ * in the plain sentence of its reason, for the dialog «Chưa chuyển được»; a move that went through
+ * opens the post's editor again (its section is read from the stored post), saying where it went.
+ */
+trait MovesPostToSection
+{
+    /**
+     * What the dialog offers, read from MoveEntryToSection itself so it offers only what the move takes.
+     * When this member may not move this post anywhere (refusalFor), no targets but the reason key and
+     * its sentence. Otherwise the sections the move takes this member's post into (openSections: the
+     * website's post sections it shows now, and where an approval workflow governs one, only with a
+     * send-for-review move the member's role holds and none of the move's refusals there — one workflow
+     * read per section) but its own, each
+     * with the categories it may be filed under there, by key, and for a member limited to some
+     * categories only those inside their limits. Nothing for a post not saved yet.
+     *
+     * @return array{refused: ?string, why: ?string, targets: list<array{key: string, label: string, categories: list<array{ulid: string, label: string, root: bool}>}>}
+     */
+    public function moveChoices(): array
+    {
+        if ($this->ulid === null) {
+            return ['refused' => null, 'why' => null, 'targets' => []];
+        }
+        $entry = $this->resolveOrFail($this->ulid);
+        $this->authorize('update', $entry);
+        $user = $this->user();
+        $move = app(MoveEntryToSection::class);
+        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+        $refused = $move->refusalFor($entry, $user);
+        if ($refused !== null) {
+            return ['refused' => $refused, 'why' => $this->moveRefusal($refused, '', $this->choices(), $from, ''), 'targets' => []];
+        }
+        $scopes = app(CategoryScopes::class);
+        // the same answers the move gives: its target check, and fileUnder category by category
+        $open = $move->openSections($entry, $user, $this->locale);
+        $offered = static fn (string $key): bool => in_array($key, $open, true);
+        $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
+
+        return ['refused' => null, 'why' => null, 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
+    }
+
+    /**
+     * Move the saved post to the section with key $section, filed under the category with key $category
+     * as its main one (a key moveChoices gave; an id is never taken). Both are client-sent: the action
+     * judges them against the website's own sections and categories, and the member's rights at the
+     * post and at the target, under the post's row lock.
+     */
+    public function moveToSection(string $section, string $category): void
+    {
+        $this->resetErrorBag('move');
+        if ($this->ulid === null) {
+            $this->refuseMove(Cast::string(__('entries.move.err_not_post')));
+
+            return;
+        }
+        $entry = Entry::withTrashed()->where('ulid', $this->ulid)->first();
+        if ($entry === null) {
+            $this->staleRow();
+
+            return;
+        }
+        $this->authorize('update', $entry);
+
+        $choices = $this->choices();
+        $from = app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+        if ($section === '' || mb_strlen($section) > 64) {
+            $this->refuseMove(Cast::string(__('entries.move.err_section_unavailable')));
+
+            return;
+        }
+        // a key of this website's post categories only: another website's key, or anything else, is never found
+        $id = $choices->idOf($category);
+        $target = $id !== null ? Taxonomy::query()->whereKey($id)->where('vocabulary', 'post_cat')->first() : null;
+        if (! $target instanceof Taxonomy) {
+            $this->refuseMove(Cast::string(__('entries.move.err_category_invalid')));
+
+            return;
+        }
+
+        try {
+            $moved = app(MoveEntryToSection::class)->handle($entry, $section, $target, $this->user(), $this->locale);
+        } catch (EntryMoveRejectedException $e) {
+            $this->refuseMove($this->moveRefusal($e->reason, $e->path, $choices, $from, $section));
+
+            return;
+        } catch (AuthorizationException $e) {
+            $this->refuseMove($e->getMessage() !== '' ? $e->getMessage() : Cast::string(__('entries.move.err_forbidden')));
+
+            return;
+        } catch (InvalidTransitionException) {
+            $this->refuseMove($this->moveRefusal('target_forbidden', '', $choices, $from, $section));
+
+            return;
+        } catch (ValidationException $e) {
+            // a live post into the «Văn bản» section without a document's facts says which ones
+            $this->refuseMove(Cast::string($e->validator->errors()->first() ?: __('entries.move.err_forbidden')));
+
+            return;
+        } catch (ModelNotFoundException) {
+            $this->staleRow();
+
+            return;
+        }
+
+        $label = $choices->sectionLabel($moved->section) ?? $moved->section;
+        $words = [Cast::string(__('entries.move.done', [
+            'section' => $label,
+            'category' => $choices->isSectionRoot($moved->categoryId) ? $label : ($choices->name($moved->categoryId) ?? ''),
+        ]))];
+        if ($moved->routesMoved > 0) {
+            $words[] = Cast::string(__('entries.move.done_address'));
+        }
+        if ($moved->submitted) {
+            $words[] = Cast::string(__('entries.move.done_pending'));
+        }
+        $this->skipRender();
+        $this->js('window.bsLeaveTo('.Js::encode($this->editUrl($entry)).', '.Js::encode(['text' => implode(' ', $words)]).')');
+    }
+
+    /** The sentence of a refused move's reason key, naming the section (or the address) it is about where the reason does. */
+    private function moveRefusal(string $reason, string $path, PostCategoryChoices $choices, ?string $from, string $to): string
+    {
+        return Cast::string(match ($reason) {
+            'source_governed' => __('entries.move.err_source_governed', ['section' => $choices->sectionLabel($from) ?? $this->listLabel]),
+            'target_forbidden' => __('entries.move.err_target_forbidden', ['section' => $choices->sectionLabel($to) ?? $to]),
+            'path_taken' => __('entries.move.err_path_taken', ['path' => $path]),
+            'outside_limits' => app(CategoryScopes::class)->refusal($this->user()),
+            'languages_live' => __('entries.move.err_languages_live', ['section' => $choices->sectionLabel($to) ?? $to]),
+            'section_unavailable', 'category_invalid', 'not_post', 'trashed', 'approved_later', 'change_open' => __('entries.move.err_'.$reason),
+            default => __('entries.move.err_forbidden'),
+        });
+    }
+
+    /** A refused move: its sentence under `move`, for the dialog «Chưa chuyển được»; nothing changed. */
+    private function refuseMove(string $why): void
+    {
+        $this->addError('move', $why);
+    }
+}

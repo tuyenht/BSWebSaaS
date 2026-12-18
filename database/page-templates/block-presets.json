@@ -42,27 +42,35 @@
           "media": "sl-s1"
          },
          "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
-         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng."
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s2"
          },
          "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
-         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng."
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         },
         {
          "image_url": {
           "media": "sl-s3"
          },
          "heading": "CAM KẾT CHẤT LƯỢNG",
-         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi."
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi.",
+         "cta_label": "Liên hệ tư vấn",
+         "cta_url": "/lien-he",
+         "cta2_label": "Xem dịch vụ",
+         "cta2_url": "/dich-vu"
         }
        ],
-       "cta_label": "Liên hệ tư vấn",
-       "cta_url": "/lien-he",
-       "cta2_label": "Xem dịch vụ",
-       "cta2_url": "/dich-vu",
        "autoplay": 6,
        "overlay": 60
       }

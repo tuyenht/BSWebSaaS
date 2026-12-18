@@ -4,7 +4,8 @@
      host drawing it a second time gives $idp, a prefix that keeps every id on the page unique. Takes $i,
      $block, $blocks, $schemas, $looks, $blockImageUrls and $goneProducts from the host.
      Every field reads its label (PropLabel: never the prop's own name, board 27); a list's items are
-     cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head; a full list says so
+     cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head (each card names its
+     place, data-pb-item: a slider's card chosen here shows that slide in the builder's page); a full list says so
      in place of «Thêm mục»; a «Số liệu» item draws its fields by kind (StatItemForm); a grid's category
      is chosen from the site's categories (CategoryPicker), never typed. With $grouped (the builder's
      panel) the fields go in board 27's groups (FieldGroups); the inputs are the same either way. --}}
@@ -79,7 +80,7 @@
                         $itemHead = $itemName !== '' ? $itemName : __('entries.item_n', ['n' => $j + 1]);
                         $stat = $isStat && is_array($item) ? \App\Modules\Admin\Support\Builder\StatItemForm::describe($item) : null;
                     @endphp
-                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}">
+                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}">
                         <div class="flex min-w-0 items-center gap-1">
                             <span class="min-w-0 flex-1 truncate text-sm font-semibold text-text-strong" title="{{ $itemHead }}">{{ $itemHead }}</span>
                             <button type="button" class="inline-flex size-11 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40" wire:click="moveItemUp({{ $i }}, '{{ $prop }}', {{ $j }})" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
