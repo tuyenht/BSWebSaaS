@@ -500,9 +500,10 @@ it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choic
             'formats' => ['jpg' => 1, 'png' => 1, 'webp' => 0, 'gif' => 0, 'pdf' => 1],
             'uses' => ['used' => 1, 'unused' => 0],
         ]);
-        // shown beside each choice in the Filter sheet
+        // shown beside each choice in the Filter sheet; a choice with no file under the other conditions is not offered
         $countAfter = fn (string $label, string $n): string => '/>'.preg_quote(e($label), '/').'<\/span>\s*(?:<!--.*?-->\s*)*<span class="shrink-0 text-small font-normal text-text-muted">'.$n.'<\/span>/';
-        expect($page->html())->toMatch($countAfter(__('media.lib.kind_pdf'), '0'))
+        expect($page->html())->not->toMatch($countAfter(__('media.lib.kind_pdf'), '\d+'))
+            ->toMatch($countAfter(__('media.lib.kind_img'), '1'))
             ->toMatch($countAfter('JPG', '1'))
             ->toMatch($countAfter(__('media.lib.use_used'), '1'));
 

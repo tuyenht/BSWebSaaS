@@ -411,3 +411,16 @@ it('opens one entry from a link, and ignores a link to nothing', function (): vo
     Livewire::actingAs(auditOperator('support'))->withQueryParams(['open' => (string) $row->id])->test(Index::class)
         ->assertSet('open', '');
 });
+
+it('keeps the sheet checkbox in step with the support filter when it is cleared from its chip or from «Bỏ lọc»', function (): void {
+    $ticked = fn ($page): bool => (bool) preg_match('/<input[^>]*wire:model\\.live="support"[^>]*\\schecked/', $page->html());
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)->set('support', true);
+
+    expect($page->get('support'))->toBeTrue()->and($ticked($page))->toBeTrue();
+
+    $page->call('clearSupport');
+    expect($page->get('support'))->toBeFalse()->and($ticked($page))->toBeFalse();
+
+    $page->set('support', true)->call('clearFilters');
+    expect($page->get('support'))->toBeFalse()->and($ticked($page))->toBeFalse();
+});

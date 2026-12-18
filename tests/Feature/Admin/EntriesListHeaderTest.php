@@ -650,7 +650,7 @@ describe('shared parts', function (): void {
 
         expect($html)->not->toContain('data-fsec="status"')
             ->and($html)->toContain('data-fsec="when"')
-            ->and($html)->toContain('<legend data-sec="status"')
+            ->and($html)->toContain('data-sec="status"')
             ->and($html)->toContain('data-fsheet="status"')
             ->and($html)->toMatch('/class="[^"]*min-\[900px\]:hidden[^"]*" data-fsheet="status"/')
             ->and($html)->toContain('Theo ngày đăng')

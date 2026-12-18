@@ -10,11 +10,15 @@
     'opens' => 'dropdown',
     'tally' => null,
     'look' => 'pill',
+    'rowFrom' => 'screen',
 ])
 @php
     // The filters of a record list (canvas [data-lf] / .lf-* / .ql-pop, K69 + K46), two surfaces from one list of sections:
     // - From 900px (K69 moved it from 1024, as board 05 draws it): one light button per section (icon + name + ▾; tinted pill, outlined in the accent colour while it
     //   filters or is open), each opening that section's own small panel.
+    //   They stand on one line with the search and the Sort / Cột buttons: the ones with no room left (from the last one,
+    //   in `rank` order) go into the one button, which then shows as «Lọc thêm»; with room for all it is not there.
+    //   resources/js/admin-list-tools.js measures it, after every live update and whenever a size changes.
     // - Below 900px: one "Lọc" button (with how many conditions are on) opening the Filter sheet from the bottom of the
     //   screen (on most lists a dropdown panel under the button instead: $opens): "Bộ lọc" + ✕, every section,
     //   [Bỏ lọc] [Xem N …]. Status groups come first when the list has them (they
@@ -32,6 +36,13 @@
     //            which have their own row from 900px; "Hiện trên thẻ"). class: added to the section and its jump
     //            button in the sheet, and to its own button from 900px, to show it only at some widths (the groups:
     //            `min-[900px]:hidden`; the media library's «Thư mục» while its folder column is hidden).
+    //            rank: the section's place on the row (lowest first; the sheet keeps the order given).
+    //            toggle: array{call: string, on: bool, label: string} — an on/off filter in place of options: a pressed
+    //            button on the row and a checkbox row in the sheet, the first running the host's
+    //            public method `call`, the second bound to its property `model`.
+    //            keep_empty: also offer the options with nothing in them (a place to go to, such as a folder). Otherwise
+    //            an option whose count is 0 is left out unless it is chosen (Support\FilterChoices); the status groups
+    //            (sheet) always show in full.
     //            action: array{label: string, icon: string, call: string} — one row under the section's options in the
     //            sheet only, in the accent colour, that closes the sheet and runs the host's public method `call` (the
     //            media library's «Quản lý thư mục»).
@@ -62,6 +73,8 @@
     //            board's plain .sx-btn, as board 15 draws «Liên hệ đã nhận»: slightly rounded corners, the field edge on
     //            the card fill, a light grey on hover). Either way a section that filters, or whose panel is open, is
     //            outlined in the accent colour, and the «Lọc» button below 900 stays a pill.
+    // $rowFrom: the width the section buttons stand on the row from — 'screen' (default: a 900px screen) or 'list' (a list
+    //            at least 40rem wide, measured on the host's @container/lt, as boards 05 and 08 draw it).
     //
     // Keyboard: opening focuses the first option; Esc or a click outside closes and focus returns to the button; Tab
     // stays inside the sheet.
@@ -73,9 +86,8 @@
     $hideWide = $splitAt['wide'] ?? 'max-[899.98px]:hidden';
     $hideNarrow = $splitAt['narrow'] ?? 'min-[900px]:hidden';
     $oneAt = $splitAt['one'] ?? null;
-    // the width from which the «Lọc» button opens a panel under it rather than the sheet (null: always the sheet)
-    $panelFrom = $opens === 'sheet' ? ($oneAt === null ? null : 900) : 0;
-    $wideP = fn (string $classes): string => $panelFrom === 900 ? $classes : '';
+    // the width from which the «Lọc» button opens a panel under it rather than the sheet
+    $panelFrom = $opens === 'sheet' ? 900 : 0;
     $badge = 'inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-caption font-bold leading-5 text-white';
     // stable across renders: a live update that renamed the radio groups could drop the checked state and focus
     $uid = substr(md5(implode('|', array_map(fn (array $s): string => $s['key'].':'.$s['model'], $sections))), 0, 8);
@@ -85,14 +97,29 @@
     $tallyJs = $tally === null ? '' : "if (on) { if (! this.\$wire.{$tally}) this.\$wire.\$set('{$tally}', true); return; }"
         ." setTimeout(() => { const host = this.\$root.closest('.list-filters'); if (host && ! [...host.querySelectorAll('[data-lf-host]')].some((el) => window.Alpine.\$data(el).open)) this.\$wire.\$set('{$tally}', false, false); });";
     $fmt = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
+    $moreLabel = __('admin.list.filter_more');
+    // the buttons' turning point: the host's list width, or the screen's
+    $secAt = $rowFrom === 'list' ? '@min-[40rem]/lt:block' : 'min-[900px]:block';
+    $oneOff = $rowFrom === 'list' ? '@min-[40rem]/lt:hidden' : 'min-[900px]:hidden';
     $view = [];
     foreach ($sections as $section) {
+        if ($section['toggle'] ?? null) {
+            $view[] = $section + ['multiple' => true, 'on' => $section['toggle']['on'], 'all' => ! $section['toggle']['on'], 'options' => [],
+                'summary' => $section['toggle']['on'] ? $section['toggle']['label'] : __('admin.list.all'), 'suffix' => ''];
+
+            continue;
+        }
         $multiple = $section['multiple'] ?? false;
         $value = $section['value'] ?? null;
         $default = (string) ($section['default'] ?? ($multiple ? '' : ($section['options'][0]['value'] ?? '')));
         $chosen = array_map('strval', is_array($value) ? $value : ($value === null || $value === '' ? [] : [$value]));
         if (! $multiple && $chosen === []) {
             $chosen = [$default];
+        }
+        if (! ($section['sheet'] ?? false) && ! ($section['keep_empty'] ?? false)) {
+            $left = \App\Modules\Admin\Support\FilterChoices::withResults($section['options'], [...$chosen, $multiple ? null : $default]);
+            // with nothing left to offer it keeps them all: a section never empties, or goes, under the member's hand
+            $section['options'] = $left === [] ? $section['options'] : $left;
         }
         // a chosen value missing from the options (a stale link, a removed tag) is still named, by its raw value
         $optionLabels = array_column($section['options'], 'label', 'value');
@@ -117,6 +144,8 @@
             },
         ];
     }
+    $onRow = array_filter($view, fn (array $s): bool => ! ($s['sheet'] ?? false));
+    usort($onRow, fn (array $a, array $b): int => ($a['rank'] ?? 50) <=> ($b['rank'] ?? 50));
     $pill = 'hit-area group inline-flex min-h-control items-center gap-1.5 rounded-full border px-3.5 text-body font-medium transition-colors any-pointer-coarse:min-h-hit aria-expanded:border-primary-text aria-expanded:bg-primary/12 aria-expanded:text-primary-text';
     $pillState = fn (bool $on): string => $on ? 'border-primary-text bg-primary/12 text-primary-text' : 'border-transparent bg-primary/7 text-text hover:bg-primary/12';
     $outline = $look === 'outline';
@@ -124,19 +153,46 @@
     $secState = fn (bool $on): string => $outline && ! $on ? 'border-border-input bg-surface text-text hover:bg-surface-hover hover:text-text-strong' : $pillState($on);
     $pillIcon = fn (bool $on): string => 'size-4 shrink-0 group-aria-expanded:text-primary-text '.($on ? 'text-primary-text' : 'text-text-muted');
 @endphp
-<div {{ $attributes->merge(['class' => 'list-filters flex min-w-0 shrink-0 flex-wrap items-center gap-2']) }}>
-    @foreach (array_filter($view, fn (array $s): bool => ! ($s['sheet'] ?? false)) as $section)
+<div {{ $attributes->merge(['class' => 'list-filters flex min-w-0 shrink-0 flex-wrap items-center gap-2', 'data-row-from' => $oneAt === null ? $rowFrom : 'split']) }}
+     x-data="{
+         stopMorph: null,
+         ro: null,
+         fit() { window.bsListTools?.fit(this.$root); },
+         // the row's own room, and each button: a larger text size widens the buttons without changing the row
+         watch() { this.ro ??= new ResizeObserver(() => this.fit()); this.ro.disconnect(); [this.$root.parentElement, this.$root, ...this.$root.children].forEach((el) => this.ro.observe(el)); },
+         destroy() { this.stopMorph?.(); this.ro?.disconnect(); },
+     }"
+     x-init="$nextTick(() => { watch(); fit(); }); try { stopMorph = $wire.interceptMessage(({ onSuccess }) => onSuccess(({ onMorphed }) => onMorphed(() => { watch(); fit(); }))); } catch (e) {}">
+    @foreach ($onRow as $section)
+        @if ($section['toggle'] ?? null)
+            <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim($section['class'] ?? '') }}" data-guide="{{ $section['key'] }}" data-lf-sec x-data="{ open: false }">
+                <button type="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}" aria-pressed="{{ $section['on'] ? 'true' : 'false' }}"
+                        wire:click="{{ $section['toggle']['call'] }}" class="{{ $secPill }} {{ $secState($section['on']) }}">
+                    @if ($section['icon'] ?? null)
+                        <x-bs-admin::icon :name="$section['icon']" class="{{ $pillIcon($section['on']) }}" />
+                    @endif
+                    <span>{{ $section['toggle']['label'] }}</span>
+                </button>
+            </div>
+            @continue
+        @endif
         {{-- data-guide: a screen's guide step «Lọc» points at the first one shown (below 900, the «Lọc» button) --}}
-        <div class="relative hidden shrink-0 min-[900px]:block {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host
+        <div wire:key="{{ $panelId }}-btn-{{ $section['key'] }}" class="relative hidden shrink-0 {{ $secAt }} {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-sec
              x-data="{
                  open: false,
                  tally(on) { {{ $tallyJs }} },
                  show() { this.open = true; this.tally(true); this.whenShown(() => { this.place(); (this.$refs.panel.querySelector('input:checked') || this.$refs.panel.querySelector('input'))?.focus(); }); },
-                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); },
+                 hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); this.$nextTick(() => {
+                     const row = this.$root.closest('.list-filters');
+                     window.bsListTools?.fit(row);
+                     // the row may have moved this button into «Lọc thêm»: the focus goes there, never to the page
+                     if (back && ! this.$refs.button.getClientRects().length) row?.querySelector('[data-lf]')?.focus();
+                 }); },
                  // x-show reveals the panel a moment after open turns true, so wait until it is on screen
                  whenShown(fn, tries = 20) { this.$refs.panel.getClientRects().length || ! tries ? fn() : setTimeout(() => this.whenShown(fn, tries - 1), 16); },
-                 place() { const p = this.$refs.panel; p.style.insetInlineStart = ''; const over = p.getBoundingClientRect().right - (window.innerWidth - 8); if (over > 0) p.style.insetInlineStart = -over + 'px'; },
+                 place() { window.bsListTools?.place(this.$refs.panel); },
              }"
+             @resize.window="open && (! $refs.button.getClientRects().length ? hide(false) : place())"
              @keydown.escape.prevent.stop="hide()"
              @click.outside="hide(false)"
              @focusout="if ($event.relatedTarget && ! $root.contains($event.relatedTarget)) hide(false)">
@@ -150,45 +206,44 @@
                 <span>{{ $section['label'] }}</span>
                 <x-bs-admin::icon name="chevron-down" class="{{ $pillIcon($section['on']) }}" />
             </button>
-            <div x-show="open" x-cloak x-ref="panel" id="lfs-{{ $uid }}-{{ $section['key'] }}" role="group" aria-label="{{ $section['label'] }}"
-                 class="absolute start-0 top-full z-60 mt-1.5 flex max-h-[min(27.5rem,70vh)] w-max min-w-60 max-w-[min(20rem,calc(100vw-2rem))] flex-col rounded-md border border-border bg-surface py-1 shadow-lg">
+            <div x-show="open" x-cloak x-ref="panel" data-lf-pop id="lfs-{{ $uid }}-{{ $section['key'] }}" role="group" aria-label="{{ $section['label'] }}"
+                 class="absolute start-0 top-full z-60 mt-1.5 flex max-h-[min(31rem,calc(100dvh-1.5rem))] w-max min-w-60 max-w-[min(20rem,calc(100vw-2rem))] flex-col rounded-md border border-border bg-surface py-1 shadow-lg">
                 <p class="m-0 flex flex-wrap items-baseline gap-x-2 px-4 pb-1 pt-2.5 text-small font-semibold text-text-strong">
                     <span>{{ $section['label'] }}</span>
                     <span class="font-normal text-text-muted">{{ __($section['multiple'] ? 'admin.list.choose_many' : 'admin.list.choose_one') }}</span>
                 </p>
-                <div class="min-h-0 overflow-y-auto overscroll-contain">
+                <div class="list-pop-scroll max-h-[min(25rem,60vh)] min-h-0 overflow-y-auto overscroll-contain py-0.5">
                     <x-bs-admin::filter-options :section="$section" :name="'lfs-'.$uid.'-'.$section['key']" />
                 </div>
                 @if ($section['reset'] ?? null)
-                    <div class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-3 pb-1 pt-2">
-                        <x-bs-admin::button size="sm" variant="ghost" color="secondary" wire:click="{{ $section['reset'] }}" :disabled="! $section['on']">{{ __('admin.list.reset_section') }}</x-bs-admin::button>
-                        <x-bs-admin::button size="sm" @click="hide()">{{ $results ?? __('admin.list.close_filters') }}</x-bs-admin::button>
+                    <div class="flex shrink-0 items-center gap-2 border-t border-border px-3 pb-1 pt-2">
+                        <x-bs-admin::button size="sm" variant="ghost" color="secondary" class="shrink-0 whitespace-nowrap" wire:click="{{ $section['reset'] }}" :disabled="! $section['on']">{{ __('admin.list.reset_section') }}</x-bs-admin::button>
+                        <x-bs-admin::button size="sm" class="flex-1 whitespace-nowrap" @click="hide()">{{ $results ?? __('admin.list.close_filters') }}</x-bs-admin::button>
                     </div>
                 @endif
             </div>
         </div>
     @endforeach
 
-    <div class="{{ trim('relative shrink-0 min-[900px]:hidden '.($oneAt ?? '')) }}" data-guide="filter-button" data-lf-host
+    <div class="{{ trim('relative shrink-0 '.$oneOff.' '.($oneAt ?? '')) }}" data-guide="filter-button" data-lf-host data-lf-one
          x-data="{
              open: false, cols: 1, cur: null, pin: null, prog: 0, wide: false,
              tally(on) { {{ $tallyJs }} },
              // two columns once the screen is at least 29 body-text widths wide; decided on opening and on resize only
-             // from 900 (a list that keeps this button there) a panel under the button: one column, nothing held
-             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.wide = {{ $panelFrom === 0 ? 'true' : "window.matchMedia('(min-width: 900px)').matches" }}; this.cols = ! this.wide && window.innerWidth / fs >= 29 ? 2 : 1; },
-             // below 900 the panel hangs from the end of the list's tool row, never wider than the row (the button
-             // may sit anywhere in it, or have wrapped to its start)
-             place() { const p = this.$refs.panel; p.style.insetInlineEnd = ''; p.style.maxWidth = ''; if (! this.wide || window.matchMedia('(min-width: 900px)').matches) return; const row = this.$root.closest('.list-filters')?.parentElement?.getBoundingClientRect(), lo = Math.max(8, row ? row.left : 0), hi = Math.min(window.innerWidth - 8, row ? row.right : window.innerWidth); p.style.maxWidth = (hi - lo) + 'px'; const r = p.getBoundingClientRect(), dx = Math.max(hi - r.right, lo - r.left); if (Math.abs(dx) > 0.5) p.style.insetInlineEnd = -dx + 'px'; },
+             // from 900 a panel under the button, nothing held: two columns for a list whose board draws the sheet, else one
+             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.wide = {{ $panelFrom === 0 ? 'true' : "window.matchMedia('(min-width: 900px)').matches" }}; this.cols = {{ $panelFrom === 0 ? 'false' : 'true' }} && window.innerWidth / fs >= 29 ? 2 : 1; },
+             place() { window.bsListTools?.place(this.$refs.panel); },
              show() { this.decide(); this.open = true; this.tally(true); this.whenShown(() => { this.place(); this.mark(); this.focusables().find((el) => this.$refs.scroll.contains(el))?.focus(); }); },
              hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); },
              // x-show reveals the sheet a moment after open turns true, so wait until it is on screen
              whenShown(fn, tries = 20) { this.$refs.panel.getClientRects().length || ! tries ? fn() : setTimeout(() => this.whenShown(fn, tries - 1), 16); },
-             // only the sections shown at this width (one may be hidden by its own class)
-             heads() { return [...this.$refs.scroll.querySelectorAll('legend[data-sec]')].filter((h) => h.getClientRects().length); },
-             go(k) { const h = this.heads().find((el) => el.dataset.sec === k), s = this.$refs.scroll; if (! h) return; this.prog = Date.now(); this.pin = k; s.scrollTop = Math.max(0, h.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop - 4); h.focus({ preventScroll: true }); this.cur = k; },
-             // the current section is the last whose heading has passed the top of the right column; a section reached by a
+             // only the sections shown at this width (one may be hidden by its own class); the block is measured, not its
+             // heading: a heading held at the top while its section scrolls reports where it is held, not its place
+             secs() { return [...this.$refs.scroll.querySelectorAll('[data-fsheet]')].filter((s) => s.getClientRects().length); },
+             go(k) { const sec = this.secs().find((el) => el.dataset.fsheet === k), s = this.$refs.scroll; if (! sec) return; this.prog = Date.now(); this.pin = k; s.scrollTop = Math.max(0, sec.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop); sec.querySelector('[data-sec]').focus({ preventScroll: true }); this.cur = k; },
+             // the current section is the last whose block has passed the top of the right column; a section reached by a
              // tap stays current until the user scrolls, since the last ones cannot scroll up to the top
-             mark() { if (Date.now() - this.prog > 250) this.pin = null; if (this.pin !== null) { this.cur = this.pin; return; } const top = this.$refs.scroll.getBoundingClientRect().top + 12, hs = this.heads(); let c = hs[0]?.dataset.sec ?? null; hs.forEach((h) => { if (h.getBoundingClientRect().top <= top) c = h.dataset.sec; }); this.cur = c; },
+             mark() { if (Date.now() - this.prog > 250) this.pin = null; if (this.pin !== null) { this.cur = this.pin; return; } const top = this.$refs.scroll.getBoundingClientRect().top + 12, all = this.secs(); let c = all[0]?.dataset.fsheet ?? null; all.forEach((s) => { if (s.getBoundingClientRect().top <= top) c = s.dataset.fsheet; }); this.cur = c; },
              focusables() { return [...this.$refs.panel.querySelectorAll('input:not([disabled]),button:not([disabled])')].filter((el) => el.getClientRects().length && ! (el.type === 'radio' && ! el.checked && this.$refs.panel.querySelector(`input[type=radio][name='${CSS.escape(el.name)}']:checked`))); },
              trap(e) { const f = this.focusables(); if (! f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (! e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } },
          }"
@@ -199,39 +254,40 @@
         <button type="button" x-ref="button" data-lf
                 @click="open ? hide() : show()"
                 :aria-expanded="open ? 'true' : 'false'" aria-controls="{{ $panelId }}"
-                @unless ($split) aria-label="{{ $name }}" title="{{ $name }}" @else title="{{ $label }}" @endunless
+                @unless ($split) aria-label="{{ $name }}" title="{{ $name }}" data-name="{{ $name }}" data-title="{{ $name }}" @else title="{{ $label }}" data-title="{{ $label }}" @endunless
+                data-more="{{ $moreLabel }}" data-more-on="{{ __('admin.list.filter_more_active') }}"
                 class="{{ $pill }} {{ $pillState($active > 0) }}">
             <x-bs-admin::icon name="ri-filter-3" class="{{ $pillIcon($active > 0) }}" />
             @unless ($split)
-                <span data-lf-text>{{ $label }}</span>
+                <span data-lf-text data-lf-t="one">{{ $label }}</span><span data-lf-text data-lf-t="more">{{ $moreLabel }}</span>
                 @if ($active > 0)
-                    <span class="{{ $badge }}">{{ $active }}</span>
+                    <span data-lf-n class="{{ $badge }}">{{ $active }}</span>
                 @endif
             @else
                 {{-- two counts: the name is the hidden text of the width in force (one of the two is display: none) --}}
-                <span data-lf-text aria-hidden="true">{{ $label }}</span>
+                <span data-lf-text data-lf-t="one" aria-hidden="true">{{ $label }}</span><span data-lf-text data-lf-t="more" aria-hidden="true">{{ $moreLabel }}</span>
                 <span class="sr-only {{ $hideWide }}">{{ $name }}</span>
                 <span class="sr-only {{ $hideNarrow }}">{{ $nameNarrow }}</span>
                 @if ($active > 0)
-                    <span data-lf-count class="{{ $badge }} {{ $hideWide }}" aria-hidden="true">{{ $active }}</span>
+                    <span data-lf-count data-lf-n class="{{ $badge }} {{ $hideWide }}" aria-hidden="true">{{ $active }}</span>
                 @endif
                 @if ($narrow > 0)
-                    <span data-lf-count-narrow class="{{ $badge }} {{ $hideNarrow }}" aria-hidden="true">{{ $narrow }}</span>
+                    <span data-lf-count-narrow data-lf-n class="{{ $badge }} {{ $hideNarrow }}" aria-hidden="true">{{ $narrow }}</span>
                 @endif
             @endunless
         </button>
 
         @if ($panelFrom !== 0)
-            <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)]{{ $wideP(' min-[900px]:hidden') }}" aria-hidden="true"></div>
+            <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)] min-[900px]:hidden" aria-hidden="true"></div>
         @endif
-        <div x-show="open" x-cloak x-ref="panel" id="{{ $panelId }}"
+        <div x-show="open" x-cloak x-ref="panel" data-lf-pop id="{{ $panelId }}"
              role="dialog" aria-modal="{{ $panelFrom === 0 ? 'false' : 'true' }}" :aria-modal="wide ? 'false' : 'true'" aria-labelledby="{{ $panelId }}-t"
              @keydown.tab="wide || trap($event)"
              @class([
                  'z-60 flex flex-col border-border bg-surface text-body shadow-lg',
                  'absolute end-0 top-full mt-1.5 max-h-[min(27.5rem,70vh)] w-[min(22.5rem,calc(100vw-2rem))] rounded-md border' => $panelFrom === 0,
                  'fixed inset-x-0 bottom-0 max-h-[75dvh] rounded-t-xl border-t' => $panelFrom !== 0,
-                 'min-[900px]:absolute min-[900px]:inset-x-auto min-[900px]:bottom-auto min-[900px]:end-0 min-[900px]:top-full min-[900px]:mt-1.5 min-[900px]:max-h-[min(27.5rem,70vh)] min-[900px]:w-[min(22.5rem,calc(100vw-2rem))] min-[900px]:rounded-md min-[900px]:border' => $panelFrom === 900,
+                 'min-[900px]:absolute min-[900px]:inset-x-auto min-[900px]:bottom-auto min-[900px]:end-0 min-[900px]:top-full min-[900px]:mt-1.5 min-[900px]:max-h-[min(38.75rem,calc(100dvh-8.75rem))] min-[900px]:w-[min(33.75rem,calc(100vw-3rem))] min-[900px]:rounded-md min-[900px]:border' => $panelFrom === 900,
              ])>
             <div @class([
                 'flex shrink-0 items-center gap-2 border-b border-border py-1 pe-1 ps-3.5',
@@ -247,12 +303,12 @@
             </div>
             <div class="flex min-h-0 flex-1">
                 <nav x-show="cols === 2" aria-label="{{ __('admin.list.filter_sections') }}"
-                     class="flex w-[min(16em,36%)] shrink-0 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain border-e border-border bg-surface-muted p-2">
+                     class="list-pop-scroll flex w-[min(16em,36%)] shrink-0 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain border-e border-border bg-surface-muted p-2">
                     @foreach ($view as $section)
                         @php $jump = \Illuminate\Support\Js::from($section['key']); @endphp
-                        <button type="button" @click="go({{ $jump }})" :aria-current="cur === {{ $jump }} ? 'true' : null"
+                        <button type="button" wire:key="{{ $panelId }}-nav-{{ $section['key'] }}" @click="go({{ $jump }})" :aria-current="cur === {{ $jump }} ? 'true' : null"
                                 aria-label="{{ __('admin.list.go_to_section', ['name' => $section['label']]) }}{{ $section['summary'] !== '' ? ': '.$section['summary'] : '' }}"
-                                class="group flex min-h-hit w-full flex-col items-start justify-center gap-0.5 rounded px-3 py-2 text-start transition-colors hover:bg-surface-hover aria-[current=true]:bg-primary/10 aria-[current=true]:font-semibold aria-[current=true]:text-primary-text {{ $section['class'] ?? '' }}">
+                                class="group flex min-h-hit w-full shrink-0 flex-col items-start justify-center gap-0.5 rounded px-3 py-2 text-start transition-colors hover:bg-surface-hover aria-[current=true]:bg-primary/10 aria-[current=true]:font-semibold aria-[current=true]:text-primary-text {{ $section['class'] ?? '' }}">
                             {{-- a section that filters carries an accent dot and its value in bold, so it reads as on without opening it --}}
                             <span class="min-w-0 max-w-full [overflow-wrap:anywhere]">{{ $section['label'] }}@if ($section['on'])<span data-on aria-hidden="true" class="ms-1.5 inline-block size-2 rounded-full bg-primary-text align-[0.125em]"></span>@endif</span>
                             @if ($section['summary'] !== '')
@@ -267,24 +323,33 @@
                         </button>
                     @endforeach
                 </nav>
-                <div x-ref="scroll" @scroll.passive="mark()" class="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-1">
+                <div x-ref="scroll" @scroll.passive="mark()" class="list-pop-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pb-1">
                     @foreach ($view as $section)
                         {{-- the divider sits on a wrapper: a fieldset's own top border is cut by its legend --}}
                         {{-- the divider sits under each section but the last, so a first section hidden at this width leaves none on top --}}
-                        <div class="border-border [&:not(:last-child)]:border-b {{ $section['class'] ?? '' }}" data-fsheet="{{ $section['key'] }}">
-                        <fieldset class="m-0 min-w-0 border-0 px-0 pb-2 pt-1">
-                            <legend data-sec="{{ $section['key'] }}" tabindex="-1" class="flex flex-wrap items-baseline gap-x-2 px-4 pb-1 pt-3 text-small font-semibold text-text-strong">
+                        <div wire:key="{{ $panelId }}-sheet-{{ $section['key'] }}" class="border-border [&:not(:last-child)]:border-b {{ $section['class'] ?? '' }}" data-fsheet="{{ $section['key'] }}" @if ($section['sheet'] ?? false) data-lf-only @endif>
+                        <div role="group" aria-labelledby="{{ $panelId }}-s-{{ $section['key'] }}" class="min-w-0 pb-2">
+                            <p id="{{ $panelId }}-s-{{ $section['key'] }}" data-sec="{{ $section['key'] }}" tabindex="-1" class="sticky top-0 z-1 m-0 flex flex-wrap items-baseline gap-x-2 bg-surface px-4 pb-1.5 pt-2.5 text-small font-semibold text-text-strong">
                                 <span>{{ $section['label'] }}@if ($section['suffix'] !== '')<span x-show="cols === 1" class="font-normal">{{ $section['suffix'] }}</span>@endif</span>
-                                <span class="font-normal text-text-muted">{{ __($section['multiple'] ? 'admin.list.choose_many' : 'admin.list.choose_one') }}</span>
-                            </legend>
-                            <x-bs-admin::filter-options :section="$section" :name="$panelId.'-'.$section['key']" />
+                                @unless ($section['toggle'] ?? null)
+                                    <span class="font-normal text-text-muted">{{ __($section['multiple'] ? 'admin.list.choose_many' : 'admin.list.choose_one') }}</span>
+                                @endunless
+                            </p>
+                            @if ($section['toggle'] ?? null)
+                                <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 px-4 py-1.5 text-body text-text hover:bg-surface-hover has-checked:font-bold any-pointer-coarse:min-h-menu-row-touch">
+                                    <input type="checkbox" wire:model.live="{{ $section['model'] }}" @checked($section['on']) class="size-4.5 shrink-0 accent-primary-text">
+                                    <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $section['toggle']['label'] }}</span>
+                                </label>
+                            @else
+                                <x-bs-admin::filter-options :section="$section" :name="$panelId.'-'.$section['key']" />
+                            @endif
                             @if ($section['action'] ?? null)
                                 <button type="button" wire:click="{{ $section['action']['call'] }}" @click="hide(false)"
                                         class="mt-1 flex min-h-menu-row w-full cursor-pointer items-center gap-2.5 border-t border-border ps-4 pe-4 text-start text-body font-semibold text-primary-text hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
                                     <x-bs-admin::icon :name="$section['action']['icon']" class="size-4.5 shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ $section['action']['label'] }}</span>
                                 </button>
                             @endif
-                        </fieldset>
+                        </div>
                         </div>
                     @endforeach
                 </div>
