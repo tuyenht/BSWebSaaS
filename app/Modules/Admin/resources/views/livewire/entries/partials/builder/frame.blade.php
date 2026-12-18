@@ -8,7 +8,7 @@
      token goes with it). wire:ignore: the frames keep their page across the editor's redraws. Takes
      $builder and $unit. --}}
 <div class="pb-center" x-ref="center">
-    <p class="pb-scl" x-ref="line" role="status" aria-live="polite" x-text="line"></p>
+    <p class="pb-scl" x-ref="line" role="status" aria-live="polite" x-text="line" x-show="! writing"></p>
     {{-- the chosen block's toolbar, «Lên», «Xuống», «Nhân bản», «Xóa» (asks first): at full size in the
          block's top right corner, following it (board 27:574, .pb3-itb: its buttons alone), gone while
          the block is out of view; drawn smaller, at its real size over the top right of the frame with
@@ -16,7 +16,7 @@
          its first button, goes back to the block's own button on the page. --}}
     {{-- the band itself is always laid out (no height): showing the toolbar never shifts the frame,
          and where the frame sits can be measured before the toolbar shows --}}
-    <div class="pb-btbw" x-ref="barw">
+    <div class="pb-btbw" x-ref="barw" x-show="! writing">
         <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
             <span class="pb-btb__n">
                 @foreach (array_unique(array_filter($pbIcons)) as $pbIcon)
@@ -41,7 +41,7 @@
             </span>
         </div>
     </div>
-    <div class="pb-clip" x-ref="stage" wire:ignore>
+    <div class="pb-clip" x-ref="stage" x-show="! writing" wire:ignore>
         <div class="pb-box">
             <div class="pb-chrome" x-show="device === 'desktop'" aria-hidden="true"><i></i><i></i><i></i><span>{{ $builder['address'] }}</span></div>
             <div class="pb-notch" x-show="device === 'phone'" style="display: none" aria-hidden="true"><span></span></div>
@@ -82,6 +82,8 @@
             </div>
         </div>
     </div>
+    {{-- «Soạn thảo»: the page's formatted text written in place of the page while it is open --}}
+    @include('admin::livewire.entries.partials.builder.prose')
     {{-- why the last change was refused (the page holds the most blocks, the most shared blocks): stays
          until closed or the next change goes through; drawn anew for each refusal (its key counts them),
          so the same reason closed once shows again when it is given again --}}

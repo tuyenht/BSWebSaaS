@@ -553,6 +553,15 @@ export function builder(cfg) {
         // the chosen block is scrolled into view on the next page drawn that holds it (after «Sửa nội
         // dung» on a block of the editor, or a block added from «Thêm Khối»)
         showNext: false,
+        // «Soạn thảo» (builder/prose) is in the middle column in place of the page, and its writing areas
+        // (proseAreas, admin-rich-editor.js, loaded the first time it opens)
+        writing: false,
+        pv: null,
+        pvFrom: null,
+        // opened from one block's «Mở trình soạn đầy đủ» (board 27 blockCtx): «Quay lại bố cục» shows and
+        // the bar's «Soạn thảo | Trình dựng» hides
+        pvCtx: false,
+        pvWait: null,
 
         init() {
             this.device = keptDevice();
@@ -621,6 +630,9 @@ export function builder(cfg) {
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);
             window.removeEventListener('bs-ref-placed', this._placed);
+            // closed first, so the last writing-area push cannot schedule a request on a component that is gone
+            this.open = false;
+            this.pvOff();
             if (typeof this._off === 'function') {
                 this._off();
             }
@@ -762,6 +774,7 @@ export function builder(cfg) {
             this.menu = false;
             this.refocus = null;
             this.showNext = false;
+            this.pvOff();
             this.pace.stop();
             document.documentElement.classList.remove('pb-lock');
             this.forms.sync(false);
@@ -881,7 +894,11 @@ export function builder(cfg) {
             this.forms.redrawn();
             if (this.open) {
                 this.keepRev();
-                this.load();
+                if (this.writing) {
+                    this.pvSync();
+                } else {
+                    this.load();
+                }
             }
         },
 
@@ -910,11 +927,15 @@ export function builder(cfg) {
         // (flush), a step of its own, never riding along with the next block change («Hoàn tác» would
         // take it back unsaid); the focus a block going in left for the next page is not taken back
         typed(e) {
+            // typing in a writing area of «Soạn thảo» is sent when the area is left (its field's own input)
+            if (typeof e?.target?.closest === 'function' && e.target.closest('[data-pv-area]')) {
+                return;
+            }
             this.refocus = null;
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
             }
-            if (this.open) {
+            if (this.open && !this.writing) {
                 this.pace.ask(DEBOUNCE, () => this.post());
             }
         },
@@ -1576,6 +1597,130 @@ export function builder(cfg) {
             this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
         },
 
+        // «Mở trình soạn đầy đủ» on a formatted-text block's panel: «Soạn thảo» in place of the page, the
+        // caret in that block's area (board 27 editProseFor). From the bar's «Soạn thảo» (no block, $i
+        // null) the focus stays on that button
+        async openProse(i, from = null) {
+            if (this.busy || this.writing) {
+                return;
+            }
+            await this.flush();
+            this.writing = true;
+            this.pvFrom = from;
+            this.pvCtx = Number.isInteger(i);
+            if (this.drawer) {
+                this.closeDrawer();
+            }
+            this.$nextTick(async () => {
+                await this.pvSync();
+                if (Number.isInteger(i)) {
+                    this.pv?.focus(i);
+                }
+            });
+        },
+
+        // the bar's «Soạn thảo | Trình dựng» (board 27 setTab): the focus stays on the button pressed
+        async mode(writing, el = null) {
+            if (writing) {
+                await this.openProse(null, el);
+            } else if (this.writing) {
+                this.pvFrom = el;
+                await this.closeProse();
+            }
+        },
+
+        // the writing areas follow the cards the editor drew
+        async pvSync() {
+            if (!this.writing) {
+                return;
+            }
+            if (!this.pv) {
+                // the writing engine is the shared frame's, loaded by app.js (admin-rich-editor.js)
+                this.pvWait ??= new Promise((done) => {
+                    document.dispatchEvent(new CustomEvent('bs-prose-areas', { detail: { root: this.$refs.prose, done } }));
+                });
+                const pv = await this.pvWait;
+                this.pvWait = null;
+                if (!this.writing) {
+                    pv.destroy();
+
+                    return;
+                }
+                // every caller that waited got the same engine; keep the first. (this.pv comes back
+                // wrapped by Alpine, so comparing it with pv would always differ.)
+                if (!this.pv) {
+                    this.pv = pv;
+                }
+
+                return;
+            }
+            this.pv.sync();
+        },
+
+        pvOff() {
+            this.writing = false;
+            this.pvCtx = false;
+            if (this.pv) {
+                // what was typed since the last blur goes into its field before the areas go
+                this.pv.flush();
+                this.pv.destroy();
+                this.pv = null;
+            }
+        },
+
+        // «Quay lại bố cục», or a layout block's card (board 27 pv.onEdit): back to the page, what was
+        // written sent first; from a card with that block chosen and shown
+        async closeProse(sel = null) {
+            if (!this.writing) {
+                return;
+            }
+            this.pv?.flush();
+            await this.flush();
+            // opened from the bar, a layout block's card puts the focus on that block, not back on the bar
+            const from = Number.isInteger(sel) && !this.pvCtx ? null : this.pvFrom;
+            this.pvFrom = null;
+            this.pvOff();
+            if (Number.isInteger(sel) && sel >= 0 && sel < this.liveCount()) {
+                this.sel = sel;
+                this.showNext = true;
+            }
+            this.$nextTick(() => {
+                this.fitFrame();
+                this.load();
+                const pick = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
+                (shownEl(from) ? from : shownEl(pick) ? pick : this.$refs.h1fo)?.focus();
+            });
+        },
+
+        // «Thêm đoạn văn bản»: a formatted-text block at the end of the page, chosen, the caret in it
+        async addProse() {
+            if (this.busy) {
+                return;
+            }
+            this.busy = true;
+            let at = null;
+            try {
+                this.pv?.flush();
+                await this.flush();
+                at = await this.$wire.addBlock(PROSE);
+            } catch (err) {
+                at = null;
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            if (!Number.isInteger(at)) {
+                return;
+            }
+            this.count = this.liveCount();
+            this.sel = at;
+            this.toast = { text: this.say('pv_added'), tone: 'success', seq: ++this.toastSeq };
+            this.$nextTick(async () => {
+                await this.pvSync();
+                this.pv?.focus(at);
+            });
+        },
+
         // «Thêm Khối»: the block goes at the end and is chosen, shown on the next page; a refused one (the
         // page holds the most blocks: the editor says why) or a lost call chooses nothing
         async add(type) {
@@ -1682,6 +1827,14 @@ export function builder(cfg) {
             }
             this.$nextTick(() => {
                 const n = this.liveCount();
+                // from a card of «Soạn thảo»: the focus stays in it, on «Quay lại bố cục» (or on the bar's
+                // «Soạn thảo» when it was opened from there)
+                if (this.writing) {
+                    const back = this.$refs.prose?.querySelector('[data-pv-back]');
+                    (shownEl(back) ? back : this.$refs.pvTab)?.focus();
+
+                    return;
+                }
                 if (fromBar) {
                     // on the page: the block that took its place (the next drawn page), or «Thêm khối vào cuối trang»
                     this.refocus = n > 0 ? { i: Math.min(i, n - 1), ins: false } : null;
@@ -1734,6 +1887,9 @@ export function builder(cfg) {
                 this.$refs.more?.focus();
             } else if (this.drawer) {
                 this.closeDrawer();
+            } else if (this.writing) {
+                // «Soạn thảo» steps back to the page, as «Quay lại bố cục» does
+                this.closeProse();
             } else if (this.sel !== null) {
                 if (fromPage) {
                     this.sel = null;
@@ -1802,7 +1958,7 @@ export function builder(cfg) {
                 return;
             }
             if (e.key === 'Escape' && !e.defaultPrevented) {
-                if (this.code || this.menu || this.drawer || this.sel !== null) {
+                if (this.code || this.menu || this.drawer || this.writing || this.sel !== null) {
                     e.preventDefault();
                 }
                 this.escape();
