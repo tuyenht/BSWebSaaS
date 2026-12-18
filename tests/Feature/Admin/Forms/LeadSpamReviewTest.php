@@ -43,6 +43,16 @@ function srForm(int $site = 1): Form
     return app(Tenancy::class)->enter($site, fn () => Form::query()->firstOrCreate(['key' => 'lien-he'], ['name' => ['vi' => 'Liên hệ'], 'status' => 'active']));
 }
 
+/** A lead in «Thư rác» as the filter left it, stored at $at, that raised no number (it came before the counter). */
+function srFiled(string $name, DateTimeInterface $at, int $site = 1): FormSubmission
+{
+    $form = srForm($site);
+
+    return app(Tenancy::class)->enter($site, fn () => $form->submissions()->create([
+        'name' => $name, 'data' => ['name' => $name], 'status' => 'spam', 'is_spam' => true, 'created_at' => $at, 'updated_at' => $at,
+    ]));
+}
+
 /** A lead sent through the form: the honeypot filled makes the filter file it as spam. */
 function srSubmit(string $name, bool $spam, int $site = 1): FormSubmission
 {
@@ -59,7 +69,8 @@ function srArrived(int $site = 1): int
 function srMember(string $permission = 'forms.manage', int $site = 1): User
 {
     $user = User::factory()->create();
-    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'admin', array_values(array_unique(['forms.view', $permission]))));
+    // one role per set of permissions: a role's permissions are the last ones granted with it
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, $permission === 'forms.manage' ? 'admin' : 'editor', array_values(array_unique(['forms.view', $permission]))));
 
     return $user->fresh() ?? $user;
 }
@@ -71,6 +82,18 @@ function srRowOrder(string $html): array
 
     return $m[1];
 }
+
+/** An amber count in the HTML (on the group, or with $onMore on «Khác»), with the words a screen reader hears after it. */
+function srAmber(int $n, bool $onMore = false): string
+{
+    $marks = '(?:<!--.*?-->)*'; // the block marks Livewire puts around each @if
+
+    return '/<span '.($onMore ? 'hidden data-review data-review-for="spam"' : '[^>]*?data-review (?!data-review-for)').'[^>]*>'.$n.$marks
+        .'<span class="sr-only"> '.preg_quote(e(__('leads.spam_unread_sr')), '/').'<\/span>'.$marks.'<\/span>/';
+}
+
+/** Whether any amber count is drawn (the group row's script names the attribute too, so only a tag counts). */
+const SR_ANY_AMBER = '/<span[^>]*\sdata-review[\s>]/';
 
 /** The HTML of one lead's row in the list. */
 function srRow(string $html, string $ulid): string
@@ -96,8 +119,8 @@ it('raises the website number for a lead the filter files as spam, never for a r
     $spam = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->where('name', 'SEO VIP 2026')->firstOrFail());
     app(Tenancy::class)->enter(1, function () use ($manager, $real, $spam): void {
         Livewire::actingAs($manager)->test(Inbox::class)
-            ->call('setStatus', $real->ulid, 'spam')
-            ->call('setStatus', $spam->ulid, 'read');
+            ->call('setStatus', $real->ulid, 'spam')->assertSet('toastMsg', __('leads.toast_spam'))
+            ->call('setStatus', $spam->ulid, 'read')->assertSet('toastMsg', __('leads.toast_not_spam'));
     });
     expect(srArrived())->toBe(2);
 });
@@ -108,7 +131,7 @@ it('shows nothing extra while no spam waits: no band, no amber count, «Thư rá
 
     app(Tenancy::class)->enter(1, function () use ($manager): void {
         $html = Livewire::actingAs($manager)->test(Inbox::class)->html();
-        expect($html)->not->toContain('data-state="spam-unread"')->not->toContain('data-review')
+        expect($html)->not->toContain('data-state="spam-unread"')->not->toMatch(SR_ANY_AMBER)
             ->and(srRowOrder($html))->toBe(['all', 'new', 'read', 'archived', 'spam', 'trash']);
     });
 });
@@ -124,7 +147,8 @@ it('counts the spam waiting per member: one opening «Thư rác» clears it for 
         foreach (['all', 'new'] as $tab) {
             $html = Livewire::actingAs($a)->withQueryParams(['status' => $tab])->test(Inbox::class)->assertSee($band)->assertSee(__('leads.spam_unread_go'))->html();
             expect(srRowOrder($html))->toBe(['all', 'new', 'spam', 'read', 'archived', 'trash'])
-                ->and($html)->toMatch('/<span[^>]*data-review[^>]*title="'.preg_quote(e(__('leads.spam_unread_title', ['n' => 2])), '/').'"[^>]*>2<\/span>/');
+                ->and($html)->toMatch('/<span[^>]*data-review[^>]*title="'.preg_quote(e(__('leads.spam_unread_title', ['n' => 2])), '/').'"/')
+                ->toMatch(srAmber(2));
         }
         // the band and the count stay off the other groups
         Livewire::actingAs($a)->withQueryParams(['status' => 'read'])->test(Inbox::class)->assertDontSee($band);
@@ -132,7 +156,7 @@ it('counts the spam waiting per member: one opening «Thư rác» clears it for 
         // «Xem Thư rác»: A opens the tab; the count and the band go, the tab goes back to its place
         $page = Livewire::actingAs($a)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee($band)->set('tab', 'spam')->assertDontSee($band);
         expect(srRowOrder($page->html()))->toBe(['all', 'new', 'read', 'archived', 'spam', 'trash'])
-            ->and($page->html())->not->toContain('data-review');
+            ->and($page->html())->not->toMatch(SR_ANY_AMBER);
         $page->set('tab', 'all')->assertDontSee($band);
         Livewire::actingAs($a)->withQueryParams(['status' => 'new'])->test(Inbox::class)->assertDontSee($band);
 
@@ -147,6 +171,40 @@ it('counts the spam waiting per member: one opening «Thư rác» clears it for 
     app(Tenancy::class)->enter(1, function () use ($a, $b): void {
         Livewire::actingAs($a)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 1]));
         Livewire::actingAs($b)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 3]));
+
+        // A takes an older one out of «Thư rác»: B has only two left to look at, A still the new one
+        $older = FormSubmission::query()->where('name', 'SEO VIP 2026')->firstOrFail();
+        Livewire::actingAs($a)->test(Inbox::class)->call('setStatus', $older->ulid, 'read')->assertSet('toastMsg', __('leads.toast_not_spam'));
+        Livewire::actingAs($b)->withQueryParams(['status' => 'all'])->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 2]));
+        expect(app(LeadSpamReview::class)->unread($a->id))->toBe(1)
+            ->and(app(LeadSpamReview::class)->unread($b->id))->toBe(2);
+    });
+});
+
+it('never counts past the leads the filter filed that sit in «Thư rác» now, however high the website\'s number', function (): void {
+    $a = srMember();
+    $b = srMember();
+    srSubmit('SEO VIP 2026', spam: true);
+    srSubmit('Nhận vay nhanh', spam: true);
+    // spam from long ago, purged or moved out since: the website's number is far past what «Thư rác» holds
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(LeadSpamReview::ARRIVED, 1530));
+    expect(srArrived())->toBe(1532);
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        // A never opened the tab; B opened it long ago (an old mark)
+        app(LeadSpamReview::class)->markSeen($b->id);
+        LeadSpamSeen::query()->where('user_id', $b->id)->update(['spam_seen_count' => 100]);
+        foreach ([$a, $b] as $member) {
+            expect(app(LeadSpamReview::class)->unread($member->id))->toBe(2);
+            $html = Livewire::actingAs($member)->test(Inbox::class)->assertSee(__('leads.spam_unread_band', ['n' => 2]))->html();
+            // «Khác» carries the count while «Thư rác» sits in its menu (hidden until the row measures), and
+            // the menu line reads «2 chưa xem lại»
+            expect($html)->toMatch(srAmber(2))->toMatch(srAmber(2, onMore: true))
+                ->toMatch('/<span class="shrink-0 text-small text-text-muted">'.preg_quote(e(__('leads.spam_unread_menu', ['n' => 2])), '/').'<\/span>/');
+        }
+        // a mark close to the website's number counts what came after it
+        LeadSpamSeen::query()->where('user_id', $b->id)->update(['spam_seen_count' => 1531]);
+        expect(app(LeadSpamReview::class)->unread($b->id))->toBe(1);
     });
 });
 
@@ -167,7 +225,7 @@ it('clears the count when the address opens «Thư rác» directly, and never go
 it('marks «Mới vào» only on the rows filed since the previous look, for that view', function (): void {
     $a = srMember();
     $old = srSubmit('SEO VIP 2026', spam: true);
-    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($old->id)->update(['created_at' => now()->subHour()]));
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($old->id)->update(['created_at' => now()->subHour(), 'updated_at' => now()->subHour()]));
 
     // the first look ever: everything the filter filed is new to this member
     app(Tenancy::class)->enter(1, function () use ($a, $old): void {
@@ -179,7 +237,7 @@ it('marks «Mới vào» only on the rows filed since the previous look, for tha
 
     // filed five minutes ago, after that look
     $new = srSubmit('Nhận vay nhanh', spam: true);
-    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($new->id)->update(['created_at' => now()->subMinutes(5)]));
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($new->id)->update(['created_at' => now()->subMinutes(5), 'updated_at' => now()->subMinutes(5)]));
     // a lead a member moved into spam is never «Mới vào»: the filter did not file it
     $moved = srSubmit('Khách thật', spam: false);
     app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($moved->id)->update(['status' => 'spam', 'created_at' => now()->subMinutes(5)]));
@@ -201,12 +259,58 @@ it('marks «Mới vào» only on the rows filed since the previous look, for tha
     });
 });
 
-it('cannot be told when the previous look was from the browser', function (): void {
+it('marks «Mới vào» on no more than the newest leads the member had not seen, a first look included', function (): void {
+    $a = srMember();
+    // two filed before the website kept its number (they raised nothing), then two the filter filed since
+    $before = [srFiled('Quảng cáo cũ', now()->subDays(2)), srFiled('Khuyến mãi cũ', now()->subDay())];
+    $since = [srSubmit('SEO VIP 2026', spam: true), srSubmit('Nhận vay nhanh', spam: true)];
+
+    app(Tenancy::class)->enter(1, function () use ($a, $before, $since): void {
+        expect(app(LeadSpamReview::class)->unread($a->id))->toBe(2);
+        $html = Livewire::actingAs($a)->test(Inbox::class)->set('tab', 'spam')->html();
+        foreach ($since as $lead) {
+            expect(srRow($html, $lead->ulid))->toContain('data-fresh');
+        }
+        foreach ($before as $lead) {
+            expect(srRow($html, $lead->ulid))->not->toContain('data-fresh');
+        }
+    });
+});
+
+it('never reads a held-back lead a member moved into «Thư rác» as filed by the filter', function (): void {
+    $a = srMember();
+    // held back past the website's ceiling: stored «Mới» with the review flag, an hour ago
+    $form = srForm();
+    $held = app(Tenancy::class)->enter(1, fn () => $form->submissions()->create([
+        'name' => 'Khách đông giờ cao điểm', 'data' => ['name' => 'Khách đông giờ cao điểm'], 'status' => 'new', 'is_spam' => true,
+        'created_at' => now()->subHour(), 'updated_at' => now()->subHour(),
+    ]));
+    $filtered = srFiled('SEO VIP 2026', now()->subHours(2));
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(LeadSpamReview::ARRIVED, 1));
+
+    app(Tenancy::class)->enter(1, function () use ($a, $held, $filtered): void {
+        Livewire::actingAs($a)->test(Inbox::class)->call('setStatus', $held->ulid, 'spam')->assertSet('toastMsg', __('leads.toast_spam'));
+        $moved = FormSubmission::query()->whereKey($held->id)->firstOrFail();
+        expect($moved->status)->toBe('spam')->and($moved->is_spam)->toBeTrue()
+            ->and(LeadSpamReview::filedForReview($moved))->toBeFalse()
+            ->and(LeadSpamReview::filedForReview(FormSubmission::query()->whereKey($filtered->id)->firstOrFail()))->toBeTrue()
+            ->and(app(LeadSpamReview::class)->unread($a->id))->toBe(1);
+
+        // the first look: the one the filter filed is «Mới vào», the moved one is not, though newer
+        $html = Livewire::actingAs($a)->test(Inbox::class)->set('tab', 'spam')->html();
+        expect(srRow($html, $filtered->ulid))->toContain('data-fresh')
+            ->and(srRow($html, $held->ulid))->not->toContain('data-fresh');
+    });
+});
+
+it('cannot be told when the previous look was, or what it left unseen, from the browser', function (): void {
     $a = srMember();
 
     app(Tenancy::class)->enter(1, function () use ($a): void {
-        expect(fn () => Livewire::actingAs($a)->test(Inbox::class)->set('spamSince', '2000-01-01T00:00:00+00:00'))
-            ->toThrow(CannotUpdateLockedPropertyException::class);
+        foreach (['spamSince' => '2000-01-01T00:00:00+00:00', 'spamNew' => 99, 'spamFloorAt' => '2000-01-01T00:00:00+00:00', 'spamFloorKey' => '0'] as $property => $value) {
+            expect(fn () => Livewire::actingAs($a)->test(Inbox::class)->set($property, $value))
+                ->toThrow(CannotUpdateLockedPropertyException::class);
+        }
     });
 });
 

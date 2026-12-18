@@ -13,7 +13,7 @@
     // last first, while the chosen group, a pinned one and Trash always stay in the row. "Khác" sits right after
     // the last group and Trash at the far end, at least 2rem apart; the menu never leaves the row.
     //
-    // $groups: list<array{key: string, label: string, icon?: string|null, count?: int|string|null, trash?: bool, tone?: string, pin?: bool, hot?: bool, review?: bool, count_title?: string, menu_count?: string}>
+    // $groups: list<array{key: string, label: string, icon?: string|null, count?: int|string|null, trash?: bool, tone?: string, pin?: bool, hot?: bool, review?: bool, count_title?: string, menu_count?: string, count_sr?: string}>
     // A group with no count (null) draws none (board 16's «Tất cả»). A group with `pin` never moves into
     // "Khác" either (board 16 keeps «Mới» in the row), and one with `hot` draws its count filled in the
     // accent (board 16's «Mới 12» while new leads wait). A count given as text ("hơn 10.000", for a list that stops counting) is shown as given. A group
@@ -22,6 +22,7 @@
     // A group with `review` draws its count filled in deep amber, with `count_title` as its tooltip
     // (board 16's «Thư rác 3» while spam waits to be looked at); while it sits in "Khác", "Khác" carries
     // that count too, and its line in the menu reads `menu_count` («3 chưa xem lại») in place of it.
+    // `count_sr` follows that count, on the group and on "Khác", for screen readers only («chưa xem lại»).
     // $active: the chosen group's key. $model: the host Livewire property a click sets.
     // $label: the row's name, e.g. "Nhóm tệp".
     // $trashEnd: false keeps Trash where $groups puts it, right after the group before it, with no gap and
@@ -55,7 +56,9 @@
         fit() {
             const row = this.$refs.row, more = this.$refs.more;
             const items = [...row.querySelectorAll(':scope > [data-g]')];
+            const counts = [...more.querySelectorAll('[data-review-for]')];
             items.forEach((el) => { el.hidden = false; });
+            counts.forEach((el) => { el.hidden = true; });
             more.hidden = true;
             const over = [];
             if (! this.fits()) {
@@ -65,6 +68,8 @@
                     if (this.fits()) break;
                     el.hidden = true;
                     over.unshift(el.dataset.g);
+                    // a group that brings its count onto «Khác» widens it: shown here, so the next check measures it
+                    counts.forEach((c) => { if (c.dataset.reviewFor === el.dataset.g) c.hidden = false; });
                 }
             }
             this.over = over;
@@ -119,8 +124,8 @@
                         <span>{{ __('admin.list.more_groups') }}</span>
                         @foreach ($groups as $g)
                             @if (($g['review'] ?? false) && ($rn = $fmt($g['count'] ?? null)) !== null)
-                                <span x-show="over.includes(@js($g['key']))" data-review @if (isset($g['count_title'])) title="{{ $g['count_title'] }}" @endif
-                                    class="inline-flex min-w-5 items-center justify-center rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review">{{ $rn }}</span>
+                                <span hidden data-review data-review-for="{{ $g['key'] }}" @if (isset($g['count_title'])) title="{{ $g['count_title'] }}" @endif
+                                    class="inline-flex min-w-5 items-center justify-center rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review">{{ $rn }}@if (isset($g['count_sr']))<span class="sr-only"> {{ $g['count_sr'] }}</span>@endif</span>
                             @endif
                         @endforeach
                         <x-bs-admin::icon name="chevron-down" class="size-4 shrink-0" />
@@ -153,7 +158,7 @@
                         'bg-review text-on-review' => $review,
                         'bg-surface-hover text-text' => ! $on && ! $hot && ! $review,
                         'bg-primary/10 text-primary-text' => $on && ! $hot && ! $review,
-                    ])>{{ $n }}</span>
+                    ])>{{ $n }}@if ($review && isset($group['count_sr']))<span class="sr-only"> {{ $group['count_sr'] }}</span>@endif</span>
                 @endif
             </button>
         @endforeach

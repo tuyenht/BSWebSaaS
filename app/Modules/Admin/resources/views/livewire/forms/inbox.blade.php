@@ -2,7 +2,6 @@
     use App\Modules\Admin\Support\DeviceLabel;
     use App\Modules\Admin\Support\Leads\LeadListQuery;
     use App\Modules\Forms\Support\LeadAnswers;
-    use App\Modules\Forms\Support\LeadSpamReview;
     use App\Modules\Forms\Support\LeadTrash;
     use App\Modules\Shared\Support\Cast;
     use Illuminate\Support\HtmlString;
@@ -51,7 +50,7 @@
         if ($key === 'spam' && $spamUnread > 0) {
             $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key), 'count' => $spamUnread, 'review' => true,
                 'count_title' => __('leads.spam_unread_title', ['n' => $num($spamUnread)]),
-                'menu_count' => __('leads.spam_unread_menu', ['n' => $num($spamUnread)])];
+                'menu_count' => __('leads.spam_unread_menu', ['n' => $num($spamUnread)]), 'count_sr' => __('leads.spam_unread_sr')];
 
             continue;
         }
@@ -386,7 +385,7 @@
                             <span class="text-small text-text [overflow-wrap:anywhere]">{{ $contact !== [] ? implode(' · ', $contact) : __('leads.no_contact') }}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
                                 <span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span>
-                                @if ($spamFresh && $lead->deleted_at === null && LeadSpamReview::filedForReview($lead) && ($spamSince === null || $lead->created_at?->greaterThanOrEqualTo($spamSince)))
+                                @if ($isFresh($lead))
                                     <span data-fresh class="inline-flex items-center whitespace-nowrap rounded-full bg-review px-1.5 text-caption font-semibold leading-normal text-on-review" title="{{ __('leads.spam_fresh_title') }}">{{ __('leads.spam_fresh') }}</span>
                                 @endif
                                 @if ($left !== null)

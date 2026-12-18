@@ -3076,6 +3076,7 @@
     "leads.spam_unread_go": "查看垃圾信息",
     "leads.spam_unread_title": ":n 条垃圾信息尚未查看",
     "leads.spam_unread_menu": ":n 条未查看",
+    "leads.spam_unread_sr": "尚未查看",
     "leads.spam_fresh": "新进",
     "leads.spam_fresh_title": "在您上次查看后进入垃圾信息",
     "leads.flagged_off": "自动过滤器判定为垃圾信息 — 已标记为“不是垃圾信息”。",

@@ -60,7 +60,7 @@ final class LeadListQuery
     public const string RANGE = 'range';
 
     /** What a row needs, and nothing more. */
-    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'deleted_at'];
+    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'updated_at', 'deleted_at'];
 
     /**
      * @param  list<int>  $formIds  the forms ticked (ids of this site's forms, already checked)

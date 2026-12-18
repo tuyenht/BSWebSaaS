@@ -3076,6 +3076,7 @@
     "leads.spam_unread_go": "View Spam",
     "leads.spam_unread_title": ":n spam not looked at yet",
     "leads.spam_unread_menu": ":n not looked at",
+    "leads.spam_unread_sr": "not looked at yet",
     "leads.spam_fresh": "New in",
     "leads.spam_fresh_title": "Came into Spam after your last look",
     "leads.flagged_off": "The automatic filter took this for spam — marked “Not spam”.",

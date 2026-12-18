@@ -3076,6 +3076,7 @@
     "leads.spam_unread_go": "Xem Thư rác",
     "leads.spam_unread_title": ":n thư rác chưa xem lại",
     "leads.spam_unread_menu": ":n chưa xem lại",
+    "leads.spam_unread_sr": "chưa xem lại",
     "leads.spam_fresh": "Mới vào",
     "leads.spam_fresh_title": "Vào Thư rác sau lần bạn xem trước",
     "leads.flagged_off": "Bộ lọc tự động cho là thư rác — đã đánh dấu “Không phải thư rác”.",
