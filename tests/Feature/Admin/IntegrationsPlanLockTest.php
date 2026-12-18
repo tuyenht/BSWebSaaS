@@ -6,10 +6,14 @@ use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TestEvent;
+use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -18,6 +22,7 @@ use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 
 /*
@@ -366,4 +371,78 @@ it('saves and prints the embed code on a paid plan', function (): void {
     });
 
     expect(iplEmbedPrinted('b.test'))->toBeTrue();
+});
+
+/** Website 1, on the free trial, with a tool's secret saved and the server switch and its plan feature on. */
+function iplServerReady(): void
+{
+    iplTrialAndPaid();
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => true, 'consent_off_at' => null]]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_SERVER_SIDE], ['value' => true]);
+    });
+    app()->forgetScopedInstances();
+    Cache::flush();
+}
+
+it('sends no test event for a tool saved on a website whose plan lacks the tools, whoever calls it', function (): void {
+    iplServerReady();
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(['provider' => 'meta'], [
+        'enabled' => true, 'public_id' => '123456789012345',
+        'secret_enc' => app(SecretBox::class)->encrypt('EAAG-meta-secret-token-ipl-0001'), 'secret_last4' => '0001',
+    ]));
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response(['id' => '123456789012345'])]);
+
+    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run('meta')['outcome']);
+
+    Http::assertNothingSent();
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
+});
+
+it('sends no webhook test for a website whose plan lacks the tools, whoever calls it', function (): void {
+    iplServerReady();
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(['provider' => TrackingProviders::WEBHOOK], [
+        'enabled' => true, 'public_id' => null,
+        'secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://hooks.example.com/lead', 'key' => bin2hex(random_bytes(32))], JSON_THROW_ON_ERROR)),
+        'secret_last4' => '.com',
+    ]));
+    // the address resolves to a public host, so without the plan check the test would really be sent
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            return ['93.184.216.34'];
+        }
+    });
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response('', 200)]);
+
+    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run(TrackingProviders::WEBHOOK)['outcome']);
+
+    Http::assertNothingSent();
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
+});
+
+it('refuses to lower a key when the plan would lose a second one, and leaves the plan untouched', function (): void {
+    test()->seed(BillingCatalogSeeder::class);
+    $admin = DB::connection('pgsql_admin');
+    $free = $admin->table('billing_items')->where('code', 'plan.free')->first(['id', 'plan_id']);
+    // the trial's table as composed before: the tools on, and one more key on that its grants now turn off
+    $admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->delete();
+    Artisan::call('billing:rederive-plans');
+    $other = (string) collect(PlanComposition::stored((int) $free->plan_id))->filter(fn ($v, $k): bool => $v === true && $k !== SiteIntegrations::FEATURE_INTEGRATIONS)->keys()->sort()->first();
+    expect($other)->not->toBe('');
+    $admin->table('billing_item_grants')->updateOrInsert(['item_id' => $free->id, 'feature_key' => $other], ['value' => 'false']);
+    $admin->table('billing_item_grants')->updateOrInsert(['item_id' => $free->id, 'feature_key' => SiteIntegrations::FEATURE_INTEGRATIONS], ['value' => 'false']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $free->plan_id]);
+    Cache::flush();
+    $before = PlanComposition::stored((int) $free->plan_id);
+    expect($before[SiteIntegrations::FEATURE_INTEGRATIONS])->toBeTrue()->and($before[$other])->toBeTrue();
+
+    Artisan::call('billing:rederive-plans', ['--lower' => [SiteIntegrations::FEATURE_INTEGRATIONS]]);
+
+    expect(Artisan::output())->toContain("plan.free: left as it is, its customers would lose {$other}.");
+    Cache::flush();
+    expect(PlanComposition::stored((int) $free->plan_id))->toBe($before);
 });
