@@ -1,8 +1,10 @@
 // Picker «Chụp ảnh» pane (board 13). One of four states is shown at a time ([data-cam-state]):
 //   live    the viewfinder, opened with getUserMedia; the shutter draws the current frame to a JPEG file
 //   shot    the photo just taken: «Chụp lại» drops it, «Dùng ảnh này» hands it to the «Ảnh trong máy»
-//           uploader (the same presign → R2 → register pipeline and the same server-side checks)
-//   denied  the browser keeps the camera from this page (refused, not a secure page, held by another app)
+//           uploader (the same presign → R2 → register pipeline and the same server-side checks);
+//           when that hand-off fails the photo stays and a one-line alert sits above the buttons
+//   denied  the browser keeps the camera from this page (refused, not a secure page)
+//   busy    another app holds the camera, or it is not ready (NotReadableError / TrackStartError)
 //   none    the device has no camera
 //
 // The camera is never left on: it goes off as soon as a photo is taken («Chụp lại» opens it again) and
@@ -15,6 +17,7 @@
 
 const MAX_SHOTS = 8;
 const shots = [];
+const BUSY = new Set(['NotReadableError', 'TrackStartError']); // held by another app, or not ready
 
 function stamp(d) {
     const p = (n) => String(n).padStart(2, '0');
@@ -54,10 +57,11 @@ export function createPickerCamera(el, handOff) {
     const photo = find('photo');
     const retakeBtn = find('retake');
     const useBtn = find('use');
-    const retryBtn = find('retry');
+    const retryBtns = [...el.querySelectorAll('[data-cam-retry]')];
+    const sendErr = find('send-err');
     const panes = [...el.querySelectorAll('[data-cam-state]')];
     // where the keyboard goes on when the button it was on leaves with its state
-    const main = { live: shootBtn, shot: useBtn, denied: retryBtn, none: find('device') };
+    const main = { live: shootBtn, shot: useBtn, denied: el.querySelector('[data-cam-state="denied"] [data-cam-retry]'), busy: el.querySelector('[data-cam-state="busy"] [data-cam-retry]'), none: find('device') };
 
     let stream = null;
     let facing = 'environment';
@@ -131,7 +135,7 @@ export function createPickerCamera(el, handOff) {
         } catch (e) {
             if (!stale()) {
                 stop();
-                show(e?.name === 'NotFoundError' ? 'none' : 'denied');
+                show(e?.name === 'NotFoundError' ? 'none' : BUSY.has(e?.name) ? 'busy' : 'denied');
             }
         }
     }
@@ -154,6 +158,7 @@ export function createPickerCamera(el, handOff) {
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
         canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        sendErr.hidden = true;
         file = jpeg(canvas);
         fileUrl = URL.createObjectURL(file);
         photo.src = fileUrl;
@@ -176,10 +181,12 @@ export function createPickerCamera(el, handOff) {
         }
         const used = file;
         useBtn.disabled = retakeBtn.disabled = true; // one photo is handed over once
+        sendErr.hidden = true; // a new try clears the old alert
         if (await handOff([used])) {
             remember(used);
         } else if (!gone) {
             useBtn.disabled = retakeBtn.disabled = false;
+            sendErr.hidden = false;
             useBtn.focus();
         }
     }
@@ -195,11 +202,11 @@ export function createPickerCamera(el, handOff) {
     addBtn.addEventListener('click', shoot);
     retakeBtn.addEventListener('click', retake);
     useBtn.addEventListener('click', use);
-    retryBtn.addEventListener('click', () => {
+    retryBtns.forEach((btn) => btn.addEventListener('click', () => {
         if (!gone) {
             start();
         }
-    });
+    }));
 
     for (const url of shots) {
         const img = document.createElement('img');

@@ -1,7 +1,7 @@
 {{-- «Chụp ảnh» pane (board 13). The island (wire:ignore + x-data, resources/js/media-picker-camera.js)
      shows one [data-cam-state] at a time: the live viewfinder with «Đổi camera» · the 64px shutter ·
      «Bộ đếm giờ» and «Ảnh đã chụp»; the photo just taken with «Chụp lại» / «Dùng ảnh này»; the camera
-     kept from this page by the browser; a device with no camera. A used photo goes up exactly like a
+     kept from this page by the browser; the camera held by another app («busy», same card); a device with no camera. A used photo goes up exactly like a
      file from «Ảnh trong máy»: it is staged and handed to the device pane's uploader (same pipeline,
      same server-side checks). --}}
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
@@ -58,6 +58,10 @@
             <span class="mp-cam-tag">{{ __('media.picker_cam_shot') }}</span>
         </div>
         <p class="mp-cam-note">{{ __('media.picker_cam_shot_note', ['size' => \App\Modules\Media\Actions\UploadMedia::MAX_KB / 1024]) }}</p>
+        <div data-cam-send-err class="mp-cam-err" role="alert" hidden>
+            <x-bs-admin::icon name="ri-error-warning" />
+            <span><b>{{ __('media.picker_cam_send_failed') }}</b> {{ __('media.picker_cam_send_failed_hint') }}</span>
+        </div>
         <div class="mp-cam-acts">
             <x-bs-admin::button variant="outline" data-cam-retake class="mp-cam-act">
                 <x-bs-admin::icon name="ri-refresh" />{{ __('media.picker_cam_retake') }}
@@ -73,6 +77,22 @@
             <x-bs-admin::icon name="ri-camera-off" class="mp-cam-off" />
             <b>{{ __('media.picker_cam_denied_title') }}</b>
             <span>{{ __('media.picker_cam_denied') }}</span>
+            <div class="mp-cam-acts">
+                <x-bs-admin::button variant="outline" data-cam-retry class="mp-cam-act">
+                    <x-bs-admin::icon name="ri-refresh" />{{ __('media.picker_cam_retry') }}
+                </x-bs-admin::button>
+                <x-bs-admin::button wire:click="openPickerSource('device')" class="mp-cam-act">
+                    <x-bs-admin::icon name="ri-image" />{{ __('media.picker_source_device') }}
+                </x-bs-admin::button>
+            </div>
+        </div>
+    </div>
+
+    <div data-cam-state="busy" class="mp-cam-state" hidden>
+        <div class="mp-cam-card" role="alert">
+            <x-bs-admin::icon name="ri-camera-off" class="mp-cam-off" />
+            <b>{{ __('media.picker_cam_busy_title') }}</b>
+            <span>{{ __('media.picker_cam_busy') }}</span>
             <div class="mp-cam-acts">
                 <x-bs-admin::button variant="outline" data-cam-retry class="mp-cam-act">
                     <x-bs-admin::icon name="ri-refresh" />{{ __('media.picker_cam_retry') }}
