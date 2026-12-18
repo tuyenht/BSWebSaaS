@@ -11374,6 +11374,8 @@
     "entries.ai.done_again": "已重新翻译 :lang 版本 — 使用 :words 个 AI 字词，剩余 :left 个。",
     "entries.ai.again_pending": "您没有发布权限 — 重新翻译的内容将成为待审批的更改。",
     "entries.ai.done_pending": "重新翻译的内容将成为待审批的更改。",
+    "entries.ai.again_live": ":lang版本已公开 — 翻译完成后访客会立即看到新文字。",
+    "entries.ai.done_live": "访客已能看到新文字。",
     "catalog.ai.again_draft": "重新翻译的内容保存为草稿 — 在您点击“发布”之前，顾客看到的仍是旧版本。",
     "catalog.ai.done_again": "已重新翻译 :lang 版本 — 使用 :words 个 AI 字词。重新翻译的内容保存为草稿，在您点击“发布”之前，顾客看到的仍是旧版本。"
 }
