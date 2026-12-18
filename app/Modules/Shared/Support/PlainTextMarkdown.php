@@ -15,7 +15,7 @@ final class PlainTextMarkdown extends Markdown
 {
     /**
      * @param  string  $view
-     * @param  array<string, mixed>  $data
+     * @param  array<array-key, mixed>  $data
      */
     #[\Override]
     public function renderText($view, array $data = [])
