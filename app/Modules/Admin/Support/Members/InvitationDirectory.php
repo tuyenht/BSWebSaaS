@@ -20,10 +20,10 @@ use Illuminate\Support\Facades\DB;
  * planner keeps to the site's own rows.
  *
  * An invitation is in exactly one state: accepted, revoked (withdrawn and never accepted), expired
- * (neither, and past its expiry) or pending. Newest invitation first: sorted by created_at, then id,
+ * (neither, and past its expiry) or pending. Last-sent invitation first by default (a resend moves it to the top; or soonest expiry, or email A → Z; SORTS), always then by id,
  * and paged by a keyset cursor on that pair addressed by the boundary invitation's ulid, so the
- * (site_id, created_at, id) index serves the page and a page never counts the rows it skips (the rows
- * still show when each was last mailed). The search matches the email as typed, case-insensitively
+ * (site_id, sent_at) index serves the page and a page never counts the rows it skips (the rows
+ * show when each was last mailed, the date the order follows). The search matches the email as typed, case-insensitively
  * (`%` and `_` only match themselves).
  *
  * The per-state counts are live and read only on the invitations tab; the "Lời mời" tab label
@@ -37,6 +37,15 @@ final class InvitationDirectory
     /** The "Lời mời" tab label counts the waiting invitations up to this, then reads "99+". */
     public const int TAB_CAP = 99;
 
+    public const string SORT_SENT = 'sent';
+
+    public const string SORT_EXPIRES = 'exp';
+
+    public const string SORT_EMAIL = 'em';
+
+    /** @var list<string> the orders the tab offers; the first is the default (last sent first) */
+    public const array SORTS = [self::SORT_SENT, self::SORT_EXPIRES, self::SORT_EMAIL];
+
     public function __construct(private readonly CurrentSite $site) {}
 
     /**
@@ -45,22 +54,29 @@ final class InvitationDirectory
      * @param  list<string>  $roles  role names to keep (any of them); [] keeps every invitation
      * @return array{rows: Collection<int, Invitation>, older: ?string, newer: ?string}
      */
-    public function page(string $state, string $search, array $roles, int $per, string $after, string $before): array
+    public function page(string $state, string $search, array $roles, int $per, string $after, string $before, string $sort = self::SORT_SENT): array
     {
+        $sort = in_array($sort, self::SORTS, true) ? $sort : self::SORT_SENT;
+        // the order's key column and its direction; the id tie-break runs the same way
+        [$column, $descending] = match ($sort) {
+            self::SORT_EXPIRES => ['expires_at', false],
+            self::SORT_EMAIL => ['email', false],
+            default => ['sent_at', true],
+        };
         $query = $this->filtered($state, $search, $roles)
             ->select(['invitations.id', 'invitations.ulid', 'invitations.site_id', 'invitations.email', 'invitations.message', 'invitations.invited_by',
                 'invitations.sent_at', 'invitations.expires_at', 'invitations.accepted_at', 'invitations.revoked_at'])
             ->with(['roles:id,name,level,is_system', 'inviter:id,ulid,name']);
 
-        $cursor = $after !== '' ? $this->cursorOf($after) : ($before !== '' ? $this->cursorOf($before) : null);
+        $cursor = $after !== '' ? $this->cursorOf($after, $column) : ($before !== '' ? $this->cursorOf($before, $column) : null);
         $backwards = $after === '' && $before !== '' && $cursor !== null;
         if ($cursor !== null) {
-            // newest first: the next page holds older invitations (smaller pairs), the previous page newer
-            $query->whereRaw('(invitations.created_at, invitations.id) '.($backwards ? '>' : '<').' (?, ?)', [$cursor['created_at'], $cursor['id']]);
+            // the next page holds the pairs after the boundary in the order's direction, the previous page the ones before
+            $query->whereRaw('(invitations.'.$column.', invitations.id) '.($descending !== $backwards ? '<' : '>').' (?, ?)', [$cursor['key'], $cursor['id']]);
         }
 
-        $direction = $backwards ? 'asc' : 'desc';
-        $rows = $query->orderBy('invitations.created_at', $direction)->orderBy('invitations.id', $direction)->limit($per + 1)->get();
+        $direction = $descending !== $backwards ? 'desc' : 'asc';
+        $rows = $query->orderBy('invitations.'.$column, $direction)->orderBy('invitations.id', $direction)->limit($per + 1)->get();
         $more = $rows->count() > $per;
         $rows = $rows->take($per);
         if ($backwards) {
@@ -228,15 +244,15 @@ final class InvitationDirectory
     }
 
     /**
-     * The (created_at, id) of an invitation of this site addressed by ulid: the page boundary. Null
+     * The (key, id) of an invitation of this site addressed by ulid, the key being the order's column: the page boundary. Null
      * when the ulid is not one of the site's invitations (a stale or forged cursor reads the first page).
      *
-     * @return array{created_at: string, id: int}|null
+     * @return array{key: string, id: int}|null
      */
-    private function cursorOf(string $ulid): ?array
+    private function cursorOf(string $ulid, string $column): ?array
     {
-        $row = DB::table('invitations')->where('site_id', $this->site->id())->where('ulid', $ulid)->first(['id', 'created_at']);
+        $row = DB::table('invitations')->where('site_id', $this->site->id())->where('ulid', $ulid)->first(['id', $column]);
 
-        return $row === null ? null : ['created_at' => Cast::string($row->created_at), 'id' => Cast::int($row->id)];
+        return $row === null ? null : ['key' => Cast::string($row->{$column}), 'id' => Cast::int($row->id)];
     }
 }

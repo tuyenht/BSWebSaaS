@@ -65,7 +65,7 @@ final readonly class MemberSource implements SearchSource
         }
         // a cursor that is not one of the site's members reads the first page (MemberDirectory); a row
         // shows the name and email only, so the roles are not read
-        $page = $this->directory->page($ctx->q->text, [], $rows, $after, '', withRoles: false);
+        $page = $this->directory->page($ctx->q->text, [], $rows, $after, '', withRoles: false, sort: MemberDirectory::SORT_AZ);
         $hits = [];
         foreach ($page['rows'] as $member) {
             /** @var User $member */

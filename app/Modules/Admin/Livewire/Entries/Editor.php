@@ -12,6 +12,7 @@ use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
+use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
@@ -21,6 +22,7 @@ use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\EntrySeoSource;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PageParentChoices;
@@ -85,6 +87,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
+use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\Slugger;
@@ -165,6 +168,7 @@ final class Editor extends Component
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
+    use SuggestsSeoPair;
     use TranslatesPageCode;
     use TranslatesWithAi;
     use WithMediaLibraryPicker;
@@ -1707,6 +1711,7 @@ final class Editor extends Component
             $this->langBar = [];
             $this->aiBar = [];
             $this->aiMarks = [];
+            // no bar reads the month's words here: the Google card keeps what it knows (readSeoAi)
 
             return;
         }
@@ -1725,6 +1730,8 @@ final class Editor extends Component
             array_keys($this->aiMarks),
         );
         $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
+        // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
+        $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
     }
 
     /**
@@ -3198,6 +3205,7 @@ final class Editor extends Component
         $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
         $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
         $buttonPanel = $this->buttonPanel($schemas);
+        $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
         $actions = $this->actions($workflow, $liveRow);
@@ -3272,6 +3280,16 @@ final class Editor extends Component
             'urls' => $urls,
             'cover' => $cover = $this->coverCard($urls),
             'share' => $this->shareCard($urls, $cover),
+            // «Gợi ý tiêu đề & mô tả» on the Google card (SuggestsSeoPair)
+            'seoSuggest' => [
+                'ai' => $this->seoAi,
+                'proposal' => $this->seoProposal === null ? null : $this->seoProposal + ['lang' => Locales::label($this->seoProposal['locale'])],
+                'failed' => $this->seoAiFailed,
+                'noBody' => $this->seoAi['blank'],
+                'filled' => trim($this->seoTitle) !== '' && trim($this->seoDescription) !== '',
+                'doc' => $this->docNoun(),
+                'undo' => $this->seoUndo !== null,
+            ],
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
@@ -3304,7 +3322,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -6018,6 +6036,42 @@ final class Editor extends Component
     private function resolveOrFail(string $ulid): Entry
     {
         return Entry::query()->where('ulid', $ulid)->firstOrFail();
+    }
+
+    /** «Gợi ý tiêu đề & mô tả» (SuggestsSeoPair): the save path's gate. */
+    private function seoAuthorize(): void
+    {
+        $this->authorizeEditing();
+    }
+
+    /** A post approved for later, or whose change waits for review, takes no edit: its save would be refused. */
+    private function seoLocked(): ?string
+    {
+        $why = $this->ulid === null ? null : $this->aiItem()->replaceRefusal($this->locale);
+
+        return $why === null ? null : Cast::string(__($why));
+    }
+
+    /** The form's text as it stands: the written body (a page's band before it), or the blocks. */
+    private function seoSource(): SeoSource
+    {
+        return app(EntrySeoSource::class)->read($this->type, $this->title, $this->excerpt, $this->prose ? $this->proseLayout() : $this->blocks);
+    }
+
+    /**
+     * The run's own test (SeoSource::hasContent) on the form as it stands, written body or blocks alike:
+     * a form whose text the run would refuse (a page's band holding only a picture, blocks of pictures
+     * only) keeps the button off. Reads the form only, no query.
+     */
+    private function seoBlank(): bool
+    {
+        return ! $this->seoSource()->hasContent();
+    }
+
+    /** This entry in this language; one not saved yet has no id: one at a time for its member. */
+    private function seoJob(): string
+    {
+        return $this->ulid === null ? 'new-'.$this->user()->id.':'.$this->locale : $this->aiItem()->partKey($this->locale);
     }
 
     /** «Dịch bằng AI» (TranslatesWithAi): the save path's gate. */
