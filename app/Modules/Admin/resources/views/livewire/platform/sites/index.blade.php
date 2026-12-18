@@ -229,6 +229,7 @@
                                     @endif
                                     @if ($canImpersonate)
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-sup-btn
+                                            :aria-label="__('admin.psites.support_aria', ['name' => $site->name])" :title="__('admin.psites.support_hint')"
                                             x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
                                             <x-bs-admin::icon name="ri-user-shared" class="size-4" /> {{ __('admin.support.start_title') }}
                                         </x-bs-admin::button>

@@ -50,10 +50,16 @@ final class FormList extends Component
     public const array HAS = ['yes', 'no'];
 
     /** Leads are counted up to this many per form; above it the list says "hơn 10.000". */
+    /** The list's orders: creation order (the default), newest first, name A to Z, most contacts first. */
+    public const array SORTS = ['old', 'new', 'az', 'leads'];
+
     public const int LEAD_CAP = 10000;
 
     #[Url(as: 'status', except: 'all')]
     public string $tab = 'all';
+
+    #[Url(except: 'old')]
+    public string $sort = 'old';
 
     #[Url(as: 'q', except: '')]
     public string $search = '';
@@ -204,6 +210,11 @@ final class FormList extends Component
         $this->has = [];
     }
 
+    public function setSort(string $key): void
+    {
+        $this->sort = in_array($key, self::SORTS, true) ? $key : 'old';
+    }
+
     public function clearSearch(): void
     {
         $this->search = '';
@@ -250,6 +261,7 @@ final class FormList extends Component
             $failed = true;
         }
 
+        $rows = $this->sorted($rows);
         $searched = array_values(array_filter($rows, fn (array $row): bool => $this->found($row)));
         $narrowed = array_values(array_filter($searched, fn (array $row): bool => $this->hasLeads($row)));
         $inTab = fn (array $row): bool => match ($this->tab) {
@@ -276,6 +288,7 @@ final class FormList extends Component
             'hasCounts' => $hasCounts,
             'purposes' => $this->purposes($locale),
             'cap' => self::LEAD_CAP,
+            'sort' => $this->sort,
             // support staff signed in for a member: «Xóa» stays in the ⋮, with why it cannot be used
             'support' => app(SupportSession::class)->active(),
         ]));
@@ -352,6 +365,29 @@ final class FormList extends Component
     }
 
     /** Lowercase without Vietnamese marks: "Báo giá" finds "bao gia". */
+    /**
+     * The rows in the chosen order. They arrive in creation order and usort is stable, so equal rows keep it.
+     *
+     * @template T of array{name: string, leads: int}
+     *
+     * @param  list<T>  $rows
+     * @return list<T>
+     */
+    private function sorted(array $rows): array
+    {
+        if ($this->sort === 'old') {
+            return $rows;
+        }
+        if ($this->sort === 'new') {
+            return array_reverse($rows);
+        }
+        $collator = new \Collator('vi_VN');
+        $byName = fn (array $a, array $b): int => (int) $collator->compare(Cast::string($a['name']), Cast::string($b['name']));
+        usort($rows, $this->sort === 'az' ? $byName : fn (array $a, array $b): int => ($b['leads'] <=> $a['leads']) ?: $byName($a, $b));
+
+        return $rows;
+    }
+
     private function fold(string $text): string
     {
         return Str::lower(Str::ascii(str_replace(['đ', 'Đ'], 'd', $text)));
@@ -360,6 +396,9 @@ final class FormList extends Component
     /** Keep only values the screen knows: a pasted address with anything else falls back to the default. */
     private function clean(): void
     {
+        if (! in_array($this->sort, self::SORTS, true)) {
+            $this->sort = 'old';
+        }
         if (! in_array($this->tab, self::TABS, true)) {
             $this->tab = 'all';
         }
