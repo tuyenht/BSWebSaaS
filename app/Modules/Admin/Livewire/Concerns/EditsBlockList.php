@@ -422,6 +422,16 @@ trait EditsBlockList
     }
 
     /**
+     * The kinds «Thêm khối» offers here, in the add list's order (a host that offers more says so).
+     *
+     * @return list<string>
+     */
+    private function addableTypes(): array
+    {
+        return app(ComponentRegistry::class)->listedTypes();
+    }
+
+    /**
      * The name, chip, glyph and tint of every kind «Trình dựng» shows: the body's blocks and the
      * kinds the add list offers, in the add list's order.
      *
@@ -430,7 +440,7 @@ trait EditsBlockList
     private function blockKinds(): array
     {
         $kinds = [];
-        foreach ([...app(ComponentRegistry::class)->listedTypes(), ...array_column($this->blocks, 'type')] as $type) {
+        foreach ([...$this->addableTypes(), ...array_column($this->blocks, 'type')] as $type) {
             if (is_string($type)) {
                 $kinds[$type] ??= BlockKinds::of($type);
             }
