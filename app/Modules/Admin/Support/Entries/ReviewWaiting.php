@@ -40,9 +40,10 @@ final readonly class ReviewWaiting
      * @param  array<int|string, string|Closure>  $with  the relations to load on each row
      * @param  list<string>  $columns  the entry columns to read
      * @param  array<string, list<string>>|null  $stages  ReviewQueue::actionableStages() when the caller has it
+     * @param  bool  $oldestFirst  the post that has waited longest (oldest `updated_at`, the moment it last moved into its stage) first; the default is newest movement first. The order is applied in SQL, so the caller's $limit keeps the oldest ones when it is oldest-first
      * @return array{entries: EloquentCollection<int, Entry>, full: bool}
      */
-    public function read(User $actor, int $limit, array $with = self::INBOX_RELATIONS, array $columns = ['*'], ?array $stages = null, ?int $assignedTo = null): array
+    public function read(User $actor, int $limit, array $with = self::INBOX_RELATIONS, array $columns = ['*'], ?array $stages = null, ?int $assignedTo = null, bool $oldestFirst = false): array
     {
         $stages ??= app(ReviewQueue::class)->actionableStages($actor);
         $keys = array_values(array_unique($stages === [] ? [] : array_merge(...array_values($stages))));
@@ -66,8 +67,8 @@ final readonly class ReviewWaiting
 
         $rows = $query
             ->with($with)
-            ->orderByDesc('updated_at')
-            ->orderByDesc('id')
+            ->orderBy('updated_at', $oldestFirst ? 'asc' : 'desc')
+            ->orderBy('id', $oldestFirst ? 'asc' : 'desc')
             ->limit($limit + 1)
             ->get($columns === ['*'] ? ['*'] : array_map(fn (string $column): string => 'entries.'.$column, $columns));
 

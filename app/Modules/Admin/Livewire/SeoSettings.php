@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
@@ -43,7 +45,8 @@ use Livewire\Component;
 /**
  * "Google & mạng xã hội": per language the site's home page title and default description, one
  * title template for the other pages without their own title, whether Google may find the site,
- * whether the sitemap is made, and a custom robots.txt. One `site_settings` row (group `seo`, key
+ * whether AI tools may read it (locked off while Google may not), whether the sitemap is made, and
+ * a custom robots.txt. One `site_settings` row (group `seo`, key
  * `config`, the shape SiteSeo reads), written through SettingsRepository; the storefront follows it
  * (SiteSeo). The page edits a draft and saves it in one step, like "Thông tin chung": a field is
  * checked when it is left and every field again on save. Turning Google off asks first. Every
@@ -61,6 +64,9 @@ use Livewire\Component;
  * CheckAiCrawlers): opening the page starts a check when the kept result is missing or older than
  * a day, and "Kiểm tra lại" starts one at most once a minute per site.
  *
+ * At the top, «Đưa website lên Google» (GoogleSteps, ManagesGoogleSteps), the list the dashboard
+ * shows too.
+ *
  * Above the fields, when the section was last saved; «Khôi phục mặc định» puts back the title
  * template, the two switches and the robots lines (the titles, descriptions and share image stay
  * as written), with «Hoàn tác».
@@ -68,6 +74,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class SeoSettings extends Component
 {
+    use ManagesGoogleSteps;
     use RestoresSettingsSection;
     use ShowsSettingsToast;
     use WithMediaLibraryPicker {
@@ -90,15 +97,15 @@ final class SeoSettings extends Component
      */
     public const array GROUPS = [
         'google' => [['title', 'text', true], ['template', 'text', false], ['description', 'textarea', true], ['share_image', 'image', false], ['preview', 'preview', false]],
-        'index' => [['indexable', 'toggle', false], ['domain_note', 'note', false], ['ai_check', 'aibot', false], ['verify_note', 'note', false]],
+        'index' => [['indexable', 'toggle', false], ['ai_bots', 'toggle', false], ['domain_note', 'note', false], ['ai_check', 'aibot', false], ['verify_note', 'note', false]],
         'advanced' => [['sitemap', 'toggle', false], ['robots', 'code', false]],
     ];
 
     /** @var array<string, array{title: string, description: string}> per-language values */
     public array $i18n = [];
 
-    /** @var array{template: string, indexable: bool, sitemap: bool, robots: string} the values every language shares */
-    public array $form = ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => ''];
+    /** @var array{template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool} the values every language shares */
+    public array $form = ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => '', 'ai_bots' => true];
 
     /** The share image of the draft: a media key of the site's library ('' = none, the logo is used). */
     public string $shareKey = '';
@@ -112,10 +119,10 @@ final class SeoSettings extends Component
     /**
      * The draft as it was loaded or last saved: the bar counts the fields that differ.
      *
-     * @var array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string}, image: string}
+     * @var array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}, image: string}
      */
     #[Locked]
-    public array $saved = ['i18n' => [], 'shared' => ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => ''], 'image' => ''];
+    public array $saved = ['i18n' => [], 'shared' => ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => '', 'ai_bots' => true], 'image' => ''];
 
     /** The address the AI check looks at, read once per request ('' = not read yet). */
     private ?string $aiHost = '';
@@ -166,6 +173,23 @@ final class SeoSettings extends Component
     public function cancelHide(): void
     {
         $this->confirmHide = false;
+    }
+
+    /**
+     * «Cho công cụ AI đọc website». While Google may not find the website the switch shows off and
+     * stays locked (the sentence under its name says why, and a press says it again); the value
+     * chosen is kept for when Google is turned back on.
+     */
+    #[Authorize('settings.manage')]
+    public function toggleAiBots(): void
+    {
+        $draft = $this->sharedDraft();
+        if (! $draft['indexable']) {
+            $this->notify(__('admin.seoset.ai_bots_locked'), 'info');
+
+            return;
+        }
+        $this->form['ai_bots'] = ! $draft['ai_bots'];
     }
 
     #[Authorize('settings.manage')]
@@ -300,6 +324,7 @@ final class SeoSettings extends Component
                     'indexable' => $shared['indexable'],
                     'sitemap' => $shared['sitemap'],
                     'robots' => $shared['robots'],
+                    'ai_bots' => $shared['ai_bots'],
                 ]);
             });
         } catch (SettingsChangeRejected $e) {
@@ -320,7 +345,7 @@ final class SeoSettings extends Component
 
         // What the AI check looked at changed: its kept result no longer holds — check again.
         $was = $this->saved['shared'];
-        if ($was['indexable'] !== $shared['indexable'] || $was['sitemap'] !== $shared['sitemap'] || $was['robots'] !== $shared['robots']) {
+        if ($was['indexable'] !== $shared['indexable'] || $was['sitemap'] !== $shared['sitemap'] || $was['robots'] !== $shared['robots'] || $was['ai_bots'] !== $shared['ai_bots']) {
             $this->forgetAiCheck();
         }
 
@@ -369,6 +394,8 @@ final class SeoSettings extends Component
 
         $aiCheck = $this->aiCheck();
         $blocking = $this->robotsBlocking($this->sharedDraft()['robots']);
+        // «Đưa website lên Google» follows the Google and sitemap switches as they stand in the draft.
+        $google = $this->googleStepsRead();
 
         $view = view('admin::livewire.seo-settings', [
             'groupErrors' => $groupErrors,
@@ -403,6 +430,8 @@ final class SeoSettings extends Component
             'platformHidden' => Cast::bool(config('tenancy.noindex_platform_subdomains')),
             'domainsLink' => $this->domainsLink(),
             'aiCheck' => $aiCheck,
+            'google' => $google,
+            'googleDomains' => GoogleSteps::domainsLink(),
             'aiCard' => $this->aiCard($aiCheck, $blocking),
             // Under the robots.txt box: what the text as typed blocks, and how to undo it.
             'robotsNote' => $blocking !== null ? $blocking['message'].' '.Cast::string(__('admin.seoset.ai.robots_note_fix')) : null,
@@ -539,6 +568,8 @@ final class SeoSettings extends Component
             [$tone, $icon, $status, $lines] = ['wait', 'ri-loader-4', $words('running'), [['message' => $words('running_note'), 'fix' => null]]];
         } elseif (! $draft['indexable']) {
             [$tone, $icon, $status, $lines] = ['info', 'ri-eye-off', $words('level.info'), [['message' => $words('hidden'), 'fix' => $words('fix.hidden')]]];
+        } elseif (! $draft['ai_bots']) {
+            [$tone, $icon, $status, $lines] = ['info', 'ri-eye-off', $words('level.ai_off'), [['message' => $words('ai_off'), 'fix' => $words('fix.ai_off')]]];
         } elseif ($blocking !== null && $blocking['unchecked']) {
             [$tone, $icon, $status, $lines] = ['nochk', 'ri-question', $words('level.unchecked'), [['message' => $blocking['message'], 'fix' => $words('fix.own_blocks')]]];
         } elseif ($blocking !== null) {
@@ -676,7 +707,7 @@ final class SeoSettings extends Component
             ->first(['id', 'storage_key', 'slug', 'original_filename', 'width', 'height']);
     }
 
-    /** @return array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string}, image: string} */
+    /** @return array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}, image: string} */
     private function load(): array
     {
         $stored = SiteSeo::normalize(app(SettingsRepository::class)->get('seo', 'config'));
@@ -690,11 +721,11 @@ final class SeoSettings extends Component
             ->where('mime', 'like', 'image/%')->value('storage_key');
 
         return ['i18n' => $i18n, 'shared' => [
-            'template' => $stored['template'], 'indexable' => $stored['indexable'], 'sitemap' => $stored['sitemap'], 'robots' => $stored['robots'],
+            'template' => $stored['template'], 'indexable' => $stored['indexable'], 'sitemap' => $stored['sitemap'], 'robots' => $stored['robots'], 'ai_bots' => $stored['ai_bots'],
         ], 'image' => is_string($image) ? $image : ''];
     }
 
-    /** @param  array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string}, image: string}  $loaded */
+    /** @param  array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}, image: string}  $loaded */
     private function apply(array $loaded): void
     {
         $this->i18n = $loaded['i18n'];
@@ -749,7 +780,7 @@ final class SeoSettings extends Component
     /**
      * The shared draft as it would be stored: the template one line, robots.txt plain text.
      *
-     * @return array{template: string, indexable: bool, sitemap: bool, robots: string}
+     * @return array{template: string, indexable: bool, sitemap: bool, robots: string, ai_bots: bool}
      */
     private function sharedDraft(): array
     {
@@ -761,6 +792,7 @@ final class SeoSettings extends Component
             'indexable' => ($sent['indexable'] ?? true) !== false,
             'sitemap' => ($sent['sitemap'] ?? true) !== false,
             'robots' => PlainText::lines(Cast::string($sent['robots'] ?? null)),
+            'ai_bots' => ($sent['ai_bots'] ?? true) !== false,
         ];
     }
 
@@ -792,7 +824,7 @@ final class SeoSettings extends Component
         $tampered = Cast::string(__('admin.gs.err_tampered'));
         /** @var array<mixed> $sent */
         $sent = $this->form;
-        foreach (['template' => 'string', 'robots' => 'string', 'indexable' => 'bool', 'sitemap' => 'bool'] as $key => $type) {
+        foreach (['template' => 'string', 'robots' => 'string', 'indexable' => 'bool', 'sitemap' => 'bool', 'ai_bots' => 'bool'] as $key => $type) {
             $value = $sent[$key] ?? null;
             if ($value !== null && ($type === 'bool' ? ! is_bool($value) : ! is_string($value))) {
                 $errors['form.'.$key] = $tampered;
@@ -832,6 +864,25 @@ final class SeoSettings extends Component
         }
 
         return $errors;
+    }
+
+    protected function googleStepsSay(string $message, string $tone): void
+    {
+        $this->notify($message, $tone);
+    }
+
+    /** @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null */
+    protected function googleStepsRead(): ?array
+    {
+        $google = app(GoogleSteps::class)->read();
+        $draft = $this->sharedDraft();
+
+        return $google !== null ? GoogleSteps::withIndexable($google, $draft['indexable'], $draft['sitemap']) : null;
+    }
+
+    protected function googleStepsFocus(string $target): void
+    {
+        $this->dispatch('seo-gg-focus', id: $target === 'restore' ? 'asf-h-gg-show' : 'asf-h-gg');
     }
 
     protected function settingsSection(): string

@@ -14,6 +14,7 @@
     // `external` opens the href in a new tab instead of inside the admin (a record's public page).
     // `grip` (['title' => tip, 'off' => bool]) puts a tree's drag grip first: the row is dragged by it,
     // and an `off` grip is greyed with the reason as its tip (the host's script reads data-grip).
+    // A `tag` slot sits after the name, before the ✎ (the pages list's «Trang chủ» chip).
 @endphp
 <span {{ $attributes->merge(['class' => 'list-tl']) }}>
     @if ($grip)
@@ -25,6 +26,9 @@
         <button type="button" wire:click="{{ $act }}" class="list-name cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit]">{!! trim($slot) !!}</button>
     @else
         <span class="list-name">{!! trim($slot) !!}</span>
+    @endif
+    @if (isset($tag) && $tag->hasActualContent())
+        {{ $tag }}
     @endif
     @if ($quickEdit)
         <button type="button" class="list-qe" aria-label="{{ $quickEdit }}" title="{{ $quickEdit }}" x-on:click="$dispatch('list-quick-edit')">

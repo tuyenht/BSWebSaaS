@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { attach, quickRows, step, WAIT } from '../../resources/js/admin-search-quick.js';
+import { attach, quickRows, retryAfter, step, WAIT, WAIT_FALLBACK, WAIT_MAX } from '../../resources/js/admin-search-quick.js';
 
 const TEXT = { status: { published: 'Đã đăng', draft: 'Bản nháp' } };
 
@@ -60,7 +60,7 @@ function harness({ allUrl = '/admin/search', abort = true } = {}) {
             t.fn();
         });
     };
-    const json = (body, status = 200, type = 'application/json') => ({ ok: status < 400, status, headers: { get: () => type }, json: async () => body });
+    const json = (body, status = 200, type = 'application/json', retry = null) => ({ ok: status < 400, status, headers: { get: (name) => (String(name).toLowerCase() === 'retry-after' ? retry : type) }, json: async () => body });
     const type = (q) => {
         view.q = q;
         ctl.input();
@@ -79,13 +79,28 @@ test('rows follow the board: screens first, content as «Trang · đã đăng»,
         ['page', 'primary', 'Trang chủ', 'Trang · đã đăng'],
         ['product', 'success', 'Máy lọc nước An Vinh Pro', 'Sản phẩm'],
         ['member', 'info', 'Thu Hà', 'Thành viên · ha@anvinh.vn'],
-        ['settings', 'primary', 'Tên miền', 'Cài đặt · Địa chỉ website'],
+        ['settings', 'info', 'Tên miền', 'Cài đặt · Địa chỉ website'],
     ]);
     assert.equal(rows[1].url, '/admin/content/01JA/edit');
     // a status the page has no word for shows the section alone; a row without an address is dropped
     const odd = quickRows({ groups: [{ key: 'type:news', label: 'Tin tức', hits: [{ title: 'A', url: '/a', status: 'weird' }, { title: 'B', url: '' }] }] }, TEXT, 'vi');
     assert.deepEqual(odd.map((r) => r.kind), ['Tin tức']);
     assert.deepEqual(quickRows(null), []);
+});
+
+test('a post row reads as board 01: the post tile and «Bài viết · Tin tức · đã đăng»', () => {
+    const text = { ...TEXT, post: 'Bài viết' };
+    const rows = quickRows({ groups: [
+        { key: 'type:tin-tuc', label: 'Tin tức', type: 'post', hits: [{ title: '5 lưu ý khi chọn xưởng gia công CNC', url: '/p', status: 'published' }] },
+        { key: 'type:pages', label: 'Trang', type: 'page', hits: [{ title: 'Trang chủ', url: '/t', status: 'published' }] },
+        // a post section already named «Bài viết» is not said twice
+        { key: 'type:bai-viet', label: 'Bài viết', type: 'post', hits: [{ title: 'B', url: '/b', status: 'draft' }] },
+    ] }, text, 'vi');
+    assert.deepEqual(rows.map((r) => [r.icon, r.tone, r.kind]), [
+        ['post', 'primary', 'Bài viết · Tin tức · đã đăng'],
+        ['page', 'primary', 'Trang · đã đăng'],
+        ['post', 'primary', 'Bài viết · bản nháp'],
+    ]);
 });
 
 test('↑ ↓ go round the rows; with no row nothing is chosen', () => {
@@ -151,16 +166,20 @@ test('where a request cannot be aborted, the counter still keeps the older answe
     assert.deepEqual(h.view.rows.map((r) => r.url), ['/new']);
 });
 
-test('fewer than two characters ask nothing and close the list', async () => {
+test('fewer than two characters ask nothing and show the board\'s hints instead of rows', async () => {
     const h = harness();
+    h.view.q = '';
+    h.ctl.input(true);   // the field takes the focus with nothing typed
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.view.drop, true);
     h.type('ab');
     h.advance(WAIT);
     h.type('a');
     h.advance(WAIT);
     assert.equal(h.calls.length, 1);
     assert.equal(h.calls[0].aborted, true);
-    assert.equal(h.view.status, 'idle');
-    assert.equal(h.view.drop, false);
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.view.drop, true);
     assert.deepEqual(h.view.rows, []);
     h.type('   ');
     h.advance(WAIT);
@@ -189,8 +208,8 @@ test('a lost or refused answer is not silent: the error state, the words kept; t
     h.ctl.input(true);
     h.advance(WAIT);
     assert.equal(h.calls.length, 2);
-    // a 429, and a sign-in page answered in place of JSON (an ended session), count as lost too
-    h.calls[1].resolve(h.json({}, 429));
+    // a server fault, and a sign-in page answered in place of JSON (an ended session), count as lost too
+    h.calls[1].resolve(h.json({}, 500));
     await h.flush();
     assert.equal(h.view.status, 'error');
     h.ctl.input(true);
@@ -255,7 +274,41 @@ test('↑ ↓ do nothing while the field holds fewer than two characters', () =>
     const down = key('ArrowDown');
     assert.equal(h.ctl.key(down), false);
     assert.equal(down.prevented, false);
-    assert.equal(h.view.drop, false);
+    assert.equal(h.view.active, -1);
+});
+
+test('the answer awaited shows «Đang tìm…» (status loading) until it comes in', async () => {
+    const h = harness();
+    h.type('gia cong');
+    assert.equal(h.view.status, 'loading');
+    h.advance(WAIT);
+    assert.equal(h.view.status, 'loading');
+    h.calls[0].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+});
+
+test('«Thử lại» asks again for the same words at once, and a lost answer again shows the error', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].reject(new TypeError('Failed to fetch'));
+    await h.flush();
+    assert.equal(h.view.status, 'error');
+    h.ctl.retry();
+    assert.equal(h.calls.length, 2, 'no pause before the new request');
+    assert.equal(h.calls[1].url, '/admin/search/quick?q=gia%20cong');
+    assert.equal(h.view.status, 'loading');
+    assert.equal(h.view.drop, true);
+    // a refocus right after (the cursor going back to the field) neither resends nor drops it
+    h.ctl.input(true);
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[1].aborted, false);
+    h.calls[1].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.equal(h.view.rows.length, 5);
 });
 
 test('leaving the page stops the timer and the request on its way', async () => {
@@ -365,6 +418,27 @@ test('Tab out of the field closes the list', async () => {
     part.destroy();
 });
 
+test('on the lost-connection line Tab goes on to «Thử lại», which gives the cursor back to the field and asks again', async () => {
+    const { d, part } = await bar();
+    let retried = 0;
+    part.ctl = { retry: () => { retried++; }, destroy() {} };
+    part.status = 'error';
+    part.drop = true;
+    part.key({ key: 'Tab', shiftKey: false });
+    assert.equal(part.drop, true, 'the list stays open for «Thử lại»');
+    part.retry();
+    assert.equal(d.activeElement, d.getElementById('input'));
+    assert.equal(retried, 1);
+    // Tab on past «Thử lại» leaves the box: the list closes; Shift+Tab back to the field keeps it
+    part.retryTab({ shiftKey: true });
+    assert.equal(part.drop, true);
+    part.retryTab({ shiftKey: false });
+    assert.equal(part.drop, true, 'still open while the focus moves on');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(part.drop, false);
+    part.destroy();
+});
+
 test('blurring and refocusing within the pause still sends the request and never leaves the list on loading', async () => {
     const h = harness();
     h.type('an vinh');
@@ -446,4 +520,154 @@ test('a refocus keeps the running pause and never resends or drops a request alr
     h.calls[0].resolve(h.json(ANSWER));
     await h.flush();
     assert.equal(h.view.status, 'done');
+});
+
+test('a 429 shows the wait line, counts the server\'s seconds down, keeps the words and asks again by itself at 0', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '3'));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.wait, 3);
+    assert.equal(h.view.q, 'gia cong');
+    assert.equal(h.view.drop, true);
+    h.advance(1000);
+    assert.equal(h.view.wait, 2);
+    // typing and refocusing while it counts send nothing and keep the line; «Thử lại» does not exist there
+    h.view.q = 'gia cong inox';
+    h.ctl.input();
+    h.ctl.input(true);
+    h.ctl.retry();
+    h.advance(250);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.view.status, 'limit');
+    h.advance(750);
+    assert.equal(h.view.wait, 1);
+    h.advance(1000);
+    // at 0 the words typed meanwhile are asked, with the usual pause
+    assert.equal(h.view.status, 'loading');
+    assert.equal(h.view.q, 'gia cong inox');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+    assert.match(h.calls[1].url, /q=gia%20cong%20inox$/);
+    h.calls[1].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    assert.ok(h.view.rows.length > 0);
+});
+
+test('a 429 without Retry-After waits the fallback; the header is kept within 1..WAIT_MAX', async () => {
+    assert.equal(retryAfter(null), WAIT_FALLBACK);
+    assert.equal(retryAfter('abc'), WAIT_FALLBACK);
+    assert.equal(retryAfter('0'), WAIT_FALLBACK);
+    assert.equal(retryAfter('45'), 45);
+    assert.equal(retryAfter('9999'), WAIT_MAX);
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.wait, WAIT_FALLBACK);
+});
+
+test('a countdown that ends with fewer than two characters left in the field shows the hints, and leaving the page stops it', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    h.view.q = '';
+    // a first 429 waits at least 2 s, whatever shorter wait the server asked for
+    h.advance(1000);
+    assert.equal(h.view.status, 'limit');
+    h.advance(1000);
+    assert.equal(h.view.status, 'hint');
+    assert.equal(h.calls.length, 1);
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({}, 429, 'application/json', '5'));
+    await h.flush();
+    h.ctl.destroy();
+    h.advance(10000);
+    assert.equal(h.view.wait, 5);
+});
+
+/** Runs the countdown one second at a time, as the page's timers do. */
+const seconds = (h, n) => {
+    for (let i = 0; i < n; i += 1) {
+        h.advance(1000);
+    }
+};
+
+test('429s in a row wait twice as long each time, so a short Retry-After is never asked every second; an answer resets it', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 2);
+    seconds(h, 2);
+    h.advance(WAIT);
+    h.calls[1].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 4);
+    seconds(h, 4);
+    h.advance(WAIT);
+    h.calls[2].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 8);
+    seconds(h, 8);
+    h.advance(WAIT);
+    h.calls[3].resolve(h.json(ANSWER));
+    await h.flush();
+    assert.equal(h.view.status, 'done');
+    h.type('gia cong inox');
+    h.advance(WAIT);
+    h.calls[4].resolve(h.json({}, 429, 'application/json', '1'));
+    await h.flush();
+    assert.equal(h.view.wait, 2, 'back to the first step after an answer');
+});
+
+test('a countdown that ends after the list was closed asks nothing and reopens nothing; the next typing asks', async () => {
+    const h = harness();
+    h.type('gia cong');
+    h.advance(WAIT);
+    h.calls[0].resolve(h.json({}, 429, 'application/json', '3'));
+    await h.flush();
+    // Esc, a click outside or the phone search shut: the list closes
+    h.view.drop = false;
+    seconds(h, 3);
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.view.drop, false);
+    assert.equal(h.view.status, 'idle');
+    h.type('gia cong');
+    h.advance(WAIT);
+    assert.equal(h.calls.length, 2);
+});
+
+test('the live region reads the count, «none» or the lost answer, and the countdown line picks its form by the seconds left', async () => {
+    const { d, part } = await bar();
+    d.getElementById('root').dataset.quickText = JSON.stringify({
+        found: 'Có :count kết quả', none: 'Không thấy mục nào khớp.', error: 'Chưa tìm được.',
+        wait: ['Tìm lại được sau 1 giây.', 'Tìm lại được sau __N__ giây.'],
+    });
+    part.destroy();
+    part.init();
+    part.status = 'loading';
+    assert.equal(part.said(), '');
+    part.status = 'done';
+    part.rows = [{}, {}, {}];
+    assert.equal(part.said(), 'Có 3 kết quả');
+    part.rows = [];
+    assert.equal(part.said(), 'Không thấy mục nào khớp.');
+    part.status = 'error';
+    assert.equal(part.said(), 'Chưa tìm được.');
+    part.wait = 1;
+    assert.equal(part.waitText(), 'Tìm lại được sau 1 giây.');
+    part.wait = 7;
+    assert.equal(part.waitText(), 'Tìm lại được sau 7 giây.');
+    part.destroy();
 });

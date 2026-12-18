@@ -64,11 +64,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * A page with the banner for $groups (and the Google tag for Ads), for a visitor with $cookie / $memo /
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
- * long a grant waits for its answer; $boot false leaves out the bar's early script (a browser that blocked
+ * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
  * it), and $run false never starts the island (what the early script alone did).
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, boot = true, run = true } = {}) {
-    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}) }).replace(/"/g, '&quot;');
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, boot = true, run = true } = {}) {
+    const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
         `<!doctype html><head><script data-sf-gtag="${tag}">${INIT}</script></head><body>
@@ -1011,4 +1011,46 @@ test('once the island attached, a tap is carried out once and kept for nobody', 
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
     assert.equal(p.posts.length, 1);
     assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
+});
+
+test('the notice’s preview (`i`): the bar shows even over a choice for this notice, and its buttons send, keep and tell nothing', async () => {
+    const memo = memoOf();
+    const p = page({ inert: true, cookie: V('110'), memo, others: ['_ga=GA1.1.1; Path=/'] });
+
+    assert.equal(p.bar.hidden, false, 'a saved choice is not read');
+    assert.deepEqual(p.updates(), [], 'no saved grant passed to the tag');
+
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.bar.hidden, true, 'the bar answers the tap');
+    assert.equal(p.posts.length, 0, 'nothing sent');
+    assert.equal(p.consentCookie(), V('110'), 'the cookie left as it was');
+    assert.deepEqual(p.memoNow(), memo, 'storage left as it was');
+    assert.deepEqual(p.updates(), []);
+    assert.deepEqual(p.configs(), [], 'the Ads tag never starts');
+    assert.equal(p.reloads.length, 0);
+
+    // the dialog's switches start off, and saving or refusing from it sends nothing either
+    await p.click('[data-sf-consent-open]');
+    assert.equal(p.$('[data-sf-consent-group="analytics"]').getAttribute('aria-checked'), 'false');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.equal(p.dialog.hasAttribute('open'), false);
+    assert.equal(p.$('.sf-cookie-toast__box').hidden, false, 'a refusal says so, as for a visitor');
+    assert.equal(p.posts.length, 0);
+    assert.equal(p.consentCookie(), V('110'));
+    assert.match(p.d.cookie, /(?:^|; )_ga=/, 'no Google cookie deleted');
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), null);
+    assert.equal(p.reloads.length, 0);
+});
+
+test('the notice’s preview (`i`) deletes no cookie when it starts and takes no tap kept for a real page', async () => {
+    const p = page({ inert: true, run: false, url: 'https://a.test/', others: ['bs_consent=v2.110.vi:x; Path=/'], said: '1' });
+    p.$('.sf-cookie [data-sf-consent-do="reject"]').dispatchEvent(new p.win.MouseEvent('click', { bubbles: true }));
+    p.go();
+    await settle();
+
+    assert.match(p.d.cookie, /(?:^|; )bs_consent=v2\.110\.vi:x/, 'the plain name is left alone');
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '1', '«Đã lưu» of a real page is not taken');
+    assert.equal(p.posts.length, 0, 'the early tap is carried out inert');
+    assert.equal(p.bar.hidden, true);
+    assert.equal(p.consentCookie(), null);
 });
