@@ -549,6 +549,35 @@
         height: calc(1rem + var(--user-text-boost));
     }
 
+    /* The «Trang chủ» chip of the website's Home page (board 05): text and icon, never colour alone. In the
+       title row it sits after the name, its middle level with the name's first line; below 600 it is
+       hidden there and its copy leads the card's detail line (data-for="home", hidden from 600 up). */
+    .list-home {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 1px 0.5rem;
+        border: 1px solid var(--color-primary-text);
+        border-radius: 0.75rem;
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+        color: var(--color-primary-text);
+        font-size: var(--text-caption);
+        font-weight: 600;
+        line-height: 1.5;
+        white-space: nowrap;
+    }
+
+    .list-tl > .list-home {
+        flex: none;
+        margin-inline-start: 0.5rem;
+        margin-top: max(0px, calc((var(--list-tap) - var(--text-caption) * 1.5 - 4px) / 2));
+    }
+
+    .list-m[data-for='home'] {
+        display: none;
+    }
+
     /* The title field that replaces the name while it is being edited. */
     .list-in {
         box-sizing: border-box;
@@ -1309,6 +1338,16 @@
             display: flex;
             flex: 0 0 var(--spacing-hit);
             margin: 0 0 0 calc((1.125rem - var(--spacing-hit)) / 2);
+        }
+
+        /* The «Trang chủ» chip leaves the title row and leads the detail line. */
+        .list-tl > .list-home {
+            display: none;
+        }
+
+        .list-m[data-for='home'] {
+            display: block;
+            order: -2;
         }
 
         /* One detail line: author · date · views. */
@@ -3114,4 +3153,12 @@
     to {
         visibility: visible;
     }
+}
+
+/* The «Trang chủ» chip's icon (board 05: 13px at the default text size, growing with it). Outside the
+   layers on purpose: <x-bs-admin::icon> carries the utility size-5, which a component-layer rule cannot beat. */
+.list-home .list-home-i {
+    flex: none;
+    width: calc(0.8125rem + var(--user-text-boost));
+    height: calc(0.8125rem + var(--user-text-boost));
 }
