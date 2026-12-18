@@ -3063,6 +3063,7 @@
     "leads.f_form": "Form",
     "leads.f_when": "Time",
     "leads.trial_ask": "To get the emails again now, ask the website owner to upgrade the plan.",
+    "leads.trial_date_format": "MMM D",
     "leads.trial_near_text": ":left left. Once they run out, new contact requests are still saved and shown here; only the email alerts pause until :date.",
     "leads.trial_near_title": ":used of :cap free email alerts sent for :month_name.",
     "leads.trial_out_text": "New contact requests are still saved in full and shown in this list; only the email alerts pause until :date. Check here often so you don’t miss anyone.",

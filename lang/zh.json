@@ -3063,6 +3063,7 @@
     "leads.f_form": "表单",
     "leads.f_when": "时间",
     "leads.trial_ask": "如需立即恢复邮件通知，请网站所有者升级套餐。",
+    "leads.trial_date_format": "M月D日",
     "leads.trial_near_text": "还剩 :left 封。用完后，新的客户咨询仍会保存并显示在这里，只是邮件通知暂停到 :date。",
     "leads.trial_near_title": ":month月的免费邮件通知已发送 :used/:cap 封。",
     "leads.trial_out_text": "新的客户咨询仍会完整保存并显示在此列表中，只是邮件通知暂停到 :date。请经常来这里查看，以免错过客户。",

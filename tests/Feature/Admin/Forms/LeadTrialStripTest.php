@@ -120,7 +120,7 @@ it('shows the near strip from 45 of 50 with «Xem gói nâng cấp» for the own
     $owner = ltsPage(ltsMember(true));
     expect($owner)->toContain('data-state="trial-mail"', 'data-k="near"', 'data-plan-lock-cta', e(__('admin.plan_lock.cta')),
         e(__('leads.trial_near_title', ['used' => $sent, 'cap' => 50, 'month' => 12])),
-        e(__('leads.trial_near_text', ['left' => 50 - $sent, 'date' => '01/01/2027'])))
+        e(__('leads.trial_near_text', ['left' => 50 - $sent, 'date' => '01/01'])))
         ->not->toContain(e(__('leads.trial_ask')));
 
     $editor = ltsPage(ltsMember(false));
@@ -134,7 +134,7 @@ it('says the board\'s words at 45 of 50 in December', function (): void {
 
     expect(ltsPage(ltsMember(true)))
         ->toContain('Đã gửi 45/50 thư báo miễn phí của tháng 12.')
-        ->toContain('Còn 5 thư. Khi hết, khách liên hệ mới vẫn được lưu và hiện ở đây, chỉ thư báo về email tạm dừng đến ngày 01/01/2027.');
+        ->toContain('Còn 5 thư. Khi hết, khách liên hệ mới vẫn được lưu và hiện ở đây, chỉ thư báo về email tạm dừng đến ngày 01/01.');
 });
 
 it('shows the used-up warning at 50 of 50 for the owner and for another member', function (): void {
@@ -144,7 +144,7 @@ it('shows the used-up warning at 50 of 50 for the owner and for another member',
     $owner = ltsPage(ltsMember(true));
     expect($owner)->toContain('data-state="trial-mail"', 'data-k="out"', 'data-plan-lock-cta',
         'Đã dùng hết 50 thư báo miễn phí của tháng 12.',
-        'Khách liên hệ mới vẫn được lưu đủ và hiện ở danh sách này, chỉ thư báo về email tạm dừng đến ngày 01/01/2027. Ghé đây thường xuyên để không bỏ sót khách.')
+        'Khách liên hệ mới vẫn được lưu đủ và hiện ở danh sách này, chỉ thư báo về email tạm dừng đến ngày 01/01. Ghé đây thường xuyên để không bỏ sót khách.')
         ->not->toContain('data-k="near"');
 
     $editor = ltsPage(ltsMember(false));
@@ -177,10 +177,10 @@ it('counts the month in the website\'s time zone and starts afresh at its next m
     ltsLeads(45, CarbonImmutable::parse('2026-12-01 00:00', 'Asia/Ho_Chi_Minh')->utc());
 
     $this->travelTo(CarbonImmutable::parse('2026-11-30 23:59:59', 'Asia/Ho_Chi_Minh'));
-    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 11.', 'tạm dừng đến ngày 01/12/2026.');
+    expect(ltsPage($owner))->toContain('data-k="out"', 'Đã dùng hết 50 thư báo miễn phí của tháng 11.', 'tạm dừng đến ngày 01/12.');
 
     $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:00', 'Asia/Ho_Chi_Minh'));
-    expect(ltsPage($owner))->toContain('data-k="near"', 'Đã gửi 45/50 thư báo miễn phí của tháng 12.', 'tạm dừng đến ngày 01/01/2027.')
+    expect(ltsPage($owner))->toContain('data-k="near"', 'Đã gửi 45/50 thư báo miễn phí của tháng 12.', 'tạm dừng đến ngày 01/01.')
         ->not->toContain('data-k="out"');
 });
 
@@ -259,15 +259,15 @@ it('reads the website\'s own limit over its plan\'s, and says nothing off the fr
     expect(ltsPage($owner))->not->toContain('data-state="trial-mail"');
 });
 
-it('prints the day the emails come back in the reader\'s language', function (): void {
+it('prints the day the emails come back as day and month, in the reader\'s language', function (): void {
     ltsPlan(50);
     $owner = ltsMember(true);
     $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00', 'Asia/Ho_Chi_Minh'));
     ltsLeads(50, now());
 
-    expect(ltsPage($owner))->toContain('tạm dừng đến ngày 01/12/2026.');
+    expect(ltsPage($owner))->toContain('tạm dừng đến ngày 01/12.');
     $owner->forceFill(['preferences' => ['locale' => 'en']])->save();
-    expect(ltsPage($owner->fresh() ?? $owner))->toContain('pause until 12/01/2026.')->not->toContain('01/12');
+    expect(ltsPage($owner->fresh() ?? $owner))->toContain('pause until Dec 1.')->not->toContain('01/12');
 });
 
 it('keeps the owner\'s page on a trial website within the inbox budget, warm and cold', function (): void {

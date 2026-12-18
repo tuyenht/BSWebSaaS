@@ -3063,6 +3063,7 @@
     "leads.f_form": "フォーム",
     "leads.f_when": "期間",
     "leads.trial_ask": "すぐにメール通知を受け取るには、ウェブサイトのオーナーにプランのアップグレードを依頼してください。",
+    "leads.trial_date_format": "M月D日",
     "leads.trial_near_text": "残り :left 通です。使い切っても新しいお問い合わせは保存されここに表示されます。メール通知だけが :date まで停止します。",
     "leads.trial_near_title": ":month月の無料メール通知を :used/:cap 通送信しました。",
     "leads.trial_out_text": "新しいお問い合わせはすべて保存され、この一覧に表示されます。メール通知だけが :date まで停止します。見逃さないよう、こまめに確認してください。",

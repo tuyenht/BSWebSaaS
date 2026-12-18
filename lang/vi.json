@@ -3063,6 +3063,7 @@
     "leads.f_form": "Biểu mẫu",
     "leads.f_when": "Thời gian",
     "leads.trial_ask": "Muốn nhận thư báo ngay, nhờ chủ website nâng gói.",
+    "leads.trial_date_format": "DD/MM",
     "leads.trial_near_text": "Còn :left thư. Khi hết, khách liên hệ mới vẫn được lưu và hiện ở đây, chỉ thư báo về email tạm dừng đến ngày :date.",
     "leads.trial_near_title": "Đã gửi :used/:cap thư báo miễn phí của tháng :month.",
     "leads.trial_out_text": "Khách liên hệ mới vẫn được lưu đủ và hiện ở danh sách này, chỉ thư báo về email tạm dừng đến ngày :date. Ghé đây thường xuyên để không bỏ sót khách.",

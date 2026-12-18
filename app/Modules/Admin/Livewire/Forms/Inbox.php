@@ -1020,7 +1020,7 @@ final class Inbox extends Component
             'month' => $month['from']->month,
             'monthName' => $named instanceof CarbonImmutable ? $named->isoFormat('MMMM') : (string) $month['from']->month,
             // the day in the reader's language's own short form (isoFormat L), as the platform screens print a day
-            'next' => $until instanceof CarbonImmutable ? $until->isoFormat('L') : $month['until']->format('Y-m-d'),
+            'next' => $until instanceof CarbonImmutable ? $until->isoFormat(__('leads.trial_date_format')) : $month['until']->format('Y-m-d'),
             'owner' => $owner,
             'upgrade' => $owner && $upsell && $mail !== '' ? 'mailto:'.$mail : '',
         ];
