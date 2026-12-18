@@ -18,6 +18,7 @@ globalThis.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 
 const { expiredExit, WIPED_KEY } = await import('../../resources/js/admin-session.js');
+const { when } = await import('../../resources/js/admin-kept.js');
 
 const store = window.localStorage;
 const STATE = '/admin/session/state';
@@ -31,9 +32,10 @@ const W = {
 };
 
 // The page as errors/partials/view + expired-exit draw it (the parts expiredExit reads).
-function page({ answers = {} } = {}) {
+function page({ answers = {}, zone = 'Asia/Ho_Chi_Minh', format = 'auto' } = {}) {
     document.body.innerHTML = `
         <div class="te-v" data-te-page="expired" data-te-exit-state="${STATE}" data-te-exit-logout="${LOGOUT}"
+             data-te-kept-zone="${zone}" data-te-kept-format="${format}"
              data-te-line-kept="${W.kept}" data-te-line-wiped="${W.wiped}">
             <p class="te-l" data-te-line>${W.line}</p>
             <div class="te-acts">
@@ -43,7 +45,7 @@ function page({ answers = {} } = {}) {
             </div>
             <div id="ask" data-te-ask hidden>
                 <p id="te-ask-q">?</p>
-                <p id="err" role="alert" data-te-ask-err hidden><span>failed</span></p>
+                <template data-te-ask-err><p class="te-werr" role="alert"><span>failed</span></p></template>
                 <div class="te-acts">
                     <button id="back" type="button" data-te-ask-back>Quay lại</button>
                     <button id="go" type="button" data-te-ask-go><svg data-te-go-idle></svg><svg data-te-go-busy hidden></svg><span data-te-go-label data-te-idle="${W.go}" data-te-busy="${W.busy}">${W.go}</span></button>
@@ -52,16 +54,17 @@ function page({ answers = {} } = {}) {
             <div id="wiped" data-te-wiped hidden></div>
             <div id="restore" data-te-restore hidden><span id="rline" data-te-restore-line data-te-tpl="Có thay đổi chưa lưu từ __T__ — giữ trên máy này."></span></div>
         </div>`;
-    const log = { fetch: [], tokens: [] };
+    const log = { fetch: [], tokens: [], exit: [] };
     const server = { [STATE]: () => reply({ signedIn: false, token: null }), [LOGOUT]: () => ({ ok: false, status: 0, type: 'opaqueredirect' }), ...answers };
     window.fetch = globalThis.fetch = async (url, init) => {
         log.fetch.push({ url, method: init?.method });
         log.tokens.push(init?.headers?.['X-CSRF-TOKEN'] ?? null);
+        log.exit.push(init?.headers?.['X-Bs-Exit'] ?? null);
         return server[url](log, init);
     };
     const view = document.querySelector('[data-te-page]');
     expiredExit(view);
-    const $ = (id) => document.getElementById(id);
+    const $ = (id) => (id === 'err' ? document.querySelector('[data-te-ask] > p[role="alert"]') : document.getElementById(id));
 
     return { log, $ };
 }
@@ -103,9 +106,32 @@ test('kept text: the line says so, «Xoá chữ và thoát» beside «Đăng nh�
     assert.equal($('leave').hidden, false);
     assert.equal($('ask').hidden, true);
     assert.equal($('restore').hidden, false);
-    const time = new Intl.DateTimeFormat('vi', { hour: '2-digit', minute: '2-digit' }).format(Date.parse('2026-12-18T03:04:00.000Z'));
-    assert.equal($('rline').textContent, `Có thay đổi chưa lưu từ ${time} — giữ trên máy này.`);
+    assert.equal($('rline').textContent, `Có thay đổi chưa lưu từ ${when('2026-12-18T03:04:00.000Z', { zone: 'Asia/Ho_Chi_Minh', format: 'auto' })} — giữ trên máy này.`);
     assert.equal(log.fetch.length, 0);
+});
+
+test('the «Khôi phục» preview tells the time as the editor will: the site\'s zone, 24-hour, and the day when it was not today, in the site\'s day format', () => {
+    // an hour of today in UTC that reads as 21:30 in Ho Chi Minh and 09:30 in New York, whatever this machine's zone
+    const today = new Date();
+    const at = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 14, 30)).toISOString();
+    const only = (stamp) => {
+        store.clear();
+        store.setItem('bs-entry-kept:m1:e1:vi', JSON.stringify({ at: stamp, values: { title: 'a' } }));
+    };
+    const shown = (zone, format, stamp) => {
+        only(stamp);
+        page({ zone, format });
+
+        return document.getElementById('rline').textContent.replace('Có thay đổi chưa lưu từ ', '').replace(' — giữ trên máy này.', '');
+    };
+    assert.equal(shown('UTC', 'auto', at), '14:30');
+    assert.equal(shown('Asia/Ho_Chi_Minh', 'auto', '2025-03-07T14:30:00.000Z'), '07/03/2025 21:30');
+    assert.equal(shown('America/New_York', 'mdy', '2025-03-07T14:30:00.000Z'), '03/07/2025 09:30');
+    assert.equal(shown('Asia/Ho_Chi_Minh', 'iso', '2025-03-07T14:30:00.000Z'), '2025-03-07 21:30');
+    // a zone the browser cannot read: no preview rather than a wrong time
+    only('2025-03-07T14:30:00.000Z');
+    page({ zone: 'Not/AZone' });
+    assert.equal(document.getElementById('restore').hidden, true);
 });
 
 test('«Xoá chữ và thoát» asks in place of the buttons, focus on «Quay lại»; «Quay lại» goes back, focus on «Xoá chữ và thoát»', async () => {
@@ -114,7 +140,7 @@ test('«Xoá chữ và thoát» asks in place of the buttons, focus on «Quay l�
     await click($('leave'));
     assert.equal($('login').closest('.te-acts').hidden, true);
     assert.equal($('ask').hidden, false);
-    assert.equal($('err').hidden, true);
+    assert.equal($('err'), null);
     assert.equal(document.activeElement, $('back'));
     assert.equal($('restore').hidden, false);
     await click($('back'));
@@ -140,6 +166,8 @@ test('«Xoá và thoát» over a session the server says is over: «Đang xoá�
     release();
     await tick();
     assert.deepEqual(log.fetch, [{ url: STATE, method: undefined }]);
+    // it says it is the exit, so the server forgets the page to come back to as it answers "signed out"
+    assert.deepEqual(log.exit, ['1']);
     assert.deepEqual(Object.keys(store), ['bs-ui']);
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), '1');
     assert.equal(document.querySelector('[data-te-line]').textContent, W.wiped);
@@ -162,37 +190,44 @@ test('«Xoá và thoát» over a session still signed in: the normal sign-out wi
     await tick();
     assert.deepEqual(log.fetch.map((f) => f.url), [STATE, LOGOUT, STATE]);
     assert.equal(log.tokens[1], 'fresh-token');
+    assert.deepEqual([log.exit[0], log.exit[2]], ['1', '1']);
     assert.equal(store.getItem('bs-entry-kept:m1:e2:vi'), null);
     assert.equal($('open').hidden, false);
 });
 
-test('the server could not say: nothing cleared, the step stays with the red line; trying again hides it while it asks; «Quay lại» drops it', async () => {
+test('the server could not say: nothing cleared, the step stays with the red line inserted (role="alert") above the buttons; trying again removes it while it asks and inserts it anew; «Quay lại» removes it', async () => {
     keep();
     let seen = null;
     const failures = [() => { throw new TypeError('Failed to fetch'); }, () => reply(null, 500), () => reply({ signedIn: true, token: 'x' })];
     let n = 0;
-    const { $, log } = page({ answers: { [STATE]: () => ((seen = $('err').hidden), failures[n++]()), [LOGOUT]: () => { throw new TypeError('Failed to fetch'); } } });
+    const { $, log } = page({ answers: { [STATE]: () => ((seen = $('err') === null), failures[n++]()), [LOGOUT]: () => { throw new TypeError('Failed to fetch'); } } });
     await click($('leave'));
     await click($('go'));
     await tick();
     assert.equal($('ask').hidden, false);
-    assert.equal($('err').hidden, false);
+    const first = $('err');
+    assert.notEqual(first, null);
+    assert.equal(first.textContent, 'failed');
+    assert.equal(first.nextElementSibling, $('back').closest('.te-acts')); // above the two buttons
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
     assert.equal($('go').hasAttribute('aria-busy'), false);
     assert.equal($('go').querySelector('[data-te-go-label]').textContent, W.go);
     assert.equal(document.querySelector('[data-te-line]').textContent, W.kept);
     await click($('go'));
     await tick();
-    assert.equal(seen, true); // hidden while the second try asked
-    assert.equal($('err').hidden, false);
+    assert.equal(seen, true); // gone while the second try asked
+    assert.notEqual($('err'), null);
+    assert.notEqual($('err'), first); // a new line, so a screen reader hears it again
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
     await click($('go')); // signed in, and the sign-out does not go through
     await tick();
-    assert.equal($('err').hidden, false);
+    assert.notEqual($('err'), null);
     assert.deepEqual(log.fetch.map((f) => f.url), [STATE, STATE, STATE, LOGOUT]);
     assert.notEqual(store.getItem('bs-entry-kept:m1:e1:vi'), null);
     assert.equal(window.sessionStorage.getItem(WIPED_KEY), null);
     assert.equal($('open').hidden, true);
     await click($('back'));
-    assert.equal($('err').hidden, true);
+    assert.equal($('err'), null);
     assert.equal($('ask').hidden, true);
 });
 

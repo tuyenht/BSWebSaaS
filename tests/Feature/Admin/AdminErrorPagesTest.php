@@ -10,8 +10,10 @@ use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Dom\HTMLDocument;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
@@ -295,7 +297,11 @@ it('draws "session expired" for a device with no kept text, with the dialog\'s o
             ->toMatch('/<button[^>]*data-te-exit-ask[^>]*hidden[^>]*>.*?'.preg_quote(e(__('errors.warn.wipe_exit')), '/').'/')
             ->toMatch('/<div class="te-ask" role="group" aria-labelledby="te-ask-q" data-te-ask hidden>/')
             ->toContain('<b>'.e(__('errors.warn.wipe_exit_ask')).'</b> '.e(__('errors.warn.wipe_exit_note')))
-            ->toMatch('/<p class="te-werr" role="alert" data-te-ask-err hidden>.*?'.preg_quote(e(__('errors.warn.wipe_exit_failed')), '/').'/')
+            // the red line waits in a <template>: the browser inserts it on a failure, so it is announced
+            ->toMatch('/<template data-te-ask-err><p class="te-werr" role="alert">.*?'.preg_quote(e(__('errors.warn.wipe_exit_failed')), '/').'.*?<\/p><\/template>/')
+            ->not->toMatch('/<p[^>]*data-te-ask-err/')
+            // the «Khôi phục» preview's time as the editor shows it: the site's zone and day format
+            ->toContain('data-te-kept-zone="Asia/Ho_Chi_Minh" data-te-kept-format="auto"')
             ->toContain(e(__('admin.back')))
             ->toContain('data-te-idle="'.e(__('errors.warn.wipe_exit_go')).'" data-te-busy="'.e(__('errors.warn.wipe_busy')).'"')
             ->toMatch('/<div class="te-box" data-te-wiped hidden>.*?'.preg_quote(e(__('errors.warn.wiped')), '/').'/')
@@ -313,6 +319,55 @@ it('draws "session expired" for a device with no kept text, with the dialog\'s o
     // only "Phiên đã hết hạn" carries the exit
     $other = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/busy')->getContent();
     expect($other)->not->toContain('data-te-exit-state')->not->toContain('data-te-ask');
+});
+
+it('gives "session expired" the website\'s own zone and day format for the «Khôi phục» preview\'s time', function (): void {
+    errorMember();
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'timezone'], ['value' => ['tz' => 'America/New_York']]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'date_format'], ['value' => ['format' => 'mdy']]);
+    });
+    app()->forgetInstance(SiteTime::class);
+
+    expect((string) $this->get('http://a.test/admin/session-expired')->assertOk()->getContent())
+        ->toContain('data-te-kept-zone="America/New_York" data-te-kept-format="mdy"');
+    // the console has no website: the platform's own zone, the storefront's own day format
+    app()->forgetInstance(SiteTime::class);
+    expect((string) $this->get('http://'.config('tenancy.platform_host').'/session-expired')->assertOk()->getContent())
+        ->toContain('data-te-kept-zone="'.SiteTime::DEFAULT_ZONE.'" data-te-kept-format="auto"');
+});
+
+it('forgets the page to come back to when «Xoá và thoát» hears "signed out", so the next person here starts at the first page without opening the sign-in', function (): void {
+    $member = errorMember();
+    $url = 'http://a.test/admin/session/state';
+
+    // the 419 page kept the member's page; the session then ended (signed out elsewhere, or it timed
+    // out); the exit asks, the server says signed out (the text then goes)
+    $this->actingAs($member)->withHeader('Referer', 'http://a.test/admin/content')->get('http://a.test/admin/_fault/token')
+        ->assertStatus(419)->assertSessionHas('url.intended', 'http://a.test/admin/content');
+    auth()->logout();
+    $this->withHeaders(['X-Bs-Exit' => '1'])->getJson($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null])
+        ->assertSessionMissing('url.intended');
+    // ?signin=1 is never opened: the next sign-in on this device lands on the first page
+    $this->get('http://a.test/admin/login')->assertOk();
+    expect(session('url.intended'))->toBeNull();
+
+    // a plain read (no exit header: a link, a form, another tab's request) changes nothing
+    $this->flushHeaders();
+    session()->put('url.intended', 'http://a.test/admin/content');
+    $this->getJson($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null])
+        ->assertSessionHas('url.intended', 'http://a.test/admin/content');
+    $this->withHeaders(['X-Bs-Exit' => '0'])->getJson($url)->assertSessionHas('url.intended', 'http://a.test/admin/content');
+
+    // still signed in: the answer forgets nothing (the sign-out that follows ends the whole session)
+    $this->actingAs($member)->withHeaders(['X-Bs-Exit' => '1'])->getJson($url)->assertOk()->assertJson(['signedIn' => true])
+        ->assertSessionHas('url.intended', 'http://a.test/admin/content');
+
+    // the console's exit too
+    auth()->logout();
+    $platform = 'http://'.config('tenancy.platform_host');
+    session()->put('url.intended', $platform.'/tenants');
+    $this->withHeaders(['X-Bs-Exit' => '1'])->getJson($platform.'/session/state')->assertOk()->assertSessionMissing('url.intended');
 });
 
 it('gives the console\'s "session expired" the console\'s own exit addresses', function (): void {

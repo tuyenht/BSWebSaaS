@@ -24,9 +24,15 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  *    sees this browser's requests. It answers whether this host's session is still signed in, by
  *    anyone (a member of this website or not, an operator on the console or not: a role removed while
  *    signed in still leaves a session to end) and, only then, the session's own form token, so the exit
- *    can make the normal sign-out request, which needs no membership either. It changes nothing; a
- *    guest gets `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS
- *    covers it.
+ *    can make the normal sign-out request, which needs no membership either. A guest gets
+ *    `signedIn: false` (200, not a redirect to the sign-in). Same-origin only: no CORS covers it.
+ *    The one thing it changes: when the exit itself asks (header X-Bs-Exit: 1) and the answer is
+ *    "signed out", the page to come back to after signing in (url.intended, which the "Phiên đã hết
+ *    hạn" page keeps) is forgotten, since that answer is what lets the exit clear the kept text: the
+ *    next person to sign in on this device starts at the first page, whether or not «Mở màn đăng
+ *    nhập» is opened. A signed-in session loses it to the sign-out anyway. Another website cannot
+ *    send that header (a request carrying it needs a CORS answer, which none gives), and a link or
+ *    a form cannot either.
  *  - expired: the "Phiên làm việc đã hết" page a Livewire request refused with 419 opens. It
  *    remembers the admin page the member was on, on this host only, so signing in again lands
  *    there. The dialog at 0:00 has already said the session ended, so its "Đăng nhập lại" asks
@@ -35,6 +41,9 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  */
 final class SessionController
 {
+    /** The header «Xoá và thoát» sends when it asks (admin-session.js, serverState). */
+    public const string EXIT_HEADER = 'X-Bs-Exit';
+
     public function ping(): Response
     {
         return response()->noContent();
@@ -43,6 +52,9 @@ final class SessionController
     public function state(Request $request): JsonResponse
     {
         $signedIn = $request->user() instanceof User;
+        if (! $signedIn && $request->header(self::EXIT_HEADER) === '1') {
+            $request->session()->forget('url.intended');
+        }
 
         return response()->json(
             ['signedIn' => $signedIn, 'token' => $signedIn ? $request->session()->token() : null],

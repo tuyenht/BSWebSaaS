@@ -33,7 +33,7 @@
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
 
-import { clearAll as clearKept, hasAny as hasKept, keys as keptKeys } from './admin-kept-keys.js';
+import { clearAll as clearKept, hasAny as hasKept, keys as keptKeys, when as keptWhen } from './admin-kept-keys.js';
 
 const ACTIVITY_KEY = 'bs-admin-activity';
 // How long the exit waits for each answer before it counts as none (a request that hangs).
@@ -104,11 +104,13 @@ function expiredUrl(base, signIn = false) {
 
 // Whether this host's session is still signed in to this admin, asked at the moment of the exit:
 // { signedIn, token } (the token only when signed in), or null when the server gave no usable answer.
-// A plain read, not activity: the countdown does not start over for it.
+// A plain read, not activity: the countdown does not start over for it. It says it is the exit
+// (X-Bs-Exit): a "signed out" answer then also makes the server forget the page to come back to
+// (SessionController::state), so the next person to sign in here starts at the first page.
 export async function serverState(url) {
     try {
         const response = await fetch(url, {
-            headers: { Accept: 'application/json' },
+            headers: { Accept: 'application/json', 'X-Bs-Exit': '1' },
             credentials: 'same-origin',
             cache: 'no-store',
             redirect: 'manual',
@@ -775,7 +777,9 @@ function keptSince() {
 // aria-busy while it asks the server (exitWiping, as the dialog), repeat clicks do nothing. Wiped: the
 // line says so, «Mở màn đăng nhập» takes the main button's place and the focus, with the preview of
 // the sign-in's one-time notice. The server could not say: nothing cleared, this step stays with the
-// red line (role="alert") above its two buttons; «Xoá và thoát» tries again, «Quay lại» drops it.
+// red line (role="alert", inserted from its <template> so it is announced, as the dialog's x-if) above
+// its two buttons; «Xoá và thoát» tries again, «Quay lại» drops it. The «Khôi phục» preview's time is
+// the editor's: the site's zone and day format (data-te-kept-zone, data-te-kept-format).
 // Nothing is asked of the server before «Xoá và thoát».
 export function expiredExit(view) {
     const pick = (name) => view.querySelector(`[data-te-${name}]`);
@@ -793,16 +797,19 @@ export function expiredExit(view) {
     const cfg = { state: view.dataset.teExitState, logout: view.dataset.teExitLogout };
     let step = 'idle';
     let run = 0;
-    if (!hasKept() || !line || !acts || !open || !leave || !ask || !back || !go || !err || !wiped) {
+    if (!hasKept() || !line || !acts || !open || !leave || !ask || !back || !go || !err?.content || !wiped) {
         return;
     }
 
+    // the newest kept time as the editor's «Khôi phục» band will show it: the site's zone and day format
     const since = keptSince();
+    const stamp = since === null ? '' : keptWhen(since, { zone: view.dataset.teKeptZone, format: view.dataset.teKeptFormat, lang: document.documentElement.lang });
     const restoreLine = restore?.querySelector('[data-te-restore-line]');
-    if (restoreLine && since !== null) {
-        const time = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' }).format(since);
-        restoreLine.textContent = (restoreLine.dataset.teTpl ?? '').replace('__T__', time);
+    if (restoreLine && stamp !== '') {
+        restoreLine.textContent = (restoreLine.dataset.teTpl ?? '').replace('__T__', stamp);
     }
+    // the red line, inserted from its <template> when the server could not say and removed otherwise
+    let failLine = null;
     const goLabel = go.querySelector('[data-te-go-label]');
 
     const draw = () => {
@@ -814,7 +821,15 @@ export function expiredExit(view) {
         open.hidden = !done;
         leave.hidden = done;
         ask.hidden = !asking;
-        err.hidden = step !== 'fail';
+        if (step === 'fail' && failLine === null) {
+            failLine = err.content.firstElementChild?.cloneNode(true) ?? null;
+            if (failLine) {
+                err.after(failLine);
+            }
+        } else if (step !== 'fail' && failLine !== null) {
+            failLine.remove();
+            failLine = null;
+        }
         if (step === 'busy') {
             go.setAttribute('aria-busy', 'true');
         } else {
@@ -827,7 +842,7 @@ export function expiredExit(view) {
         }
         wiped.hidden = !done;
         if (restore) {
-            restore.hidden = done || since === null;
+            restore.hidden = done || stamp === '';
         }
     };
 

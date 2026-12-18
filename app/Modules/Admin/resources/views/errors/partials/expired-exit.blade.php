@@ -6,9 +6,10 @@
 --}}
 <div class="te-ask" role="group" aria-labelledby="te-ask-q" data-te-ask hidden>
     <p class="te-l" id="te-ask-q"><b>{{ __('errors.warn.wipe_exit_ask') }}</b> {{ __('errors.warn.wipe_exit_note') }}</p>
-    <p class="te-werr" role="alert" data-te-ask-err hidden>
+    {{-- inserted when the server could not say, so a screen reader hears it (as the dialog's x-if) --}}
+    <template data-te-ask-err><p class="te-werr" role="alert">
         <x-bs-admin::icon name="ri-wifi-off" class="size-5 shrink-0" /><span>{{ __('errors.warn.wipe_exit_failed') }}</span>
-    </p>
+    </p></template>
     <div class="te-acts">
         <x-bs-admin::button variant="outline" color="secondary" data-te-ask-back>
             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /><span>{{ __('admin.back') }}</span>

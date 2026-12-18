@@ -19,6 +19,7 @@
          data-te-btn-wait="{{ __('errors.rate.btn_wait', ['seconds' => '__N__']) }}" data-te-btn-ready="{{ __('errors.rate.btn_ready') }}"
          data-te-live-done="{{ __('errors.rate.live_done') }}" @endif
      @if ($exit !== null) data-te-exit-state="{{ $exit['state'] }}" data-te-exit-logout="{{ $exit['logout'] }}"
+         data-te-kept-zone="{{ $exit['zone'] }}" data-te-kept-format="{{ $exit['format'] }}"
          data-te-line-kept="{{ __('errors.warn.ended_line_kept') }}" data-te-line-wiped="{{ __('errors.expired.wiped_line') }}" @endif>
     <div class="te-ic" @if ($page['tone'] !== '') data-tone="{{ $page['tone'] }}" @endif aria-hidden="true">
         <x-bs-admin::icon :name="$page['icon']" class="size-7" />

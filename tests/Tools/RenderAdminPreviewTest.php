@@ -1959,9 +1959,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $kept = $show($html, ['data-te-exit-ask', 'data-te-restore']);
     file_put_contents($dir.'/error-expired-kept.html', $kept);
     file_put_contents($dir.'/error-expired-ask.html', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']));
-    file_put_contents($dir.'/error-expired-failed.html', $show($kept, ['data-te-ask', 'data-te-ask-err'], ['data-te-login', 'data-te-exit-ask']));
+    // the red line waits in a <template>, inserted on a failure: here it takes the template's place
+    $failed = (string) preg_replace('#<template data-te-ask-err>(.*?)</template>#s', '$1', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']), 1);
+    file_put_contents($dir.'/error-expired-failed.html', $failed);
     file_put_contents($dir.'/error-expired-wiped.html', $show($html, ['data-te-open-login', 'data-te-wiped'], ['data-te-login']));
-    expect(file_get_contents($dir.'/error-expired-failed.html'))->not->toMatch('/<[^<>]*data-te-ask-err[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-ask[ "=][^<>]*hidden/')
+    expect(file_get_contents($dir.'/error-expired-failed.html'))->not->toContain('data-te-ask-err')->toContain('<p class="te-werr" role="alert">')
+        ->not->toMatch('/<[^<>]*data-te-ask[ "=][^<>]*hidden/')
         ->toMatch('/<[^<>]*data-te-login[^<>]*hidden/')
         ->and(file_get_contents($dir.'/error-expired-wiped.html'))->not->toMatch('/<[^<>]*data-te-open-login[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-wiped[^<>]*hidden/')
         ->and(file_get_contents($dir.'/error-expired-kept.html'))->not->toMatch('/<[^<>]*data-te-exit-ask[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-restore[ "=][^<>]*hidden/');

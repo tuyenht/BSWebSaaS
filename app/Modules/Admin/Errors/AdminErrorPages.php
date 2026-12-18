@@ -17,6 +17,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
@@ -50,7 +51,8 @@ use Throwable;
  * ours — a short random reference also written to the log.
  *
  * Tenancy: inside a request whose site is resolved, the page reads only what the admin frame reads
- * already (menu, roles of this site), in the request's own tenant transaction. With no site (the
+ * already (menu, roles of this site) and, on "Phiên đã hết hạn", the site's zone and day format, in
+ * the request's own tenant transaction. With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
  * tenant table: everything comes from config and the session.
  */
@@ -288,6 +290,8 @@ final class AdminErrorPages
      */
     public static function expiredPage(): array
     {
+        $time = app(SiteTime::class);
+
         return self::page('expired', __('errors.expired.title'), __('errors.expired.line'), [
             'icon' => 'ri-time',
             'primary' => self::action(__('errors.expired.login'), 'ri-login-box', AdminPlane::route('login')),
@@ -296,6 +300,9 @@ final class AdminErrorPages
                 'logout' => AdminPlane::route('logout'),
                 // no page to come back to: whoever signs in next on this device starts at the first page
                 'signin' => AdminPlane::route('session.expired').'?signin=1',
+                // the «Khôi phục» preview's time as the editor writes it: the site's zone and day format
+                'zone' => $time->zone(),
+                'format' => $time->dateFormat(),
             ],
         ]);
     }
