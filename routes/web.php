@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
@@ -223,6 +224,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
+        // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
+        // controller asks platform.audit.view and "not a support session" itself.
+        Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
