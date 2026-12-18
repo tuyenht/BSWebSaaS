@@ -9,7 +9,8 @@ use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -260,7 +261,7 @@ it('takes only the newest 10 leads: older real leads do not hide a spam-only run
 });
 
 it('judges the day by the newest lead, not the oldest of the last 10', function (): void {
-    // newest at 09:00 Vietnam time on the closed day, the 10th newest the afternoon before it began
+    // newest at 09:00 Vietnam time on the closed day, the 10th newest at midnight Vietnam time, before the day began
     spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 02:00:00', 'UTC'), 60);
 
     expect(summaryTextAtMorning())->toContain("\n- a.test: thư rác mới nhất ngày 09/10/2026");
@@ -289,6 +290,26 @@ it('names at most the cap of spam-only websites and counts the rest in one line'
         ->not->toContain('Site 21');
 });
 
+it('adds no «và … website khác» line when the spam-only websites are exactly the cap', function (): void {
+    $admin = DB::connection('pgsql_admin');
+
+    for ($id = 3; $id <= SendDailySummary::SPAM_SITE_LIMIT; $id++) {
+        $admin->table('sites')->insert([
+            'ulid' => sprintf('SITEX%021d', $id), 'tenant_id' => 1, 'code' => sprintf('x%05d', $id),
+            'name' => sprintf('Site %02d', $id), 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    for ($id = 1; $id <= SendDailySummary::SPAM_SITE_LIMIT; $id++) {
+        spamLeads($id, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    }
+
+    $text = (string) summaryTextAtMorning();
+
+    expect(preg_match_all('/^- .+: thư rác mới nhất ngày /mu', $text))->toBe(SendDailySummary::SPAM_SITE_LIMIT)
+        ->and($text)->not->toContain('website khác');
+});
+
 it('leaves the spam section out of a mail sent for another reason when no website is spam-only', function (): void {
     config(['monitoring.disk.warn_percent' => 0]);
     spamLeads(1, ['new', ...array_fill(0, 9, 'spam')], Carbon::parse('2026-10-09 10:00:00', 'UTC'));
@@ -303,9 +324,16 @@ it('keeps listing the other websites when reading one website fails', function (
     spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
     spamLeads(2, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
 
-    DB::listen(function (QueryExecuted $query): void {
-        if ($query->connectionName !== 'pgsql_admin' && str_contains($query->sql, 'form_submissions') && ($query->bindings[0] ?? null) === 1) {
-            throw new RuntimeException('read fault');
+    // a failed statement right before site 1's read aborts that site's transaction, so the read itself fails in SQL
+    $failed = false;
+    DB::beforeExecuting(function (string $sql, array $bindings, Connection $connection) use (&$failed): void {
+        if (! $failed && $connection->getName() !== 'pgsql_admin' && str_contains($sql, 'form_submissions') && ($bindings[0] ?? null) === 1) {
+            $failed = true;
+            try {
+                $connection->statement('select 1 / 0');
+            } catch (QueryException) {
+                // the transaction is now aborted: the read that follows fails
+            }
         }
     });
 

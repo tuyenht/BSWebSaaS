@@ -134,6 +134,8 @@ final class SendDailySummary extends Command
         try {
             return $allSpam->since($since);
         } catch (Throwable $e) {
+            // reported, not only logged: a fault here can be the tenancy check stopping the walk
+            report($e);
             Log::warning('monitoring: spam-only websites not read for the summary', ['exception_class' => $e::class]);
 
             return [];
