@@ -833,6 +833,10 @@ fresh "$FULL"; touch "$FAKE/bad-dump"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 2)"' "a broken dump stops in step 2"
 fresh "$FULL"; flock "$RUNS/.lock" sleep 5 & LP=$!; sleep 0.5; launch; wait "$LP"
 ok '[ "$RC" = 1 ] && says "một lần deploy khác đang chạy"' "a second deploy at the same time is refused"
+fresh "$FULL"; echo "wave half done" > "$RUNS/.hold"; launch
+ok '[ "$RC" = 1 ] && says "đang bị chặn" && says "wave half done" && head_is "$OLD"' "a hold file stops the engine and shows its reason"
+rm -f "$RUNS/.hold"; launch
+ok '[ "$RC" = 0 ]' "without the hold file the same line runs"
 
 echo "== profile guards (never the prod prefix, path or real docker)"
 fresh "$FULL"; sed -i 's/PREFIX=fake_deploy_/PREFIX=bsweb_prod_/' "$S/profile"; launch
