@@ -12,7 +12,7 @@
     not be read is «Chưa tải được hộp duyệt» with «Thử lại» («Lỗi tải»).
 --}}
 @php
-    $reloads = 'setTab,search,sectionFilter,clearFilters,reloadInbox';
+    $reloads = 'setTab,search,sectionFilter,setSort,clearFilters,reloadInbox';
     $Js = \Illuminate\Support\Js::class;
 @endphp
 {{-- The keyboard (board 17): ↑ / ↓ walk the list, Enter runs the publishing move of the post being read through
@@ -196,21 +196,17 @@
                 </x-bs-admin::list.bulk>
             @endif
 
-            {{-- Search + type filter --}}
-            <div class="mb-3 flex flex-col gap-2">
-                <label data-guide="search" class="field flex items-center gap-2 rounded border border-border-input px-2.5 focus-within:border-primary-text focus-within:ring-[3px] focus-within:ring-primary/20">
+            {{-- Tools row (board 17): search · «Thể loại» one-choice panel · «Sắp xếp» as an icon --}}
+            <div class="mb-3 flex items-center gap-2">
+                <label data-guide="search" class="field flex min-w-0 flex-1 items-center gap-2 rounded border border-border-input px-2.5 focus-within:border-primary-text focus-within:ring-[3px] focus-within:ring-primary/20">
                     <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
                     <input type="search" wire:model.live.debounce.300ms="search" class="w-full min-w-0 border-0 bg-transparent p-0 text-text"
                            placeholder="{{ __('admin.inbox.search_placeholder') }}" aria-label="{{ __('admin.inbox.search_label') }}">
                 </label>
-                @if (count($sections) > 1)
-                    <select wire:model.live="sectionFilter" data-guide="type" class="field w-auto max-w-full self-start rounded border border-border-input bg-surface px-2.5 text-text focus:border-primary-text" aria-label="{{ __('admin.inbox.all_types') }}">
-                        <option value="">{{ __('admin.inbox.all_types') }}</option>
-                        @foreach ($sections as $key => $label)
-                            <option value="{{ $key }}">{{ $label }}</option>
-                        @endforeach
-                    </select>
+                @if ($sectionPanel !== [])
+                    <x-bs-admin::filter-panel opens="dropdown" row-from="always" look="outline" :show-choice="__('admin.inbox.any_type')" class="flex-nowrap" :sections="$sectionPanel" :label="__('admin.inbox.type_label')" :active="$sectionFilter !== '' ? 1 : 0" clear="clearFilters" />
                 @endif
+                <x-bs-admin::sort-menu icon-only :options="[['key' => 'wait', 'label' => __('admin.inbox.sort_wait')], ['key' => 'new', 'label' => __('admin.inbox.sort_new')]]" :active="$sortOn" :lit="$sortOn !== 'wait'" set="setSort" />
             </div>
 
             @if ($rows === [])
