@@ -398,6 +398,10 @@ const ROWS = [
     // The icon buttons (x-bs-admin::topbar-button, board 01 .tb-ib): the icon at rest, on hover and pressed.
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar sáng (thường, rê, nhấn)', fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
     { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar tối (thường, rê, nhấn)', state: { topbar: 'dark' }, fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar sáng', fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (vàng) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-warn', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar sáng', fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
+    { item: 'Topbar', role: 'Chấm nhắc bảo mật (xanh) — topbar tối', state: { topbar: 'dark' }, fg: '--color-topbar-note', bg: ['--color-topbar-bg'], min: 3 },
     { item: 'Topbar', role: 'Topbar sáng — chữ ô tìm', fg: '--color-topbar-search-fg', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
     { item: 'Topbar', role: 'Topbar sáng — chữ gợi ý ô tìm', fg: '--color-topbar-search-placeholder', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
 
@@ -568,6 +572,32 @@ for (const seed of SEEDS) {
     if (!passes(result, 4.5)) failures++;
     lines.push(`| ${seed.name} | \`${seed.body}\` | \`${placeholder}\` | ${cell(result, 4.5)} |`);
 }
+
+// Sign-in pages (layouts/auth, platform-intro): the footer text is painted over the moving .auth-bg
+// gradient, which axe cannot resolve in jsdom. Read both from public/assets/css/auth.css and measure
+// the footer at 101 points of the gradient (the background slides over a 200% box, so every point
+// between the first and last stop can sit under the text).
+const authRules = parseRules(read('public/assets/css/auth.css'));
+const authDecl = (selector, property) => authRules.find((rule) => rule.selector === selector)?.declarations[property];
+const authStops = splitArgs(authDecl('.auth-bg', 'background').match(/linear-gradient\((.*)\)$/)[1]).slice(1).map((stop) => parseColor(stop, {}));
+const authFooter = parseColor(authDecl('.auth-footer', 'color'), {});
+const authPoint = (t) => {
+    const span = t * (authStops.length - 1);
+    const i = Math.min(Math.floor(span), authStops.length - 2);
+    const f = span - i;
+    const [a, b] = [authStops[i], authStops[i + 1]];
+    return rgba(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f);
+};
+const authSamples = Array.from({ length: 101 }, (_, k) => {
+    const bg = authPoint(k / 100);
+    return { value: ratio(over(authFooter, bg), bg), bg: hex(bg) };
+});
+const authWorst = authSamples.reduce((low, sample) => (sample.value < low.value ? sample : low));
+const authEnds = [authSamples[0], authSamples[100]].map((sample) => `${shown(sample.value)}:1`).join(' / ');
+if (!passes(authWorst, 4.5)) failures++;
+lines.push('', '**Màn đăng nhập — chân trang** (`.auth-footer` trên dải gradient `.auth-bg` của `auth.css`; 101 điểm, báo điểm kém nhất).', '');
+lines.push('| Chữ | Điểm kém nhất | Hai đầu dải | Ngưỡng |', '|---|---|---|---|');
+lines.push(`| \`${authDecl('.auth-footer', 'color')}\` | ${shown(authWorst.value)}:1 trên \`${authWorst.bg}\` ${passes(authWorst, 4.5) ? '✅' : '❌'} | ${authEnds} | 4.5 |`);
 
 lines.push('', failures === 0 ? '**Kết quả:** mọi cặp được gác đều đạt ngưỡng.' : `**Kết quả:** ${failures} cặp được gác chưa đạt.`);
 console.log(lines.join('\n'));

@@ -60,9 +60,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(prepend: [GuardSignupHost::class]);
 
         // Storefront lead capture (POST /forms/{key}) is a public, session-less endpoint defended
-        // by Turnstile + honeypot + rate-limit (§23/R20), not the session CSRF token — which can't
-        // ride along on edge/full-page-cacheable storefront HTML. Exempt it so the public form
-        // submits cleanly; every authenticated admin/platform POST keeps CSRF protection.
+        // by Turnstile (on hosts the platform's widget serves) + honeypot + per-address and per-site
+        // limits + a refusal of posts another website sends (Sec-Fetch-Site / Origin, checked in
+        // FormSubmissionController), not the session CSRF token — which can't ride along on
+        // edge/full-page-cacheable storefront HTML. Exempt it so the public form submits cleanly;
+        // every authenticated admin/platform POST keeps CSRF protection.
         // Meta's data-deletion callback is posted by Meta's servers and proven by its signed_request.
         $middleware->validateCsrfTokens(except: ['forms/*', 'oauth/facebook/data-deletion']);
 

@@ -33,7 +33,7 @@ use Livewire\Livewire;
 const KS_PAGE_RIGHTS = ['entries.view', 'entries.edit.any', 'catalog.view', 'users.manage', 'settings.manage'];
 
 /** The page opened with words (measured, see the budget tests below). */
-const KS_PAGE_BUDGET_GET = 15;
+const KS_PAGE_BUDGET_GET = 16; // +1: the account menu's security reminder (one passkey lookup on this address)
 
 /** One «Xem thêm». */
 const KS_PAGE_BUDGET_MORE = 5;

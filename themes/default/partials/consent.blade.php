@@ -1,14 +1,15 @@
 {{-- The consent banner (Storefront\Tracking\Consent\ConsentBanner; board c-dong-y-cookie, parts 1–4):
-     the bar at the bottom of the page, the «Cài đặt cookie» dialog and the line that says a refusal
-     was saved. Printed hidden, once, after the footer, only where the website asks for consent for a
-     tool it switched on; resources/js/sf-consent.js shows the bar to a visitor who has not chosen for
-     this notice (it moves the bar right after the skip link, so it is the next stop for Tab) and does
-     the rest. A visitor with a session gets no bar (no tags run for them), only the dialog the
-     footer link opens. Nothing pre-checked: every group's switch starts off. A group shows only when
-     one of the website's tools needs it, with their names. `c` names the website's own parent domain
-     where a refusal also deletes Google's cookies (ConsentBanner), only when there is one. `s` marks a
-     platform subdomain, where the script never keeps or reads the plain `bs_consent`, even over
-     plain HTTP. Prints nothing anywhere else. --}}
+     the «Cài đặt cookie» dialog, the line that says a refusal was saved and the room that keeps the end
+     of the page clear of the bar. The bar itself is printed hidden right after the skip link
+     (theme::partials.consent-bar, with the script that shows it before the first paint). Printed once,
+     after the footer, only where the website asks for consent for a tool it switched on;
+     resources/js/sf-consent.js judges whether the visitor has chosen for this notice (it shows or hides
+     the bar, whatever the early script did) and does the rest. A visitor with a session gets no bar
+     (no tags run for them), only the dialog the footer link opens. Nothing pre-checked: every group's
+     switch starts off. A group shows only when one of the website's tools needs it, with their names.
+     `c` names the website's own parent domain where a refusal also deletes Google's cookies
+     (ConsentBanner), only when there is one. `s` marks a platform subdomain, where the script never
+     keeps or reads the plain `bs_consent`, even over plain HTTP. Prints nothing anywhere else. --}}
 @php
     $sfConsent = app(\App\Modules\Storefront\Tracking\Consent\ConsentBanner::class)->forPage((string) ($lang ?? 'vi'));
     $sfCt = $sfConsent['text'] ?? [];
@@ -16,17 +17,6 @@
 @endphp
 @if ($sfConsent !== null)
 @if ($sfConsent['bar'])
-<div class="sf-cookie" role="region" aria-label="{{ $sfCt['region'] }}" data-sf-consent-bar hidden>
-    <div class="sf-cookie__text">
-        <p class="sf-cookie__title">{{ $sfCt['title'] }}</p>
-        <p class="sf-cookie__body">{{ $sfCt['body'] }}@if ($sfConsent['policy'] !== null) {{ $sfCt['policy_before'] }} <a href="{{ $sfConsent['policy'] }}">{{ $sfCt['policy'] }}</a>{{ $sfCt['policy_after'] }}@endif</p>
-    </div>
-    <div class="sf-cookie__actions">
-        <button type="button" class="sf-cookie__btn" data-sf-consent-do="reject">{{ $sfCt['reject'] }}</button>
-        <button type="button" class="sf-cookie__btn sf-cookie__btn--line" data-sf-consent-do="options" aria-haspopup="dialog">{{ $sfCt['options'] }}</button>
-        <button type="button" class="sf-cookie__btn" data-sf-consent-do="accept">{{ $sfCt['accept'] }}</button>
-    </div>
-</div>
 <div class="sf-cookie-room" hidden></div>
 @endif
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" aria-labelledby="sf-cookie-dlg-title" data-sf-consent="{{ $sfConsentConfig }}">

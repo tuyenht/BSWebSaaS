@@ -229,7 +229,7 @@ final readonly class SchedulePlanChange
             DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
             $next = $asRunning ? self::asRunning($subscriptionId, $locale) : self::next($subscriptionId, $locale);
             // per month across cycles (a year is 12 months), in integers: strictly less
-            if ($held !== null && $next !== null && $next->totals['net'] * self::months($held->cycle) >= $held->totals['net'] * self::months($next->cycle)) {
+            if ($held !== null && $next->totals['net'] * self::months($held->cycle) >= $held->totals['net'] * self::months($next->cycle)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_A_DOWNGRADE);
             }
 

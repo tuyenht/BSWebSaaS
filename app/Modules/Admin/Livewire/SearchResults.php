@@ -171,9 +171,9 @@ final class SearchResults extends Component
         if ($at === null || $this->groups[$at]['next'] === null) {
             return;
         }
-        $before = count($this->groups[$at]['hits']);
+        $before = $this->shownAt($at);
         $this->more($user, $at);
-        if (isset($this->groups[$at]) && $this->groups[$at]['next'] === null && count($this->groups[$at]['hits']) > $before) {
+        if (isset($this->groups[$at]) && ! $this->hasMore($at) && $this->shownAt($at) > $before) {
             // the button that was pressed goes away: the focus moves to the first row added
             $this->added = [$key, $before];
             $this->dispatch('ks-focus-new');
@@ -306,6 +306,18 @@ final class SearchResults extends Component
     private function query(): SearchQuery
     {
         return SearchQuery::from($this->q, $this->lang === '' ? null : $this->lang);
+    }
+
+    /** How many rows group number $at shows now (read afresh after the group grew). */
+    private function shownAt(int $at): int
+    {
+        return count($this->groups[$at]['hits']);
+    }
+
+    /** Whether group number $at still has rows to read after the ones shown. */
+    private function hasMore(int $at): bool
+    {
+        return $this->groups[$at]['next'] !== null;
     }
 
     /** The place of group $key among the groups found, or null. */
