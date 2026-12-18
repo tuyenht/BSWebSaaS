@@ -100,6 +100,14 @@ final class Index extends Component
     #[Url(as: 'nhom', except: [])]
     public array $groups = [];
 
+    /** The members tab's order (MemberDirectory::SORTS); anything else reads as the default. */
+    #[Url(as: 'xep', except: MemberDirectory::SORT_LEVEL)]
+    public string $sort = MemberDirectory::SORT_LEVEL;
+
+    /** The invitations tab's order (InvitationDirectory::SORTS); anything else reads as the default. */
+    #[Url(as: 'xepl', except: InvitationDirectory::SORT_SENT)]
+    public string $invSort = InvitationDirectory::SORT_SENT;
+
     #[Url(except: '')]
     public string $after = '';
 
@@ -177,7 +185,7 @@ final class Index extends Component
         $this->ensureOpen();
         $name = Str::before($property, '.');
         $this->clean();
-        if (in_array($name, ['search', 'groups', 'per', 'tab', 'state'], true)) {
+        if (in_array($name, ['search', 'groups', 'per', 'tab', 'state', 'sort', 'invSort'], true)) {
             $this->after = $this->before = '';
         }
         if ($name === 'per') {
@@ -186,6 +194,18 @@ final class Index extends Component
         if ($name === 'panelRoles') {
             $this->panelError = '';
         }
+    }
+
+    /** «Sắp xếp»: the order of the tab in view; the page goes back to the first. */
+    public function setSort(string $key): void
+    {
+        $this->ensureOpen();
+        if ($this->tab === 'loi-moi') {
+            $this->invSort = in_array($key, InvitationDirectory::SORTS, true) ? $key : InvitationDirectory::SORT_SENT;
+        } else {
+            $this->sort = in_array($key, MemberDirectory::SORTS, true) ? $key : MemberDirectory::SORT_LEVEL;
+        }
+        $this->after = $this->before = '';
     }
 
     public function older(string $ulid): void
@@ -724,7 +744,7 @@ final class Index extends Component
                 if ($onInvites) {
                     // the per-state counts (the state row) are read only here; the tab label reuses the waiting one
                     $invCounts = $invitations->counts();
-                    $page = $invitations->page($this->state, $this->search, $this->groups, $this->per, $this->after, $this->before);
+                    $page = $invitations->page($this->state, $this->search, $this->groups, $this->per, $this->after, $this->before, $this->invSort);
                     $inviters = array_values(array_unique(array_filter($page['rows']->pluck('invited_by')->all(), 'is_int')));
 
                     return [
@@ -738,7 +758,7 @@ final class Index extends Component
                         'invScopes' => $this->invitationScopeNames($page['rows'], $siteId),
                     ];
                 }
-                $page = $directory->page($this->search, $this->groups, $this->per, $this->after, $this->before);
+                $page = $directory->page($this->search, $this->groups, $this->per, $this->after, $this->before, sort: $this->sort);
 
                 return [
                     'page' => $page,
@@ -1346,6 +1366,8 @@ final class Index extends Component
         $this->per = in_array($this->per, MemberDirectory::PER_PAGE, true) ? $this->per : 20;
         $this->after = self::ulidOr($this->after);
         $this->before = self::ulidOr($this->before);
+        $this->sort = in_array($this->sort, MemberDirectory::SORTS, true) ? $this->sort : MemberDirectory::SORT_LEVEL;
+        $this->invSort = in_array($this->invSort, InvitationDirectory::SORTS, true) ? $this->invSort : InvitationDirectory::SORT_SENT;
         $this->tab = $this->tab === 'loi-moi' ? 'loi-moi' : '';
         $this->state = in_array($this->state, InvitationDirectory::STATES, true) ? $this->state : 'pending';
     }

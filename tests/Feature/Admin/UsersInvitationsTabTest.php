@@ -247,7 +247,7 @@ it('fills the invite dialog from a withdrawn invitation, and opens the member of
         ->assertSee($joined->name), 'accepted');
 });
 
-it('pages through the invitations by keyset, newest invitation first', function (): void {
+it('pages through the invitations by keyset, last sent invitation first', function (): void {
     $owner = invTabMember('owner');
     invTabMember('viewer');
     $per = MemberDirectory::PER_PAGE[0];
@@ -258,8 +258,6 @@ it('pages through the invitations by keyset, newest invitation first', function 
         $this->travel(1)->seconds();
     }
     $newest = sprintf('m%02d@', $per + 3);
-    // mailed again just now: it keeps its place (the order is when it was created, which the index serves)
-    invTabSet('m01@example.test', ['sent_at' => now()]);
 
     // the pager's own links carry the cursor (an invitation ulid), as the browser would send it
     $cursor = function (Testable $page, string $way): string {
