@@ -375,6 +375,7 @@ it('lets a paused website through only to the sign-in pages and to the signed-in
         'admin.password.request',
         'admin.password.reset',
         'admin.session.expired',
+        'admin.session.state',
         'admin.two-factor.challenge',
         'admin.verification.verify',
     ]);

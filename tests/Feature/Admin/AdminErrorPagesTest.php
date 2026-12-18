@@ -1,6 +1,12 @@
 <?php
 
 use App\Modules\Admin\Errors\ErrorReference;
+use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -550,18 +556,44 @@ it('limits how often the session\'s state can be asked, like the other small req
     }
 });
 
-it('answers a member of another website as not signed in to this one, with no token', function (): void {
+it('answers anyone signed in on this website\'s host as signed in, member or not, and lets them sign out', function (): void {
+    // a member of another website only, or a member whose role here was taken away while signed in:
+    // still a session to end, so the exit gets its own token and the sign-out takes it
     $other = User::factory()->create();
     app(Tenancy::class)->enter(2, fn () => grantRole($other, 'editor', ['entries.view']));
     app(TeamContext::class)->forget();
+    $url = 'http://a.test/admin/session/state';
 
-    $this->actingAs($other)->getJson('http://a.test/admin/session/state')->assertOk()
-        ->assertExactJson(['signedIn' => false, 'token' => null]);
-    app(TeamContext::class)->forget();
-    $this->actingAs($other)->getJson('http://b.test/admin/session/state')->assertOk()->assertJson(['signedIn' => true]);
+    $answer = $this->actingAs($other)->getJson($url)->assertOk()->assertJson(['signedIn' => true]);
+    expect($answer->json('token'))->toBe(session()->token())->not->toBe('');
+    $this->get('http://a.test/admin')->assertForbidden(); // still no admin page here
+    $this->post('http://a.test/admin/logout', ['_token' => $answer->json('token')])->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+    $this->getJson($url)->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
 });
 
-it('answers on the console for an operator only', function (): void {
+it('signs a member out from the user menu as before, and leaves the sign-out open to anyone signed in, whatever the website\'s state or the address', function (): void {
+    $member = errorMember();
+    $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+
+    // a guest is sent to the sign-in, as before
+    $this->post('http://a.test/admin/logout')->assertRedirect('http://a.test/admin/login');
+
+    $logout = Route::getRoutes()->getByName('admin.logout')?->gatherMiddleware() ?? [];
+    expect($logout)->toContain('auth', 'auth.session', SetCurrentSite::class, EnforceSupportSession::class, TrackSignedInDevice::class)
+        ->not->toContain('tenant.member', ResumePausedSite::class, RecordAdminVisit::class, RestrictAdminAddress::class, 'site.active', 'site.active:paused');
+    $console = Route::getRoutes()->getByName('platform.logout')?->gatherMiddleware() ?? [];
+    expect($console)->toContain('auth', 'auth.session', TrackSignedInDevice::class)
+        ->not->toContain('platform', RequireConsoleAuthenticator::class);
+
+    // a website that is no longer open still lets its signed-in member out
+    siteStatus('suspended');
+    $this->actingAs($member)->post('http://a.test/admin/logout')->assertRedirect(route('admin.login'));
+    $this->assertGuest();
+});
+
+it('answers on the console for anyone signed in there, operator or not, and lets them sign out', function (): void {
     $platform = 'http://'.config('tenancy.platform_host');
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
@@ -570,8 +602,13 @@ it('answers on the console for an operator only', function (): void {
     $this->getJson($platform.'/session/state')->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
     $this->actingAs($operator)->getJson($platform.'/session/state')->assertOk()->assertJson(['signedIn' => true]);
     auth()->logout();
-    $this->actingAs(errorMember())->getJson($platform.'/session/state')->assertOk()
-        ->assertExactJson(['signedIn' => false, 'token' => null]);
+
+    // no platform role (taken away while signed in): still a session to end
+    $answer = $this->actingAs(errorMember())->getJson($platform.'/session/state')->assertOk()->assertJson(['signedIn' => true]);
+    expect($answer->json('token'))->toBe(session()->token());
+    $this->post($platform.'/logout', ['_token' => $answer->json('token')])->assertRedirect(route('platform.login'));
+    $this->assertGuest();
+    $this->getJson($platform.'/session/state')->assertOk()->assertExactJson(['signedIn' => false, 'token' => null]);
 });
 
 it('changes nothing when asked for the session\'s state, and no other website can read it', function (): void {

@@ -388,6 +388,54 @@ test('activity from another tab while «Xoá và thoát» waits stops it where t
     assert.deepEqual(said, []);
 });
 
+test('«Quay lại» while «Xoá và thoát» waits for the server\'s answer: no sign-out, nothing cleared, nowhere to go', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    const backDuring = () => {
+        g.back();
+        return SIGNED_IN();
+    };
+    const t = guard({ answers: { [STATE]: backDuring }, words: { exitFailed: FAILED } });
+    g = t.g;
+    const said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.equal(sessionStorage.getItem(WIPED_KEY), null);
+    assert.deepEqual(t.log.went, []);
+    assert.deepEqual(said, []);
+    assert.equal(g.open && g.ended && ! g.asking && g.exiting === false, true);
+});
+
+test('Esc while «Xoá và thoát» waits for the sign-out: nothing cleared, nowhere to go, nothing more sent', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    let prevented = 0;
+    const escDuring = () => {
+        g.onKey({ key: 'Escape', preventDefault: () => (prevented += 1) });
+        return SIGNED_OFF_REDIRECT();
+    };
+    const t = guard({ answers: { [STATE]: SIGNED_IN, [LOGOUT]: escDuring }, words: { exitFailed: FAILED } });
+    g = t.g;
+    const said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.equal(prevented, 1);
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE, LOGOUT]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.equal(sessionStorage.getItem(WIPED_KEY), null);
+    assert.deepEqual(t.log.went, []);
+    assert.deepEqual(said, []);
+    assert.equal(g.open && g.ended && ! g.asking && g.exiting === false, true);
+});
+
 test('«Đăng nhập lại» after the end leaves the kept text for «Khôi phục»', () => {
     store.clear();
     store.setItem(KEPT, '{"at":"x","values":{"blocks":[]}}');

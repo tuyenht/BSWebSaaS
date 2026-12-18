@@ -385,8 +385,9 @@ export function sessionGuard(cfg) {
         //    that did not go through, or a server that still says signed in after it: nothing is cleared
         //    and the dialog stays on this step («Xoá và thoát» tries again), with the line the frame
         //    shows for a lost connection and the reason said to a screen reader on every try.
-        //  - activity from another tab while it waits (the dialog closed, the clock started over): it
-        //    stops there, as the dialog has.
+        //  - activity from another tab while it waits (the dialog closed, the clock started over), or the
+        //    member going back a step («Quay lại», Esc): it stops there, after the request in flight,
+        //    and nothing more is sent, cleared or opened. The last choice wins.
         // The sign-in says once that the text was cleared. No page to come back to: whoever signs in
         // next on this device starts at the first page, not on the last member's screen, and Back
         // does not return to this one.
@@ -401,8 +402,8 @@ export function sessionGuard(cfg) {
             }
             this._busy = true;
             this.exiting = true;
-            // still this dialog's exit after each wait
-            const here = () => this.open && this.ended;
+            // still this dialog's exit, on the step that asked, after each wait
+            const here = () => this.open && this.ended && this.asking;
             try {
                 let state = await serverState(cfg.state);
                 if (!here()) {
