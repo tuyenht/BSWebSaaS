@@ -104,6 +104,8 @@ export function attach(view, env = {}) {
         const url = `${view.quickUrl}${view.quickUrl.includes('?') ? '&' : '?'}q=${encodeURIComponent(words)}`;
         doFetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin', signal: request?.signal })
             .then((res) => {
+                // an answer under this session counts for the session dialog (admin-session.js)
+                globalThis.bsSessionTouch?.(res);
                 if (!res.ok || !String(res.headers?.get?.('content-type') || '').includes('json')) {
                     throw new Error(`quick search ${res.status}`);
                 }

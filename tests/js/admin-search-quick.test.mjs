@@ -447,3 +447,25 @@ test('a refocus keeps the running pause and never resends or drops a request alr
     await h.flush();
     assert.equal(h.view.status, 'done');
 });
+
+test('every answer is handed to the session dialog as it came (admin-session.js decides what counts)', async () => {
+    const handed = [];
+    globalThis.bsSessionTouch = (res) => handed.push(res);
+    try {
+        const h = harness();
+        h.type('an');
+        h.advance(WAIT);
+        const ok = h.json(ANSWER);
+        h.calls[0].resolve(ok);
+        await h.flush();
+        h.type('an vinh');
+        h.advance(WAIT);
+        const refused = h.json({ message: 'Unauthenticated.' }, 401);
+        h.calls[1].resolve(refused);
+        await h.flush();
+        assert.deepEqual(handed, [ok, refused]);
+        assert.equal(h.view.status, 'error');
+    } finally {
+        delete globalThis.bsSessionTouch;
+    }
+});

@@ -290,6 +290,12 @@ it('opens the sign-in straight from the ended-session dialog, still coming back 
         ->assertSessionMissing('url.intended');
 });
 
+it('opens the sign-in with no page to come back to after «Xoá và thoát», which sends no `to`', function (): void {
+    $this->get('http://a.test/admin/session-expired?signin=1')
+        ->assertRedirect(route('admin.login'))
+        ->assertSessionMissing('url.intended');
+});
+
 it('keeps the query of the page to come back to (a list\'s filter, the trash tab)', function (): void {
     $this->get('http://a.test/admin/session-expired?to='.urlencode('/admin/content?tab=trash&q=b%C3%A0n'))
         ->assertOk()
@@ -460,6 +466,8 @@ it('draws the session dialog\'s steps for text kept on this device, with no sign
         ->toContain(e(__('admin.back')));
     expect(substr_count($dialog, 'data-te-first="data-te-first"'))->toBe(2); // one per step, each step in its own x-if
     expect(preg_match('/<button[^>]*data-te-first[^>]*x-on:click="back\(\)"|<button[^>]*x-on:click="back\(\)"[^>]*data-te-first/', $dialog))->toBe(1);
+    // «Quay lại» is described by the question, so a screen reader says it as the step appears
+    expect(preg_match('/<button[^>]*aria-describedby="te-w-d"[^>]*x-on:click="back\(\)"/', $dialog))->toBe(1);
 });
 
 it('leaves a place on the sign-in for the one-time «text cleared» notice, read in the browser only', function (): void {

@@ -10,8 +10,14 @@
 //      Unsaved text kept on this device (admin-kept-keys.js) changes the second button: before the
 //      end "Đăng xuất" asks first (signing out clears that text); after it «Xoá chữ và thoát» (shown
 //      only then) asks, clears the text in this browser and opens the sign-in without a request to
-//      the server, which says once that the text was cleared. Esc while asking goes back a step.
+//      the server, which says once that the text was cleared (and remembers no page to come back to,
+//      so the next person to sign in starts at the first page). Esc while asking goes back a step.
 //      Tab stays inside the dialog; focus goes back where it was when it closes.
+//      The end is only what this browser can see, so it gives way to anything newer: activity from
+//      another tab (signed in again there, or used the admin) closes the ended dialog and the
+//      countdown starts over, and the exit reads every tab's latest activity once more before it acts.
+//      Requests other scripts make to the server under this session (quick search, theme, uploads,
+//      a page loaded ahead on hover) count too: they hand their answer to window.bsSessionTouch.
 //    - offline: the strip "Mất kết nối…" with "Kiểm tra lại"; back online "Đã kết nối lại." for 3s.
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
@@ -33,6 +39,25 @@ document.addEventListener('submit', (e) => {
     }
 });
 const WARN_SECONDS = 120;
+
+// Only a page of the signed-in admin counts its requests: a request on the sign-in page keeps no
+// sign-in alive, so it must not close another tab's ended dialog.
+let signedIn = false;
+
+// An answer the server gave under this session, except "not signed in" (401) and "the page's form
+// token expired with the session" (419).
+function keptAlive(status) {
+    return status > 0 && status !== 401 && status !== 419;
+}
+
+// Another script's request reached the server (quick search, theme, uploads, a page loaded ahead):
+// it calls window.bsSessionTouch?.(answer) with the answer (or { status }). A redirected answer does
+// not count: an admin address answers with a redirect to the sign-in once the session is gone.
+window.bsSessionTouch = (answer) => {
+    if (signedIn && !answer?.redirected && keptAlive(answer?.status)) {
+        markActivity();
+    }
+};
 
 function readActivity() {
     try {
@@ -88,6 +113,7 @@ export function sessionGuard(cfg) {
         _busy: false,
 
         init() {
+            signedIn = Boolean(cfg.ping);
             this.lastAt = markActivity();
 
             const onActivity = (event) => this.seen(event.detail?.at ?? Date.now());
@@ -103,9 +129,7 @@ export function sessionGuard(cfg) {
             window.addEventListener('offline', onOffline);
             window.addEventListener('online', onOnline);
 
-            if (cfg.warn) {
-                this._timer = window.setInterval(() => this.tick(), 1000);
-            }
+            this.startClock();
             if (navigator.onLine === false) {
                 this.net = 'off';
             }
@@ -123,15 +147,43 @@ export function sessionGuard(cfg) {
             };
         },
 
-        // Activity here or in another tab: the countdown starts over and an open warning closes.
+        startClock() {
+            if (cfg.warn) {
+                window.clearInterval(this._timer);
+                this._timer = window.setInterval(() => this.tick(), 1000);
+            }
+        },
+
+        // Activity here or in another tab: the countdown starts over and an open dialog closes. After
+        // the end too: newer activity means the session is in use again (the member signed in again in
+        // another tab, or a request there kept it), so the exit is never offered over a live session.
+        // True when the dialog gave way.
         seen(at) {
             if (at <= this.lastAt) {
-                return;
+                return false;
             }
             this.lastAt = at;
-            if (this.open && !this.ended) {
+            if (this.ended && Date.now() - at >= cfg.lifetime * 1000) {
+                // newer than what this tab saw, but itself older than a session lasts: still over
+                return false;
+            }
+            if (this.ended) {
+                this.startClock();
+            }
+            if (this.open) {
                 this.close();
             }
+
+            return true;
+        },
+
+        // The end as this tab saw it, checked against every tab's latest activity once more (a storage
+        // event can come late, or never to a tab the browser froze). True when newer activity was found:
+        // the dialog has closed and the step asked for must not run.
+        caughtUp() {
+            const at = readActivity();
+
+            return at !== null && this.seen(at);
         },
 
         tick() {
@@ -144,8 +196,14 @@ export function sessionGuard(cfg) {
             if (shown === 0 && !this.ended) {
                 this.ended = true;
                 window.clearInterval(this._timer);
+                const asked = this.asking;
                 this.kept = hasKept();
                 this.asking = this.asking && this.kept;
+                // The step that asked, or the second button (shown after the end only with kept text),
+                // has gone: the focus must not fall to the page behind.
+                if (this.open && (asked !== this.asking || !this.kept)) {
+                    this.focusFirst();
+                }
             }
             if (!this.open) {
                 this.show();
@@ -219,6 +277,9 @@ export function sessionGuard(cfg) {
         // text kept on this device, so with any kept they ask first; with none, "Đăng xuất" signs out
         // at once (and «Xoá chữ và thoát» is not shown).
         secondary() {
+            if (this.ended && this.caughtUp()) {
+                return;
+            }
             this.kept = hasKept();
             if (this.kept) {
                 this.asking = true;
@@ -227,7 +288,11 @@ export function sessionGuard(cfg) {
             }
             if (!this.ended) {
                 this.logout();
+                return;
             }
+            // The kept text went meanwhile (another tab signed out or cleared it): the button goes with
+            // it, the focus to the main one.
+            this.focusFirst();
         },
 
         // «Quay lại»: the step before, focus on its main button.
@@ -238,11 +303,15 @@ export function sessionGuard(cfg) {
 
         // «Xoá và đăng xuất» signs out as before (the form clears the kept text). «Xoá và thoát»: the
         // session is over, so a sign-out request would only be refused; the text goes from this browser
-        // and the sign-in opens, saying so once.
+        // and the sign-in opens, saying so once. No page to come back to: whoever signs in next on this
+        // device starts at the first page, not on the last member's screen.
         wipe() {
             if (!this.ended) {
                 this.announce(cfg.words?.logoutWiped);
                 this.$refs.logoutForm?.requestSubmit();
+                return;
+            }
+            if (this.caughtUp()) {
                 return;
             }
             clearKept();
@@ -251,7 +320,7 @@ export function sessionGuard(cfg) {
             } catch {
                 // storage blocked: the sign-in opens without the notice
             }
-            this.go(expiredUrl(cfg.expired, true));
+            this.go(`${cfg.expired}?signin=1`);
         },
 
         go(url) {
@@ -420,7 +489,7 @@ document.addEventListener('alpine:init', () => {
 document.addEventListener('livewire:init', () => {
     window.Livewire.interceptRequest(({ onResponse, onError }) => {
         onResponse(({ response }) => {
-            if (response.status !== 419) {
+            if (signedIn && keptAlive(response.status)) {
                 markActivity();
             }
         });

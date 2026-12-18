@@ -80,7 +80,9 @@
                             </x-bs-admin::button>
                         </div>
                     </template>
-                    {{-- The step that asks before kept text is cleared: «Quay lại» takes the focus. --}}
+                    {{-- The step that asks before kept text is cleared: «Quay lại» takes the focus and is
+                         described by the question, so a screen reader says it as the step appears
+                         (the dialog's own aria-describedby is read only when it opens). --}}
                     <template x-if="asking">
                         <p class="te-l" id="te-w-d">
                             <span x-show="! ended"><b>{{ __('errors.warn.wipe_ask') }}</b> {{ __('errors.warn.wipe_ask_note') }}</span>
@@ -89,7 +91,7 @@
                     </template>
                     <template x-if="asking">
                         <div class="te-dlg-a">
-                            <x-bs-admin::button variant="outline" color="secondary" data-te-first x-on:click="back()">
+                            <x-bs-admin::button variant="outline" color="secondary" data-te-first aria-describedby="te-w-d" x-on:click="back()">
                                 <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /><span>{{ __('admin.back') }}</span>
                             </x-bs-admin::button>
                             <x-bs-admin::button color="danger" x-on:click="wipe()">
