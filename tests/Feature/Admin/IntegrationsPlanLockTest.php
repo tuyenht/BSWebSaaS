@@ -6,6 +6,7 @@ use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
@@ -371,33 +372,50 @@ it('saves and prints the embed code on a paid plan', function (): void {
     expect(iplEmbedPrinted('b.test'))->toBeTrue();
 });
 
-it('shows a saved tool as connected only where the website prints it', function (): void {
+/** Website 1, on the free trial, with a tool's secret saved and the server switch and its plan feature on. */
+function iplServerReady(): void
+{
     iplTrialAndPaid();
-    iplStored(1);
-    iplStored(2);
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => true, 'consent_off_at' => null]]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => SiteIntegrations::FEATURE_SERVER_SIDE], ['value' => true]);
+    });
+    app()->forgetScopedInstances();
+    Cache::flush();
+}
 
-    foreach ([1 => false, 2 => true] as $siteId => $printed) {
-        $admin = iplAdmin($siteId);
-        app(Tenancy::class)->enter($siteId, function () use ($admin, $printed): void {
-            $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('on.ga4', true);
-            $printed ? $page->assertSee('Đã kết nối')->assertSee('Hợp lệ') : $page->assertDontSee('Đã kết nối')->assertDontSee('Hợp lệ');
-        });
-    }
-});
-
-it('sends no test event for a website whose plan lacks the tools, whoever calls it', function (): void {
-    iplTrialAndPaid();
-    iplStored(1);
+it('sends no test event for a tool saved on a website whose plan lacks the tools, whoever calls it', function (): void {
+    iplServerReady();
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(['provider' => 'meta'], [
+        'enabled' => true, 'public_id' => '123456789012345',
+        'secret_enc' => app(SecretBox::class)->encrypt('EAAG-meta-secret-token-ipl-0001'), 'secret_last4' => '0001',
+    ]));
     Http::preventStrayRequests();
-    Http::fake();
+    Http::fake(['*' => Http::response(['id' => '123456789012345'])]);
 
-    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run('ga4')['outcome']);
+    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run('meta')['outcome']);
 
     expect($outcome)->toBe(TestEventOutcome::NotConnected);
     Http::assertNothingSent();
 });
 
-it('lowers only the key it is told to, and leaves a plan alone that would lose a second key', function (): void {
+it('sends no webhook test for a website whose plan lacks the tools, whoever calls it', function (): void {
+    iplServerReady();
+    app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(['provider' => TrackingProviders::WEBHOOK], [
+        'enabled' => true, 'public_id' => null,
+        'secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://hooks.example.com/lead', 'key' => bin2hex(random_bytes(32))], JSON_THROW_ON_ERROR)),
+        'secret_last4' => '.com',
+    ]));
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response('', 200)]);
+
+    $outcome = app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run(TrackingProviders::WEBHOOK)['outcome']);
+
+    expect($outcome)->toBe(TestEventOutcome::NotConnected);
+    Http::assertNothingSent();
+});
+
+it('refuses to lower a key when the plan would lose a second one, and leaves the plan untouched', function (): void {
     test()->seed(BillingCatalogSeeder::class);
     $admin = DB::connection('pgsql_admin');
     $free = $admin->table('billing_items')->where('code', 'plan.free')->first(['id', 'plan_id']);

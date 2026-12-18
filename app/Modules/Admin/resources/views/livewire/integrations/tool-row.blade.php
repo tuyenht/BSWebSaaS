@@ -142,7 +142,7 @@
             @endif
 
             <div class="flex flex-wrap items-center gap-2.5">
-                @if ($t['running'])
+                @if ($t['connected'])
                     <span class="{{ $badge }} bg-success-soft font-semibold text-success-text"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ __('admin.int.valid') }}</span>
                 @endif
                 <button type="button" class="{{ $guideLink }}" x-on:click="guide = guide === me ? null : me" x-bind:aria-expanded="(guide === me).toString()">
@@ -169,9 +169,9 @@
                 </div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <p class="flex items-center gap-1.5 text-caption {{ $t['running'] ? 'text-success-text' : 'text-text-muted' }}">
-                    <x-bs-admin::icon :name="$t['running'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
-                    {{ $t['running'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
+                <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
+                    <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
+                    {{ $t['connected'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
                 </p>
                 @if ($t['canTest'])
                     {{-- «Gửi sự kiện thử»: checks the saved tool on the server (IntegrationsSettings::sendTest) --}}
