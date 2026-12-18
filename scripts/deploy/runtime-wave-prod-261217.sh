@@ -825,5 +825,5 @@ trap - ERR INT TERM HUP
 printf '\n===== XONG: prod ở %s, Valkey %s, FrankenPHP 1.14.1, scheduler có init. Nhắn AI: "xong đợt runtime, xem log %s" =====\n' "$(git -C "$PROD" log -1 --format=%h)" "$VK_NEW_VER" "$LOG"
 printf 'Giữ %s và ảnh Valkey %s ít nhất một ngày (để lùi); bản sao dữ liệu Valkey: %s\n' "$KEEP" "$VK_OLD_VER" "$(cat "$STATE/copy" 2>/dev/null || true)"
 printf 'Lùi: bash %s rollback\n' "$SELF"
-printf 'Lùi tay (theo thứ tự):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey scheduler\n' "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
+printf 'Lùi tay (theo thứ tự; bỏ dòng 2 nếu prod đã lên bản mới hơn %s, vì migration của bản sau đã chạy):\n  docker tag %s %s && cd %s && docker compose up -d --no-deps --pull never app horizon scheduler\n  cd %s && git reset -q --hard %s && docker compose up -d --no-deps --pull never valkey scheduler\n' "$TARGET" "$OLD_IMAGE" "$IMAGE" "$PROD" "$PROD" "$OLD"
 printf 'Bộ khung deploy lần sau dùng OLD = %s.\n' "$(git -C "$PROD" rev-parse HEAD)"
