@@ -540,6 +540,28 @@ test('going back drops the busy look at once; an exit left behind does not block
     assert.deepEqual(t.log.went, []);
 });
 
+test('a ping that hangs gives up after the same wait, so «Xoá và thoát» is not held back', async () => {
+    const timers = quickTimeouts();
+    try {
+        store.clear();
+        sessionStorage.clear();
+        store.setItem(KEPT, '{}');
+        const t = guard({ answers: { '/admin/session/ping': STALLED } });
+        const g = t.g;
+        g.open = true;
+        await g.extend();
+        assert.deepEqual(timers.asked, [EXIT_WAIT_MS]);
+        assert.equal(g._busy, false);
+        ended(g);
+        g.secondary();
+        await g.wipe();
+        assert.equal(t.log.fetch.some((f) => f.url === STATE), true);
+        assert.equal(t.log.went.length, 1);
+    } finally {
+        timers.restore();
+    }
+});
+
 test('Esc while «Xoá và thoát» waits for the sign-out: nothing cleared, nowhere to go, nothing more sent', async () => {
     store.clear();
     sessionStorage.clear();

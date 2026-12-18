@@ -312,7 +312,7 @@ export function sessionGuard(cfg) {
                 this.go(expiredUrl(cfg.expired, this.ended));
                 return;
             }
-            if (this._busy || this.exitWaits()) {
+            if (this._busy) {
                 return;
             }
             this._busy = true;
@@ -323,6 +323,8 @@ export function sessionGuard(cfg) {
                     credentials: 'same-origin',
                     // a redirect is not followed: it goes to the sign-in, whose page would read as "kept"
                     redirect: 'manual',
+                    // a ping that hangs gives up like the exit's requests, so it never holds the exit back
+                    signal: AbortSignal.timeout(EXIT_WAIT_MS),
                 });
                 // This page's form token is no longer the session's: the session ended, or it is another
                 // one (signed in again in another tab). Like a Livewire 419, the page that says so and
@@ -387,6 +389,11 @@ export function sessionGuard(cfg) {
             this.focusFirst();
         },
 
+        // the current exit run still waits for an answer (a run the member left does not count)
+        exitWaits() {
+            return this._wipeRun !== 0 && this._wipeRun === this._exitRun;
+        },
+
         // «Xoá và đăng xuất» signs out as before (the form clears the kept text). «Xoá và thoát»: this
         // tab's countdown ended, but only the server knows whether the session did, so it asks first.
         //  - signed out: a sign-out request would only be refused; the text goes and the sign-in opens;
@@ -401,19 +408,12 @@ export function sessionGuard(cfg) {
         // The sign-in says once that the text was cleared. No page to come back to: whoever signs in
         // next on this device starts at the first page, not on the last member's screen, and Back
         // does not return to this one.
-        // the current exit run still waits for an answer (a run the member left does not count)
-        exitWaits() {
-            return this._wipeRun !== 0 && this._wipeRun === this._exitRun;
-        },
-
         async wipe() {
             if (!this.ended) {
                 this.announce(cfg.words?.logoutWiped);
                 this.$refs.logoutForm?.requestSubmit();
                 return;
             }
-            // a request in flight blocks a second exit, unless it belongs to an exit the member already
-            // left («Quay lại», asking again): then this click starts the current run
             // a ping in flight, or the current exit still waiting, blocks a second exit; an exit the
             // member already left («Quay lại», asking again) does not: this click starts the current run
             if (this._busy || this.exitWaits()) {

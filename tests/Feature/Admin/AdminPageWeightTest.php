@@ -80,6 +80,6 @@ it('keeps the post editor within its page weight', function (): void {
         // 1,446 with board 01's other states in both search lists (icon, words and «Thử lại» per state, about
         // 18 elements a list, none per row), plus the session-expired dialog of board 25 on every admin page: the
         // line for kept text, «Xoá chữ và thoát», and the step that asks with «Quay lại» and «Xoá và thoát»
-        // (1,474 in all; 21 elements, none per row)
+        // (1,474 in all: 28 elements, none per row)
         ->and($weight['elements'])->toBeLessThanOrEqual(1478);
 });
