@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, itemOf, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -177,9 +177,9 @@ test('reads a written body with nothing to see as empty', () => {
 // would, with its options).
 let runs = 0;
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
-async function bridge(t, marks, { empty = [] } = {}) {
+async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
-    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const body = html ?? marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
     const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
         { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
     const w = dom.window;
@@ -2059,4 +2059,364 @@ test('a member\'s own toggle is kept until the next click on the page; a click w
     assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
     assert.equal((await markHint(panel, 1, { text: 'Gia công cơ khí chính xác', img: '' }))?.textContent.trim(), 'Tiêu đề');
     assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+});
+
+// «Soạn thảo»: the builder's side of the writing areas (proseAreas itself needs Jodit and a browser)
+function proseRig(t) {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { activeElement: null, dispatchEvent: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const log = [];
+    const pv = {
+        sync: () => log.push('sync'),
+        flush: () => log.push('flush'),
+        destroy: () => log.push('destroy'),
+        focus: (i) => log.push(['focus', i]),
+    };
+    b.$nextTick = (f) => f();
+    b.$refs = { prose: {}, h1fo: { focus: () => log.push('h1fo') } };
+    b.$root = { querySelector: () => null };
+    b.$wire = { $commit: async () => log.push('commit') };
+    b.liveCount = () => 3;
+    b.fitFrame = () => {};
+    b.load = () => log.push('load');
+    b.pvWait = Promise.resolve(pv);
+    b.closeDrawer = () => {};
+
+    return { b, log, pv };
+}
+
+test('«Soạn thảo» opens on the writing areas with the caret in the block asked, and closes sending what was written first', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    await b.openProse(1);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pv, pv);
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [['focus', 1]]);
+
+    log.length = 0;
+    await b.pvSync();
+    assert.deepEqual(log, ['sync'], 'a second sync follows the cards the editor drew');
+
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+    assert.ok(log.indexOf('flush') < log.indexOf('destroy'), 'the areas are flushed before they go');
+    assert.equal(b.sel, 2);
+    assert.equal(b.showNext, true);
+});
+
+test('«Soạn thảo» is not opened twice, and a close with nothing open does nothing', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    const was = b.pv;
+    await b.openProse(0);
+    assert.equal(b.pv, was);
+    b.writing = false;
+    log.length = 0;
+    await b.closeProse();
+    assert.deepEqual(log, []);
+});
+
+test('leaving the builder while «Soạn thảo» is open flushes and destroys the writing areas', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    log.length = 0;
+    globalThis.window.removeEventListener = () => {};
+    globalThis.document.documentElement = { classList: { remove: () => {} } };
+    const asks = [];
+    b.pace = { stop: () => log.push('stop'), ask: (ms) => asks.push(ms) };
+    // the last flush fires the field's input, as a writing area with unsent text does
+    b.pv.flush = () => {
+        log.push('flush');
+        b.typed({ target: { closest: () => null } });
+    };
+    b.open = true;
+    b.destroy();
+    assert.deepEqual(log, ['flush', 'destroy', 'stop']);
+    assert.equal(b.open, false);
+    assert.deepEqual(asks, []);
+    assert.equal(b.writing, false);
+    assert.equal(b.pv, null);
+});
+
+test('a writing area that finished loading after «Soạn thảo» closed is destroyed, not kept', async (t) => {
+    const { b, log } = proseRig(t);
+    b.writing = true;
+    const p = b.pvSync();
+    b.writing = false;
+    await p;
+    assert.equal(b.pv ?? null, null);
+    assert.deepEqual(log, ['destroy']);
+});
+
+test('typing in a writing area of «Soạn thảo» sends nothing and marks nothing; elsewhere it does', (t) => {
+    const { b } = proseRig(t);
+    const asks = [];
+    b.pace = { ask: (ms) => asks.push(ms) };
+    b.open = true;
+    b.writing = true;
+    const inArea = { target: { closest: (s) => (s === '[data-pv-area]' ? {} : null) } };
+    b.dirty = false;
+    b.typed(inArea);
+    assert.equal(b.dirty, false);
+    assert.deepEqual(asks, []);
+
+    const field = { target: { closest: () => null } };
+    b.typed(field);
+    assert.equal(b.dirty, true);
+    assert.deepEqual(asks, [], 'while writing no preview call follows');
+    b.writing = false;
+    b.typed(field);
+    assert.equal(asks.length, 1);
+});
+
+test('Escape in «Soạn thảo» steps back to the page', async (t) => {
+    const { b, log } = proseRig(t);
+    await b.openProse(0);
+    b.code = false;
+    b.menu = false;
+    b.drawer = null;
+    b.escape();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, false);
+    assert.ok(log.includes('flush'));
+});
+
+test('«Soạn thảo» keeps the writing engine it waited for, even read back through a wrapper as Alpine does', async (t) => {
+    const { b, log, pv } = proseRig(t);
+    let kept = null;
+    Object.defineProperty(b, 'pv', {
+        configurable: true,
+        get: () => (kept ? new Proxy(kept, {}) : null),
+        set: (v) => {
+            kept = v;
+        },
+    });
+    b.writing = true;
+    await Promise.all([b.pvSync(), b.pvSync()]);
+    assert.equal(kept, pv);
+    assert.ok(!log.includes('destroy'));
+});
+
+test('the bar\'s «Soạn thảo» opens the writing areas with no block in context and the focus left on it; «Trình dựng» closes', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const btn = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+    const prose = btn('prose-tab');
+    const layout = btn('builder-tab');
+
+    await b.mode(false, layout);
+    assert.equal(b.writing, false, '«Trình dựng» while the layout shows does nothing');
+
+    await b.mode(true, prose);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(b.writing, true);
+    assert.equal(b.pvCtx, false, 'no block in context: «Quay lại bố cục» stays hidden, the pair shows');
+    assert.deepEqual(log.filter((x) => Array.isArray(x)), [], 'no writing area takes the caret');
+
+    log.length = 0;
+    await b.mode(false, layout);
+    assert.equal(b.writing, false);
+    assert.equal(log.at(-1), 'builder-tab', 'the focus stays on the button pressed');
+});
+
+test('«Soạn thảo» opened from a block is in that block\'s context until it closes; from the bar a layout card focuses its block', async (t) => {
+    const { b, log } = proseRig(t);
+    globalThis.window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ getClientRects: () => [1], closest: () => null, focus: () => log.push(name) });
+
+    await b.openProse(1, el('panel'));
+    assert.equal(b.pvCtx, true);
+    await b.closeProse();
+    assert.equal(b.pvCtx, false);
+    assert.equal(log.at(-1), 'panel', 'back on «Mở trình soạn đầy đủ»');
+
+    b.$root = { querySelector: (q) => (q === '[data-pb-pick="2"]' ? el('pick-2') : null) };
+    await b.mode(true, el('prose-tab'));
+    log.length = 0;
+    await b.closeProse(2);
+    assert.equal(b.sel, 2);
+    assert.equal(log.at(-1), 'pick-2');
+});
+
+
+test('a slide shown with the page\'s arrows or dots is believed only as a block and a place in its list', () => {
+    const ok = { type: 'slide', nonce: 'a'.repeat(32), i: 2, n: 4 };
+    assert.deepEqual(trusted(msg(ok), ctx), ok);
+    assert.equal(trusted(msg({ ...ok, i: 3 }), ctx), null, 'no such block');
+    assert.equal(trusted(msg({ ...ok, n: -1 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 1.5 }), ctx), null);
+    assert.equal(trusted(msg({ ...ok, n: 100 }), ctx), null);
+    assert.equal(trusted(msg(ok, { source: loadingWin }), ctx), null, 'the frame still loading');
+});
+
+test('a card of the right panel names its block, list and place', () => {
+    assert.deepEqual(itemOf('3.slides.1'), { i: 3, list: 'slides', n: 1 });
+    for (const bad of ['', '3.slides', 'x.slides.1', '3.Slides.1', '3.slides.1.cta', null, undefined]) {
+        assert.equal(itemOf(bad), null, String(bad));
+    }
+});
+
+test('a slide chosen on the page marks its own card in «Nội dung»', async () => {
+    const dom = new JSDOM(`<div id="p">${[0, 1].map((n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`).join('')}</div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.ok(at.classList.contains('pb-hit'));
+        assert.equal(w.document.querySelectorAll('.pb-hit').length, 1);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+// A slider of three drawn slides (the second slide of the list is not drawn, as one past the fifth is not) in block 0, with the
+// slider's own dots, which show their slide as sf-slider.js does.
+const SLIDER = `<section class="sf-slider" data-sf-slider data-interval="0" data-pb-i="0"><div class="sf-slider__controls">${[0, 1, 2].map((k) => `<button data-sf-dot="${k}"></button>`).join('')}</div><div class="sf-slider__viewport">${[0, 2, 3].map((n, k) => `<div class="sf-slide${k === 0 ? ' is-active' : ''}" data-pb-slide="${n}"></div>`).join('')}</div></section><section data-pb-i="1"><p>x</p></section>`;
+const SL_SAY = { ...SAY, slPrev: 'Ảnh trước', slNext: 'Ảnh sau', slGo: 'Xem ảnh :n/:total', slOf: 'Ảnh :n/:total', slGroup: 'Chọn ảnh', slTip: 'Ảnh :n/:total — bấm chấm hoặc mũi tên để xem ảnh khác' };
+
+async function sliderBridge(t) {
+    const b = await bridge(t, [0, 1], { html: SLIDER });
+    b.doc.querySelectorAll('[data-sf-dot]').forEach((dot) => dot.addEventListener('click', () => {
+        b.doc.querySelectorAll('.sf-slide').forEach((s, k) => s.classList.toggle('is-active', String(k) === dot.dataset.sfDot));
+    }));
+    b.tell({ type: 'init', names: ['Băng chuyển ảnh', 'Đoạn văn'], say: SL_SAY });
+
+    return { ...b, box: () => b.layer().querySelector('.pbx-sl[data-i="0"]'), active: () => b.doc.querySelector('.sf-slide.is-active').dataset.pbSlide };
+}
+
+test('a slider gets arrows, a named dot per slide and «Ảnh n/N» on the layer, over its block\'s button', async (t) => {
+    const { layer, box } = await sliderBridge(t);
+    const kids = Array.from(layer().children);
+    assert.ok(kids.indexOf(box()) > kids.indexOf(layer().querySelector('.pbx-pick[data-i="0"]')), 'drawn over the block\'s own button');
+    assert.equal(layer().querySelectorAll('.pbx-sl').length, 1, 'only the slider');
+    assert.deepEqual(Array.from(box().querySelectorAll('button'), (b) => b.getAttribute('aria-label')), ['Ảnh trước', 'Ảnh sau', 'Xem ảnh 1/3', 'Xem ảnh 2/3', 'Xem ảnh 3/3']);
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 1/3');
+    assert.equal(box().querySelector('.pbx-sl-count').getAttribute('aria-live'), 'polite');
+    assert.equal(box().querySelector('.pbx-sl-dots').getAttribute('aria-label'), 'Chọn ảnh');
+    assert.deepEqual(Array.from(box().querySelectorAll('.pbx-sl-dot'), (d) => d.getAttribute('aria-current')), ['true', 'false', 'false']);
+});
+
+test('the arrows and dots show another slide, wrap round, and say the slide\'s place in the list', async (t) => {
+    const { sent, box, active, w } = await sliderBridge(t);
+    const slides = () => sent.filter((s) => s.m.type === 'slide').map((s) => [s.m.i, s.m.n]);
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '2');
+    box().querySelector('.pbx-sl-dot:nth-child(3)').click();
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(active(), '0', 'past the last comes the first');
+    box().querySelector('.pbx-sl-prev').click();
+    assert.equal(active(), '3', 'before the first comes the last');
+    assert.deepEqual(slides(), [[0, 2], [0, 3], [0, 0], [0, 3]]);
+    assert.equal(sent.filter((s) => s.m.type === 'insert' || s.m.type === 'select').length, 0, 'not a block chosen, nothing inserted');
+    void w;
+});
+
+test('the editor\'s slide is shown, unless the page does not draw it', async (t) => {
+    const { tell, active, sent, box } = await sliderBridge(t);
+    tell({ type: 'slide', i: 0, n: 3 });
+    assert.equal(active(), '3');
+    assert.equal(box().querySelector('.pbx-sl-count').textContent, 'Ảnh 3/3');
+    tell({ type: 'slide', i: 0, n: 1 });
+    assert.equal(active(), '3', 'slide 2 of the list is not drawn');
+    tell({ type: 'slide', i: 1, n: 0 });
+    tell({ type: 'slide', i: 5, n: 0 });
+    assert.equal(active(), '3');
+    assert.equal(sent.filter((s) => s.m.type === 'slide').length, 0, 'the editor is not told back');
+});
+
+// board 27 keeps the slide each slider shows by the block's id (pvSlide[b.id]): a page drawn again after
+// the blocks moved shows it on the same slider, wherever that slider went; a block without an id keeps none
+test('the slide a slider shows follows its block when the blocks move or one is removed', (t) => {
+    globalThis.window = { location: { origin: ORIGIN }, getComputedStyle: () => ({ getPropertyValue: () => '0px', fontSize: '16px' }) };
+    globalThis.document = { documentElement: {}, getElementById: () => null, activeElement: null };
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+        delete globalThis.requestAnimationFrame;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'hero_slider' }, { type: 'text' }, { type: 'hero_slider' }] };
+    const told = [];
+    b.tell = (type, data) => told.push([type, data]);
+    const slides = () => told.filter(([type]) => type === 'slide').map(([, data]) => data);
+    b.count = 3;
+    b.names = ['Băng chuyển ảnh', 'Đoạn văn', 'Băng chuyển ảnh'];
+    b.ids = ['slider-first', 'text-block', 'slider-second'];
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const fromPage = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    fromPage({ type: 'slide', i: 0, n: 2 });
+    fromPage({ type: 'slide', i: 2, n: 1 });
+    assert.deepEqual(b.slideAt, { 'slider-first': 2, 'slider-second': 1 });
+
+    // the first slider moved to the end, the second to the top: each page drawn again shows each its own slide
+    b.ids = [b.ids[2], b.ids[1], b.ids[0]];
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 2, n: 2 }, { i: 0, n: 1 }]);
+
+    // the first slider removed: only the other is told, at its place
+    told.length = 0;
+    b.ids = [b.ids[0], b.ids[1]];
+    b.count = 2;
+    b.hello();
+    assert.deepEqual(slides(), [{ i: 0, n: 1 }]);
+
+    // a block with no id (or a malformed one) keeps no slide, so none is shown on another block later
+    b.ids = [null, 'Bad id'];
+    b.frames.a.print = b.printNow();
+    fromPage({ type: 'slide', i: 0, n: 3 });
+    fromPage({ type: 'slide', i: 1, n: 3 });
+    assert.equal(Object.values(b.slideAt).includes(3), false);
+    told.length = 0;
+    b.hello();
+    assert.deepEqual(slides(), []);
+});
+
+test('a slide chosen on the page opens the group of «Nội dung» that holds its card', async () => {
+    const card = (n) => `<div class="prop-list__item" data-pb-item="0.slides.${n}"><label>Tiêu đề<input wire:model="blocks.0.props.slides.${n}.heading" value="Ảnh ${n}"></label></div>`;
+    const dom = new JSDOM(`<div id="p"><div data-pb-groups="0"><div data-pb-grp="btn"><label>Nút<input wire:model="blocks.0.props.autoplay" value="0"></label></div><div data-pb-grp="list">${card(0)}${card(1)}</div></div></div>`, { pretendToBeVisual: true });
+    const w = dom.window;
+    const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    globalThis.document = w.document;
+    globalThis.window = w;
+    w.HTMLElement.prototype.getClientRects = function () { return [{}]; };
+    w.matchMedia = () => ({ matches: false });
+    w.HTMLElement.prototype.scrollIntoView = function () {};
+    const opened = [];
+    w.document.querySelector('[data-pb-groups]').addEventListener('pb-grp', (e) => opened.push(e.detail));
+    try {
+        const at = await markItem(w.document.getElementById('p'), 0, 'slides', 1);
+        assert.equal(at?.dataset.pbItem, '0.slides.1');
+        assert.deepEqual(opened, ['list']);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
+
+test('the dots of a slider say which slide shows and how to see another (board 27 dotsLabel)', async (t) => {
+    const { box } = await sliderBridge(t);
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 1/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
+    box().querySelector('.pbx-sl-next').click();
+    assert.equal(box().querySelector('.pbx-sl-dots').title, 'Ảnh 2/3 — bấm chấm hoặc mũi tên để xem ảnh khác');
 });

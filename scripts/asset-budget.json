@@ -2,15 +2,15 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 62039
+      "css": 65184
     },
     "resources/css/admin-account.css": {
       "js": 0,
-      "css": 2654
+      "css": 2948
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 4800
+      "css": 5299
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -86,7 +86,7 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2317
+      "css": 2490
     },
     "resources/css/sf-consent.css": {
       "js": 0,
@@ -94,10 +94,10 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1073
+      "css": 1397
     },
     "resources/js/app.js": {
-      "js": 28521,
+      "js": 31336,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -113,7 +113,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 2888,
+      "js": 3713,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -181,7 +181,7 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 2893,
+      "js": 2970,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -191,11 +191,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 48008,
+      "js": 52211,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 36676,
+      "js": 39720,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -203,7 +203,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 222211,
+      "js": 226908,
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
@@ -219,15 +219,19 @@
       "css": 0
     },
     "resources/js/admin-editor.js": {
-      "js": 2642,
+      "js": 2750,
+      "css": 0
+    },
+    "resources/js/media-picker-camera.js": {
+      "js": 1420,
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 62473,
+      "js": 64404,
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 109996,
+      "js": 116099,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -243,11 +247,11 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 11131,
+      "js": 12066,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 2764,
+      "js": 2798,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {
@@ -255,7 +259,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 38457,
+      "js": 41684,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -275,7 +279,7 @@
       "css": 0
     },
     "resources/js/admin-search-page.js": {
-      "js": 571,
+      "js": 786,
       "css": 0
     },
     "resources/js/admin-guide.js": {
@@ -287,7 +291,7 @@
       "css": 0
     },
     "resources/js/admin-search-quick.js": {
-      "js": 1326,
+      "js": 1633,
       "css": 0
     }
   }

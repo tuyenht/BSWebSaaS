@@ -41,13 +41,26 @@ final class LeadListQuery
     /** The Trash: the leads moved there, in no other group (and never in the CSV file). */
     public const string TRASH = 'trash';
 
+    /** «Sắp xếp»: newest first (the default), oldest first, or the leads to act on first (SORT_TODO). */
+    public const string SORT_NEW = 'new';
+
+    public const string SORT_OLD = 'old';
+
+    /** `new` leads first, then `read`, then the rest; newest first inside each group (the «all» group only). */
+    public const string SORT_TODO = 'todo';
+
+    public const array SORTS = [self::SORT_NEW, self::SORT_OLD, self::SORT_TODO];
+
+    /** The groups of SORT_TODO, first to last: the position is the rank. Spam is no part of the «all» group. */
+    public const array TODO_GROUPS = ['new', 'read', 'archived'];
+
     /** "Thời gian": a preset, or RANGE while the two dates decide. */
     public const array WHEN = ['', 'today', '7', '30'];
 
     public const string RANGE = 'range';
 
     /** What a row needs, and nothing more. */
-    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'deleted_at'];
+    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'updated_at', 'deleted_at'];
 
     /**
      * @param  list<int>  $formIds  the forms ticked (ids of this site's forms, already checked)
@@ -64,6 +77,7 @@ final class LeadListQuery
         private readonly bool $noForms = false,
         private readonly ?array $hiddenFormIds = null,
         private readonly int $gather = self::GATHER,
+        private readonly string $sort = self::SORT_NEW,
     ) {}
 
     /** @var array<string, array<string, int>> the word counts of each search read so far (termCounts()) */
@@ -116,11 +130,11 @@ final class LeadListQuery
      * @param  Collection<int, Form>  $forms  the site's forms (knownForms())
      * @param  list<int>  $hidden  the site's forms being deleted (knownForms())
      */
-    public static function of(string $search, array $formUlids, string $when, string $from, string $to, Collection $forms, array $hidden, SiteTime $time): self
+    public static function of(string $search, array $formUlids, string $when, string $from, string $to, Collection $forms, array $hidden, SiteTime $time, string $sort = self::SORT_NEW): self
     {
         $ids = array_values($forms->whereIn('ulid', $formUlids)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
 
-        return new self(trim($search), $ids, $when, $from, $to, $time, $formUlids !== [] && $ids === [], $hidden);
+        return new self(trim($search), $ids, $when, $from, $to, $time, $formUlids !== [] && $ids === [], $hidden, sort: $sort);
     }
 
     /**
@@ -220,18 +234,20 @@ final class LeadListQuery
 
     /**
      * Each group's count (the status groups, then the Trash) under the search and the conditions,
-     * in one statement.
+     * in one statement, with any figure of $also read in that same statement under its own key (the
+     * spam not yet looked at, shown on the «Thư rác» group).
      *
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also  key => a scalar SQL expression and its bindings
      * @return array<string, int>
      */
-    public function tabCounts(): array
+    public function tabCounts(array $also = []): array
     {
         $parts = [];
         foreach ([...self::TABS, self::TRASH] as $tab) {
             $parts[$tab] = $this->group($tab);
         }
 
-        return $this->bounded($parts);
+        return $this->bounded($parts, $also);
     }
 
     /** The group's count with no search and no condition ("Tìm thấy N trong M liên hệ"). */
@@ -295,24 +311,31 @@ final class LeadListQuery
     }
 
     /**
-     * The rows of a group, newest first (the Trash: last trashed first): the first $limit, or every
-     * row down to the cursor (`time|ulid` of the last row loaded) when one is given, at most $max.
+     * The rows of a group in the order asked (the Trash: by when each lead went there): the first
+     * $limit, or every row down to the cursor (the last row loaded) when one is given, at most $max.
      *
      * @return Collection<int, FormSubmission>
      */
     public function rows(string $tab, ?string $until, int $limit, int $max): Collection
     {
+        $sort = $this->sortFor($tab);
+        if ($sort === self::SORT_TODO) {
+            $cursor = self::todoCursor($until);
+
+            return $this->todo($cursor, false, $cursor !== null ? $max : $limit, self::ROW_COLUMNS)->withCount('files')->get();
+        }
         $order = self::orderColumn($tab);
+        $old = $sort === self::SORT_OLD;
         $query = $this->group($tab)->select(self::ROW_COLUMNS);
         $cursor = self::cursor($until);
         if ($cursor !== null) {
-            $query->whereRaw("({$order}, ulid) >= (?::timestamptz, ?)", $cursor);
+            $query->whereRaw("({$order}, ulid) ".($old ? '<=' : '>=').' (?::timestamptz, ?)', $cursor);
             $limit = $max;
         }
 
         // each row says how many files came with it («N tệp đính kèm»): one count per row on the
         // files' lead index, inside the one statement
-        return $query->withCount('files')->orderByDesc($order)->orderByDesc('ulid')->limit($limit)->get();
+        return $query->withCount('files')->orderBy($order, $old ? 'asc' : 'desc')->orderBy('ulid', $old ? 'asc' : 'desc')->limit($limit)->get();
     }
 
     /**
@@ -321,18 +344,93 @@ final class LeadListQuery
      */
     public function nextCursor(string $tab, ?string $until, int $first, int $more): ?string
     {
+        $sort = $this->sortFor($tab);
+        if ($sort === self::SORT_TODO) {
+            $cursor = self::todoCursor($until);
+            $found = $this->todo($cursor, true, $cursor !== null ? $more : $first + $more, ['created_at', 'ulid'])->toBase()->get();
+            $last = $found->last();
+
+            return $last === null ? $until : Cast::int($last->lead_rank).'|'.self::stamp($last->created_at).'|'.Cast::string($last->ulid);
+        }
         $order = self::orderColumn($tab);
+        $old = $sort === self::SORT_OLD;
         $query = $this->group($tab)->toBase()->select($order, 'ulid');
         $cursor = self::cursor($until);
         if ($cursor !== null) {
-            $query->whereRaw("({$order}, ulid) < (?::timestamptz, ?)", $cursor)->limit($more);
+            $query->whereRaw("({$order}, ulid) ".($old ? '>' : '<').' (?::timestamptz, ?)', $cursor)->limit($more);
         } else {
             $query->limit($first + $more);
         }
-        $found = $query->orderByDesc($order)->orderByDesc('ulid')->get();
+        $found = $query->orderBy($order, $old ? 'asc' : 'desc')->orderBy('ulid', $old ? 'asc' : 'desc')->get();
         $last = $found->last();
 
-        return $last === null ? $until : CarbonImmutable::parse(Cast::string($last->{$order}))->utc()->format('Y-m-d H:i:s.uP').'|'.Cast::string($last->ulid);
+        return $last === null ? $until : self::stamp($last->{$order}).'|'.Cast::string($last->ulid);
+    }
+
+    /**
+     * The order a group is read in: the one asked, an unknown one as newest first; SORT_TODO only
+     * differs from newest first in the «all» group (one status, or the Trash, is one group).
+     */
+    private function sortFor(string $tab): string
+    {
+        $sort = in_array($this->sort, self::SORTS, true) ? $this->sort : self::SORT_NEW;
+
+        return $sort === self::SORT_TODO && $tab !== 'all' ? self::SORT_NEW : $sort;
+    }
+
+    /**
+     * The «all» group's leads, `new` first, then `read`, then the rest, newest first inside each:
+     * the leads after the cursor ($after) or down to it, at most $limit. The cursor is the rank, the
+     * time and the code of the last row loaded.
+     *
+     * - A search that gathers its leads (searchIn) sorts that bounded set (at most the gather limit).
+     * - Otherwise one branch per status group, each with its own LIMIT, walks the status index
+     *   (site_id, status, created_at DESC, ulid DESC) from the cursor, and the few rows they bring are
+     *   put in order: no CASE in the ORDER BY, which no index could serve, and no OFFSET.
+     *
+     * @param  array{0: int, 1: string, 2: string}|null  $cursor
+     * @param  list<string>  $columns
+     * @return Builder<FormSubmission> with `lead_rank` (0, 1, 2) among its columns
+     */
+    private function todo(?array $cursor, bool $after, int $limit, array $columns): Builder
+    {
+        $kept = $this->group('all');
+        if ($this->gathers) {
+            $rank = "case status when '".self::TODO_GROUPS[0]."' then 0 when '".self::TODO_GROUPS[1]."' then 1 else 2 end";
+            $query = $kept->select($columns)->selectRaw("{$rank} as lead_rank");
+            if ($cursor !== null) {
+                $query->whereRaw(
+                    "({$rank} ".($after ? '>' : '<').' ? or ('.$rank.' = ? and (created_at, ulid) '.($after ? '<' : '>=').' (?::timestamptz, ?)))',
+                    [$cursor[0], $cursor[0], $cursor[1], $cursor[2]],
+                );
+            }
+
+            return $query->orderByRaw("{$rank} asc")->orderByDesc('created_at')->orderByDesc('ulid')->limit($limit);
+        }
+
+        $union = null;
+        foreach (self::TODO_GROUPS as $rank => $status) {
+            if ($cursor !== null && ($after ? $rank < $cursor[0] : $rank > $cursor[0])) {
+                continue;
+            }
+            $part = self::inTab($this->base(), $status);
+            if ($cursor !== null && $rank === $cursor[0]) {
+                $part->whereRaw('(created_at, ulid) '.($after ? '<' : '>=').' (?::timestamptz, ?)', [$cursor[1], $cursor[2]]);
+            }
+            $part = $part->select([...$columns, 'site_id'])->selectRaw("{$rank} as lead_rank")
+                ->orderByDesc('created_at')->orderByDesc('ulid')->limit($limit)->toBase();
+            $union = $union === null ? $part : $union->unionAll($part);
+        }
+        assert($union !== null);
+
+        return FormSubmission::query()->fromSub($union, 'form_submissions')->select([...$columns, 'lead_rank'])
+            ->orderBy('lead_rank')->orderByDesc('created_at')->orderByDesc('ulid')->limit($limit);
+    }
+
+    /** A time as a cursor holds it: UTC, to the microsecond, with its offset. */
+    private static function stamp(mixed $time): string
+    {
+        return CarbonImmutable::parse(Cast::string($time))->utc()->format('Y-m-d H:i:s.uP');
     }
 
     /**
@@ -353,6 +451,16 @@ final class LeadListQuery
         }
 
         return [$m[1], $m[2]];
+    }
+
+    /** @return array{0: int, 1: string, 2: string}|null `rank|time|ulid` */
+    private static function todoCursor(?string $until): ?array
+    {
+        if ($until === null || preg_match('/^([0-9])\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?[+-]\d{2}:\d{2})\|([0-9A-Za-z]{26})$/', $until, $m) !== 1 || (int) $m[1] >= count(self::TODO_GROUPS)) {
+            return null;
+        }
+
+        return [(int) $m[1], $m[2], $m[3]];
     }
 
     /**
@@ -481,12 +589,13 @@ final class LeadListQuery
     }
 
     /**
-     * One statement: each query counted up to CAP + 1.
+     * One statement: each query counted up to CAP + 1, and each scalar of $also beside them.
      *
      * @param  array<string, Builder<FormSubmission>>  $parts
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also
      * @return array<string, int>
      */
-    private function bounded(array $parts): array
+    private function bounded(array $parts, array $also = []): array
     {
         $select = [];
         $bindings = [];
@@ -496,10 +605,18 @@ final class LeadListQuery
             $select[] = '(select count(*) from ('.$rows->toSql().") as bounded) as c{$i}";
             $bindings = [...$bindings, ...$rows->getBindings()];
         }
+        $alsoKeys = array_keys($also);
+        foreach ($alsoKeys as $i => $key) {
+            $select[] = "({$also[$key][0]}) as a{$i}";
+            $bindings = [...$bindings, ...$also[$key][1]];
+        }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
         $out = [];
         foreach ($keys as $i => $key) {
             $out[$key] = Cast::int($row["c{$i}"] ?? 0);
+        }
+        foreach ($alsoKeys as $i => $key) {
+            $out[$key] = Cast::int($row["a{$i}"] ?? 0);
         }
 
         return $out;

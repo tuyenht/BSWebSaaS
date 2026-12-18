@@ -23,7 +23,7 @@ final readonly class AuditEntryView
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'value', 'rows', 'confirmed'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'value', 'rows', 'complete', 'confirmed'];
 
     /** Values of `why`, `factor`, `provider`, `context` and `confirmed` that have words; any other value is left out. */
     private const array WORDED = [
@@ -129,9 +129,23 @@ final readonly class AuditEntryView
                 continue;
             }
             if ($key === 'rows') {
-                // the rows a removed month held: only beside that month, other rows may use the word
-                if (self::month($row) !== null && is_int($meta['rows'])) {
-                    $details[] = ['label' => Cast::string(__('admin.audit.meta.rows')), 'value' => Cast::string(Number::format($meta['rows'], locale: app()->getLocale()))];
+                // the rows a removed month held, or the rows a downloaded file held (the closing row of
+                // a download says whether the file is whole); other rows may use the word otherwise
+                $label = match (true) {
+                    self::month($row) !== null => 'admin.audit.meta.rows',
+                    array_key_exists('complete', $meta) => 'admin.audit.meta.rows_file',
+                    default => null,
+                };
+                if ($label !== null && is_int($meta['rows'])) {
+                    $details[] = ['label' => Cast::string(__($label)), 'value' => Cast::string(Number::format($meta['rows'], locale: app()->getLocale()))];
+                }
+
+                continue;
+            }
+            if ($key === 'complete') {
+                // whether a downloaded file is whole, beside the rows it held
+                if (is_bool($meta['complete'])) {
+                    $details[] = ['label' => Cast::string(__('admin.audit.meta.complete')), 'value' => Cast::string(__($meta['complete'] ? 'admin.audit.meta.complete_yes' : 'admin.audit.meta.complete_no'))];
                 }
 
                 continue;

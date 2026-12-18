@@ -98,6 +98,10 @@ final readonly class TestEvent
      */
     public function run(string $tool): array
     {
+        // the caller checks the plan too; this class must not depend on that
+        if (! $this->entitlement->featureEnabled(SiteIntegrations::FEATURE_INTEGRATIONS)) {
+            return self::result(TestEventOutcome::NotConnected);
+        }
         if ($tool === TrackingProviders::WEBHOOK) {
             return $this->webhook();
         }

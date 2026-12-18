@@ -1,9 +1,12 @@
 <?php
 
 use App\Modules\Admin\Livewire\AcceptInvitation;
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -32,6 +35,7 @@ use PragmaRX\Google2FA\Google2FA;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
     DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users, site_settings, platform_settings restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -205,6 +209,39 @@ it('returns to the page that sent the visitor to sign in, after the second facto
         ->call('verify')
         ->assertHasNoErrors()
         ->assertRedirect('http://a.test/admin/invitations/'.str_repeat('a', 64));
+});
+
+it('brings an invited account that passes the emailed code back to the invitation, with no reminder in the way', function (): void {
+    Notification::fake();
+    // an account of the platform, not yet a member of website 1: its admin would answer 403
+    $invited = User::factory()->create(['email' => 'da-co@example.test']);
+    $token = screensInvite('da-co@example.test');
+    $accept = route('admin.invitations.accept', ['token' => $token]);
+    app(Tenancy::class)->enter(1, fn () => Livewire::test(AcceptInvitation::class, ['token' => $token])->call('signIn'));
+    session(['2fa.user_id' => $invited->id]);
+
+    app(Tenancy::class)->enter(1, function () use ($invited, $accept): void {
+        app(EmailOtp::class)->send($invited);
+        $note = Notification::sent($invited, EmailOtpNotification::class)->last();
+
+        Livewire::test(EmailOtpChallenge::class)
+            ->set('pkSupported', false)
+            ->set('code', (string) (new ReflectionProperty($note, 'code'))->getValue($note))
+            ->call('verify')
+            ->assertHasNoErrors()
+            ->assertSet('phase', 'done')
+            ->assertDontSee(__('auth.step2_nudge_app_btn'))
+            ->assertRedirect($accept);
+    });
+    $this->assertAuthenticatedAs($invited);
+
+    // and the invitation it came back to still joins it
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($invited)
+        ->test(AcceptInvitation::class, ['token' => $token])
+        ->call('join')
+        ->assertHasNoErrors()
+        ->assertRedirect(route('admin.dashboard')));
+    expect(app(Tenancy::class)->enter(1, fn (): array => $invited->fresh()->roles()->pluck('name')->all()))->toBe(['viewer']);
 });
 
 it('joins the signed-in invited account and opens the admin', function (): void {

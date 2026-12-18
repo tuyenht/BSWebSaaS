@@ -31,6 +31,9 @@
     // «Ảnh chia sẻ» on the Google preview (designs 07 and 05, posts and pages): the picture a shared link
     // shows, its words and buttons (Editor::shareCard). Null = this form has none (products, the settings).
     'share' => null,
+    // «Gợi ý tiêu đề & mô tả» (design 07, posts and pages): what the seo-suggest component draws, and `undo`
+    // when «Hoàn tác bản AI» has something to put back. Null = this form has no suggestion.
+    'suggest' => null,
 ])
 @php
     use App\Modules\Admin\Support\SeoFields;
@@ -56,7 +59,7 @@
     $label = 'inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 text-small font-semibold';
     $labelRow = 'mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1';
     $error = 'mt-1 text-small text-danger-text';
-    $chip = $multiLocale && $labelChip === null ? strtoupper($locale) : null;
+    $chip = $multiLocale && $labelChip === null ? \App\Modules\Admin\Support\LangName::short($locale) : null;
 @endphp
 <div data-seo-fields class="flex flex-col gap-4" x-data="bsSeoFields({{ Js::from($config) }})">
     @if ($excerpt !== null && $part !== 'card')
@@ -109,6 +112,10 @@
         </h2>
 
         <div id="{{ $id }}-body" x-show="open" x-cloak role="region" aria-labelledby="{{ $id }}-head" class="flex flex-col gap-4 px-5 pt-1 pb-5">
+            @if ($suggest !== null)
+                <x-bs-admin::seo-suggest :ai="$suggest['ai']" :proposal="$suggest['proposal']" :failed="$suggest['failed']" :no-body="$suggest['noBody']"
+                                         :filled="$suggest['filled']" :doc="$suggest['doc']" :locale="$locale" :id="$id" />
+            @endif
             @if ($keywordModel !== null)
                 {{-- The editor's own note for writing the page: the website never shows it (design 07: no length meter, no language chip). --}}
                 <div>
@@ -135,6 +142,10 @@
                         <span x-text="titleMeter.text"></span>
                     </span>
                 </div>
+                @if ($suggest['undo'] ?? false)
+                    <x-bs-admin::button variant="outline" color="neutral" size="sm" class="mb-1.5" data-seo-undo title="{{ __('entries.seo_ai.undo_tip') }}"
+                                        x-on:click="$wire.undoSeo().then(() => document.getElementById('{{ $id }}-title')?.focus())"><x-bs-admin::icon name="ri-arrow-go-back" class="size-(--icon-sm) shrink-0 text-text-muted" />{{ __('entries.seo_ai.undo') }}</x-bs-admin::button>
+                @endif
                 <input type="text" id="{{ $id }}-title" wire:model="{{ $titleModel }}" @readonly($readonly) maxlength="{{ SeoFields::hardCap('seoTitle') }}" lang="{{ $locale }}"
                        placeholder="{{ __('admin.seo.title_placeholder') }}" aria-describedby="{{ $id }}-title-c @error($titleModel) {{ $id }}-title-e @enderror" @error($titleModel) aria-invalid="true" @enderror
                        class="field {{ $field }}">

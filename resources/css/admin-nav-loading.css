@@ -77,8 +77,8 @@
 .nvb-card {
     --nvb-top: calc(var(--topbar-height) + var(--support-bar-h, 0rem));
     position: sticky;
-    top: calc(var(--nvb-top) + 26vh);
-    margin: 26vh auto 0;
+    top: calc(var(--nvb-top) + 20vh);
+    margin: 20vh auto 0;
     width: max-content;
     max-width: calc(100% - 2rem);
     display: flex;
@@ -105,9 +105,9 @@
 
 .nvb-ring {
     position: relative;
-    width: 6rem;
-    height: 6rem;
-    margin-bottom: 0.875rem;
+    width: 4.5rem;
+    height: 4.5rem;
+    margin-bottom: 0.625rem;
     border-radius: 50%;
     background: var(--color-surface);
     box-shadow: 0 0.625rem 1.875rem color-mix(in srgb, var(--color-text) 14%, transparent);
@@ -119,7 +119,7 @@
 .nvb-ring::before {
     content: '';
     position: absolute;
-    inset: -0.3125rem;
+    inset: -0.25rem;
     border-radius: 50%;
     border: 0.1875rem solid color-mix(in srgb, var(--color-primary) 16%, transparent);
     border-top-color: var(--color-primary);
@@ -127,12 +127,12 @@
 }
 
 .nvb-ring .nvb-logo {
-    height: 2.75rem;
+    height: 2rem;
     width: auto;
 }
 
 .nvb-t1 {
-    font-size: calc(1.1875rem + var(--user-text-boost));
+    font-size: calc(1rem + var(--user-text-boost));
     font-weight: 600;
     color: var(--color-text);
 }

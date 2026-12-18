@@ -243,13 +243,19 @@
                  the end of the page, closed by Esc, ← or widening to 640px. admin-top-search.js. --}}
             @php
                 $searchText = ['status' => collect(['published', 'draft', 'scheduled', 'private', 'pending', 'archived'])
-                    ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all()];
+                    ->mapWithKeys(fn (string $s): array => [$s => __('entries.status_'.$s)])->all(),
+                    'post' => __('admin.search_quick_post'),
+                    // what the shared live region reads (the count found, «none», the lost answer), read by both lists
+                    'found' => __('admin.search_quick_found'), 'none' => __('admin.search_quick_none'), 'error' => __('admin.search_quick_error'),
+                    // the refused search's countdown line (one text for 1 second, one for the rest), read by both lists
+                    'wait' => [trans_choice('admin.search_quick_limit_text', 1, ['seconds' => 1]), trans_choice('admin.search_quick_limit_text', 2, ['seconds' => '__N__'])]];
                 $searchAll = \Illuminate\Support\Facades\Route::has('admin.search') ? route('admin.search') : '';
-                // The rows' tile glyphs, drawn once for the drop-down and the phone list (<use>): each shared icon as a <symbol>.
-                $searchGlyphs = collect(['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3'])
+                // The rows' tile glyphs and the states' icons, drawn once for the drop-down and the phone list (<use>): each shared icon as a <symbol>.
+                $searchGlyphs = collect(['screen' => 'ri-arrow-right-up', 'page' => 'ri-pages', 'post' => 'ri-article', 'product' => 'ri-shopping-bag-3', 'member' => 'ri-team', 'settings' => 'ri-settings-3',
+                    'loading' => 'ri-loader-4', 'offline' => 'ri-wifi-off', 'retry' => 'ri-refresh', 'wait' => 'ri-timer'])
                     ->map(fn (string $icon, string $kind): string => (string) preg_replace(
-                        ['/^\s*<svg\b/', '/\sclass="[^"]*"/', '/<\/svg>\s*$/'],
-                        ['<symbol id="admin-search-ic-'.$kind.'"', '', '</symbol>'],
+                        ['/^\s*<svg\b/', '/\s(?:class|aria-hidden)="[^"]*"/', '/<\/svg>\s*$/', '/>\s+</'],
+                        ['<symbol id="admin-search-ic-'.$kind.'"', '', '</symbol>', '><'],
                         \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]),
                     ))->implode('');
             @endphp
@@ -265,7 +271,7 @@
                         </span>
                         <input type="search" x-ref="input" aria-label="{{ __('admin.search') }}" aria-keyshortcuts="Control+K Meta+K"
                                role="combobox" aria-autocomplete="list" aria-controls="admin-search-list" aria-expanded="false"
-                               :aria-expanded="drop ? 'true' : 'false'" :aria-activedescendant="drop && active >= 0 ? 'admin-search-list-' + active : null"
+                               :aria-expanded="drop && status !== 'hint' ? 'true' : 'false'" :aria-activedescendant="drop && active >= 0 ? 'admin-search-list-' + active : null"
                                autocomplete="off" x-model="q" @input="typed()" @focus="focused()" @keydown="key($event)"
                                :data-kbd="q === '' ? '' : null" data-kbd
                                placeholder="{{ __('admin.search_placeholder') }}"
@@ -294,13 +300,13 @@
                                     <x-bs-admin::icon name="ri-search" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
                                     <input type="search" x-ref="full" aria-label="{{ __('admin.search') }}" placeholder="{{ __('admin.search_placeholder') }}"
                                            role="combobox" aria-autocomplete="list" aria-controls="admin-search-full" aria-expanded="false"
-                                           :aria-expanded="status !== 'idle' ? 'true' : 'false'" :aria-activedescendant="active >= 0 ? 'admin-search-full-' + active : null"
+                                           :aria-expanded="status !== 'idle' && status !== 'hint' ? 'true' : 'false'" :aria-activedescendant="active >= 0 ? 'admin-search-full-' + active : null"
                                            autocomplete="off" x-model="q" @input="typed()" @keydown="key($event)"
                                            class="min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-text-strong placeholder:text-placeholder">
                                 </label>
                             </div>
                             <div class="flex-1 overflow-y-auto pt-1.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-                                <div x-show="status !== 'idle'">
+                                <div x-show="status !== 'idle' && status !== 'hint'">
                                     @include('admin::partials.topbar-search-list', ['full' => true])
                                 </div>
                             </div>

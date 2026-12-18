@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Ai\Content\LintIssue;
+use App\Modules\Shared\Ai\Content\SeoTextCutter;
 use App\Modules\Shared\Ai\Content\TranslationLint;
 use App\Modules\Shared\Ai\Content\TranslationRules;
 use App\Modules\Shared\Contracts\TextTranslator;
@@ -28,7 +29,9 @@ use Throwable;
  * and the failure is logged without the texts. A successful answer is checked (TranslationLint); when
  * a text fails a Block rule, ONE repair call sends only the failing texts with what to fix, inside the
  * time left (at least 5 seconds), and a repaired text replaces its answer only when it has fewer Block
- * issues. The log line of each check holds counts only. Every call that answered (the first, a retry,
+ * issues. A Google title or description still over its limit after that (or with no repair) is then
+ * shortened without another call (SeoTextCutter), so none comes back over it. The log line of each check
+ * holds counts only. Every call that answered (the first, a retry,
  * the repair call), an answer in the wrong shape included, is added to the caller's AiUsageMeter with
  * the tokens it used: the provider bills each one. Holds no state (safe as a per-call binding under Octane).
  * Every call carries the house writing guide when one is set (CurrentWritingGuide: one read per request or
@@ -78,7 +81,8 @@ final readonly class AnthropicTextTranslator implements TextTranslator
     }
 
     /**
-     * The answers after the lint check and, when a text is blocked and time allows, one repair call.
+     * The answers after the lint check and, when a text is blocked and time allows, one repair call; a
+     * Google title or description still over its limit is then shortened (`cut` in the log: how many).
      *
      * @param  list<string>  $texts
      * @param  list<string|null>  $answers
@@ -92,16 +96,30 @@ final readonly class AnthropicTextTranslator implements TextTranslator
                 : self::unrepaired($texts, $answers, $from, $to, $context);
         } catch (Throwable $e) {
             // the repair call threw before it answered: no usage to read
-            Log::warning('AI translation repair failed', ['from' => $from, 'to' => $to, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300)]);
+            $fitted = SeoTextCutter::answers($answers, $to, $context, $texts);
+            Log::warning('AI translation repair failed', ['from' => $from, 'to' => $to, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300), 'cut' => $fitted['cut'], 'blocks_cut' => self::blocksAfterCut($texts, $fitted, $from, $to, $context)]);
 
-            return $answers;
+            return $fitted['answers'];
         }
         if ($outcome['calls'] > 0) {
             $meter?->add($outcome['input'], $outcome['output'], $outcome['cache_read'], $outcome['cache_write']);
         }
-        Log::info('AI translation checked', ['task' => 'translate', 'to' => $to, 'lint_version' => TranslationRules::VERSION, 'blocks_first' => $outcome['blocks_first'], 'blocks_after' => $outcome['blocks_after'], 'repaired' => $outcome['repaired']]);
+        // blocks_after counts the answers as the repair left them, before any shortening
+        $fitted = SeoTextCutter::answers($outcome['answers'], $to, $context, $texts);
+        Log::info('AI translation checked', ['task' => 'translate', 'to' => $to, 'lint_version' => TranslationRules::VERSION, 'blocks_first' => $outcome['blocks_first'], 'blocks_after' => $outcome['blocks_after'], 'repaired' => $outcome['repaired'], 'cut' => $fitted['cut'], 'blocks_cut' => self::blocksAfterCut($texts, $fitted, $from, $to, $context)]);
 
-        return $outcome['answers'];
+        return $fitted['answers'];
+    }
+
+    /**
+     * How many Block issues the answers still have after the cut (a count only).
+     *
+     * @param  list<string>  $texts
+     * @param  array{answers: list<string|null>, cut: int}  $fitted
+     */
+    private static function blocksAfterCut(array $texts, array $fitted, string $from, string $to, ?TranslationContext $context): int
+    {
+        return array_sum(TranslationLint::blockCounts(TranslationLint::check($texts, $fitted['answers'], $from, $to, $context)));
     }
 
     /**

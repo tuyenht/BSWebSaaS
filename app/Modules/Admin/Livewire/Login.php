@@ -6,7 +6,6 @@ use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
-use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PasskeySignIn;
@@ -15,19 +14,21 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
  * Tenant admin login (session). Authenticates the global user against the peppered
  * Argon2id hasher; per-site authority is enforced downstream by EntryPolicy. Failed
  * attempts are rate-limited per email+IP to blunt brute-force / credential stuffing.
- * Tenant 2FA is optional (platform 2FA is mandatory — P0.2).
+ * The second step is mandatory for every account (see the 2FA branch below).
  */
 #[Layout('admin::layouts.auth')]
 final class Login extends Component
@@ -42,6 +43,20 @@ final class Login extends Component
     private const int DECAY_SECONDS = 60;
 
     public string $email = '';
+
+    /**
+     * The one-shot confirmation flashed by the step that led here (password reset, email verified),
+     * kept for the life of this page: the flash is gone by the first re-render (a wrong password), and
+     * the notice box would otherwise fall back to another notice's words.
+     */
+    #[Locked]
+    public string $status = '';
+
+    public function mount(): void
+    {
+        $status = session('status');
+        $this->status = is_string($status) ? $status : '';
+    }
 
     public string $password = '';
 
@@ -61,6 +76,19 @@ final class Login extends Component
         $this->dispatch('bs-turnstile-reset');
     }
 
+    /** A try refused by a used-up ceiling: one line saying how long to wait, recorded once. */
+    private function throttled(int $seconds): null
+    {
+        Audit::record('auth.login.throttled', [
+            'actor_label' => $this->email,
+            'meta' => ['available_in' => $seconds],
+        ]);
+        $this->refreshChallenge();
+        $this->addError('email', __('auth.too_many_attempts', ['seconds' => $seconds]));
+
+        return null;
+    }
+
     public function login(): mixed
     {
         // The field is labelled "Account", not "Email": name it the same way in its error message.
@@ -70,15 +98,25 @@ final class Login extends Component
         ], ['email' => Str::lower(__('auth.email_label'))]);
 
         $ip = (string) request()->ip();
+        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
+        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
-        // Bot challenge first: a missing/failed Turnstile never reaches the credential check. Enforced
-        // ONLY when fully configured (both keys) — the widget renders on the same signal, so login is
-        // never gated by a challenge the user cannot see. See TurnstileVerifier::isConfigured().
-        // Bot challenge, active only when the CF keys are configured AND the operator's system-wide
-        // toggle is on (LoginTurnstile::active). fail-open on a Cloudflare OUTAGE (not a bad token) so a
-        // CF blip can't lock out every admin — password + 2FA + the per-IP throttle still gate.
+        // A cheap local look before anything leaves the server: when either ceiling below is already
+        // used up, this try would be refused there anyway, so it is refused here, the same way, without
+        // asking Cloudflare (a flood of tries from one address must not hold workers on remote calls).
+        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS) || RateLimiter::tooManyAttempts($ipKey, self::MAX_IP_ATTEMPTS)) {
+            return $this->throttled(max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey)));
+        }
+
+        // Bot challenge next: a missing/failed Turnstile never reaches the credential check. Active
+        // only when the CF keys are configured, the operator's system-wide toggle is on, and this host
+        // is one the platform's widget serves (LoginTurnstile::active) — the widget renders on the same
+        // signal, so login is never gated by a challenge the user cannot see. The token must have been
+        // solved on this very host. Fail-open on a Cloudflare OUTAGE (not a bad token) so a CF blip
+        // can't lock out every admin — password + 2FA + the per-IP throttle still gate.
         $turnstile = app(TurnstileVerifier::class);
-        if (LoginTurnstile::active() && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true)) {
+        if (LoginTurnstile::active()
+            && ! $turnstile->verify($this->turnstileToken, $ip, failOpenOnTransportError: true, hostname: LoginTurnstile::host())) {
             // An empty token means the page sent before the check answered; a refused one, Cloudflare said
             // no. Read it before refreshChallenge() clears it.
             $token = $this->turnstileToken === '' ? 'missing' : 'refused';
@@ -88,9 +126,6 @@ final class Login extends Component
 
             return null;
         }
-
-        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
-        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP
         // across every email (spraying). Whichever trips first blocks the attempt. Each try is counted
@@ -106,15 +141,8 @@ final class Login extends Component
             if ($overIp) {
                 RateLimiter::decrement($key, self::DECAY_SECONDS);
             }
-            $seconds = max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
-            Audit::record('auth.login.throttled', [
-                'actor_label' => $this->email,
-                'meta' => ['available_in' => $seconds],
-            ]);
-            $this->refreshChallenge();
-            $this->addError('email', __('auth.too_many_attempts', ['seconds' => $seconds]));
 
-            return null;
+            return $this->throttled(max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey)));
         }
 
         $credentials = ['email' => $this->email, 'password' => $this->password];
@@ -151,6 +179,28 @@ final class Login extends Component
             Audit::record('auth.login.platform_denied', [
                 'actor_label' => $this->email,
                 'meta' => ['user_id' => $user->getAuthIdentifier()],
+            ]);
+            $this->refreshChallenge();
+            $this->addError('email', __('auth.invalid_credentials'));
+            $this->focusField('password');
+
+            return null;
+        }
+
+        // The other way round: a platform operator signs in on the console only. Off the console (a
+        // website's own host, where a customer domain may ask no bot check) an operator's right password
+        // is answered exactly like a wrong one — the same line, the same audit action, both counters kept
+        // — so a website's sign-in page can neither be used to guess an operator's password nor
+        // confirm one, and the console's check cannot be side-stepped. Equal timing rests on Argon2id's
+        // cost: Auth::validate() keeps a wrong password inside a 200 ms Timebox but returns at once on a
+        // right one. A verify at the configured cost (about 280 ms measured) already outlasts the box, so
+        // a right and a wrong password both take one verify and differ only by the queries above (about
+        // 1 ms). Lowering ARGON_* until a verify fits inside 200 ms would make an operator's right
+        // password answer measurably faster here than a wrong one.
+        if (! AdminPlane::isPlatform() && app(PlatformAccess::class)->isOperator($user)) {
+            Audit::record('auth.login.failed', [
+                'actor_label' => $this->email,
+                'meta' => ['reason' => 'invalid_credentials'],
             ]);
             $this->refreshChallenge();
             $this->addError('email', __('auth.invalid_credentials'));

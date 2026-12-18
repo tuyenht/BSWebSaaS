@@ -418,7 +418,7 @@ stage() { # stage <name>…: exactly those files of TARGET, byte for byte, into 
     done
     expect "số tệp migration đem chạy" "$(find "$MIGDIR" -maxdepth 1 -type f -name '*.php' | wc -l)" "$#"
 }
-run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout → retry (3 tries, 20 s apart);
+run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout or deadlock (40P01) → retry (3 tries, 20 s apart);
     # a flagged file restarts PgBouncer after EVERY attempt, failed ones included (it may have committed a step)
     local try rc out=$STATE/migrate-out
     MIGRATING=1; tick_start
@@ -429,9 +429,9 @@ run_migrate() { # run_migrate <name> <restart 0|1>: one file; lock timeout → r
         MIGRATING=
         [ "$2" = 0 ] || pgb_drop
         [ "$rc" != 0 ] || break
-        grep -qiE 'lock timeout|55P03' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa); xem log"; }
-        [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng sau 3 lần"; }
-        echo "Chưa lấy được khóa bảng (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
+        grep -qiE 'lock timeout|55P03|deadlock detected|40P01' "$out" || { rm -f "$out"; die "migrate $1 lỗi (không phải hết giờ chờ khóa hay kẹt khóa); xem log"; }
+        [ "$try" -lt 3 ] || { rm -f "$out"; die "migrate $1 chưa lấy được khóa bảng (hết giờ chờ hoặc kẹt khóa) sau 3 lần"; }
+        echo "Chưa lấy được khóa bảng hoặc bị kẹt khóa (lần $try); thử lại sau $LOCK_RETRY_SLEEP giây"; sleep "$LOCK_RETRY_SLEEP"
         MIGRATING=1
     done
     tick_stop; rm -f "$out"

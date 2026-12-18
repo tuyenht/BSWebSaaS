@@ -144,6 +144,10 @@
     --color-info-soft: color-mix(in oklab, var(--color-info-base) 10%, transparent);
     --color-warning-soft: color-mix(in oklab, var(--color-warning-base) 10%, transparent);
     --color-danger-soft: color-mix(in oklab, var(--color-danger-base) 10%, transparent);
+    /* «Cần xem lại» (board 16, «Khách liên hệ»): the count of spam not yet looked at and the «Mới vào»
+       label, a deep amber fill under white text (5.0:1) — the same in both schemes. */
+    --color-review: #b45309;
+    --color-on-review: #ffffff;
     --color-secondary: #2f69d4;                   /* fill under white text: white 5.14:1 */
     --color-secondary-text: #2f69d4;              /* text/soft/outline · 4.65 page · 4.55 soft tint (dark step in admin-chrome) */
 
@@ -178,6 +182,8 @@
     --color-topbar-user: color-mix(in oklab, var(--color-primary-text) 10%, transparent); /* user chip (initials) bg */
     --color-topbar-user-block: #f3f3f9;           /* user slab — same fill family as the search */
     --color-topbar-user-fg: var(--color-primary-text); /* user chip initial letter */
+    --color-topbar-warn: #b45309;                 /* security dot on the bar, >=3 as a graphic (board 01 .tb-secdot) · 5.0 */
+    --color-topbar-note: #3577f1;                 /* the same dot when only a passkey is left · 4.1 */
     --color-footer-fg: var(--color-text-muted);   /* secondary text on the page bg — follows the scheme's muted ink */
 
     /* ---- Shadow, layout, layers, motion ----------------------------------------------------- */

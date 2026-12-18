@@ -28,6 +28,7 @@ import './admin-lazy.js';
 
 // The shared name-column rule of table-style lists (window.bsListFold): side columns fold under the name.
 import './admin-list-fold.js';
+import './admin-list-tools.js';
 
 // A shared list's states (Alpine.data 'bsListState'): a list request that did not come back gives way to
 // «Chưa tải được danh sách … Thử lại».
@@ -142,28 +143,44 @@ document.addEventListener('livewire:navigated', mountRichEditors);
 // A form that brings its writing area onto the page without a navigation (the post/page editor, when
 // removing a block leaves only written text) asks for the editors to be started again.
 document.addEventListener('bs-rich-editors-remount', mountRichEditors);
+// The page builder's «Soạn thảo» asks for its writing areas on the same engine (proseAreas): loaded
+// here, so the builder's own chunk stays free of it; the answer goes to detail.done.
+document.addEventListener('bs-prose-areas', async (e) => {
+    const { proseAreas } = await import('./admin-rich-editor.js');
+    e.detail?.done?.(proseAreas(e.detail.root));
+});
 
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
 // window.bsStagePickerFiles does the staging for any other drop that opens the picker on its device
-// pane (the post editor's empty cover box: pictures only, `type` 'image/').
-window.bsStagePickerFiles = (files, type = '') => {
+// pane (the post editor's empty cover box: pictures only, `type` 'image/'). `append` adds to files
+// staged but not yet collected instead of replacing them (a photo from the «Chụp ảnh» pane).
+window.bsStagePickerFiles = (files, type = '', append = false) => {
     const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
-    window.__pendingPickerFiles = list.length ? list : null;
+    const kept = append && Array.isArray(window.__pendingPickerFiles) ? window.__pendingPickerFiles : [];
+    const all = [...kept, ...list];
+    window.__pendingPickerFiles = all.length ? all : null;
 
     return list.length;
 };
 
+// Opens the uploader for files just staged. When that fails, only these files leave the staged list (another
+// hand-off may still be on its way) and the promise gives false.
+function openStaged(wire, files) {
+    return Promise.resolve(wire.openPickerSource('device')).then(
+        () => true,
+        () => {
+            const left = (window.__pendingPickerFiles ?? []).filter((f) => !files.includes(f));
+            window.__pendingPickerFiles = left.length ? left : null;
+
+            return false;
+        },
+    );
+}
+
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerQuickUpload', () => ({
-        pick() {
-            this.$refs.quickInput?.click();
-        },
-        onChange(event) {
-            this.stage(event.target.files);
-            event.target.value = ''; // allow re-picking the same file
-        },
         onDrop(event) {
             this.stage(event.dataTransfer?.files);
         },
@@ -171,8 +188,9 @@ document.addEventListener('alpine:init', () => {
             if (!files?.length) {
                 return;
             }
-            window.bsStagePickerFiles(files);
-            this.$wire.openPickerSource('device');
+            const list = Array.from(files); // the drop's own list is emptied once the event is over
+            window.bsStagePickerFiles(list);
+            openStaged(this.$wire, list);
         },
     }));
 });
@@ -194,6 +212,44 @@ document.addEventListener('alpine:init', () => {
         destroy() {
             this._uploader?.destroy();
             this._uploader = null;
+        },
+    }));
+});
+
+// Picker «Chụp ảnh» pane: loaded only when the pane renders; a used photo is staged like dropped files
+// and handed to the «Ảnh trong máy» uploader, so they go up through the same pipeline.
+// The camera goes off whenever the pane stops being seen: the picker's ✕, «Hủy», Escape and backdrop
+// only hide it (`shut` on the picker root, no redraw), so that is watched here; leaving the pane
+// (another source, «Nguồn») removes it and runs destroy(); a wire:navigate stops it before the swap.
+document.addEventListener('alpine:init', () => {
+    window.Alpine.data('pickerCamera', () => ({
+        _camera: null,
+        _off: null,
+        async init() {
+            this._off = () => this.destroy();
+            document.addEventListener('livewire:navigating', this._off);
+            this.$watch('shut', (shut) => {
+                if (shut) {
+                    this.destroy();
+                }
+            });
+            const { createPickerCamera } = await import('./media-picker-camera.js');
+            // the pane may have been removed, or the picker closed, during the import
+            if (this.$el.isConnected && !this.shut && this._off) {
+                this._camera = createPickerCamera(this.$el, (files) => {
+                    window.bsStagePickerFiles(files, 'image/', true); // beside files not collected yet
+
+                    return openStaged(this.$wire, files);
+                });
+            }
+        },
+        destroy() {
+            if (this._off) {
+                document.removeEventListener('livewire:navigating', this._off);
+                this._off = null;
+            }
+            this._camera?.destroy();
+            this._camera = null;
         },
     }));
 });
@@ -267,11 +323,14 @@ function applyThemeAttributes(attributes) {
 
 async function postTheme(url, method, body) {
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
-    return fetch(url, {
+    const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, Accept: 'application/json' },
         body: body ? JSON.stringify(body) : undefined,
     });
+    // an answer under this session counts for the session dialog (admin-session.js)
+    window.bsSessionTouch?.(response);
+    return response;
 }
 
 document.addEventListener('alpine:init', () => {

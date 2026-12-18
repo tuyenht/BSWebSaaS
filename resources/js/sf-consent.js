@@ -1,8 +1,17 @@
 // The consent banner (theme::partials.consent, board c-dong-y-cookie), loaded after the content only by a
 // page that prints it. The edge keeps one copy of the page for every visitor, so everything about this
 // visitor is decided here:
-//  - a visitor without a choice for this page's notice sees the bar (moved right after the skip link, so it
-//    is the next stop for Tab). A choice counts only for the notice it answered, per language: the
+//  - a visitor without a choice for this page's notice sees the bar (printed hidden right after the skip
+//    link, so it is the next stop for Tab: theme::partials.consent-bar). A fixed script right after it
+//    (StorefrontChrome::CONSENT_BAR_BOOT) already shows it before the first paint by the same cookie
+//    rules; this module is still the judge: it shows the bar when it finds no choice and hides it when it
+//    finds one, whatever that script did (a script blocked or out of step costs a misplaced bar, never a
+//    choice the visitor did not make). A tap on one of the bar's buttons before this module attached,
+//    which that script kept (data-sf-consent-wait), is carried out once the bar stays: it is not lost
+//    (a «Từ chối» even when the bar goes, as it grants nothing). This module marks the page
+//    (data-sf-consent-ready on <html>) when it takes the bar over; one that never ran (blocked, no
+//    network, an old browser) leaves no mark, and that script hides its bar again once the page loaded.
+//    A choice counts only for the notice it answered, per language: the
 //    `__Host-bs_consent` cookie names, beside the choice, the version of each language's notice it answers
 //    (`v2.<analytics><ads><functional>.<locale>:<version>[~<locale>:<version>…]`, the contract
 //    ConsentCookie reads; the website trusts it only for the notice it shows now). On a page whose
@@ -43,7 +52,10 @@
 //    other websites and stay;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
-//  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one.
+//  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one;
+//  - on the cookie notice's preview in the admin (`i` in the page's config) the bar is inert: it always
+//    shows, reads no saved choice, and its buttons only close it (a refusal says so), with nothing sent,
+//    no cookie or storage written or deleted, and nothing told to a Google tag.
 // Storage keeps only the visitor's key (`k`, sent with each choice).
 const COOKIE = '__Host-bs_consent';
 // the name on a page over plain HTTP, where the browser drops a `__Host-` cookie
@@ -98,6 +110,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // a page over plain HTTP keeps the choice in the plain name, except on a platform subdomain (`s`),
     // whose base domain every other website under it can write that name for
     const plain = w.location.protocol === 'http:' && cfg.s !== 1;
+    // the admin's preview of the notice: nothing read, sent or kept
+    const inert = cfg.i === 1;
     // the cookie this page keeps the choice in
     const own = plain ? PLAIN : COOKIE;
     // where Google's cookies may be: this host, and the website's own parent domain the page names
@@ -114,6 +128,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     // The saved choice with the notices it answers (`n`: ['vi:<version>', …]), or null. Two cookies of
     // the name (only a planted one can be the second) are no choice.
     const stored = () => {
+        if (inert) {
+            return null;
+        }
         const all = copies(own);
         const m = all.length === 1 ? /^v2\.([01])([01])([01])\.([^;\s]+)$/.exec(all[0]) : null;
         const n = m ? m[4].split('~').filter((a) => ANSWER.test(a)) : [];
@@ -207,12 +224,6 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
 
     const measure = () => root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
     const showBar = () => {
-        const skip = d.querySelector('.sf-skip');
-        if (skip) {
-            skip.after(bar);
-        } else {
-            d.body.prepend(bar);
-        }
         bar.hidden = false;
         if (room) {
             room.hidden = false;
@@ -253,6 +264,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             choice[group] = picked[group] === true && cfg.g.includes(group) && !(group === 'ads' && gpc());
         }
         const key = digits(choice);
+        if (inert) {
+            // the preview: the buttons answer as they would for a visitor, and nothing leaves the page
+            hideBar();
+            shut();
+            if (key === '000') {
+                say();
+            }
+            return;
+        }
         // what this page's notice holds as granted: a choice within it needs no proof
         const granted = valid() || {};
         const adds = GROUPS.some((group) => choice[group] && granted[group] !== true);
@@ -450,16 +470,38 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     });
 
     // where the plain name is never read (HTTPS, a platform subdomain): this host's own copy goes
-    if (!plain && copies(PLAIN).length > 0) {
+    if (!inert && !plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
+    // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
+    // for a module that never ran is hidden again, so no button that does nothing stays)
+    root.setAttribute('data-sf-consent-ready', '');
+    // «Đã lưu» left by the page before a reload, read before a kept tap is carried out: a kept refusal that
+    // reloads leaves it for the page after it, never for this one to say on its way out
+    const said = !inert && take(SAID) === '1';
+    // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
+    const early = bar?.getAttribute('data-sf-consent-wait');
+    bar?.removeAttribute('data-sf-consent-wait');
+    const button = early ? [...bar.querySelectorAll('[data-sf-consent-do]')].find((el) => el.dataset.sfConsentDo === early) : null;
     const choice = valid();
     if (choice) {
-        signal(choice);
+        // a kept «Từ chối» is carried out all the same: it grants nothing, and withdrawing is never harder
+        // than granting (a grant or «Tùy chọn» goes with the bar the visitor should not have seen). It goes
+        // instead of passing on the choice found meanwhile, so that choice's grants never start on this page
+        if (button && early === 'reject') {
+            act({ target: button });
+        } else {
+            signal(choice);
+        }
+        hideBar();
     } else if (bar) {
         showBar();
+        // carried out on the bar the visitor still sees, as if it came now
+        if (button) {
+            act({ target: button });
+        }
     }
-    if (take(SAID) === '1') {
+    if (said) {
         say();
     }
 }

@@ -90,8 +90,8 @@ test('an image key is served with the type of its extension, not the stored meta
 });
 
 test('an html or unknown extension is never served, even when the object exists', async () => {
-  const e = env({ 'a/library/page.html': '<script>', 'a/library/noext': 'x', 'a/library/x.svg': '<svg>' });
-  for (const p of ['/a/library/page.html', '/a/library/noext', '/a/library/x.svg']) {
+  const e = env({ 'a/library/page.html': '<script>', 'a/library/noext': 'x', 'a/library/x.svgz': '<svg>' });
+  for (const p of ['/a/library/page.html', '/a/library/noext', '/a/library/x.svgz']) {
     assert.equal((await get(p, e)).status, 404, p);
   }
 });
@@ -153,6 +153,31 @@ test('the ranged answer for a pdf carries the same file name', async () => {
 
 test('a malformed escape is a 404, not a crash', async () => {
   assert.equal((await get('/a/%zz.jpg', env({}))).status, 404);
+});
+
+test('an svg is served as itself under the sandbox, with or without a width, and never sent to a transform', async () => {
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked++;
+    return new Response('img', { headers: { 'Content-Type': 'image/webp' } });
+  };
+  try {
+    const e = env({ 'a/library/zalo-1a2b.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    for (const p of ['/a/library/zalo-1a2b.svg', '/a/library/zalo-1a2b.svg?w=320']) {
+      const res = await get(p, e, { Accept: 'image/avif,image/webp' });
+      assert.equal(res.status, 200, p);
+      assert.equal(res.headers.get('Content-Type'), 'image/svg+xml', p);
+      assert.equal(res.headers.get('Content-Disposition'), null, p);
+      assertSafe(res, p);
+      const head = await get(p, e, {}, 'HEAD');
+      assert.equal(head.headers.get('Content-Type'), 'image/svg+xml', `HEAD ${p}`);
+      assertSafe(head, `HEAD ${p}`);
+    }
+    assert.equal(asked, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('a width on a pdf serves the file itself instead of asking for a transform', async () => {
@@ -380,6 +405,50 @@ test('a legacy key with an identical copy under the code answers 301 there, kept
   const head = await get('/an-vinh/hero/banner-1a2b.webp', e, {}, 'HEAD');
   assert.equal(head.status, 301);
   assert.equal(head.headers.get('Location'), '/zpvjzx/banner-1a2b.webp');
+});
+
+test('an svg keeps the sandbox on its 206, 304, internal and legacy-301 answers, and never reaches a transform', async () => {
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked++;
+    return new Response('img', { headers: { 'Content-Type': 'image/webp' } });
+  };
+  try {
+    const k = 'a/library/zalo-1a2b.svg';
+    const e = env({ [k]: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    const svgSafe = (res, label) => {
+      assert.equal(res.headers.get('Content-Type'), 'image/svg+xml', `${label}: type`);
+      assertSafe(res, label);
+    };
+
+    const partial = await get(`/${k}`, e, { Range: 'bytes=0-3' });
+    assert.equal(partial.status, 206);
+    svgSafe(partial, '206');
+
+    const notModified = await get(`/${k}`, e, { 'If-None-Match': ETAG });
+    assert.equal(notModified.status, 304);
+    svgSafe(notModified, '304');
+
+    const internal = await get(`/__origin/${k}`, e);
+    assert.equal(internal.status, 200);
+    svgSafe(internal, '__origin');
+
+    // Legacy 301 with a width: the redirect carries the safety headers and keeps ?w=; it has no body, so
+    // no type of its own. The target it points to is then served as the svg itself.
+    const legacy = env({ 'an-vinh/hero/x-1a2b.svg': '<svg/>', 'zpvjzx/x-1a2b.svg': '<svg/>' }, LEGACY);
+    const moved = await get('/an-vinh/hero/x-1a2b.svg?w=320', legacy);
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.get('Location'), '/zpvjzx/x-1a2b.svg?w=320');
+    assertSafe(moved, 'legacy 301');
+    const target = await get(moved.headers.get('Location'), legacy, { Accept: 'image/avif,image/webp' });
+    assert.equal(target.status, 200);
+    svgSafe(target, 'legacy target');
+
+    assert.equal(asked, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('a legacy key with no copy under the code is served as before, never sent to a 404', async () => {
