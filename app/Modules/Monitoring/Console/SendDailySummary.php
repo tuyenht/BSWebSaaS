@@ -25,7 +25,8 @@ use Throwable;
  */
 final class SendDailySummary extends Command
 {
-    private const int SPAM_SITE_LIMIT = 20;
+    /** How many spam-only websites the mail names; the rest are counted in one line. */
+    public const int SPAM_SITE_LIMIT = 20;
 
     #[\Override]
     protected $signature = 'monitoring:summary';

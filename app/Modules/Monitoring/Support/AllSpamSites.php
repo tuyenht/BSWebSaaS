@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Websites whose newest LEADS are all spam: the last LAST leads (not in the Trash) of a website are
@@ -36,30 +37,46 @@ final readonly class AllSpamSites
         $found = [];
 
         $this->tenancy->eachSite(function (int $siteId) use ($since, &$found): void {
-            $rows = DB::table('form_submissions')
-                ->where('site_id', $siteId)
-                ->whereNull('deleted_at')
-                ->orderByDesc('created_at')
-                ->orderByDesc('ulid')
-                ->limit(self::LAST)
-                ->get(['status', 'created_at']);
+            try {
+                $entry = $this->read($siteId, $since);
+            } catch (Throwable $e) {
+                report($e);
 
-            if ($rows->count() < self::LAST || $rows->contains(fn (object $row): bool => $row->status !== 'spam')) {
                 return;
             }
 
-            $newest = CarbonImmutable::parse(Cast::string($rows->first()->created_at ?? null));
-
-            if ($newest->lessThan($since)) {
-                return;
+            if ($entry !== null) {
+                $found[] = $entry;
             }
-
-            $host = DB::table('domains')->where('site_id', $siteId)->where('is_primary', true)->value('hostname');
-            $label = is_string($host) && $host !== '' ? $host : Cast::string(DB::table('sites')->where('id', $siteId)->value('name'));
-
-            $found[] = ['site' => $siteId, 'label' => $label, 'newest' => $newest];
         });
 
         return $found;
+    }
+
+    /** @return array{site: int, label: string, newest: CarbonImmutable}|null */
+    private function read(int $siteId, CarbonImmutable $since): ?array
+    {
+        $rows = DB::table('form_submissions')
+            ->where('site_id', $siteId)
+            ->whereNull('deleted_at')
+            ->orderByDesc('created_at')
+            ->orderByDesc('ulid')
+            ->limit(self::LAST)
+            ->get(['status', 'created_at']);
+
+        if ($rows->count() < self::LAST || $rows->contains(fn (object $row): bool => $row->status !== 'spam')) {
+            return null;
+        }
+
+        $newest = CarbonImmutable::parse(Cast::string($rows->first()->created_at ?? null));
+
+        if ($newest->lessThan($since)) {
+            return null;
+        }
+
+        $host = DB::table('domains')->where('site_id', $siteId)->where('is_primary', true)->value('hostname');
+        $label = is_string($host) && $host !== '' ? $host : Cast::string(DB::table('sites')->where('id', $siteId)->value('name'));
+
+        return ['site' => $siteId, 'label' => $label, 'newest' => $newest];
     }
 }

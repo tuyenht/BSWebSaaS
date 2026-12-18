@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Monitoring\Console\SendDailySummary;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -198,7 +200,7 @@ it('lists a website whose last 10 leads are all spam when the newest came in the
 
     expect($text)->not->toBeNull()
         ->and($text)->toContain('a.test')
-        ->toContain('09/10/2026')
+        ->toContain("\n- a.test: thư rác mới nhất ngày 09/10/2026")
         ->toContain('10 khách liên hệ gần nhất');
 });
 
@@ -235,4 +237,79 @@ it('ignores leads in the Trash when it takes a website\'s last 10', function ():
     DB::connection('pgsql_admin')->table('form_submissions')->where('status', 'new')->update(['deleted_at' => now()]);
 
     expect(summaryTextAtMorning())->toContain('a.test');
+});
+
+it('lists the whole line of a spam-only website: host and the date of its newest spam lead', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toContain("\n- a.test: thư rác mới nhất ngày 09/10/2026");
+});
+
+it('labels a website without a primary domain by its name', function (): void {
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->delete();
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toContain("\n- A: thư rác mới nhất ngày 09/10/2026");
+});
+
+it('takes only the newest 10 leads: older real leads do not hide a spam-only run', function (): void {
+    spamLeads(1, ['new'], Carbon::parse('2026-10-09 03:00:00', 'UTC')); // stored first, so an unordered read would pick it up
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    expect(summaryTextAtMorning())->toContain('a.test');
+});
+
+it('judges the day by the newest lead, not the oldest of the last 10', function (): void {
+    // newest at 09:00 Vietnam time on the closed day, the 10th newest the afternoon before it began
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 02:00:00', 'UTC'), 60);
+
+    expect(summaryTextAtMorning())->toContain("\n- a.test: thư rác mới nhất ngày 09/10/2026");
+});
+
+it('names at most the cap of spam-only websites and counts the rest in one line', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $total = SendDailySummary::SPAM_SITE_LIMIT + 2;
+
+    for ($id = 3; $id <= $total; $id++) {
+        $admin->table('sites')->insert([
+            'ulid' => sprintf('SITEX%021d', $id), 'tenant_id' => 1, 'code' => sprintf('x%05d', $id),
+            'name' => sprintf('Site %02d', $id), 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    for ($id = 1; $id <= $total; $id++) {
+        spamLeads($id, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    }
+
+    $text = (string) summaryTextAtMorning();
+
+    expect(preg_match_all('/^- .+: thư rác mới nhất ngày /mu', $text))->toBe(SendDailySummary::SPAM_SITE_LIMIT)
+        ->and($text)->toContain('… và 2 website khác.')
+        ->toContain('Site 20')
+        ->not->toContain('Site 21');
+});
+
+it('leaves the spam section out of a mail sent for another reason when no website is spam-only', function (): void {
+    config(['monitoring.disk.warn_percent' => 0]);
+    spamLeads(1, ['new', ...array_fill(0, 9, 'spam')], Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    $text = (string) summaryTextAtMorning();
+
+    expect($text)->toContain('Ổ đĩa máy chủ')
+        ->not->toContain('khách liên hệ gần nhất');
+});
+
+it('keeps listing the other websites when reading one website fails', function (): void {
+    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    spamLeads(2, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+
+    DB::listen(function (QueryExecuted $query): void {
+        if ($query->connectionName !== 'pgsql_admin' && str_contains($query->sql, 'form_submissions') && ($query->bindings[0] ?? null) === 1) {
+            throw new RuntimeException('read fault');
+        }
+    });
+
+    $text = (string) summaryTextAtMorning();
+
+    expect($text)->toContain('b.test')->not->toContain('a.test');
 });
