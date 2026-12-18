@@ -171,6 +171,9 @@ export function sessionGuard(cfg) {
         _okTimer: null,
         _returnFocus: null,
         _busy: false,
+        // which «Xoá và thoát» run is current: going back, closing or asking again ends the older one
+        _exitRun: 0,
+        _wipeRun: 0,
 
         init() {
             signedIn = Boolean(cfg.ping);
@@ -291,6 +294,7 @@ export function sessionGuard(cfg) {
         },
 
         close() {
+            this._exitRun++;
             this.open = false;
             this.ended = false;
             this.asking = false;
@@ -353,6 +357,7 @@ export function sessionGuard(cfg) {
         // text kept on this device, so with any kept they ask first; with none, "Đăng xuất" signs out
         // at once (and «Xoá chữ và thoát» is not shown).
         secondary() {
+            this._exitRun++;
             if (this.ended && this.caughtUp()) {
                 return;
             }
@@ -373,6 +378,7 @@ export function sessionGuard(cfg) {
 
         // «Quay lại»: the step before, focus on its main button.
         back() {
+            this._exitRun++;
             this.asking = false;
             this.focusFirst();
         },
@@ -397,13 +403,18 @@ export function sessionGuard(cfg) {
                 this.$refs.logoutForm?.requestSubmit();
                 return;
             }
-            if (this._busy) {
+            // a request in flight blocks a second exit, unless it belongs to an exit the member already
+            // left («Quay lại», asking again): then this click starts the current run
+            if (this._busy && !(this.exiting && this._wipeRun !== this._exitRun)) {
                 return;
             }
+            // still this run, on the step that asked, after each wait: going back and asking again
+            // starts a new question, never this run's answer
+            const run = ++this._exitRun;
+            this._wipeRun = run;
             this._busy = true;
             this.exiting = true;
-            // still this dialog's exit, on the step that asked, after each wait
-            const here = () => this.open && this.ended && this.asking;
+            const here = () => run === this._exitRun && this.open && this.ended && this.asking;
             try {
                 let state = await serverState(cfg.state);
                 if (!here()) {
@@ -432,8 +443,10 @@ export function sessionGuard(cfg) {
                 }
                 this.go(`${cfg.expired}?signin=1`, true);
             } finally {
-                this._busy = false;
-                this.exiting = false;
+                if (this._wipeRun === run) {
+                    this._busy = false;
+                    this.exiting = false;
+                }
             }
         },
 

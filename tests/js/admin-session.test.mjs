@@ -411,6 +411,59 @@ test('«Quay lại» while «Xoá và thoát» waits for the server\'s answer: n
     assert.equal(g.open && g.ended && ! g.asking && g.exiting === false, true);
 });
 
+test('«Quay lại» then asking again while the first «Xoá và thoát» waits: the first run stops, nothing cleared', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    const backAndAskAgain = () => {
+        g.back();
+        g.secondary();
+        return SIGNED_IN();
+    };
+    const t = guard({ answers: { [STATE]: backAndAskAgain }, words: { exitFailed: FAILED } });
+    g = t.g;
+    const said = heard(g);
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE]);
+    assert.equal(store.getItem(KEPT), '{}');
+    assert.equal(sessionStorage.getItem(WIPED_KEY), null);
+    assert.deepEqual(t.log.went, []);
+    assert.deepEqual(said, []);
+    assert.equal(g.open && g.ended && g.asking && g.exiting === false, true);
+});
+
+test('a new «Xoá và thoát» after going back and asking again runs on its own; the older run sends nothing more', async () => {
+    store.clear();
+    sessionStorage.clear();
+    store.setItem(KEPT, '{}');
+    let g;
+    let second;
+    let calls = 0;
+    const firstAnswer = () => {
+        calls += 1;
+        if (calls === 1) {
+            g.back();
+            g.secondary();
+            second = g.wipe();
+            return SIGNED_IN();
+        }
+        return SIGNED_OUT();
+    };
+    const t = guard({ answers: { [STATE]: firstAnswer }, words: { exitFailed: FAILED } });
+    g = t.g;
+    ended(g);
+    g.secondary();
+    await g.wipe();
+    await second;
+    assert.deepEqual(t.log.fetch.map((f) => f.url), [STATE, STATE]);
+    assert.equal(store.getItem(KEPT), null);
+    assert.equal(t.log.went.length, 1);
+    assert.equal(g.exiting, false);
+});
+
 test('Esc while «Xoá và thoát» waits for the sign-out: nothing cleared, nowhere to go, nothing more sent', async () => {
     store.clear();
     sessionStorage.clear();
