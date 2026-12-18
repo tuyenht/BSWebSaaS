@@ -107,10 +107,12 @@ use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
@@ -548,6 +550,14 @@ final class Editor extends Component
     #[Locked]
     public ?string $sectionKey = null;
 
+    /**
+     * A stored post whose main category no section is built on: it is listed under the site's first
+     * post section (sectionKey), and the categories no section is built on count as its own too, so
+     * the card keeps offering what it was filed under.
+     */
+    #[Locked]
+    public bool $looseHome = false;
+
     /** The member may publish this entry (the publish right and the right to edit it, inside their category limits), as of the last open or save. */
     #[Locked]
     public bool $mayPublish = false;
@@ -780,6 +790,7 @@ final class Editor extends Component
         }
         $this->address = $this->previewAddress($entry, $category);
         $this->placeInList($this->type === 'post' ? $this->sectionOf($category) : null);
+        $this->looseHome = $this->type === 'post' && $liveCategories !== [] && $this->sectionKeyOf($this->choices(), $liveCategories[0]) === null;
         // A save that changes no shared field leaves the entry row alone: this language's own row
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
@@ -883,6 +894,12 @@ final class Editor extends Component
         if ($id === $this->categoryId || $this->refuseFiling($choices, $id)) {
             return;
         }
+        if (! $this->ownCategory($choices, $id)) {
+            // an old filing in another section may stay, but it cannot lead: the main category decides the post's section
+            $this->dispatch('bs-toast', text: $this->otherSectionWords($choices, $id), stay: true, close: Cast::string(__('admin.close')));
+
+            return;
+        }
         $this->categoriesChanged($choices, [$id, ...array_values(array_filter($this->categoryIds, static fn (int $at): bool => $at !== $id))]);
         $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.cat_main_set')));
     }
@@ -940,6 +957,12 @@ final class Editor extends Component
     private function refuseFiling(PostCategoryChoices $choices, int $id): bool
     {
         abort_unless(app(CategoryScopes::class)->coversId($this->user(), $id), 403);
+        // a category of another section is never newly filed under; one the post already has can be taken out
+        if (! $this->ownCategory($choices, $id) && ! in_array($id, $this->categoryIds, true)) {
+            $this->dispatch('bs-toast', text: $this->otherSectionToast($choices, $id), stay: true, close: Cast::string(__('admin.close')));
+
+            return true;
+        }
         if (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey) {
             return false;
         }
@@ -947,6 +970,119 @@ final class Editor extends Component
             stay: true, close: Cast::string(__('admin.close')));
 
         return true;
+    }
+
+    /**
+     * Refuse a list that files under a category of another section, on every path that saves: only
+     * a category the post is already stored under may stay (and never lead).
+     *
+     * @param  list<int>  $ids
+     * @param  list<int>  $stored
+     *
+     * @throws ValidationException
+     */
+    private function assertOwnSection(PostCategoryChoices $choices, array $ids, array $stored): void
+    {
+        $this->readSections($choices, $ids);
+        foreach ($ids as $at => $id) {
+            if (! $this->ownCategory($choices, $id) && ($at === 0 || ! in_array($id, $stored, true))) {
+                throw ValidationException::withMessages(['categoryId' => $this->otherSectionRefusal($choices, $id)]);
+            }
+        }
+    }
+
+    /** Whether the post's card offers $id: a category of the post's section (those no section is built on too, for a post that is under one). */
+    private function ownCategory(PostCategoryChoices $choices, int $id): bool
+    {
+        $section = $this->sectionKeyOf($choices, $id);
+        if ($section === false) {
+            return false;
+        }
+
+        return $section === $this->sectionKey || ($section === null && $this->looseHome);
+    }
+
+    /**
+     * The section key a post category files under: from the card's read, or, for one the read never
+     * reached (a very large website), from that one category itself. False when the id is no post
+     * category of this website.
+     */
+    private function sectionKeyOf(PostCategoryChoices $choices, int $id): string|false|null
+    {
+        if ($choices->has($id)) {
+            return $choices->sectionOf($id);
+        }
+        $this->readSections($choices, [$id]);
+
+        return $this->unreadSections[$id];
+    }
+
+    /**
+     * Read the sections of the categories the card's read never reached, all together: one query for
+     * the categories and the resolver's few for their sections, whatever the number of ids.
+     *
+     * @param  list<int>  $ids
+     */
+    private function readSections(PostCategoryChoices $choices, array $ids): void
+    {
+        $todo = array_values(array_filter(array_unique($ids), fn (int $id): bool => ! $choices->has($id) && ! array_key_exists($id, $this->unreadSections)));
+        if ($todo === []) {
+            return;
+        }
+        $found = Taxonomy::query()->whereIn('id', $todo)->where('vocabulary', 'post_cat')->get(['id', 'parent_id', 'path'])->keyBy('id');
+        $resolver = app(SectionResolver::class);
+        $resolver->primeCategories($found->all());
+        foreach ($todo as $id) {
+            $category = $found->get($id);
+            $this->unreadSections[$id] = $category instanceof Taxonomy ? ($resolver->forCategory($category)['key'] ?? null) : false;
+        }
+    }
+
+    /** The category's name for a refusal: from the card's read, or, for one it never reached, in the editor's language or the default one. */
+    private function categoryName(PostCategoryChoices $choices, int $id): string
+    {
+        $name = $choices->name($id);
+        if ($name === null) {
+            $category = Taxonomy::query()->whereKey($id)->first();
+            $name = $category?->translationFor($this->locale)->name ?? $category?->translationFor(app(SiteLocale::class)->default())?->name;
+        }
+
+        return Cast::string($name ?? '');
+    }
+
+    /** The words under a row of another section, and the toast for ticking it anew or leading with it. */
+    private function otherSectionWords(PostCategoryChoices $choices, int $id): string
+    {
+        return Cast::string(__('entries.ed.cat_other_section', [
+            'other' => $this->otherSectionLabel($choices, $id),
+            'section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel,
+        ]));
+    }
+
+    /** The toast for ticking a row of another section: the refusal, then the same reason as under the row. */
+    private function otherSectionToast(PostCategoryChoices $choices, int $id): string
+    {
+        return Cast::string(__('entries.ed.cat_other_toast', [
+            'other' => $this->otherSectionLabel($choices, $id),
+            'section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel,
+        ]));
+    }
+
+    /** The red line in the card when a save is refused for a category of another section. */
+    private function otherSectionRefusal(PostCategoryChoices $choices, int $id): string
+    {
+        return Cast::string(__('entries.ed.cat_other_refused', [
+            'name' => $this->categoryName($choices, $id),
+            'other' => $this->otherSectionLabel($choices, $id),
+            'section' => $choices->sectionLabel($this->sectionKey) ?? $this->listLabel,
+        ]));
+    }
+
+    private function otherSectionLabel(PostCategoryChoices $choices, int $id): string
+    {
+        $key = $this->sectionKeyOf($choices, $id);
+
+        return ($key !== false && $key !== null ? $choices->sectionLabel($key) : null) ?? Cast::string(__('entries.ed.cat_other_unknown'));
     }
 
     /**
@@ -973,9 +1109,9 @@ final class Editor extends Component
             return;
         }
         $previous = $this->categoryId;
-        // a category the member may lead with: inside their limits and, while an approval workflow
+        // a category the member may lead with: inside their limits, in this section (or one no section is built on, for a post under none) and, while an approval workflow
         // governs this section, in this section (the save refuses any other as the main one)
-        $free = fn (int $id): bool => $scopes->coversId($user, $id) && (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey);
+        $free = fn (int $id): bool => $scopes->coversId($user, $id) && $this->ownCategory($choices, $id) && (! $this->homeGoverned() || $choices->sectionOf($id) === $this->sectionKey);
         if ($ids !== [] && ! $scopes->coversId($user, $ids[0]) || $ids !== [] && $ids[0] !== $previous && ! $free($ids[0])) {
             $lead = null;
             foreach ($ids as $at => $id) {
@@ -1030,6 +1166,8 @@ final class Editor extends Component
                 // a section's own category is no row: only this section's, as «no category ticked»
                 || ($choices->isSectionRoot($id) && $id !== $home)
                 || ! ($scopes->coversId($user, $id) || $mine)
+                // another section's category only while the post is already under it
+                || (! $this->ownCategory($choices, $id) && ! $mine)
                 // another section's category stays as it is while a workflow governs this one
                 || ($governed && $choices->sectionOf($id) !== $this->sectionKey && ! $mine)) {
                 continue;
@@ -1104,13 +1242,15 @@ final class Editor extends Component
         $choices = $this->choices();
         // a section's own category means «no category»: only ever the main one
         $ids = array_values(array_filter($ids, static fn (int $id, int $at): bool => $at === 0 || ! $choices->isSectionRoot($id), ARRAY_FILTER_USE_BOTH));
-        $stored = null;
+        // only the post's own section may be newly filed under; a category of another section the
+        // post is stored under now stays (and can be taken out), the main one never leads there
+        $stored = $this->storedCategories($entry);
+        $this->assertOwnSection($choices, $ids, $stored);
         if ($this->homeGoverned()) {
             // while an approval workflow governs the post's section, its categories in other
             // sections stay exactly as stored (read now, under the save), whatever path the list
             // came by: one the form adds is dropped, one it lost is kept (the main one is held by
             // the rules on categoryId)
-            $stored = $this->storedCategories($entry);
             $held = [];
             foreach ($ids as $id) {
                 if ($choices->sectionOf($id) === $this->sectionKey || in_array($id, $stored, true)) {
@@ -1129,7 +1269,6 @@ final class Editor extends Component
         if (! $scopes->isLimited($user)) {
             return $ids;
         }
-        $stored ??= $this->storedCategories($entry);
         $form = array_values(array_filter($ids, static fn (int $id): bool => $scopes->coversId($user, $id) || in_array($id, $stored, true)));
         if ($ids !== [] && ($form[0] ?? null) !== $ids[0]) {
             throw ValidationException::withMessages(['categoryId' => $scopes->refusal($user)]);
@@ -1137,6 +1276,9 @@ final class Editor extends Component
 
         return $form;
     }
+
+    /** @var array<int, string|false|null> section keys of categories the card's read never reached, by id */
+    private array $unreadSections = [];
 
     /** The post categories of this website, read once per request. */
     private function choices(): PostCategoryChoices
@@ -1214,7 +1356,7 @@ final class Editor extends Component
         $limited = $scopes->isLimited($user);
         // the same answer the save gives (CategoryScopes::coversId), category by category
         $inside = $limited ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
-        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit());
+        $rows = $choices->rows($this->sectionKey, $this->categoryIds, $inside, $this->homeGoverned(), $this->unit(), $this->looseHome, $this->listLabel);
         // «Chuyên mục chính» offers the ticked rows in the post's order, the main one first
         $byUlid = array_column($rows, null, 'ulid');
         $primary = [];
@@ -1546,7 +1688,7 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar);
+        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
     }
 
     /**
@@ -2194,6 +2336,7 @@ final class Editor extends Component
         $this->assignTo = null;
         $this->loadTrail($entry->id);
         $folded = $this->changeFolded($entry);
+        $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
 
         $stepLabel = $workflow->states()->where('key', $destination)->value('label');
 
@@ -4659,6 +4802,19 @@ final class Editor extends Component
             // Opening the editor needs only `create`; what is saved must lie inside the member's
             // category limits (a page has no category, so a limited member writes no page).
             $this->authorize('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
+            if ($this->type === 'post') {
+                // a new post is filed under its own section only: the form may carry any id
+                try {
+                    $this->assertOwnSection($this->choices(), array_values(array_unique($this->categoryIds)), []);
+                } catch (ValidationException $e) {
+                    if ($filled) {
+                        $this->slug = '';
+                    }
+                    $this->saveFailed = true;
+
+                    throw $e;
+                }
+            }
             // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
             $full = app(EntryCap::class)->refusal();
             if ($full !== null) {
@@ -4794,7 +4950,7 @@ final class Editor extends Component
             }
             $this->shareWrite = $share;
             if ($held) {
-                return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody ?? $this->blocks, $reparent, $filled);
+                return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
             }
             // not held back: no change is open (one put on the website in another tab is gone from the bar too)
             $this->changeSeen = null;
@@ -4881,7 +5037,7 @@ final class Editor extends Component
         $translation->fill([
             'title' => $this->title,
             'slug' => $this->slug,
-            'body' => ['blocks' => $proseBody ?? $layoutBody ?? $this->blocks],
+            'body' => ['blocks' => $proseBody ?? $layoutBody],
             'excerpt' => $this->excerpt !== '' ? $this->excerpt : null,
             'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
@@ -5786,12 +5942,12 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** «Dịch bằng AI»: the stored entry, read once per request. */
+    /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
     private function aiItem(): AiTranslatable
     {
         $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
 
-        return app(EntryAiTranslation::class)->item($this->aiEntry);
+        return app(EntryAiTranslation::class)->item($this->aiEntry, $this->user());
     }
 
     /** «Dịch bằng AI»: the blocks are counted apart from the fields the browser tracks. */
@@ -5817,6 +5973,31 @@ final class Editor extends Component
     private function aiLockable(): bool
     {
         return false;
+    }
+
+    /**
+     * What the write does for this member, by the very decision the write makes (SaveEntryDraft::holdsBack):
+     * a version translated again becomes a change waiting for approval on a live post that has a workflow,
+     * an open change, or a member without the publish right; on a post not on the website it is written directly.
+     */
+    private function aiAgainNote(bool $done, ?Model $item = null): string
+    {
+        $entry = $item ?? Entry::withTrashed()->where('ulid', Cast::string($this->ulid))->first();
+        if (! $entry instanceof Entry || ! app(SaveEntryDraft::class)->holdsBack($entry, $this->user())) {
+            return '';
+        }
+        if ($done) {
+            return ' '.Cast::string(__('entries.ai.done_pending'));
+        }
+
+        // «You can't publish» is only true of a member without the right; a publisher is told the outcome alone
+        return Cast::string(__($this->mayPublish ? 'entries.ai.done_pending' : 'entries.ai.again_pending'));
+    }
+
+    /** The icon drawn beside the line of a confirmation that says the translation waits for approval (board 07). */
+    private function aiAgainNoteIcon(): string
+    {
+        return Blade::render('<x-bs-admin::icon name="ri-git-pull-request" class="size-5" />');
     }
 
     private function user(): User

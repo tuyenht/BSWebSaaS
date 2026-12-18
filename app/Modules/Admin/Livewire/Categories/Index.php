@@ -520,7 +520,7 @@ final class Index extends Component
                 return $run($found);
             });
         } catch (TaxonomyChangeRejectedException $refusal) {
-            return $this->refused($refusal->reason);
+            return $this->refused($refusal->reason, $refusal->count);
         }
     }
 
@@ -779,9 +779,9 @@ final class Index extends Component
     /**
      * @return array{ok: false, reason: string, message: string}
      */
-    private function refused(string $reason): array
+    private function refused(string $reason, int $count = 0): array
     {
-        return ['ok' => false, 'reason' => $reason, 'message' => __('categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH])];
+        return ['ok' => false, 'reason' => $reason, 'message' => __('categories.reason_'.$reason, ['depth' => TaxonomyRules::MAX_DEPTH, 'count' => $count])];
     }
 
     /**

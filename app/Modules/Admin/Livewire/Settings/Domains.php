@@ -13,6 +13,7 @@ use App\Modules\Notifications\Support\NotificationFeed;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainCheck;
@@ -1089,7 +1090,7 @@ final class Domains extends Component
                 $host = '';
             }
 
-            foreach (Cast::strings(config('tenancy.base_domains')) as $base) {
+            foreach (TurnstileHosts::bases() as $base) {
                 if ($host !== $base && str_ends_with($host, '.'.$base)) {
                     return __('admin.domains_err_platform_subdomain', ['root' => $base, 'host' => $this->platformHost($this->overview())]);
                 }
