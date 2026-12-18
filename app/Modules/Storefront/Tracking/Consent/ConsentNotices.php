@@ -134,12 +134,17 @@ final class ConsentNotices
      * names one publish. A label written meanwhile without the lock (publish() of an all-digit label)
      * makes this publish refused, writing nothing.
      *
+     * With $expected (the number the editor read from nextVersion() and was asked to confirm), a
+     * publish whose next number is another one (the website published meanwhile) is refused with
+     * ConsentNoticeConflict, naming the newest version, writing nothing.
+     *
      * @param  array<mixed>  $byLocale  the website's own words of each language, by locale code, then by named part (PARTS)
      *
      * @throws InvalidArgumentException no language, a malformed locale or text, a language the website
      *                                  has not switched on, or a number taken at the same moment
+     * @throws ConsentNoticeConflict the next number is not $expected
      */
-    public function publishAll(array $byLocale): string
+    public function publishAll(array $byLocale, ?string $expected = null): string
     {
         abort_unless(Gate::allows('settings.manage'), 403);
 
@@ -163,12 +168,13 @@ final class ConsentNotices
         $siteId = app(CurrentSite::class)->id();
         $author = Auth::id();
 
-        return DB::transaction(function () use ($siteId, $snapshots, $author): string {
+        return DB::transaction(function () use ($siteId, $snapshots, $author, $expected): string {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::PUBLISH_LOCK.$siteId]);
-            $version = (string) Cast::int(DB::scalar(
-                "select coalesce(max(version::bigint), 1) + 1 from consent_notices where site_id = ? and version ~ '^[0-9]{1,15}$'",
-                [$siteId],
-            ));
+            $version = $this->nextVersion();
+            if ($expected !== null && $version !== $expected) {
+                $newest = $this->versions(1)[0] ?? null;
+                throw new ConsentNoticeConflict($newest['version'] ?? $version, $newest['published_at'] ?? CarbonImmutable::now(), $newest['author'] ?? null);
+            }
             foreach ($snapshots as $locale => $json) {
                 $written = DB::affectingStatement(
                     'insert into consent_notices (site_id, locale, version, text, published_by) values (?, ?, ?, ?::jsonb, ?) on conflict (site_id, locale, version) do nothing',
@@ -181,6 +187,18 @@ final class ConsentNotices
 
             return $version;
         });
+    }
+
+    /**
+     * The label publishAll() gives the website's next publish: one more than the highest all-digit
+     * label it has, from 2. Read without the publish lock: publishAll() reads it again under it.
+     */
+    public function nextVersion(): string
+    {
+        return (string) Cast::int(DB::scalar(
+            "select coalesce(max(version::bigint), 1) + 1 from consent_notices where site_id = ? and version ~ '^[0-9]{1,15}$'",
+            [app(CurrentSite::class)->id()],
+        ));
     }
 
     /**

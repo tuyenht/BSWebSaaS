@@ -458,6 +458,9 @@
                 </div>
             </aside>
         </div>
+
+        {{-- «Thông báo cookie» (board c-dong-y-cookie 5/5b): its own component, published apart from the save bar --}}
+        <livewire:admin.consent-notice-settings wire:key="int-consent-notice" />
     </div>
 
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />

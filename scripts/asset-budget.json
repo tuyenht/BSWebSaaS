@@ -293,6 +293,10 @@
     "resources/js/admin-search-quick.js": {
       "js": 1633,
       "css": 0
+    },
+    "resources/js/admin-consent-notice.js": {
+      "js": 649,
+      "css": 0
     }
   }
 }

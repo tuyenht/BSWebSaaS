@@ -83,6 +83,17 @@ final readonly class ConsentNoticeDraft
         return $text;
     }
 
+    /** Drops the signed-in member's draft of $locale on this website (once published, or discarded). */
+    public function forget(string $locale): void
+    {
+        abort_unless(Gate::allows('settings.manage'), 403);
+
+        $key = $this->key($locale);
+        if ($key !== null) {
+            Cache::forget($key);
+        }
+    }
+
     /** The cache key of the signed-in member's draft of $locale on this website; null without either. */
     private function key(string $locale): ?string
     {
