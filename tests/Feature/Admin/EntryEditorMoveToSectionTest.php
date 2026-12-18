@@ -147,8 +147,11 @@ it('refuses to move while the builder holds block text that is not saved', funct
 
     app(Tenancy::class)->enter(1, function () use ($member, $post, $factories): void {
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
-            ->set('blocks', [['type' => 'hero', 'props' => ['heading' => 'Typed in a block, not saved yet']]])
-            ->call('moveToSection', 'du-an', $factories->ulid)
+            // the block text and the move arrive in one request, as the builder's deferred fields send them
+            ->update(
+                calls: [['method' => 'moveToSection', 'params' => ['du-an', $factories->ulid], 'path' => '']],
+                updates: ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Typed in a block, not saved yet']]]],
+            )
             ->assertHasErrors(['move']);
     });
 
