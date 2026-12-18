@@ -316,8 +316,10 @@ trait PasskeySecondStep
             return;
         }
 
+        // as after a refused key: a list opened meanwhile closes, so the line and the code show
         $this->pkMsg = 'cancel';
         $this->pkFallback = true;
+        $this->methodsOpen = false;
         $this->focusField($this->codeFocusId());
     }
 

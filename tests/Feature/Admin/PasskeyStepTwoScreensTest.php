@@ -258,6 +258,7 @@ it('sends the emailed code and puts the cursor in its field when the refused key
             ->assertDispatched('auth-focus', field: 'code')
             ->assertNotDispatched('auth-focus', field: 'step2-send');
     });
+    Notification::assertSentTo($user, EmailOtpNotification::class);
     $this->assertGuest();
 });
 
@@ -340,6 +341,23 @@ it('closes a list opened while the prompt was open when the key is refused, so t
             ->assertSee(__('auth.step2_pk_refused', ['host' => 'site-a.test']))
             ->assertSee(__('auth.step2_pk_retry'))
             ->assertDontSeeHtml('class="auth-step-list"');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('closes a list opened while the prompt was open when the prompt is cancelled, so the line and the code show', function (bool $app): void {
+    [$user] = s2Member($app);
+    s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app): void {
+        Livewire::test(s2Screen($app))->call('passkeyBegin')->call('openMethods')->assertSet('methodsOpen', true)
+            ->call('passkeyFailed', 'cancel')
+            ->assertSet('methodsOpen', false)
+            ->assertSet('pkMsg', 'cancel')
+            ->assertSee(__('auth.step2_pk_retry'))
+            ->assertDontSeeHtml('class="auth-step-list"')
+            ->assertDispatched('auth-focus', field: $app ? 'code' : 'step2-send');
     });
     $this->assertGuest();
 })->with(['app code' => [true], 'emailed code' => [false]]);
