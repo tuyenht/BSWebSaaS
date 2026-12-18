@@ -18,8 +18,10 @@ use Illuminate\Support\Facades\DB;
  * identity (D6, no RLS), so every read here is held to the site's own membership — a role in its
  * team (model_has_roles.site_id) — and never reaches another tenant's accounts.
  *
- * Sorted by name, then id. Paging is a keyset cursor on (name, id) addressed by the boundary
- * member's ulid, so the page never counts rows it skips. The search ignores accents and case in
+ * Sorted by the chosen order (SORTS): the highest role level first, or the name A → Z / Z → A in the
+ * Vietnamese alphabet (ICU "vi-VN-x-icu"). A name sorts by its given name (the last word), then the full
+ * name, always ending on id. Paging is a keyset cursor on the order's columns addressed by the boundary
+ * member's ulid (compared with the same collation), so the page never counts rows it skips. The search ignores accents and case in
  * the name (the needle and the column are folded by the same letter table) and matches the email
  * as typed, case-insensitively; `%` and `_` only match themselves. A site's membership is small next
  * to the users table, so the membership test leads and the fold runs on those rows alone.
@@ -31,6 +33,20 @@ final class MemberDirectory
 
     public const int SEARCH_MAX = 100;
 
+    public const string SORT_LEVEL = 'lvl';
+
+    public const string SORT_AZ = 'az';
+
+    public const string SORT_ZA = 'za';
+
+    /** @var list<string> the orders the screen offers; the first is the screen's default */
+    public const array SORTS = [self::SORT_LEVEL, self::SORT_AZ, self::SORT_ZA];
+
+    private const string NAME_COLLATION = '"vi-VN-x-icu"';
+
+    /** The given name, as the board reads it: the last word of the trimmed name (the whole name when it is one word). */
+    private const string GIVEN_SQL = "regexp_replace(btrim(users.name), '^.*\\s', '')";
+
     public function __construct(private readonly CurrentSite $site) {}
 
     /**
@@ -41,22 +57,41 @@ final class MemberDirectory
      *                           that shows only the name and email skips that query)
      * @return array{rows: Collection<int, User>, older: ?string, newer: ?string}
      */
-    public function page(string $search, array $roles, int $per, string $after, string $before, bool $withRoles = true): array
+    public function page(string $search, array $roles, int $per, string $after, string $before, bool $withRoles = true, string $sort = self::SORT_LEVEL): array
     {
+        $sort = in_array($sort, self::SORTS, true) ? $sort : self::SORT_LEVEL;
+        $byLevel = $sort === self::SORT_LEVEL;
+        $descending = $sort === self::SORT_ZA;
+        [$levelSql, $levelBindings] = $this->levelKey();
+        // the name key: the given name (the last word), then the full name, then id — same expressions in ORDER BY and the cursor
+        $givenSql = self::GIVEN_SQL.' collate '.self::NAME_COLLATION;
+        $nameSql = 'users.name collate '.self::NAME_COLLATION;
         $query = $this->filtered($search, $roles)
             ->select(['users.id', 'users.ulid', 'users.name', 'users.email']);
+        if ($byLevel) {
+            $query->selectRaw($levelSql.' as rank_key', $levelBindings);
+        }
         if ($withRoles) {
             $query->with('roles');
         }
 
-        $cursor = $after !== '' ? $this->cursorOf($after) : ($before !== '' ? $this->cursorOf($before) : null);
+        $cursor = $after !== '' ? $this->cursorOf($after, $byLevel) : ($before !== '' ? $this->cursorOf($before, $byLevel) : null);
         $backwards = $after === '' && $before !== '' && $cursor !== null;
 
         if ($cursor !== null) {
-            $query->whereRaw('(users.name, users.id) '.($backwards ? '<' : '>').' (?, ?)', [$cursor['name'], $cursor['id']]);
+            $op = $descending !== $backwards ? '<' : '>';
+            if ($byLevel) {
+                $query->whereRaw('('.$levelSql.', '.$givenSql.', '.$nameSql.', users.id) '.$op.' (?, ?, ?, ?)', [...$levelBindings, $cursor['rank'], $cursor['given'], $cursor['name'], $cursor['id']]);
+            } else {
+                $query->whereRaw('('.$givenSql.', '.$nameSql.', users.id) '.$op.' (?, ?, ?)', [$cursor['given'], $cursor['name'], $cursor['id']]);
+            }
         }
-        $direction = $backwards ? 'desc' : 'asc';
-        $rows = $query->orderBy('users.name', $direction)->orderBy('users.id', $direction)->limit($per + 1)->get();
+        $direction = $descending !== $backwards ? 'desc' : 'asc';
+        if ($byLevel) {
+            // the level is negated, so «highest level first» is ascending like the name and id after it
+            $query->orderByRaw('rank_key '.$direction);
+        }
+        $rows = $query->orderByRaw($givenSql.' '.$direction)->orderByRaw($nameSql.' '.$direction)->orderBy('users.id', $direction)->limit($per + 1)->get();
 
         $more = $rows->count() > $per;
         $rows = $rows->take($per);
@@ -170,15 +205,36 @@ final class MemberDirectory
     }
 
     /**
-     * The (name, id) of a member of this site addressed by ulid: the page boundary. Null when the
-     * ulid is not one of the site's members (a stale or forged cursor reads the first page).
+     * The sort key of the «highest role level first» order: the member's top role level on this site,
+     * negated so the whole key sorts ascending (a member whose roles are all in the trash ranks last).
      *
-     * @return array{name: string, id: int}|null
+     * @return array{0: literal-string, 1: list<int|string>}
      */
-    private function cursorOf(string $ulid): ?array
+    private function levelKey(): array
     {
-        $row = $this->filtered('', [])->where('users.ulid', $ulid)->first(['users.id', 'users.name']);
+        return ['-coalesce((select max(kr.level) from model_has_roles kmr join roles kr on kr.id = kmr.role_id'
+            .' where kmr.model_id = users.id and kmr.model_type = ? and kmr.site_id = ? and kr.deleted_at is null), 0)',
+            [User::class, $this->site->id()]];
+    }
 
-        return $row instanceof User ? ['name' => $row->name, 'id' => (int) $row->id] : null;
+    /**
+     * The (rank, given name, name, id) of a member of this site addressed by ulid: the page boundary, read
+     * from the row itself and never from the address. Null when the ulid is not one of the site's members
+     * (a stale or forged cursor reads the first page).
+     *
+     * @return array{rank: int, given: string, name: string, id: int}|null
+     */
+    private function cursorOf(string $ulid, bool $byLevel): ?array
+    {
+        $query = $this->filtered('', [])->where('users.ulid', $ulid)->select(['users.id', 'users.name'])->selectRaw(self::GIVEN_SQL.' as given_key');
+        if ($byLevel) {
+            [$levelSql, $levelBindings] = $this->levelKey();
+            $query->selectRaw($levelSql.' as rank_key', $levelBindings);
+        }
+        $row = $query->first();
+
+        return $row instanceof User
+            ? ['rank' => Cast::int($row->getAttribute('rank_key') ?? 0), 'given' => Cast::string($row->getAttribute('given_key')), 'name' => $row->name, 'id' => (int) $row->id]
+            : null;
     }
 }

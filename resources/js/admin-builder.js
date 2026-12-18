@@ -27,7 +27,8 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide'];
+const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
 const MAX_BLOCKS = 100; // ValidPageJson::MAX_BLOCKS
@@ -108,6 +109,9 @@ export function trusted(event, { origin, frames, count }) {
             return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
+        case 'slide':
+            // a slider's arrow or dot on the page showed slide n of block i's list
+            return whole(d.i, 0, count - 1) && whole(d.n, 0, MAX_SLIDES - 1) ? d : null;
         case 'key':
             // Escape and Tab; Ctrl/⌘ + Z, Y or D (shift: whether Shift was held, repeat: a key held down); Delete or Backspace on
             // a block's own button (i: which)
@@ -219,7 +223,7 @@ export function fieldsIn(panel, i) {
             }
             value = el.value;
         }
-        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el });
+        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el, item: el.closest('[data-pb-item]')?.dataset.pbItem ?? '' });
     }
 
     return out;
@@ -275,6 +279,27 @@ export function fieldGroups(first) {
  * Returns a promise of the field marked (or null).
  */
 export function markHint(panel, i, hint, still = () => true) {
+    return markWith(panel, i, (fields) => (hint ? matchField(fields, hint) : -1), still);
+}
+
+/**
+ * Item n of list `list` of block i in the right panel (a slide shown with the page's arrows or dots,
+ * board 27): its card marked and scrolled into view, its group opened, like markHint.
+ */
+export function markItem(panel, i, list, n, still = () => true) {
+    const want = `${i}.${list}.${n}`;
+
+    return markWith(panel, i, (fields) => fields.findIndex((f) => f.item === want), still);
+}
+
+/** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
+export function itemOf(value) {
+    const m = /^(\d{1,3})\.([a-z_]{1,40})\.(\d{1,3})$/.exec(String(value ?? ''));
+
+    return m ? { i: Number(m[1]), list: m[2], n: Number(m[3]) } : null;
+}
+
+function markWith(panel, i, pick, still) {
     const run = ++hit.run;
     unmark();
 
@@ -290,7 +315,7 @@ export function markHint(panel, i, hint, still = () => true) {
             if (!(box ? box.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
                 return ++tries < 30 ? requestAnimationFrame(go) : done(null);
             }
-            const k = hint ? matchField(fields, hint) : -1;
+            const k = pick(fields);
             const at = k < 0 ? null : fields[k].at;
             if (box) {
                 const Ev = box.ownerDocument.defaultView.CustomEvent;
@@ -546,6 +571,11 @@ export function builder(cfg) {
         scroll: null,
         formsErr: null,
         names: [],
+        // each block's own id (BlockIds, null when it has none), from the last redraw
+        ids: [],
+        // the slide each slider shows on the page (its block's id => place in its list, board 27 pvSlide
+        // by b.id), so a page drawn again shows it again, also after the blocks moved
+        slideAt: {},
         icons: [],
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
         // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
@@ -594,6 +624,9 @@ export function builder(cfg) {
                 this.refocus = { i: this.sel, ins: false };
             };
             window.addEventListener('message', this._msg);
+            this._item = (e) => this.panelItem(e);
+            window.addEventListener('focusin', this._item);
+            window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
@@ -626,6 +659,8 @@ export function builder(cfg) {
 
         destroy() {
             window.removeEventListener('message', this._msg);
+            window.removeEventListener('focusin', this._item);
+            window.removeEventListener('pointerdown', this._item);
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);
@@ -661,6 +696,7 @@ export function builder(cfg) {
             };
             this.names = read('pbNames');
             this.icons = read('pbIcons');
+            this.ids = read('pbIds');
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -678,11 +714,45 @@ export function builder(cfg) {
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
             this.tell('init', {
                 names: this.names.slice(0, MAX_BLOCKS),
-                say: { pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end') },
+                say: {
+                    pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
+                    slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
+                },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
             this.tell('select', { i: this.sel, show });
+            for (const [id, n] of Object.entries(this.slideAt)) {
+                const i = this.ids.indexOf(id);
+                if (i >= 0 && i < this.count) {
+                    this.tell('slide', { i, n });
+                }
+            }
+        },
+
+        // the id block i holds (BlockIds' shape), or null: a block without one has no slide remembered
+        blockId(i) {
+            const id = this.ids[i];
+
+            return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{5,39}$/.test(id) ? id : null;
+        },
+
+        // slide n of block i's list is the one its page shows
+        keepSlide(i, n) {
+            const id = this.blockId(i);
+            if (id !== null && this.slideAt[id] !== n) {
+                this.slideAt = { ...this.slideAt, [id]: n };
+            }
+        },
+
+        // a card of a slider's list chosen in the right panel (focus or click in it): the page shows that slide
+        panelItem(e) {
+            const it = itemOf(e.target instanceof Element ? e.target.closest('#pb-right [data-pb-item]')?.dataset.pbItem : null);
+            const id = it && it.list === 'slides' ? this.blockId(it.i) : null;
+            if (it && it.list === 'slides' && (id === null || this.slideAt[id] !== it.n)) {
+                this.keepSlide(it.i, it.n);
+                this.tell('slide', { i: it.i, n: it.n });
+            }
         },
 
         liveCount() {
@@ -1084,6 +1154,16 @@ export function builder(cfg) {
             } else if (d.type === 'key' && (d.key === 'Delete' || d.key === 'Backspace')) {
                 if (current(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
+                }
+            } else if (d.type === 'slide' && current(this.frames[this.shown], this.rev)) {
+                // a slide shown with the page's arrows or dots: its block chosen, its card in «Nội dung» marked
+                this.keepSlide(d.i, d.n);
+                if (this.sel !== d.i) {
+                    this.sel = d.i;
+                }
+                const panel = globalThis.document?.getElementById('pb-right');
+                if (panel) {
+                    markItem(panel, d.i, 'slides', d.n, () => this.sel === d.i);
                 }
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {

@@ -19,6 +19,7 @@ use App\Modules\Cms\Console\ReconcileCategoryPublicCounts;
 use App\Modules\Cms\Console\ReconcileFormPlacements;
 use App\Modules\Cms\Console\ResanitizePageBodies;
 use App\Modules\Cms\Console\RetirePrivateEntryStatus;
+use App\Modules\Cms\Console\SliderSlideButtons;
 use App\Modules\Cms\Console\SnapshotPublishedEntries;
 use App\Modules\Cms\Console\UnpublishDueEntries;
 use App\Modules\Cms\Events\EntryPublished;
@@ -192,6 +193,7 @@ final class CmsServiceProvider extends ServiceProvider
                 ResanitizePageBodies::class,
                 FillMissingUlids::class,
                 BlockCategoryKeys::class,
+                SliderSlideButtons::class,
                 PurgeTrashedMenuItems::class,
                 PurgeTrashedEntries::class,
                 PurgeTrashedRedirects::class,
