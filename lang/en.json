@@ -3011,7 +3011,7 @@
     "forms.held_email_subject": "Your website is receiving more contacts than usual",
     "forms.held_email_intro": "In the past hour your website received more contacts than usual, so emails for each contact are paused until the hour is over.",
     "forms.held_email_kept": "No contact is lost: every one is still in «Contact requests». Those that came in while the website was overloaded are in the «Spam» group, marked «Held»: open each one and press «Move to inbox», otherwise they are removed after :days days. Files attached to these contacts were not kept.",
-    "forms.held_email_listed": "No contact is lost: every one is still in «Contact requests». If too many keep coming this hour, the extra ones will be in the «Spam» group, marked «Held»: open each one and press «Move to inbox», otherwise they are removed after :days days.",
+    "forms.held_email_listed": "No contact is lost: every one is still in «Contact requests». If too many keep coming this hour, the extra ones will be in the «Spam» group, marked «Held»: open each one and press «Move to inbox», otherwise they are removed after :days days. Files attached to those extra contacts will not be kept.",
     "forms.lead_email_open_list": "Open the contact requests",
     "forms.lead_email_files": "{1} :count file attached — open the lead in the admin to see and download it.|[2,*] :count files attached — open the lead in the admin to see and download them.",
     "forms.lead_default_name": "Contact form",

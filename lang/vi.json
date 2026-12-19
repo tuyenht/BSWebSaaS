@@ -3011,7 +3011,7 @@
     "forms.held_email_subject": "Trang web đang nhận nhiều liên hệ hơn thường lệ",
     "forms.held_email_intro": "Trong giờ qua trang web của anh/chị nhận nhiều liên hệ hơn thường lệ, nên hệ thống tạm ngừng gửi email cho từng liên hệ đến hết giờ.",
     "forms.held_email_kept": "Không liên hệ nào bị mất: tất cả vẫn nằm trong «Khách liên hệ». Những liên hệ đến khi trang quá tải nằm ở nhóm «Thư rác» với nhãn «Bị giữ lại»: anh/chị mở từng liên hệ và bấm «Đưa vào hộp thư», nếu không chúng tự dọn sau :days ngày. Tệp khách gửi kèm những liên hệ này không được giữ.",
-    "forms.held_email_listed": "Không liên hệ nào bị mất: tất cả vẫn nằm trong «Khách liên hệ». Nếu liên hệ tiếp tục đến quá nhiều trong giờ này, phần vượt mức sẽ nằm ở nhóm «Thư rác» với nhãn «Bị giữ lại»: anh/chị mở từng liên hệ và bấm «Đưa vào hộp thư», nếu không chúng tự dọn sau :days ngày.",
+    "forms.held_email_listed": "Không liên hệ nào bị mất: tất cả vẫn nằm trong «Khách liên hệ». Nếu liên hệ tiếp tục đến quá nhiều trong giờ này, phần vượt mức sẽ nằm ở nhóm «Thư rác» với nhãn «Bị giữ lại»: anh/chị mở từng liên hệ và bấm «Đưa vào hộp thư», nếu không chúng tự dọn sau :days ngày. Tệp gửi kèm phần vượt mức sẽ không được giữ.",
     "forms.lead_email_open_list": "Mở danh sách khách liên hệ",
     "forms.lead_email_files": ":count tệp đính kèm — mở liên hệ trong trang quản trị để xem và tải về.",
     "forms.lead_default_name": "Biểu mẫu liên hệ",

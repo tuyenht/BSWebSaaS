@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Forms\FormList;
+use App\Modules\Admin\Livewire\Forms\Inbox;
 use App\Modules\Forms\Actions\DeleteForm;
 use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Jobs\DeleteLargeForm;
@@ -139,7 +140,21 @@ it('counts the leads in the Trash in the question, since they go with the form t
     expect(formRowsLeft($form))->toBe(['forms' => 0, 'fields' => 0, 'leads' => 0]);
 });
 
-it('counts the leads held past the hourly ceiling as contacts, not as spam, in the list, the question and the audit row', function (): void {
+it('counts in the list the leads its link opens, held ones left to «Thư rác» and to the delete question', function (): void {
+    $manager = blockLibraryUser(1, 'admin');
+    $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: 1, spam: 2);
+    DB::connection('pgsql_admin')->table('form_submissions')->where('form_id', $form->id)->where('status', 'spam')->update(['is_held' => true]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $list = Livewire::actingAs($manager)->test(FormList::class);
+        $opened = Livewire::actingAs($manager)->withQueryParams(['form' => [$form->ulid]])->test(Inbox::class)->html();
+        expect(array_column($list->viewData('rows'), 'leads', 'ulid')[$form->ulid])->toBe(1)
+            ->and(count(array_unique(preg_match_all('/data-lead="([^"]+)"/', $opened, $m) ? $m[1] : [])))->toBe(1);
+        $list->call('askDelete', $form->ulid)->assertSet('deleting.leads', 3);
+    });
+});
+
+it('counts the leads held past the hourly ceiling as contacts, not as spam, in the question and the audit row', function (): void {
     $manager = blockLibraryUser(1, 'admin');
     $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', spam: 3);
     // two of the three were held: real contacts kept in «Thư rác»
