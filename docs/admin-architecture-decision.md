@@ -113,7 +113,7 @@ Interactive scope shipped BEYOND the original four axes; recorded so this ADR ma
   plus the storefront brand text and placeholder; the admin-view guard tests forbid raw semantic ink,
   navy-as-ink, faint-as-text and focus rings < 3:1 in the templates; `scripts/admin-preview/axe.mjs`
   gates structural WCAG 2A/2AA (labels, names, roles) in CI. Colour is contrast-check's job; structure
-  is axe's. Known naming/label debt sits in `scripts/admin-preview/axe-allowlist.json`.
+  is axe's. Known naming/label debt sits in `scripts/admin-preview/axe-allowlist.json` (empty since 19/12/2026; an entry that matches nothing fails the job).
 - **Roles**: navy used as ink/border/ring is the `accent` role (flips to #96a1c0 in dark); the semantic
   hues carry `-text`/`-solid` tiers, and secondary + neutral-`dark` gained the same; `--primary-on-ink`
   makes brand text readable on the dark surface (footer/hero/sub-menu) — the companion to
