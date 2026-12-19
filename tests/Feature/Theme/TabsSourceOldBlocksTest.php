@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\View;
 /*
  * An article grid saved before the tabs, and a product grid saved before the source and the sort, draw
  * the exact bytes they always drew. The golden files hold what the component and the template drew
- * before those props existed.
+ * before those props existed. Since then a card without a photo draws its frame tinted with a picture
+ * mark (the empty-photo state of the storefront board); that mark is the only difference in the files.
  */
 
 beforeEach(function (): void {

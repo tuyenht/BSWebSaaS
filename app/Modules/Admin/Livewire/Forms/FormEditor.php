@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Forms;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
@@ -18,6 +19,7 @@ use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -60,6 +62,12 @@ final class FormEditor extends Component
 
     /** The kinds of field a member can add, in the board's order, with their icons. */
     public const array KINDS = ['text' => 'ri-text', 'email' => 'ri-mail', 'tel' => 'ri-phone', 'textarea' => 'ri-file-text', 'number' => 'ri-hashtag', 'date' => 'ri-calendar', 'select' => 'ri-list-check', 'radio' => 'ri-radio-button', 'checkboxes' => 'ri-checkbox-multiple', 'checkbox' => 'ri-checkbox', FormFieldTypes::FILE => 'ri-attachment-2'];
+
+    /** The most pages the thank-you page picker lists (the chosen one is added to them). */
+    public const int THANKS_PICKER_MAX = 200;
+
+    /** @var array<string, array{state: string, entry: Entry|null}> the pages looked up in this request, by ulid */
+    private array $pageStates = [];
 
     #[Locked]
     public ?string $ulid = null;
@@ -142,12 +150,18 @@ final class FormEditor extends Component
     /** The one field opened for editing (its key). */
     public ?string $openKey = null;
 
+    /** «Chuyển tới một trang cảm ơn»: the visitor is taken to a page of the website instead of seeing the thank-you sentence. */
+    public bool $afterPage = false;
+
+    /** The thank-you page's ulid (a published page of this website), '' while none is chosen. */
+    public string $thanksPage = '';
+
     /** The preview shows the thank-you sentence instead of the form. */
     public bool $showThanks = false;
 
     /** @var Draft the form as last saved (a new form: as its starting point) */
     #[Locked]
-    public array $saved = ['name' => '', 'success' => '', 'active' => true, 'emails' => [], 'fields' => []];
+    public array $saved = ['name' => '', 'success' => '', 'active' => true, 'emails' => [], 'fields' => [], 'redirect' => null];
 
     /** @var array<string, true> what the member has left or tried to save: 'name', 'success', 'f:<key>' */
     #[Locked]
@@ -206,11 +220,12 @@ final class FormEditor extends Component
     public function updating(string $property, mixed $value): void
     {
         // in another language than the main one only its texts change; what every language shares is locked
-        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active'
+        $shared = $this->translating() && ($property === 'newEmail' || $property === 'active' || $property === 'afterPage' || $property === 'thanksPage'
             || preg_match('/^fields\.\d+\.(type|required|accept|max_files)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
-            'active', 'showThanks' => is_bool($value),
+            'active', 'showThanks', 'afterPage' => is_bool($value),
+            'thanksPage' => is_string($value) && strlen($value) <= 64,
             'openKey' => $value === null || is_string($value),
             default => null,
         };
@@ -236,11 +251,19 @@ final class FormEditor extends Component
             $this->touched[$property] = true;
         } elseif (preg_match('/^fields\.(\d+)\.(label|choices)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->touched['f:'.$this->fields[(int) $m[1]]['key']] = true;
+        } elseif ($property === 'thanksPage') {
+            $this->touched['redirect'] = true;
         } elseif ($property === 'newEmail') {
             $this->emailError = '';
         } elseif (preg_match('/^fields\.(\d+)\.(type|max_files)$/', $property, $m) === 1 && isset($this->fields[(int) $m[1]])) {
             $this->fields[(int) $m[1]] = $this->fileSettings($this->fields[(int) $m[1]]);
         }
+    }
+
+    /** The thank-you page picker is left: its message shows from then on. */
+    public function touchThanksPage(): void
+    {
+        $this->touched['redirect'] = true;
     }
 
     public function toggleField(string $key): void
@@ -460,8 +483,8 @@ final class FormEditor extends Component
         $a = $this->draft();
         $b = $this->saved;
         $n = $this->isNew ? 1 : 0;
-        foreach (['name', 'success', 'emails', 'active'] as $k) {
-            if ($a[$k] !== $b[$k]) {
+        foreach (['name', 'success', 'emails', 'active', 'redirect'] as $k) {
+            if (($a[$k] ?? null) !== ($b[$k] ?? null)) {
                 $n++;
             }
         }
@@ -521,6 +544,7 @@ final class FormEditor extends Component
             'textDir' => StorefrontChrome::dir($this->locale),
             'langName' => LangBar::name($this->locale),
             'sharedWhy' => $this->translating() ? $this->sharedWhy() : '',
+            'thanks' => $this->thanksView(),
             'langManage' => $this->langBar !== [] && $user instanceof User && $user->can('settings.manage') ? route('admin.settings.languages') : null,
         ]), $title);
     }
@@ -570,6 +594,15 @@ final class FormEditor extends Component
         if (mb_strlen(trim($this->success)) > FormDraft::MAX_SUCCESS) {
             $out['success'] = ['msg' => __('form_builder.too_long', ['max' => FormDraft::MAX_SUCCESS]), 'id' => 'bm-thx'];
         }
+        if ($this->afterPage) {
+            $page = trim($this->thanksPage);
+            if ($page === '') {
+                $out['redirect'] = ['msg' => __('form_builder.thanks_page_error'), 'id' => 'bm-thp'];
+            } elseif ($page !== ($this->saved['redirect'] ?? null) && $this->thanksPageState($page)['state'] !== 'live') {
+                // a page chosen now must be one a visitor can open; one already saved may stay while other changes are saved
+                $out['redirect'] = ['msg' => __('form_builder.thanks_page_only'), 'id' => 'bm-thp'];
+            }
+        }
 
         return $out;
     }
@@ -582,6 +615,7 @@ final class FormEditor extends Component
             'success' => trim($this->success),
             'active' => $this->active,
             'emails' => $this->emails,
+            'redirect' => $this->afterPage ? trim($this->thanksPage) : null,
             'fields' => array_map(fn (array $f): array => $this->fileSettings([
                 'key' => Cast::string($f['key']),
                 'type' => Cast::string($f['type']),
@@ -602,7 +636,100 @@ final class FormEditor extends Component
      */
     private function draftProps(array $draft): array
     {
-        return ['name' => $draft['name'], 'success' => $draft['success'], 'active' => $draft['active'], 'emails' => $draft['emails'], 'fields' => $draft['fields']];
+        return ['name' => $draft['name'], 'success' => $draft['success'], 'active' => $draft['active'], 'emails' => $draft['emails'], 'fields' => $draft['fields'],
+            'afterPage' => ($draft['redirect'] ?? null) !== null, 'thanksPage' => $draft['redirect'] ?? ''];
+    }
+
+    /**
+     * The page $ulid names, whatever its state: `live` (a published page of this website), `off` (not
+     * published), `gone` (in the Trash, another kind of entry or another website's: nothing of this site).
+     * Looked up once per request, whoever asks (the check on save, the picker, the notes).
+     *
+     * @return array{state: string, entry: Entry|null}
+     */
+    private function thanksPageState(string $ulid): array
+    {
+        if (isset($this->pageStates[$ulid])) {
+            return $this->pageStates[$ulid];
+        }
+        $entry = Entry::query()->withTrashed()->where('ulid', $ulid)->where('type', 'page')
+            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])->first();
+        $state = match (true) {
+            $entry === null || $entry->trashed() => 'gone',
+            $entry->status !== 'published' => 'off',
+            default => 'live',
+        };
+
+        return $this->pageStates[$ulid] = ['state' => $state, 'entry' => $state === 'gone' ? null : $entry];
+    }
+
+    /** A page's title in the website's main language, else the language open, else any. */
+    private function pageTitle(Entry $entry): string
+    {
+        $titles = $entry->translations->pluck('title', 'locale');
+
+        return Cast::string($titles[$this->source] ?? $titles[$this->locale] ?? $titles->first() ?? '');
+    }
+
+    /**
+     * What the «Trang cảm ơn» picker and its notes show, only in page mode: the website's published pages
+     * (the most recently changed ones, never more than THANKS_PICKER_MAX), each as «title — address» in the
+     * main language, the chosen page put first whatever its state and even when it is past the limit, and
+     * for it its address in the language open. The published pages are found by the (site_id, type,
+     * status) index; no index serves a recency order, so the newest are picked from that one website's
+     * published pages.
+     *
+     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, state: string, title: string, path: string|null, missing: bool}|null
+     */
+    private function thanksView(): ?array
+    {
+        if (! $this->afterPage) {
+            return null;
+        }
+        $chosen = trim($this->thanksPage);
+        $current = $chosen !== '' ? $this->thanksPageState($chosen) : ['state' => '', 'entry' => null];
+        $pages = Entry::query()->where('type', 'page')->where('status', 'published')
+            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])
+            ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX)->get(['id', 'ulid', 'status']);
+        $titles = [];
+        foreach ($pages as $page) {
+            $titles[$page->ulid] = $this->pageTitle($page);
+        }
+        $chosenLive = $current['state'] === 'live' && $current['entry'] !== null;
+        if ($chosenLive && ! isset($titles[$chosen])) {
+            $titles[$chosen] = $this->pageTitle($current['entry']);
+        }
+        $links = app(PageLinks::class);
+        $mainPaths = $links->paths(array_keys($titles), $this->source);
+        $options = [];
+        foreach ($titles as $ulid => $title) {
+            $options[$ulid] = ['ulid' => $ulid, 'title' => isset($mainPaths[$ulid]) ? $title.' — '.$mainPaths[$ulid] : $title, 'disabled' => false];
+        }
+        // the chosen page leads the list, as the board shows it, even when it is past the limit
+        $lead = [];
+        if ($chosen !== '' && ! $chosenLive) {
+            $entry = $current['entry'];
+            $lead[$chosen] = ['ulid' => $chosen, 'title' => $entry !== null && $current['state'] === 'off' ? __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($entry)]) : __('form_builder.thanks_page_gone_option'), 'disabled' => true];
+        } elseif ($chosenLive) {
+            $lead[$chosen] = $options[$chosen];
+            unset($options[$chosen]);
+        }
+        $path = null;
+        $missing = false;
+        if ($chosenLive) {
+            $own = $this->locale === $this->source ? ($mainPaths[$chosen] ?? null) : ($links->paths([$chosen], $this->locale)[$chosen] ?? null);
+            // a page the open language has no version of: its main-language address is shown, and the note says so
+            $missing = $own === null;
+            $path = $own ?? ($this->translating() ? ($mainPaths[$chosen] ?? null) : null);
+        }
+
+        return [
+            'options' => array_values($lead + $options),
+            'state' => $current['state'],
+            'title' => $current['entry'] !== null ? $this->pageTitle($current['entry']) : '',
+            'path' => $path,
+            'missing' => $missing,
+        ];
     }
 
     /**

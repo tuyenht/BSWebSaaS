@@ -60,7 +60,7 @@ final class LeadListQuery
     public const string RANGE = 'range';
 
     /** What a row needs, and nothing more. */
-    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'deleted_at'];
+    public const array ROW_COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'ip_address', 'user_agent', 'status', 'is_spam', 'data', 'created_at', 'updated_at', 'deleted_at'];
 
     /**
      * @param  list<int>  $formIds  the forms ticked (ids of this site's forms, already checked)
@@ -234,18 +234,38 @@ final class LeadListQuery
 
     /**
      * Each group's count (the status groups, then the Trash) under the search and the conditions,
-     * in one statement.
+     * in one statement, with any figure of $also read in that same statement under its own key (the
+     * spam not yet looked at, shown on the «Thư rác» group).
      *
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also  key => a scalar SQL expression and its bindings
      * @return array<string, int>
      */
-    public function tabCounts(): array
+    public function tabCounts(array $also = []): array
+    {
+        [$counts, $values] = $this->tabCountsAnd($also);
+        foreach ($values as $key => $value) {
+            $counts[(string) $key] = Cast::int($value ?? 0);
+        }
+
+        return $counts;
+    }
+
+    /**
+     * The group counts as tabCounts() gives them, and the raw value of each scalar SQL expression of $also
+     * (its SQL and bindings) under its own key, read in the same statement, so a screen adds no round trip
+     * for a value that may be null or not a number (the trial's lead-email strip on «Khách liên hệ»).
+     *
+     * @param  array<array-key, array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: array<array-key, mixed>}
+     */
+    public function tabCountsAnd(array $also): array
     {
         $parts = [];
         foreach ([...self::TABS, self::TRASH] as $tab) {
             $parts[$tab] = $this->group($tab);
         }
 
-        return $this->bounded($parts);
+        return $this->boundedAnd($parts, $also);
     }
 
     /** The group's count with no search and no condition ("Tìm thấy N trong M liên hệ"). */
@@ -587,12 +607,30 @@ final class LeadListQuery
     }
 
     /**
-     * One statement: each query counted up to CAP + 1.
+     * One statement: each query counted up to CAP + 1, and each scalar of $also beside them as a whole number.
      *
      * @param  array<string, Builder<FormSubmission>>  $parts
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also
      * @return array<string, int>
      */
-    private function bounded(array $parts): array
+    private function bounded(array $parts, array $also = []): array
+    {
+        [$out, $values] = $this->boundedAnd($parts, $also);
+        foreach ($values as $key => $value) {
+            $out[(string) $key] = Cast::int($value ?? 0);
+        }
+
+        return $out;
+    }
+
+    /**
+     * bounded()'s counts, and each scalar of $also as the database returned it, under its own key.
+     *
+     * @param  array<string, Builder<FormSubmission>>  $parts
+     * @param  array<array-key, array{0: string, 1: list<int|string>}>  $also
+     * @return array{0: array<string, int>, 1: array<array-key, mixed>}
+     */
+    private function boundedAnd(array $parts, array $also): array
     {
         $select = [];
         $bindings = [];
@@ -602,12 +640,21 @@ final class LeadListQuery
             $select[] = '(select count(*) from ('.$rows->toSql().") as bounded) as c{$i}";
             $bindings = [...$bindings, ...$rows->getBindings()];
         }
+        $alsoKeys = array_keys($also);
+        foreach ($alsoKeys as $i => $key) {
+            $select[] = "({$also[$key][0]}) as a{$i}";
+            $bindings = [...$bindings, ...$also[$key][1]];
+        }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
         $out = [];
         foreach ($keys as $i => $key) {
             $out[$key] = Cast::int($row["c{$i}"] ?? 0);
         }
+        $values = [];
+        foreach ($alsoKeys as $i => $key) {
+            $values[$key] = $row["a{$i}"] ?? null;
+        }
 
-        return $out;
+        return [$out, $values];
     }
 }

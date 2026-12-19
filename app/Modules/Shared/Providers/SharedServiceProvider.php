@@ -11,8 +11,13 @@ use App\Modules\Shared\Ai\CurrentWritingGuide;
 use App\Modules\Shared\Contracts\SeoSuggester;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\NoSeoSuggester;
+use App\Modules\Shared\Support\PlainTextMarkdown;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\View\Factory as ViewFactory;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -47,6 +52,18 @@ final class SharedServiceProvider extends ServiceProvider
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
         $this->app->scoped(CurrentWritingGuide::class);
+
+        // The mail renderer whose plain-text part carries no Markdown marks (the HTML part is the
+        // framework's own). Replaces the framework's instance with the same options.
+        $this->app->extend(Markdown::class, static function (Markdown $markdown, Application $app): Markdown {
+            $config = $app->make(ConfigRepository::class);
+
+            return new PlainTextMarkdown($app->make(ViewFactory::class), [
+                'theme' => $config->get('mail.markdown.theme', 'default'),
+                'paths' => $config->get('mail.markdown.paths', []),
+                'extensions' => $config->get('mail.markdown.extensions', []),
+            ]);
+        });
     }
 
     public function boot(): void

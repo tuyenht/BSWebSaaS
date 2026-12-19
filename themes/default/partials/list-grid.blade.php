@@ -119,6 +119,17 @@
                 <a class="sf-empty-box__link" href="{{ $sfAll['url'] }}">{{ $sfAll['name'] }}</a>
 @endif
             </div>
+@elseif ($sfKind === 'news' && ! $sfSearching)
+@php
+    // "the latest news" is the parent list (its "all" chip): a category with no posts yet points there; the top
+    // news category itself has nowhere newer to point, so it shows the message alone.
+    $sfLatest = ($sfAll !== null && $sfAll['all'] && ! $sfAll['current']) ? $sfAll['url'] : null;
+@endphp
+            @include('theme::partials.sf-empty-state', [
+                'title' => __('storefront.empty_category_title'),
+                'text' => __('storefront.empty_category_text').($sfLatest !== null ? ' '.__('storefront.empty_category_wait') : ''),
+                'button' => $sfLatest !== null ? ['label' => __('storefront.empty_category_latest'), 'href' => $sfLatest] : null,
+            ])
 @else
             <div class="sf-empty-box">
                 <p>{{ __($sfSearching ? 'storefront.list_search_none' : ($emptyKey ?? 'storefront.no_posts')) }}</p>

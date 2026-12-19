@@ -30,6 +30,15 @@ const SSK_CONTRACT = 'migrations/2099_01_01_000100_drop_plain_media_foreign_keys
 /** Tables whose rows are links to a file (written by insert); the others hold the id on a content row. */
 const SSK_LINK_TABLES = ['mediables', 'product_images'];
 
+/**
+ * Later migrations whose own same-site keys to media stand on media (site_id, id), name => key. Rolling
+ * the expand migration back drops that index, so each test that does rolls these back first and puts
+ * them back after, as `migrate:rollback` would order it.
+ */
+const SSK_LATER = [
+    'migrations/2138_01_01_000000_create_import_tables.php' => 'import_items_media_id_same_site_foreign valid FOREIGN KEY (site_id, media_id) REFERENCES media(site_id, id) ON DELETE SET NULL (media_id)',
+];
+
 /** Stray attachments past the 50 ids a message names, to show the cleared-rows file lists them all. */
 const SSK_EXTRA_ATTACHMENTS = 55;
 
@@ -138,6 +147,16 @@ function sskIndexes(): array
     ))->pluck('def', 'name')->all();
 }
 
+/** Rolls the later migrations back (newest first) or forward; run inside sskAsMigrations. */
+function sskLater(string $step): void
+{
+    $paths = array_keys(SSK_LATER);
+    foreach ($step === 'down' ? array_reverse($paths) : $paths as $path) {
+        $migration = require database_path($path);
+        DB::transaction(fn () => $migration->{$step}());
+    }
+}
+
 /** Runs $step with the migrations' connection as the default, as `migrate --database=pgsql_admin` does. */
 function sskAsMigrations(Closure $step): void
 {
@@ -191,8 +210,8 @@ it('clears every reference to a purged file and deletes its gallery rows, keepin
     }
 });
 
-it('pins the nine keys, validated, and leaves no plain key to media', function (): void {
-    $expected = [];
+it('pins the nine keys and the later ones, validated, and leaves no plain key to media', function (): void {
+    $expected = array_values(SSK_LATER);
     foreach (sskColumns() as [$table, $column]) {
         $onDelete = $table === 'product_images' ? 'CASCADE' : "SET NULL ({$column})";
         $expected[] = "{$table}_{$column}_same_site_foreign valid FOREIGN KEY (site_id, {$column}) REFERENCES media(site_id, id) ON DELETE {$onDelete}";
@@ -248,6 +267,7 @@ it('clears earlier references to another website\'s file or to none, and stops f
 
     sskAsMigrations(function () use ($expand, $contract, $admin, $siteA, $siteB, $mine, $theirs, &$logs): void {
         try {
+            sskLater('down');
             $contract->down();
             $expand->down();
 
@@ -288,6 +308,7 @@ it('clears earlier references to another website\'s file or to none, and stops f
                 ->whereColumn('m.site_id', 'product_images.site_id')->whereColumn('m.id', 'product_images.media_id'))->delete();
             $expand->up();
             $contract->up();
+            sskLater('up');
         }
     });
 
@@ -367,9 +388,10 @@ it('rolls both migrations back and forward, twice each, as after a half-finished
             expect(fn () => $expand->down())->toThrow(RuntimeException::class, 'roll back 2099_01_01_000100 first')
                 ->and(['keys' => sskKeys(), 'indexes' => sskIndexes()])->toBe($after);
 
+            sskLater('down');
             $contract->down();
             $contract->down();
-            $both = [...$after['keys'], ...$plain];
+            $both = [...array_diff($after['keys'], SSK_LATER), ...$plain];
             sort($both);
             expect(sskKeys())->toBe($both);
 
@@ -381,10 +403,12 @@ it('rolls both migrations back and forward, twice each, as after a half-finished
             $expand->up();
             $contract->up();
             $contract->up();
+            sskLater('up');
             expect(['keys' => sskKeys(), 'indexes' => sskIndexes()])->toBe($after);
         } finally {
             $expand->up();
             $contract->up();
+            sskLater('up');
         }
     });
 });
@@ -395,6 +419,7 @@ it('does not drop a plain key before its same-site key is validated', function (
 
     sskAsMigrations(function () use ($expand, $contract): void {
         try {
+            sskLater('down');
             $contract->down();
             $expand->down();
             expect(fn () => $contract->up())->toThrow(RuntimeException::class, 'has no validated taxonomies_cover_media_id_same_site_foreign')
@@ -402,6 +427,7 @@ it('does not drop a plain key before its same-site key is validated', function (
         } finally {
             $expand->up();
             $contract->up();
+            sskLater('up');
         }
     });
 });
@@ -431,6 +457,7 @@ it('stops on a lock held too long, at an index build, a new key or a validation,
     try {
         $expand->lockWait = '300ms';
         sskAsMigrations(function () use ($expand, $contract): void {
+            sskLater('down');
             $contract->down();
             $expand->down();
         });
@@ -458,6 +485,7 @@ it('stops on a lock held too long, at an index build, a new key or a validation,
         sskAsMigrations(function () use ($expand, $contract): void {
             $expand->up();
             $contract->up();
+            sskLater('up');
         });
         expect(['keys' => sskKeys(), 'indexes' => sskIndexes()])->toBe($after);
     } finally {
@@ -465,6 +493,7 @@ it('stops on a lock held too long, at an index build, a new key or a validation,
         sskAsMigrations(function () use ($expand, $contract): void {
             $expand->up();
             $contract->up();
+            sskLater('up');
         });
     }
 });

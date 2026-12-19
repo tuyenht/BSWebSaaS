@@ -92,9 +92,14 @@
         $sfCornerSearch = $sfSearch !== null && in_array($sfCornerSetting, ['call', 'search', 'cart'], true);
         // both buttons in the corner on every width up to the menu button's last one
         $sfCornerPair = $sfCornerSearch && $sfCorner && ! $sfBar;
+        // No menu assigned at all (neither the main nor the phone menu): the bar shows the site's phone, its number
+        // written out, where the menu would stand; it wraps under the logo when both do not fit. The phone bottom
+        // bar, where it carries the call, takes it there instead (under 768px), as with the corner call.
+        $sfNoMenu = empty($menu) && empty($drawerMenu);
+        $sfBarPhone = $sfNoMenu && $sfCallHref !== null;
     @endphp
     <div class="sf-bar">
-        <div class="sf-container sf-bar__inner{{ ! empty($drawerMenu) ? ' sf-bar__inner--drawer' : '' }}{{ ! empty($drawerMenu) && $sfCornerPair ? ' sf-bar__inner--pair' : '' }}">
+        <div class="sf-container sf-bar__inner{{ ! empty($drawerMenu) ? ' sf-bar__inner--drawer' : '' }}{{ $sfBarPhone ? ' sf-bar__inner--nomenu' : '' }}{{ ! empty($drawerMenu) && $sfCornerPair ? ' sf-bar__inner--pair' : '' }}">
             @if (! empty($drawerMenu))
                 <button type="button" class="sf-burger" aria-expanded="false" aria-controls="mobile-menu" data-menu-toggle
                     aria-label="{{ __('storefront.menu_open') }}" data-label-open="{{ __('storefront.menu_open') }}" data-label-close="{{ __('storefront.menu_close') }}">
@@ -118,6 +123,9 @@
                 </nav>
             @elseif ($sfSearch !== null)
                 @include('theme::partials.sf-search-button', ['href' => $sfSearch, 'place' => 'solo'])
+            @endif
+            @if ($sfBarPhone)
+                <a class="sf-bar__phone{{ $sfBarCalls ? ' sf-bar__phone--hasbar' : '' }}" href="{{ $sfCallHref }}" aria-label="{{ __('storefront.call_number', ['phone' => $brand['phone']]) }}">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 20])<span dir="ltr">{{ $brand['phone'] }}</span></a>
             @endif
             @if (! empty($drawerMenu))
                 <span class="sf-bar__corner">@includeWhen($sfCornerSearch, 'theme::partials.sf-search-button', ['href' => $sfSearch, 'place' => 'corner'])@if ($sfCorner)<a class="sf-bar__call{{ $sfBar ? ' sf-bar__call--hasbar' : '' }}" href="{{ $sfCallHref }}" aria-label="{{ __('storefront.call_number', ['phone' => $brand['phone']]) }}">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 24])</a>@endif</span>

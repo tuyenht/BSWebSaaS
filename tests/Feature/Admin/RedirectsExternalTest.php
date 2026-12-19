@@ -1,10 +1,10 @@
 <?php
 
 use App\Modules\Admin\Livewire\Settings\Redirects;
-use App\Modules\Admin\Support\Redirects\RedirectBook;
 use App\Modules\Admin\Support\SiteFeatures;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Redirects\RedirectBook;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;

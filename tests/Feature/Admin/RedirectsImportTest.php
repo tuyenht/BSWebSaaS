@@ -2,9 +2,9 @@
 
 use App\Modules\Admin\Livewire\Settings\Redirects;
 use App\Modules\Admin\Providers\AdminServiceProvider;
-use App\Modules\Admin\Support\Redirects\RedirectBook;
-use App\Modules\Admin\Support\Redirects\RedirectImport;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectImport;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;

@@ -46,12 +46,19 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
                               :back-url="$listUrl" :back-label="__('entries.ed.back_title', ['list' => mb_strtolower($listLabel)])"
                               :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,applyTransition,submitChange,askApplyChange" :save-tip="__($pill['status'] === 'draft' ? 'entries.ed.save_tip_auto' : 'entries.ed.save_tip')"
                               :preview="$frame['preview']" :trash="$frame['trash']" :name="$title !== '' ? $title : $frame['title']">
+        @if ($frame['move'])
+            {{-- «Chuyển sang mục khác…» (board 07): between «Lưu nháp» and the Trash item; the ⋮ takes the focus back first, so the dialog gives it back there --}}
+            <x-slot:menu>
+                <x-bs-admin::list.menu-item icon="ri-folder-transfer" aria-haspopup="dialog" data-move-ask x-on:click="close(true)" wire:click="askMove">{{ __('entries.move.item') }}</x-bs-admin::list.menu-item>
+            </x-slot:menu>
+        @endif
         @if ($liveUrl !== null)
             <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-[color-mix(in_srgb,var(--color-success-text)_9%,var(--color-surface))] px-3.5 py-2.5 text-body font-semibold text-success-text">
                 <x-bs-admin::icon name="ri-checkbox-circle" :class="$glyph" />
@@ -207,10 +214,10 @@
                     $tabOff = 'border-transparent font-medium text-text-muted hover:text-text';
                     $rowButton = 'hit-area inline-flex size-control-row shrink-0 items-center justify-center rounded border border-border bg-surface text-text-muted transition-colors hover:bg-surface-hover hover:text-text';
                     // «Xóa khối?» asks first and names the language whose layout loses it (design 07)
-                    $askDelete = fn (string $text): string => '$bsConfirm({ icon: \'trash-danger\', title: '.\Illuminate\Support\Js::from(__('entries.ed.del_title'))
-                        .', text: '.\Illuminate\Support\Js::from($text.' '.__('entries.ed.del_final'))
-                        .', confirm: '.\Illuminate\Support\Js::from(__('entries.ed.block_remove'))
-                        .', cancel: '.\Illuminate\Support\Js::from(__('admin.cancel')).' })';
+                    $askDelete = fn (string $text): string => '$bsConfirm({ icon: \'trash-danger\', title: '.Js::from(__('entries.ed.del_title'))
+                        .', text: '.Js::from($text.' '.__('entries.ed.del_final'))
+                        .', confirm: '.Js::from(__('entries.ed.block_remove'))
+                        .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
                 <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
@@ -940,6 +947,75 @@
                 </x-slot:footer>
             </x-bs-admin::modal>
         </div>
+    @endif
+
+    @if ($frame['move'])
+        {{-- «Chuyển bài sang mục khác?» (board 07). The choices are read only while it is open (Editor::moveDialog). A refusal
+             turns the same dialog into «Chưa chuyển được» with the sentence of its reason and «Đóng». With text not saved yet
+             «Chuyển bài» is locked (aria-disabled, never disabled): pressing it says why; the server refuses the move too. --}}
+        <x-bs-admin::modal model="moveOpen" size="narrow" compact alert describedby="entry-move-d" wire:loading.attr="aria-busy" wire:target="confirmMove" :close-label="__('admin.dismiss')" data-entry-move>
+            <x-slot:heading>
+                <span class="flex items-center gap-2.5">
+                    <span @class(['inline-flex size-9 shrink-0 items-center justify-center rounded-full', 'bg-danger-soft text-danger-text' => $moveWhy !== '', 'bg-warning-soft text-warning-text' => $moveWhy === '']) aria-hidden="true">
+                        <x-bs-admin::icon :name="$moveWhy !== '' ? 'ri-close-circle' : 'ri-folder-transfer'" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
+                    </span>
+                    <span>{{ $moveWhy !== '' ? __('entries.move.err_title') : __('entries.move.dlg_title') }}</span>
+                </span>
+            </x-slot:heading>
+            <div id="entry-move-d" class="flex flex-col gap-3.5">
+                @if ($moveWhy !== '')
+                    <x-bs-admin::alert color="danger" icon="ri-close-circle" data-move-refusal>{{ $moveWhy }}</x-bs-admin::alert>
+                @elseif ($move !== null)
+                    <div class="flex flex-col gap-1.5">
+                        <label for="entry-move-section" class="{{ $label }}">{{ __('entries.move.lab_section') }}</label>
+                        <select id="entry-move-section" wire:model.live="moveSection" class="field {{ $fieldLook }}">
+                            @foreach ($move['sections'] as $option)
+                                <option value="{{ $option['key'] }}">{{ $option['label'] }}</option>
+                            @endforeach
+                        </select>
+                        <label for="entry-move-category" class="mt-1.5 {{ $label }}">{{ __('entries.move.lab_category') }}</label>
+                        <select id="entry-move-category" wire:model="moveCategory" wire:key="entry-move-cat-{{ $move['section'] }}" class="field {{ $fieldLook }}">
+                            @foreach ($move['categories'] as $option)
+                                <option value="{{ $option['ulid'] }}">{{ $option['label'] }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="flex flex-col gap-1.5 text-body leading-relaxed">
+                        <x-bs-admin::confirm-line icon="ri-route">{{ $move['flat'] ? __('entries.move.line_addr_same') : __('entries.move.line_addr_changes', ['section' => $move['to']]) }}</x-bs-admin::confirm-line>
+                        <x-bs-admin::confirm-line icon="ri-price-tag-3">{{ __('entries.move.line_category', ['section' => $move['from']]) }}</x-bs-admin::confirm-line>
+                        @if ($move['review'] !== null)
+                            <x-bs-admin::confirm-line icon="ri-git-pull-request">{{ __('entries.move.line_review_'.$move['review'], ['section' => $move['to']]) }}</x-bs-admin::confirm-line>
+                        @endif
+                        @if ($changes > 0)
+                            <x-bs-admin::confirm-line icon="ri-error-warning">{{ __('entries.move.err_unsaved') }}</x-bs-admin::confirm-line>
+                        @endif
+                    </div>
+                @endif
+            </div>
+            <x-slot:footer>
+                @if ($moveWhy !== '')
+                    <x-bs-admin::button color="primary" size="sm" autofocus x-on:click="hide()" x-init="$nextTick(() => $el.focus())" data-move-close>
+                        <x-bs-admin::icon name="ri-close" :class="$glyph" /> {{ __('admin.close') }}
+                    </x-bs-admin::button>
+                @elseif ($move !== null)
+                    <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="hide()">
+                        <x-bs-admin::icon name="ri-close" :class="$glyph" /> {{ __('admin.cancel') }}
+                    </x-bs-admin::button>
+                    @if ($changes > 0)
+                        <x-bs-admin::button color="primary" size="sm" aria-disabled="true" data-move-go x-on:click="$bsToast({{ Js::from(['text' => __('entries.move.save_first'), 'icon' => $saveMark, 'stay' => true, 'close' => __('admin.close')]) }})">
+                            <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" /> {{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}
+                        </x-bs-admin::button>
+                    @else
+                        <x-bs-admin::button color="primary" size="sm" wire:click="confirmMove" data-move-go>
+                            <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" wire:loading.remove wire:target="confirmMove" />
+                            <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" wire:loading wire:target="confirmMove" />
+                            <span wire:loading.remove wire:target="confirmMove">{{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}</span>
+                            <span wire:loading wire:target="confirmMove">{{ __('entries.move.btn_busy') }}</span>
+                        </x-bs-admin::button>
+                    @endif
+                @endif
+            </x-slot:footer>
+        </x-bs-admin::modal>
     @endif
 
     @if ($refusal !== null)

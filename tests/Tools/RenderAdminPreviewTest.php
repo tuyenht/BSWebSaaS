@@ -52,6 +52,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -83,6 +84,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadTrash;
+use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\UserPreferences;
@@ -101,6 +103,7 @@ use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
@@ -459,6 +462,38 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="form-off"');
     file_put_contents($dir.'/leads-form-off.html', $html);
     app(Tenancy::class)->enter(1, fn () => $contact->update(['status' => 'active']));
+    // The trial strip (board 16) on the free trial with the upgrade invitation on: 47 of the month's 50 lead emails
+    // sent («Sắp hết», info), then a cap of 47 («Đã hết», warning). The leads above that count this month (the
+    // trashed one only while its day is in this month) are read first and topped up to 47, so every day of the
+    // month renders the same two strips.
+    $admin = DB::connection('pgsql_admin');
+    $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $extra = [];
+    try {
+        $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
+        app(UpgradeInvitation::class)->set(true);
+        $setCap = fn (int $cap) => $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.form_submissions_monthly'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+        $setCap(50);
+        [$counted, $monthNo] = app(Tenancy::class)->enter(1, fn (): array => [app(TrialLeadMails::class)->thisMonth()['used'] ?? 0, app(SiteTime::class)->now()->month]);
+        expect($counted)->toBeLessThan(47);
+        $extra = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): int => $contact->submissions()->create(['data' => ['name' => "Khách {$i}"], 'name' => "Khách {$i}", 'status' => 'read'])->id, range(1, 47 - $counted)));
+        foreach (['leads-trial-near' => [50, 'near', 'bg-admin-info/10', "Đã gửi 47/50 thư báo miễn phí của tháng {$monthNo}."], 'leads-trial-out' => [47, 'out', 'bg-admin-warning/10', "Đã dùng hết 47 thư báo miễn phí của tháng {$monthNo}."]] as $name => [$cap, $kind, $tone, $title]) {
+            $setCap($cap);
+            $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/forms')->assertOk()->getContent();
+            expect(preg_match('/<div[^>]*data-state="trial-mail"[^>]*>/', $html, $strip))->toBe(1)
+                ->and($strip[0])->toContain('data-k="'.$kind.'"', $tone)
+                ->and($html)->toContain($title, 'data-plan-lock-cta');
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
+    } finally {
+        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+        $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
+        $admin->table('plans')->where('id', $trialPlan)->delete();
+        app(UpgradeInvitation::class)->set($upsellWas);
+        app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereIn('id', $extra)->delete());
+    }
 
     // Khối dùng chung: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.
     $footerBlock = app(Tenancy::class)->enter(1, function (): ContentBlock {
@@ -1941,6 +1976,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/session-expired')->assertOk()->getContent();
     file_put_contents($dir.'/error-expired.html', $html);
+    // Its states on a device that keeps unsaved text, as admin-session.js (expiredExit) shows them: the
+    // page is drawn with them hidden, so each is opened here by its `hidden` attribute alone.
+    $show = static function (string $html, array $open, array $close = []): string {
+        foreach ($open as $marker) {
+            $at = strpos($html, $marker);
+            expect($at)->not->toBeFalse();
+            $end = (int) strpos($html, '>', (int) $at);
+            $html = substr($html, 0, (int) $at).str_replace([' hidden="hidden"', ' hidden'], '', substr($html, (int) $at, $end - (int) $at)).substr($html, $end);
+        }
+        foreach ($close as $marker) {
+            $html = preg_replace('/(<[^<>]*'.preg_quote($marker, '/').'[^<>]*)>/', '$1 hidden>', $html, 1) ?? $html;
+        }
+
+        return $html;
+    };
+    $kept = $show($html, ['data-te-exit-ask', 'data-te-restore']);
+    file_put_contents($dir.'/error-expired-kept.html', $kept);
+    file_put_contents($dir.'/error-expired-ask.html', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']));
+    // the red line waits in a <template>, inserted on a failure: here it takes the template's place
+    $failed = (string) preg_replace('#<template data-te-ask-err>(.*?)</template>#s', '$1', $show($kept, ['data-te-ask'], ['data-te-login', 'data-te-exit-ask']), 1);
+    file_put_contents($dir.'/error-expired-failed.html', $failed);
+    file_put_contents($dir.'/error-expired-wiped.html', $show($html, ['data-te-open-login', 'data-te-wiped'], ['data-te-login']));
+    expect(file_get_contents($dir.'/error-expired-failed.html'))->not->toContain('data-te-ask-err')->toContain('<p class="te-werr" role="alert">')
+        ->not->toMatch('/<[^<>]*data-te-ask[ "=][^<>]*hidden/')
+        ->toMatch('/<[^<>]*data-te-login[^<>]*hidden/')
+        ->and(file_get_contents($dir.'/error-expired-wiped.html'))->not->toMatch('/<[^<>]*data-te-open-login[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-wiped[^<>]*hidden/')
+        ->and(file_get_contents($dir.'/error-expired-kept.html'))->not->toMatch('/<[^<>]*data-te-exit-ask[^<>]*hidden/')->not->toMatch('/<[^<>]*data-te-restore[ "=][^<>]*hidden/');
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/login')->assertForbidden()->getContent();
     expect($html)->toContain('data-te-page="suspended"');
@@ -2284,5 +2346,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 222);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 228);
 });

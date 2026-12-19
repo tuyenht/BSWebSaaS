@@ -144,6 +144,10 @@
     --color-info-soft: color-mix(in oklab, var(--color-info-base) 10%, transparent);
     --color-warning-soft: color-mix(in oklab, var(--color-warning-base) 10%, transparent);
     --color-danger-soft: color-mix(in oklab, var(--color-danger-base) 10%, transparent);
+    /* «Cần xem lại» (board 16, «Khách liên hệ»): the count of spam not yet looked at and the «Mới vào»
+       label, a deep amber fill under white text (5.0:1) — the same in both schemes. */
+    --color-review: #b45309;
+    --color-on-review: #ffffff;
     --color-secondary: #2f69d4;                   /* fill under white text: white 5.14:1 */
     --color-secondary-text: #2f69d4;              /* text/soft/outline · 4.65 page · 4.55 soft tint (dark step in admin-chrome) */
 
@@ -670,19 +674,19 @@ button:not(:disabled) {
 }
 
 /* Rich-editor video embed (VideoEmbed::html) — responsive 16:9 (or the 4:3 / 1:1 modifier)
-   without inline layout styles.
-   The storefront stylesheet must carry the same rule when P2 renders these bodies. */
-.video-embed {
+   without inline layout styles. Scoped to the editor's writing area: the storefront turns these
+   frames into its own click-to-load boxes and carries its own rules. */
+.jodit-wysiwyg .video-embed {
     position: relative;
     aspect-ratio: 16 / 9;
 }
-.video-embed--4x3 {
+.jodit-wysiwyg .video-embed--4x3 {
     aspect-ratio: 4 / 3;
 }
-.video-embed--1x1 {
+.jodit-wysiwyg .video-embed--1x1 {
     aspect-ratio: 1;
 }
-.video-embed iframe {
+.jodit-wysiwyg .video-embed iframe {
     width: 100%;
     height: 100%;
     border: 0;

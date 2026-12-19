@@ -317,6 +317,29 @@
     aspect-ratio: 8 / 5;
 }
 
+/* A card without a photo: the frame keeps its ratio, in the soft brand tint, with a picture glyph in the middle
+   (at the top on the overlay card, whose caption covers the lower part; that frame stays dark so its white title keeps
+   its contrast). */
+.sf-card__frame--empty {
+    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface));
+}
+
+.sf-card__nophoto {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-primary-text);
+    opacity: 0.55;
+}
+
+.sf-card--product-overlay .sf-card__nophoto {
+    align-items: flex-start;
+    padding-top: 2.5em;
+    color: var(--color-on-dark, #fff);
+}
+
 .sf-card__img {
     width: 100%;
     height: 100%;

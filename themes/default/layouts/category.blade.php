@@ -40,7 +40,7 @@
                 </nav>
             @endif
         @else
-            <p class="category__empty">{{ __('storefront.no_posts') }}</p>
+            @include('theme::partials.sf-empty-state', ['title' => __('storefront.empty_category_title'), 'text' => __('storefront.empty_category_text'), 'button' => null])
         @endif
 @if (trim((string) (($slotHtml ?? [])['after_list'] ?? '')) !== '')
         <div class="slot-band">{!! $slotHtml['after_list'] !!}</div>
