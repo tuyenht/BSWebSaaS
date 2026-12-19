@@ -40,8 +40,8 @@ final class DeleteForm
 {
     /**
      * @param  int|null  $atMost  the leads the member was shown; null: any number
-     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out, held ones in (what the list
-     *                                                            shows; for a delete in batches, the count the member was shown);
+     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out, held ones in (as the
+     *                                                            delete question counts; in batches, the count the member was shown);
      *                                                            later: its leads are being deleted in batches off the request
      *
      * @throws AuthorizationException for the system contact form, or during a support session

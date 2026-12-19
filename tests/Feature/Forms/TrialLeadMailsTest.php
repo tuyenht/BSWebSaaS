@@ -429,6 +429,34 @@ it('sends a trial website past its month\'s lead emails no held-leads email eith
     expect(tlmMails(2))->toBe(1)->and($held(2))->toBe(1)->and(tlmLeadCount(2))->toBe(2);
 });
 
+it('rings the bell once an hour for a trial\'s held leads once the month\'s lead emails are used up', function (): void {
+    Queue::fake();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+    tlmPlan(1, 1);
+    $reader = tlmMember(1);
+    $bells = fn (): int => DB::connection('pgsql_admin')->table('site_notifications')->where('site_id', 1)->where('kind', 'lead.new')->where('user_id', $reader->id)->count();
+
+    tlmPost();
+    $before = $bells();
+    tlmPost(); // held: no digest, so the bell tells of it
+    expect($bells())->toBe($before + 1)
+        ->and(app(Tenancy::class)->enter(1, fn (): int => FormSubmission::query()->where('is_held', true)->count()))->toBe(1);
+
+    tlmPost();
+    $this->travel(6)->minutes(); // the digest's mark is gone, the bell's is not
+    tlmPost();
+    expect($bells())->toBe($before + 1);
+});
+
+it('counts a released lead in the month it came in, and a held one in none', function (): void {
+    tlmPlan(1, 1);
+    tlmLeads(1, 1, now(), ['status' => 'spam', 'is_spam' => true, 'is_held' => true]);
+    expect(tlmUsedUp(1))->toBeFalse();
+
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->update(['status' => 'new', 'is_spam' => false, 'is_held' => false]));
+    expect(tlmUsedUp(1))->toBeTrue();
+});
+
 it('sends nothing from a lead notice of no website, and checks one sent at once inside its own', function (): void {
     tlmPlan(1, null, free: false); // a paid plan would send to every address
     $lead = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->create([

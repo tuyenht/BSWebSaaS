@@ -217,13 +217,17 @@ it('does not list a website with fewer than 10 leads', function (): void {
     expect(summaryTextAtMorning())->toBeNull();
 });
 
-it('does not report a website whose newest leads are in spam only because some were held past its hourly ceiling', function (): void {
-    spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+it('leaves leads held past the hourly ceiling out of the ten: they neither cause the report nor silence it', function (int $spam, bool $told): void {
+    spamLeads(1, array_fill(0, $spam + 1, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
     $admin = DB::connection('pgsql_admin');
-    $admin->table('form_submissions')->where('id', $admin->table('form_submissions')->where('site_id', 1)->max('id'))->update(['is_held' => true]);
+    $newest = $admin->table('form_submissions')->where('site_id', 1)->orderByDesc('created_at')->orderByDesc('ulid')->value('id');
+    $admin->table('form_submissions')->where('id', $newest)->update(['is_held' => true]);
 
-    expect(summaryTextAtMorning() ?? '')->not->toContain('a.test');
-});
+    expect(str_contains(summaryTextAtMorning() ?? '', 'a.test'))->toBe($told);
+})->with([
+    'nine judged spam and one held' => [9, false],
+    'ten judged spam and one held' => [10, true],
+]);
 
 it('does not repeat a website whose newest spam lead is older than the closed day', function (): void {
     spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-08 10:00:00', 'UTC'));

@@ -10,6 +10,7 @@ use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -54,33 +55,18 @@ final class LeadMailCeiling
      * who may read leads), any later one of the same channel nothing. The mark is an atomic add in the limiter's store; a
      * store that fails sends nothing (it could not promise the notice is not repeated). A website whose
      * month's lead emails are used up (TrialLeadMails, the trial) gets no digest either: its owner's mail
-     * stops; the bell is not mail and still rings.
+     * stops; the bell is not mail and still rings. It rings there for a held lead too (one past the
+     * submission ceiling): that lead is cleared with the spam after a month, so someone has to hear of it.
      */
     public static function heldBack(Form $form, FormSubmission $lead): void
     {
         $recipients = Cast::strings($form->notify_emails);
-        // One mark per website and channel: a flood on a form that mails nobody must not use up the
-        // hour's digest of the forms that do mail.
-        $channel = $recipients === [] ? 'bell' : 'mail';
-        $store = config('cache.limiter');
-        try {
-            $first = Cache::store(is_string($store) && $store !== '' ? $store : null)
-                ->add('lead-owner-digest:'.Cast::int($form->site_id).':'.$channel, 1, 3600);
-        } catch (Throwable $e) {
-            report($e);
-
-            return;
-        }
-        if (! $first) {
-            return;
-        }
-
         if ($recipients === []) {
-            Notify::holdersOf('forms.view', 'lead.new', [
-                'submission' => $lead->ulid,
-                'name' => $lead->name ?: ($lead->phone ?: ($lead->email ?: '—')),
-            ]);
+            self::ringOnce($form, $lead);
 
+            return;
+        }
+        if (! self::firstThisHour($form, 'mail')) {
             return;
         }
 
@@ -89,10 +75,12 @@ final class LeadMailCeiling
         // the hour gets its digest again soon.
         if (! app(TrialLeadMails::class)->allows($lead)) {
             try {
-                Cache::store(is_string($store) && $store !== '' ? $store : null)
-                    ->put('lead-owner-digest:'.Cast::int($form->site_id).':'.$channel, 1, 300);
+                self::marks()->put(self::mark($form, 'mail'), 1, 300);
             } catch (Throwable $e) {
                 report($e);
+            }
+            if ($lead->isHeld()) {
+                self::ringOnce($form, $lead);
             }
 
             return;
@@ -109,5 +97,44 @@ final class LeadMailCeiling
                 report($e); // best-effort: the leads themselves are kept
             }
         });
+    }
+
+    /** One bell notice of the hour's first held-back lead, to everyone who may read leads. */
+    private static function ringOnce(Form $form, FormSubmission $lead): void
+    {
+        if (! self::firstThisHour($form, 'bell')) {
+            return;
+        }
+        Notify::holdersOf('forms.view', 'lead.new', [
+            'submission' => $lead->ulid,
+            'name' => $lead->name ?: ($lead->phone ?: ($lead->email ?: '—')),
+        ]);
+    }
+
+    /**
+     * True once an hour per website and channel, so a flood on a form that mails nobody never uses up the
+     * digest of the forms that do mail; false when the store fails (nothing is sent then).
+     */
+    private static function firstThisHour(Form $form, string $channel): bool
+    {
+        try {
+            return self::marks()->add(self::mark($form, $channel), 1, 3600);
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    private static function mark(Form $form, string $channel): string
+    {
+        return 'lead-owner-digest:'.Cast::int($form->site_id).':'.$channel;
+    }
+
+    private static function marks(): Repository
+    {
+        $store = config('cache.limiter');
+
+        return Cache::store(is_string($store) && $store !== '' ? $store : null);
     }
 }
