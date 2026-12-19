@@ -12,13 +12,14 @@ globalThis.document = dom.window.document;
 const went = [];
 window.Livewire = { navigate: (url) => went.push(url) };
 const { consentLeave } = await import('../../resources/js/admin-consent-notice.js');
+const { guardLeave } = await import('../../resources/js/admin-leave.js');
 
 const PREVIEW = 'https://a.test/admin/settings/integrations/consent-preview?locale=vi';
 const tick = () => new Promise((r) => setTimeout(r, 0));
 let last = null;
 
 // The block with one field. `wire` stands for Livewire's: the form's words now, those of the last good
-// answer, and commits that the test answers itself (done: the words it carried come back; fail).
+// answer, and sends (a commit, keepDrafts()) that the test answers itself (done: the words it carried come back; fail).
 function block({ published = '' } = {}) {
     last?.destroy();
     went.length = 0;
@@ -29,31 +30,33 @@ function block({ published = '' } = {}) {
     const sends = [];
     const s = { words: published, answered: published };
     const draw = () => span.setAttribute('data-cn-dirty', s.answered.trim() === published ? '0' : '1');
+    const send = (name) => {
+        calls.push(name);
+
+        return new Promise((resolve, reject) => {
+            const carried = s.words;
+            sends.push({
+                done: async () => {
+                    s.answered = carried;
+                    draw();
+                    resolve();
+                    await tick();
+                },
+                fail: async () => {
+                    reject({ status: 500 });
+                    await tick();
+                },
+            });
+        });
+    };
     const wire = {
         $dirty: (name) => {
             assert.equal(name, 'text');
 
             return s.words !== s.answered;
         },
-        $commit: () => {
-            calls.push('$commit');
-
-            return new Promise((resolve, reject) => {
-                const carried = s.words;
-                sends.push({
-                    done: async () => {
-                        s.answered = carried;
-                        draw();
-                        resolve();
-                        await tick();
-                    },
-                    fail: async () => {
-                        reject({ status: 500 });
-                        await tick();
-                    },
-                });
-            });
-        },
+        $commit: () => send('$commit'),
+        keepDrafts: () => send('keepDrafts'),
         discard: async () => {
             calls.push('discard');
             s.words = s.answered = published;
@@ -91,8 +94,8 @@ function closing() {
     return e.defaultPrevented;
 }
 
-/** A click on the preview link, with window.open recorded: what it opened and whether the link itself ran. */
-function preview({ blocked = false } = {}) {
+/** A click on the preview link (type auxclick: with another button), with window.open recorded: what it opened and whether the link itself ran. */
+function preview({ blocked = false, type = 'click', button = 0 } = {}) {
     const opened = [];
     window.open = (...args) => {
         const tab = { args, opener: window, url: null, closed: false, location: { replace: (u) => (tab.url = u) }, close: () => (tab.closed = true) };
@@ -106,8 +109,8 @@ function preview({ blocked = false } = {}) {
         plain = !e.defaultPrevented;
         e.preventDefault();
     };
-    document.addEventListener('click', end, { once: true });
-    document.getElementById('word').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    document.addEventListener(type, end, { once: true });
+    document.getElementById('word').dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, button }));
 
     return { opened, plain };
 }
@@ -175,7 +178,7 @@ test('words typed while a send is on its way stay unsent when it comes back', as
     await b.sends[0].done();
     assert.equal(closing(), true);
     assert.equal(preview().plain, false, 'the preview sends them first too');
-    assert.deepEqual(b.calls, ['$commit', '$commit']);
+    assert.deepEqual(b.calls, ['$commit', 'keepDrafts']);
 });
 
 test('a second click on a link while the first one waits asks once', async () => {
@@ -188,7 +191,7 @@ test('a second click on a link while the first one waits asks once', async () =>
     assert.equal(b.asked.length, 1);
 });
 
-test('the preview is a plain link when every word is sent', () => {
+test('the preview is a plain link when nothing is changed', () => {
     const b = block();
     const { opened, plain } = preview();
     assert.equal(plain, true);
@@ -202,11 +205,37 @@ test('the preview with unsent words opens its tab in the click, cut from this pa
     const { opened, plain } = preview();
     assert.equal(plain, false);
     assert.equal(opened.length, 1, 'opened inside the click');
-    assert.equal(opened[0].opener, null);
+    // never assert.equal on a window: when red it prints the whole jsdom window and eats the memory
+    assert.ok(opened[0].opener === null);
     assert.equal(opened[0].url, null, 'not before the words are sent');
     await b.sends[0].done();
     assert.equal(opened[0].url, PREVIEW);
     assert.equal(opened[0].closed, false);
+});
+
+test('changed words sent long ago are kept again before the preview loads: a draft expires, or another tab replaces it', async () => {
+    const b = block();
+    b.type('mới');
+    b.c.$wire.$commit();
+    await b.sends[0].done();
+    const { opened, plain } = preview();
+    assert.equal(plain, false);
+    assert.deepEqual(b.calls, ['$commit', 'keepDrafts']);
+    assert.equal(opened[0].url, null);
+    await b.sends[1].done();
+    assert.equal(opened[0].url, PREVIEW);
+});
+
+test('a middle click on the preview waits for the words too; a right click is left to the browser', async () => {
+    const b = block();
+    b.type('mới');
+    assert.equal(preview({ type: 'auxclick', button: 2 }).plain, true);
+    assert.deepEqual(b.calls, []);
+    const { opened, plain } = preview({ type: 'auxclick', button: 1 });
+    assert.equal(plain, false);
+    assert.equal(opened.length, 1);
+    await b.sends[0].done();
+    assert.equal(opened[0].url, PREVIEW);
 });
 
 test('the preview opens nothing when the words could not be sent, and they stay guarded', async () => {
@@ -225,6 +254,79 @@ test('a browser that blocks the empty tab still gets the preview after the send,
     const { opened } = preview({ blocked: true });
     await b.sends[0].done();
     assert.deepEqual(opened.map((t) => t.args), [['', '_blank'], [PREVIEW, '_blank', 'noopener']]);
+});
+
+// The page around the block guards its own words too: `page.on` while they are unsaved, page.asked the
+// go() of each question it put. window.Livewire.navigate() sends the event again, as Livewire's does, and
+// `through` holds what no guard stopped.
+async function withPage(run, { pageFirst = false } = {}) {
+    const page = { on: true, asked: [] };
+    const guard = () => guardLeave({ dirty: () => page.on, ask: (go) => page.asked.push(go) });
+    const before = window.Livewire.navigate;
+    const through = [];
+    window.Livewire.navigate = (url) => {
+        if (document.dispatchEvent(new window.CustomEvent('livewire:navigate', { cancelable: true, detail: { url: new URL(url), history: false } }))) {
+            through.push(url);
+        }
+    };
+    let off = pageFirst ? guard() : null;
+    const b = block();
+    off ??= guard();
+    b.type('mới');
+    b.c.$wire.$commit();
+    await b.sends[0].done();
+    try {
+        await run({ b, page, through });
+    } finally {
+        off();
+        window.Livewire.navigate = before;
+    }
+}
+
+test('the page and the block both unsaved: one question at a time, and the page is left after both', async () => {
+    await withPage(async ({ b, page, through }) => {
+        assert.equal(await navigate(), false);
+        assert.deepEqual([b.asked.length, page.asked.length], [1, 0], '«Ở lại» in the first: the second is never asked');
+        b.answer(true);
+        await navigate();
+        assert.deepEqual([b.asked.length, page.asked.length], [2, 1]);
+        assert.deepEqual(through, []);
+        page.on = false;
+        page.asked[0]();
+        assert.deepEqual(through, ['https://a.test/admin/posts']);
+        assert.equal(closing(), false);
+    });
+});
+
+test('«Bỏ thay đổi» in the block, «Ở lại» on the page: the block still guards what is typed next', async () => {
+    await withPage(async ({ b, page, through }) => {
+        b.answer(true);
+        await navigate();
+        assert.equal(page.asked.length, 1); // and left unanswered: the page stays open
+        page.on = false;
+        b.type('gõ thêm');
+        assert.equal(closing(), true);
+        b.answer(false);
+        assert.equal(await navigate(), false);
+        await b.sends[1].done();
+        assert.equal(b.asked.length, 2);
+        assert.deepEqual(through, []);
+    });
+});
+
+test('the page asked first, «Ở lại» in the block: the page still guards what is typed next', async () => {
+    await withPage(async ({ b, page, through }) => {
+        await navigate();
+        assert.deepEqual([b.asked.length, page.asked.length], [0, 1]);
+        page.on = false;
+        page.asked[0]();
+        await tick();
+        assert.equal(b.asked.length, 1); // «Ở lại»
+        page.on = true;
+        await navigate();
+        assert.deepEqual([b.asked.length, page.asked.length], [1, 2]);
+        assert.deepEqual(through, []);
+    }, { pageFirst: true });
 });
 
 test('taken off with the page: neither the guard nor the preview listens any more', async () => {

@@ -142,6 +142,36 @@ function cnsetRows(): array
     return DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->orderBy('id')->get(['locale', 'version', 'text'])->all();
 }
 
+/** From here on every request is a support session: platform staff signed in as $admin. */
+function cnsetSupport(User $admin): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($admin);
+    app(SupportSession::class)->start($admin, $admin, 1, 'Kiểm tra', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware: hand each one this session, as StartSession does
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+}
+
+/** The opening tag of the element with $id. */
+function cnsetTag(string $html, string $id): string
+{
+    return preg_match('/<[a-z]+\s[^>]*\bid="'.preg_quote($id, '/').'"(?:[^>"]|"[^"]*")*>/', $html, $m) === 1 ? $m[0] : '';
+}
+
+/** @return array<string, string|null> the titles of the member's kept drafts, by language */
+function cnsetDraftTitles(): array
+{
+    return array_map(
+        fn (string $locale): ?string => app(ConsentNoticeDraft::class)->get($locale)['title'] ?? null,
+        ['vi' => 'vi', 'en' => 'en'],
+    );
+}
+
 it('is part of «Tích hợp & theo dõi» and needs settings.manage', function (): void {
     $admin = cnsetAdmin();
     app(Tenancy::class)->enter(1, function () use ($admin): void {
@@ -939,16 +969,7 @@ it('takes the charge back when the transaction that holds it is rolled back', fu
 it('refuses publishing, the privacy page and the AI to a support session', function (): void {
     cnsetEnglish();
     $admin = cnsetAdmin();
-    $session = app('session')->driver();
-    request()->setLaravelSession($session);
-    auth()->login($admin);
-    app(SupportSession::class)->start($admin, $admin, 1, 'Kiểm tra', now()->addMinutes(30));
-    // Livewire's test requests skip the middleware: hand each one this session, as StartSession does
-    app()->rebinding('request', function ($app, Request $request) use ($session): void {
-        if (! $request->hasSession()) {
-            $request->setLaravelSession($session);
-        }
-    });
+    cnsetSupport($admin);
     cnsetOpen($admin, function (Testable $c): void {
         $c->set('text.vi.title', 'Chữ mới')->call('publish')->assertForbidden();
     });
@@ -974,4 +995,147 @@ it('keeps its queries flat whatever the number of versions', function (): void {
     $many = cnsetOpen($admin, fn (Testable $c) => countQueries(fn () => $c->call('selectTab', 'en')));
     expect($many)->toBeLessThanOrEqual($one + 1)   // + the count of the older versions
         ->and($many)->toBeLessThanOrEqual(12);
+});
+
+it('holds every field still while an answer that rewrites the words is on its way', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        foreach (['vi', 'en'] as $tab) {
+            $html = $c->call('selectTab', $tab)->html();
+            foreach (array_keys(ConsentNoticeSettings::FIELDS) as $part) {
+                expect(cnsetTag($html, 'cn-'.$part))
+                    ->toContain('wire:model.live.blur="text.'.$tab.'.'.$part.'"')
+                    ->toContain('wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"');
+            }
+        }
+    });
+});
+
+it('keeps the drafts of every changed language again for the preview, after they expired or another tab replaced them', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c) use ($admin): void {
+        $c->set('text.vi.title', 'Chữ của tôi')->set('text.en.title', 'My words');
+        $this->travel(ConsentNoticeDraft::TTL + 1)->seconds();
+        expect(cnsetDraftTitles())->toBe(['vi' => null, 'en' => null]);
+        $c->call('keepDrafts');
+        expect(cnsetDraftTitles())->toBe(['vi' => 'Chữ của tôi', 'en' => 'My words']);
+
+        // a second tab of the same member
+        Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)->set('text.vi.title', 'Chữ ở thẻ kia')->set('text.en.title', '');
+        expect(cnsetDraftTitles())->toBe(['vi' => 'Chữ ở thẻ kia', 'en' => null]);
+        $c->call('keepDrafts');
+        expect(cnsetDraftTitles())->toBe(['vi' => 'Chữ của tôi', 'en' => 'My words']);
+    });
+});
+
+it('leaves the other tab\'s draft of a language this one did not change', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, function (Testable $c) use ($admin): void {
+        $c->set('text.vi.title', 'Chữ của tôi');
+        Livewire::actingAs($admin)->test(ConsentNoticeSettings::class)->set('text.en.title', 'Other tab');
+        $c->call('keepDrafts');
+        expect(cnsetDraftTitles())->toBe(['vi' => 'Chữ của tôi', 'en' => 'Other tab']);
+    });
+});
+
+it('keeps the words for a reload from a refused publish on, however long ago they were typed', function (string $why): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($why, $me, $other): void {
+        $c->set('text.vi.title', 'Chữ của tôi')->set('text.en.title', 'My words');
+        $this->travel(ConsentNoticeDraft::TTL + 1)->seconds();
+        if ($why === 'a language switched off') {
+            SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
+            app(SiteLanguages::class)->forget();
+            $c->call('publish')->assertSee('Tải lại trang trong vòng 10 phút');
+        } else {
+            cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Chữ của Ngọc']]);
+            $c->call('publish')->assertSee('vừa xuất bản bản 2 lúc');
+        }
+        expect(cnsetDraftTitles()['vi'])->toBe('Chữ của tôi');
+    });
+    cnsetOpen($me, fn (Testable $c) => $c->assertSet('text.vi.title', 'Chữ của tôi'));
+})->with(['a language switched off', 'another publish first']);
+
+it('neither writes nor drops the member\'s drafts in a support session', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($admin, fn (Testable $c) => $c->set('text.vi.title', 'Chữ của thành viên')->set('text.en.title', 'Same words'));
+    // opening would stand the drafts on these: the English one reads as no longer changed
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.body', 'Thân bài của Ngọc')->set('text.en.title', 'Same words')->call('publish')->assertHasNoErrors());
+    $held = fn (): array => array_map(fn (string $l): ?array => app(ConsentNoticeDraft::class)->held($l), ['vi', 'en']);
+    $before = app(Tenancy::class)->enter(1, function () use ($admin, $held): array {
+        test()->actingAs($admin);
+
+        return $held();
+    });
+    expect($before[0]['text']['title'] ?? null)->toBe('Chữ của thành viên')->and($before[1]['text']['title'] ?? null)->toBe('Same words');
+
+    cnsetSupport($admin);
+    cnsetOpen($admin, function (Testable $c) use ($held, $before): void {
+        expect($held())->toBe($before, 'opening');
+        $c->set('text.vi.title', 'Chữ của nhân viên')->assertSet('text.vi.title', 'Chữ của nhân viên');
+        expect($held())->toBe($before, 'typing');
+        foreach (['keepDrafts', 'reloadLatest', 'discard'] as $action) {
+            $c->call($action);
+            expect($held())->toBe($before, $action);
+        }
+    });
+});
+
+it('names the newest published version after «Tải lại bản mới nhất», also when it is newer than the one the conflict named', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->assertSee('vừa xuất bản bản 2 lúc');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v3']]);
+        $c->call('reloadLatest')->assertSet('conflict', null);
+        expect($c->get('done'))->toStartWith('Bản 3 · ')->toEndWith(' · Trần Thị Bích Ngọc');
+        $c->set('text.vi.title', 'Tiêu đề khác')->assertSet('done', '');
+    });
+});
+
+it('moves between the language tabs by keyboard, one of them in the tab order, and names the panel by the open one', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        foreach (['vi' => 'en', 'en' => 'vi'] as $open => $closed) {
+            $html = $c->call('selectTab', $open)->html();
+            expect(cnsetTag($html, 'cn-tab-'.$open))->toContain('aria-selected="true"')->toContain('tabindex="0"')
+                ->and(cnsetTag($html, 'cn-tab-'.$closed))->toContain('aria-selected="false"')->toContain('tabindex="-1"')
+                ->and(cnsetTag($html, 'cn-panel'))->toContain('aria-labelledby="cn-tab-'.$open.'"');
+        }
+        expect($html)->toMatch('/role="tablist"(?:[^>"]|"[^"]*")*x-on:keydown="[^"]*ArrowLeft[^"]*ArrowRight[^"]*Home[^"]*End/');
+    });
+});
+
+it('keeps one AI button, focusable, while it works: never taken off the page', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $ready = cnsetTag($c->call('selectTab', 'en')->html(), 'cn-ai');
+        expect($ready)->toStartWith('<button')
+            ->toContain('$wire.translate()')->toContain('x-bind:aria-busy')->toContain('x-bind:aria-disabled')
+            ->not->toContain('wire:loading.remove')->not->toContain(' aria-disabled="true"')->not->toContain('data-cn-locked aria-disabled');
+        expect($c->html())->toContain('Đang dịch…');
+    });
+    config(['ai.providers.anthropic.key' => null]);
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        expect(cnsetTag($c->call('selectTab', 'en')->html(), 'cn-ai'))
+            ->toContain('data-cn-locked aria-disabled="true" aria-describedby="cn-ai-why"');
+    });
+});
+
+it('charges nothing for an answer that holds only the spaces of any keyboard', function (): void {
+    cnsetEnglish();
+    cnsetAi(fn (array $texts): array => ['translations' => ["\u{00A0}\u{3000}"]]);
+    cnsetOpen(cnsetAdmin(), fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+        ->assertSet('text.en.title', '')
+        ->assertSet('aiNote', 'Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.'));
+    expect(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
 });

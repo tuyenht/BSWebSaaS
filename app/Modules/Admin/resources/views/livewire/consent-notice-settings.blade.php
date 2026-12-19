@@ -60,10 +60,11 @@
             @endif
 
             @if ($multi)
-                <div class="mt-2 flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="{{ __('admin.int.cn.title') }}">
+                <div class="mt-2 flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="{{ __('admin.int.cn.title') }}"
+                     x-on:keydown="if (! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; const t = [...$el.querySelectorAll('[role=tab]')], i = t.indexOf(document.activeElement); if (i < 0) return; const k = $event.key, n = k === 'Home' ? 0 : k === 'End' ? t.length - 1 : (i + (k === 'ArrowRight' ? 1 : -1) + t.length) % t.length; $event.preventDefault(); t[n].focus(); t[n].click()">
                     @foreach ($langs as $l)
-                        <button type="button" role="tab" wire:key="cn-tab-{{ $l }}" wire:click="selectTab(@js($l))"
-                                aria-selected="{{ $l === $tab ? 'true' : 'false' }}" aria-controls="cn-panel"
+                        <button type="button" role="tab" id="cn-tab-{{ $l }}" wire:key="cn-tab-{{ $l }}" wire:click="selectTab(@js($l))"
+                                aria-selected="{{ $l === $tab ? 'true' : 'false' }}" tabindex="{{ $l === $tab ? '0' : '-1' }}" aria-controls="cn-panel"
                                 class="hit-area relative -mb-px inline-flex min-h-control items-center border-b-2 px-3.5 text-caption font-semibold {{ $l === $tab ? 'border-primary-text text-primary-text' : 'border-transparent text-text-muted hover:text-text' }}">
                             {{ Locales::label($l) }}
                             @if (in_array($l, $dirty, true))
@@ -78,16 +79,20 @@
                 @endif
             @endif
 
-            <div id="cn-panel" @if ($multi) role="tabpanel" @endif wire:key="cn-panel-{{ $tab }}">
+            <div id="cn-panel" @if ($multi) role="tabpanel" aria-labelledby="cn-tab-{{ $tab }}" @endif wire:key="cn-panel-{{ $tab }}">
+                {{-- the five fields are read-only while an answer that rewrites their words is on its way: words typed
+                     meanwhile would be replaced by it --}}
                 @foreach (['title', 'body'] as $part)
                     @php($key = 'text.'.$tab.'.'.$part)
                     <label for="cn-{{ $part }}" class="{{ $lab }}">{{ __('admin.int.cn.f_'.$part) }}</label>
                     @if ($part === 'body')
                         <textarea id="cn-{{ $part }}" rows="4" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}"
+                                  wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                   class="field min-h-24 w-full rounded-md border bg-surface px-3 py-2.5 leading-normal {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                   @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif></textarea>
                     @else
                         <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                               wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                class="field w-full rounded-md border bg-surface px-3 {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif>
                     @endif
@@ -118,6 +123,7 @@
                             <div class="min-w-0">
                                 <label for="cn-{{ $part }}" class="sr-only">{{ __('admin.int.cn.f_'.$part) }}</label>
                                 <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                                       wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                        class="field w-full rounded-md border bg-surface px-3 {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                        @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif>
                             </div>
@@ -136,15 +142,16 @@
                     <x-bs-admin::icon name="ri-eye" class="{{ $small }}" />{{ __('admin.int.cn.preview') }}
                 </a>
                 @if ($multi && $tab !== $langs[0])
-                    @php($aiWhy = $ai === null ? null : 'cn-ai-why')
-                    <button type="button" wire:loading.remove wire:target="translate"
-                            class="{{ $ai === null ? $btnOutline : $btnLocked }}"
-                            @if ($ai === null) wire:click="translate" @else aria-disabled="true" aria-describedby="{{ $aiWhy }}" @endif>
-                        <x-bs-admin::icon :name="$ai === 'quota' ? 'ri-lock' : 'ri-translate-2'" class="{{ $small }}" />{{ __('admin.int.cn.ai', ['lang' => $sourceName]) }}
+                    {{-- one button in every state (focus kept while the AI works): busy or locked, a click does nothing --}}
+                    <button type="button" id="cn-ai" wire:key="cn-ai" x-data="{ busy: false }"
+                            class="{{ $ai === null ? $btnOutline : $btnLocked }} group/ai aria-busy:cursor-not-allowed aria-busy:border-border aria-busy:bg-surface-muted aria-busy:text-text-muted"
+                            @if ($ai !== null) data-cn-locked aria-disabled="true" aria-describedby="cn-ai-why" @endif
+                            x-bind:aria-busy="busy ? 'true' : null"
+                            x-bind:aria-disabled="busy || $el.hasAttribute('data-cn-locked') ? 'true' : null"
+                            x-on:click="if (busy || $el.hasAttribute('data-cn-locked')) return; busy = true; $wire.translate().catch(() => {}).finally(() => busy = false)">
+                        <span class="contents group-aria-busy/ai:hidden"><x-bs-admin::icon :name="$ai === 'quota' ? 'ri-lock' : 'ri-translate-2'" class="{{ $small }}" />{{ __('admin.int.cn.ai', ['lang' => $sourceName]) }}</span>
+                        <span class="hidden group-aria-busy/ai:contents"><x-bs-admin::icon name="ri-loader-4" class="{{ $small }}" />{{ __('admin.int.cn.ai_busy') }}</span>
                     </button>
-                    <span wire:loading.flex wire:target="translate" class="{{ $btnLocked }}" aria-disabled="true" aria-busy="true">
-                        <x-bs-admin::icon name="ri-loader-4" class="{{ $small }}" />{{ __('admin.int.cn.ai_busy') }}
-                    </span>
                 @endif
                 {{-- one button in both states (focus kept across the redraw): locked, it points at the one line that
                      says why (board 5b): nothing changed, or a colleague's publish to reload first. A click first
@@ -192,9 +199,7 @@
             <div class="{{ $ver }}">
                 @forelse ($versions as $i => $v)
                     <div class="{{ $verRow }}" wire:key="cn-ver-{{ $v['version'] }}">
-                        <span>{{ $v['author'] !== ''
-                            ? __('admin.int.cn.ver_row', ['n' => $v['version'], 'when' => $v['when'], 'author' => $v['author']])
-                            : __('admin.int.cn.ver_row_anon', ['n' => $v['version'], 'when' => $v['when']]) }}</span>
+                        <span>{{ $v['line'] }}</span>
                         @if ($i === 0)
                             <span class="{{ $pill }}">{{ __('admin.int.cn.ver_in_use') }}</span>
                         @else

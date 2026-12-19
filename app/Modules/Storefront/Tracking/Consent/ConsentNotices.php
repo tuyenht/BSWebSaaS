@@ -491,7 +491,7 @@ final class ConsentNotices
     }
 
     /**
-     * $own's non-blank parts laid over $default.
+     * $own's non-blank parts laid over $default (a part of spaces only, of any keyboard, is blank).
      *
      * @param  array<string, string>  $default
      * @param  array<mixed>  $own
@@ -501,7 +501,7 @@ final class ConsentNotices
     {
         foreach (self::PARTS as $part) {
             $value = $own[$part] ?? null;
-            if (is_string($value) && trim($value) !== '') {
+            if (is_string($value) && mb_trim($value) !== '') {
                 $default[$part] = $value;
             }
         }

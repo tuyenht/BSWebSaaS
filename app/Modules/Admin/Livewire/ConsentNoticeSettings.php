@@ -52,10 +52,11 @@ use Throwable;
  * colleague's name, and nothing is published until «Tải lại bản mới nhất». The typed words and their
  * base are also the member's draft (ConsentNoticeDraft, for the preview and a fresh open) until
  * published. A blank field is valid: the bar shows the platform's words for it. Every request needs
- * settings.manage (boot()); publishing, the privacy page and the AI are refused to a support session
- * (read only). Publishing names the number the member confirmed: another publish meanwhile is refused
- * with its author and time, the typed words kept; with nothing changed it is refused and its button
- * marked locked (still one focusable button: a click first sends the field just typed in).
+ * settings.manage (boot()); publishing, the privacy page and the AI are refused to a support session,
+ * which neither writes nor drops the member's drafts either (read only). Publishing names the number the
+ * member confirmed: another publish meanwhile is refused with its author and time, the typed words kept;
+ * with nothing changed it is refused and its button marked locked (still one focusable button: a click
+ * first sends the field just typed in).
  */
 final class ConsentNoticeSettings extends Component
 {
@@ -193,6 +194,21 @@ final class ConsentNoticeSettings extends Component
         $this->recount();
     }
 
+    /**
+     * «Xem trước trên website» with something changed: the drafts of every changed language are kept again
+     * before the preview reads them, as a draft expires (ConsentNoticeDraft::TTL) and is one per member,
+     * so another tab may have replaced or dropped it. A language this form did not change is left alone.
+     */
+    #[Authorize('settings.manage')]
+    public function keepDrafts(): void
+    {
+        foreach ($this->langs as $locale) {
+            if ($this->changed($locale)) {
+                $this->keepDraft($locale);
+            }
+        }
+    }
+
     /** The website's privacy page, saved on choice (SetConsentPolicyPage: only a page every visitor can open). */
     public function updatedPolicy(mixed $value): void
     {
@@ -227,7 +243,8 @@ final class ConsentNoticeSettings extends Component
      * with its reason), while a colleague's publish is in the way (shown until «Tải lại bản mới nhất»),
      * when a field is too long (the first one gets the focus), when another publish came first (its
      * author and time shown), or when the website refuses it otherwise (a language switched off
-     * meanwhile: a plain line). The typed words stay in every refusal.
+     * meanwhile: a plain line). The typed words stay in every refusal, and the last two keep the drafts
+     * again, as they tell the member to reload.
      */
     #[Authorize('settings.manage')]
     public function publish(): void
@@ -270,11 +287,13 @@ final class ConsentNoticeSettings extends Component
             $version = app(ConsentNotices::class)->publishAll($byLocale, $this->next);
         } catch (ConsentNoticeConflict $e) {
             $this->conflict = ['version' => $e->version, 'time' => $this->clock($e->at), 'author' => $e->author ?? ''];
+            $this->keepDrafts();
 
             return;
         } catch (InvalidArgumentException $e) {
             report($e);
             $this->failed = Cast::string(__('admin.int.cn.publish_failed'));
+            $this->keepDrafts();
 
             return;
         }
@@ -285,7 +304,8 @@ final class ConsentNoticeSettings extends Component
     /**
      * «Tải lại bản mới nhất»: the newest words and number under the typed ones. A part the member changed
      * keeps the words typed, now over the newest published ones (the member was told about the colleague's
-     * publish); every other part takes the newest words.
+     * publish); every other part takes the newest words. The newest version is named: it may be newer than
+     * the one the conflict named.
      */
     #[Authorize('settings.manage')]
     public function reloadLatest(): void
@@ -305,6 +325,8 @@ final class ConsentNoticeSettings extends Component
             $this->keepDraft($locale);
         }
         $this->recount();
+        $last = app(ConsentNotices::class)->versions(1)[0] ?? null;
+        $this->done = $last === null ? '' : $this->versionLine($last['version'], $this->stamp($last['published_at']), $last['author'] ?? '');
     }
 
     /** «Bỏ thay đổi» of the leave dialog: the newest published words back, the drafts dropped. */
@@ -312,9 +334,8 @@ final class ConsentNoticeSettings extends Component
     public function discard(): void
     {
         $this->base = $this->text = $this->readNewest();
-        $drafts = app(ConsentNoticeDraft::class);
         foreach ($this->langs as $locale) {
-            $drafts->forget($locale);
+            $this->keepDraft($locale);   // nothing changed any more: dropped
         }
         $this->resetErrorBag();
         $this->conflict = null;
@@ -386,7 +407,7 @@ final class ConsentNoticeSettings extends Component
         }
         $rows = [];
         foreach ($versions as $v) {
-            $rows[] = ['version' => $v['version'], 'when' => $this->stamp($v['published_at']), 'author' => $v['author'] ?? ''];
+            $rows[] = ['version' => $v['version'], 'line' => $this->versionLine($v['version'], $this->stamp($v['published_at']), $v['author'] ?? '')];
         }
 
         return view('admin::livewire.consent-notice-settings', [
@@ -538,9 +559,15 @@ final class ConsentNoticeSettings extends Component
         return false;
     }
 
-    /** The member's draft of $locale: the typed words with their base while something is changed, else none. */
+    /**
+     * The member's draft of $locale: the typed words with their base while something is changed, else none.
+     * The only place a draft is written or dropped; a support session leaves the member's as it is.
+     */
     private function keepDraft(string $locale): void
     {
+        if (app(SupportSession::class)->active()) {
+            return;
+        }
         $drafts = app(ConsentNoticeDraft::class);
         if (! $this->changed($locale)) {
             $drafts->forget($locale);
@@ -569,6 +596,14 @@ final class ConsentNoticeSettings extends Component
     private static function isWords(mixed $value): bool
     {
         return is_array($value) && array_all($value, fn (mixed $v, int|string $k): bool => is_string($k) && is_string($v));
+    }
+
+    /** «Bản 3 · 12/12/2026 21:40 · Nguyễn Văn An», without the name when none is recorded. */
+    private function versionLine(string $version, string $when, string $author): string
+    {
+        return Cast::string($author !== ''
+            ? __('admin.int.cn.ver_row', ['n' => $version, 'when' => $when, 'author' => $author])
+            : __('admin.int.cn.ver_row_anon', ['n' => $version, 'when' => $when]));
     }
 
     /** «12/12/2026 21:40» in the website's timezone. */

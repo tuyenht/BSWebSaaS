@@ -1,5 +1,8 @@
 // «Thông báo cookie» (Cài đặt › Tích hợp, board c-dong-y-cookie 5 and 5b-4): no typed word is lost
-// on the way out of the screen, and the preview never shows older words than the form.
+// on the way out of the screen by a link, closing the tab or reloading, and the preview never shows
+// older words than the form. Back and forward through the history ask nothing, on this screen as on
+// every other (guardLeave): words the server has are in the member's draft for ten minutes, words not
+// yet sent are lost.
 //
 // Words are in one of two places. On the server: each redraw says which languages are changed (the
 // [data-cn-dirty] span, with the sentence naming them). Still in the browser: typed, but not carried by
@@ -12,9 +15,11 @@
 //    (the focused button, also Esc) keeps them. Closing the tab or reloading asks the browser's own
 //    question.
 //  - «Xem trước trên website» ([data-cn-preview]): a plain link to the page that draws the member's
-//    draft. With unsent words its tab opens empty inside the click (a later one would be blocked), cut
-//    from this page, and goes to the preview once the words are sent; a send that fails closes it and
-//    leaves the words in the fields.
+//    draft. With anything changed its tab opens empty inside the click (a later one would be blocked),
+//    cut from this page, and goes to the preview once keepDrafts() has carried the unsent words and kept
+//    the drafts of every changed language again (a draft expires, and another tab of the same member
+//    replaces it); a send that fails closes it and leaves the words in the fields. A middle click
+//    (auxclick) is handled the same.
 import { guardLeave } from './admin-leave.js';
 
 export function consentLeave(cfg) {
@@ -65,7 +70,8 @@ export function consentLeave(cfg) {
 
             onClick = (e) => {
                 const link = e.target.closest?.('[data-cn-preview]');
-                if (!link || e.defaultPrevented || !unsent()) {
+                const other = e.type === 'auxclick' && e.button !== 1; // a right click: the browser's menu
+                if (!link || other || e.defaultPrevented || !dirty()) {
                     return;
                 }
                 e.preventDefault();
@@ -74,17 +80,19 @@ export function consentLeave(cfg) {
                 if (tab) {
                     tab.opener = null;
                 }
-                wire.$commit().then(
+                wire.keepDrafts().then(
                     () => (tab ? tab.location.replace(url) : window.open(url, '_blank', 'noopener')),
                     () => tab?.close(),
                 );
             };
             block = root.closest('[wire\\:id]');
             block?.addEventListener('click', onClick);
+            block?.addEventListener('auxclick', onClick);
         },
         destroy() {
             off?.();
             block?.removeEventListener('click', onClick);
+            block?.removeEventListener('auxclick', onClick);
         },
     };
 }

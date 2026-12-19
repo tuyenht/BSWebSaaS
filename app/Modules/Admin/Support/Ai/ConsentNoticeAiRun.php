@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
@@ -93,8 +94,9 @@ final readonly class ConsentNoticeAiRun
             $out = [];
             foreach ($parts as $i => $part) {
                 $answer = $answers[$i] ?? null;
-                if (is_string($answer) && trim($answer) !== '') {
-                    $out[$part] = trim($answer);
+                $answer = is_string($answer) ? ConsentNoticeWords::trim($answer) : '';
+                if ($answer !== '') {
+                    $out[$part] = $answer;
                 }
             }
             if ($out === []) {

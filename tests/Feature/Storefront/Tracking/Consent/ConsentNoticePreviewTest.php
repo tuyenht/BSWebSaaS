@@ -158,6 +158,15 @@ it('draws the home page with the bar in the unsaved words of the language asked 
     cnpPreview($this, $manager, 'fr')->assertNotFound();
 });
 
+it('reads a draft part holding only the spaces of any keyboard as blank, as publishing does', function (string $space): void {
+    $manager = cnpManager();
+    cnpDrafts($manager, 1, fn (ConsentNoticeDraft $drafts) => $drafts->put('vi', ['title' => $space, 'body' => $space.'Câu riêng'.$space]));
+
+    $html = (string) cnpPreview($this, $manager)->assertOk()->getContent();
+    expect($html)->toContain(e(__('storefront.cookie.title', [], 'vi')))
+        ->toContain('Câu riêng')->not->toContain($space.'Câu riêng')->not->toContain('Câu riêng'.$space);
+})->with(['no-break' => ["\u{00A0}"], 'ideographic' => ["\u{3000}"]]);
+
 it('records no choice and sets no cookie for a preview, and the website refuses a choice made under it', function (): void {
     $manager = cnpManager();
     cnpDrafts($manager, 1, fn (ConsentNoticeDraft $drafts) => $drafts->put('vi', ['title' => 'Bản nháp']));
