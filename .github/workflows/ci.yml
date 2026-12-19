@@ -442,6 +442,10 @@ jobs:
       - name: JS unit tests (tree drag rule)
         run: node --test 'tests/js/*.test.mjs'
 
+      # The Claude Code hooks (.claude/hooks/): which commands they stop and which they let through. Pure Node.
+      - name: Claude Code hook tests
+        run: node --test '.claude/hooks/*.test.mjs'
+
       # The media Worker (deploy/media-worker/, deployed apart with wrangler): what the file host serves,
       # its safety headers and the legacy-folder 301s. Pure Node, no deps.
       - name: Media Worker unit tests
@@ -871,7 +875,8 @@ jobs:
       # tests/Tools/RenderAdminPreviewTest.php) and gate them on STRUCTURAL WCAG 2A/2AA with axe in
       # jsdom (dashboard, content list, email settings, kit + revealed modal; light and dark). Colour
       # contrast is the frontend job's contrast-check.mjs — disabled here. Known naming/label debt
-      # lives in scripts/admin-preview/axe-allowlist.json; a NEW structural violation fails the job.
+      # lives in scripts/admin-preview/axe-allowlist.json; a NEW structural violation fails the job,
+      # and so does an entry that no longer matches anything (it would only hide the next fault).
       - name: Render admin screens (no login)
         run: php artisan test tests/Tools/RenderAdminPreviewTest.php
 
