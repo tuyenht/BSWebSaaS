@@ -115,7 +115,8 @@
                     <x-bs-admin::field-error id="cn-policy-err" class="mt-1">{{ $message }}</x-bs-admin::field-error>
                 @enderror
 
-                <fieldset>
+                {{-- a legend's own top margin leaves no space above it: the fieldset carries it --}}
+                <fieldset class="mt-3">
                     <legend class="{{ $lab }}">{{ __('admin.int.cn.f_buttons') }}</legend>
                     <div class="grid grid-cols-3 gap-2">
                         @foreach (['options', 'reject', 'accept'] as $part)
