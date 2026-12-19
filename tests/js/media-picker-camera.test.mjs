@@ -249,6 +249,20 @@ test('a camera held by another app has its own words; «Thử lại» opens it o
         assert.equal(d.live(), 1);
         cam.destroy();
     }
+    // allowed in between, but another app holds it by then: the focus goes to the shown card's own button
+    let name = 'NotAllowedError';
+    const turned = setup(async () => refuse(name)());
+    await tick();
+    assert.equal(turned.state(), 'denied');
+    const retryOf = (state) => turned.el.querySelector(`[data-cam-state="${state}"] [data-cam-retry]`);
+    retryOf('denied').focus();
+    name = 'NotReadableError';
+    retryOf('denied').click();
+    await tick();
+    assert.equal(turned.state(), 'busy');
+    assert.ok(document.activeElement === retryOf('busy'));
+    turned.cam.destroy();
+
     const other = setup(refuse('SecurityError')); // anything else is still the permission card
     await tick();
     assert.equal(other.state(), 'denied');

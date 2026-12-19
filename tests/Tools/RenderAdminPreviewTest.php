@@ -1325,6 +1325,24 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->call('openCoverPicker')->assertSet('imagePickerMode', 'single')->html());
     expect($coverPick)->toContain('role="dialog"', e(__('media.picker_note_cover')));
     file_put_contents($dir.'/post-editor-cover-picker.html', str_replace('</body>', $coverPick.'</body>', $html));
+    // «Chụp ảnh» (board 13): one camera state shows at a time and the rest carry `hidden`, which axe
+    // skips; the dump shows every state, the failed-send line and the taken photos at once.
+    $camera = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $post->ulid])
+        ->call('openCoverPicker')->call('setPickerTab', 'upload')->call('openPickerSource', 'camera')->assertSet('pickerSource', 'camera')->html());
+    $cameraDoc = HTMLDocument::createFromString(str_replace('</body>', $camera.'</body>', $html), LIBXML_NOERROR);
+    $cameraPane = $cameraDoc->querySelector('[data-picker-camera]');
+    expect($cameraPane)->not->toBeNull();
+    $cameraStates = [];
+    foreach ($cameraPane->querySelectorAll('[data-cam-state]') as $state) {
+        $cameraStates[] = $state->getAttribute('data-cam-state');
+    }
+    foreach ($cameraPane->querySelectorAll('[hidden]') as $part) {
+        $part->removeAttribute('hidden');
+    }
+    expect($cameraStates)->toBe(['live', 'shot', 'denied', 'busy', 'none'])
+        ->and($cameraPane->querySelector('[data-cam-send-err][role="alert"]'))->not->toBeNull()
+        ->and($cameraPane->querySelector('[hidden]'))->toBeNull();
+    file_put_contents($dir.'/media-picker-camera.html', $cameraDoc->saveHtml());
     $coverGone = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $post->ulid])
         ->call('clearCover')->html());
     expect($coverGone)->toContain(e(__('entries.ed.cover_removed')), 'wire:click="undoCoverRemoval"', 'border-dashed');
@@ -2346,5 +2364,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 228);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 229);
 });
