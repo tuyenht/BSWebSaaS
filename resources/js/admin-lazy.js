@@ -43,6 +43,7 @@ const PARTS = {
     bsInsPick: () => import('./admin-builder.js'),
     bsPasskey: () => import('./admin-passkey.js'),
     bsPasskeyStep: () => import('./admin-passkey.js'),
+    bsConsentLeave: () => import('./admin-consent-notice.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {

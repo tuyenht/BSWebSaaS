@@ -98,6 +98,13 @@ it('keeps everything the banner shows: the website’s parts over the default wo
         ->and($notice->text)->toEqual($stored);
 });
 
+it('keeps the default words for a part holding only spaces, of any keyboard', function (string $space): void {
+    $notice = cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '1', ['title' => $space, 'body' => 'Câu riêng']));
+
+    expect($notice->text['title'])->toBe(__('storefront.cookie.title', [], 'vi'))->and($notice->text['body'])->toBe('Câu riêng')
+        ->and(cnsAs(1, fn (ConsentNotices $n) => $n->shown('vi', []))['text']['title'])->toBe(__('storefront.cookie.title', [], 'vi'));
+})->with(['plain' => ['  '], 'no-break' => ["\u{00A0}"], 'ideographic' => ["\u{3000}"]]);
+
 it('asks again under a new version when a tool is switched on, keeping the website’s words', function (): void {
     $on = fn (string $provider, string $id) => app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->create(['provider' => $provider, 'enabled' => true, 'public_id' => $id]));
     $shown = fn (): array => cnsAs(1, fn (ConsentNotices $n) => $n->shown('vi', $n->tools()));

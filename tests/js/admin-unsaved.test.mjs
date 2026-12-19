@@ -320,6 +320,23 @@ test('typed text not yet sent marks the root data-typed (a settings save bar on 
     assert.equal(root.hasAttribute('data-typed'), false, 'the round trip carried it: the server count decides again');
 });
 
+test('typing in an embedded block that guards its own words ([data-unsaved-skip]) is not the page\'s change', () => {
+    const { c } = page(0);
+    const root = document.getElementById('root');
+    const block = document.createElement('section');
+    block.setAttribute('data-unsaved-skip', '');
+    block.innerHTML = '<div wire:id="c2"><input id="g" wire:model.blur="text.vi.title"></div>';
+    document.querySelector('[wire\\:id="c1"]').appendChild(block);
+    const g = document.getElementById('g');
+    g.focus();
+    g.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(c.dirty(), false);
+    assert.equal(root.hasAttribute('data-typed'), false, 'the page\'s save bar stays as the server drew it');
+    // the page's own field still counts
+    document.getElementById('f').dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(c.dirty(), true);
+});
+
 test('taken off with the page: no guard is left behind', async () => {
     const { c } = page(1);
     c.destroy();

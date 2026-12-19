@@ -32,6 +32,9 @@ use Throwable;
  */
 final class LeadMailCeiling
 {
+    /** The mail mark of a digest that was not sent because it would reach nobody. */
+    private const string NOBODY = 'nobody';
+
     /**
      * Takes one email slot of the form's website for this hour; false once the hour's slots are used.
      * A counter store that fails never lets the email through unchecked: the fault is reported and
@@ -53,12 +56,12 @@ final class LeadMailCeiling
     /**
      * A lead of the form's website was kept without its own email: the first one this hour sends the
      * owner the digest (or, for a form that mails nobody, one bell notice of that lead to everyone
-     * who may read leads), any later one of the same channel nothing. The mark is an atomic add in the limiter's store; a
-     * store that fails sends nothing (it could not promise the notice is not repeated). A website whose
-     * month's lead emails are used up (TrialLeadMails, the trial) gets no digest either: its owner's mail
-     * stops; the bell is not mail and still rings. It rings there for a held lead too (one past the
-     * submission ceiling), and for one whose digest would reach none of the trial's addresses (NotifyRecipients):
-     * that lead is cleared with the spam after a month, so someone has to hear of it.
+     * who may read leads), any later one of the same channel nothing. The mark is an atomic add in the
+     * limiter's store; a store that fails sends nothing (it could not promise the notice is not repeated).
+     * On the trial the digest may reach nobody: the month's lead emails are used up (TrialLeadMails), or no
+     * address is a verified member's (NotifyRecipients). Then none is sent, and the bell, which is not mail,
+     * rings once an hour for a held lead (one past the submission ceiling): it is cleared with the spam
+     * after a month, so someone has to hear of it.
      */
     public static function heldBack(Form $form, FormSubmission $lead): void
     {
@@ -69,15 +72,19 @@ final class LeadMailCeiling
             return;
         }
         if (! self::firstThisHour($form, 'mail')) {
+            if ($lead->isHeld() && self::reachesNobody($form)) {
+                self::ringOnce($form, $lead);
+            }
+
             return;
         }
 
         // Asked only for the hour's first held lead: a flood on a paid plan costs one query an hour, not one a lead.
-        // A refusal keeps the mark for 5 minutes only, so a website that upgrades or enters a new month inside
-        // the hour gets its digest again soon.
-        if (! app(TrialLeadMails::class)->allows($lead)) {
+        // When the digest would reach nobody the mark says so and is kept for 5 minutes only, so a website that
+        // upgrades, enters a new month or verifies an address inside the hour gets its digest again soon.
+        if (! app(TrialLeadMails::class)->allows($lead) || app(NotifyRecipients::class)->allowed($recipients) === []) {
             try {
-                self::marks()->put(self::mark($form, 'mail'), 1, 300);
+                self::marks()->put(self::mark($form, 'mail'), self::NOBODY, 300);
             } catch (Throwable $e) {
                 report($e);
             }
@@ -86,10 +93,6 @@ final class LeadMailCeiling
             }
 
             return;
-        }
-
-        if ($lead->isHeld() && app(NotifyRecipients::class)->allowed($recipients) === []) {
-            self::ringOnce($form, $lead);
         }
 
         // the mail says where this lead is, and its button opens that group: «Thư rác» for a held one, else the list
@@ -125,6 +128,18 @@ final class LeadMailCeiling
     {
         try {
             return self::marks()->add(self::mark($form, $channel), 1, 3600);
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    /** Whether the digest the mark stands for was refused because it would reach nobody; false when the store fails. */
+    private static function reachesNobody(Form $form): bool
+    {
+        try {
+            return self::marks()->get(self::mark($form, 'mail')) === self::NOBODY;
         } catch (Throwable $e) {
             report($e);
 

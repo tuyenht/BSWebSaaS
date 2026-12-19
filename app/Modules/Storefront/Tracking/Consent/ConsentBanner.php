@@ -141,7 +141,8 @@ final class ConsentBanner
         } else {
             $text = ConsentNotices::defaultText($locale);
             foreach ($draft as $part => $value) {
-                if (trim($value) !== '') {
+                $value = mb_trim($value);   // as publishing writes them: the spaces of any keyboard are no words
+                if ($value !== '') {
                     $text[$part] = $value;
                 }
             }
