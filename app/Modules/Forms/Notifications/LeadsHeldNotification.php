@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Forms\Notifications;
 
+use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
@@ -19,7 +20,7 @@ use Throwable;
 /**
  * The one email a website's owner gets in an hour once its lead ceilings are reached (LeadMailCeiling):
  * more contacts are coming in than usual, every one is kept in «Khách liên hệ» (those past the
- * submission ceiling carry the review flag), and no email is sent per contact until the hour is over.
+ * submission ceiling in its «Thư rác» group, marked «Bị giữ lại», until released or purged), and no email is sent per contact until the hour is over.
  * It carries nothing a visitor typed. Queued and sent like the lead notice: the worker re-enters the
  * website (WithinSite) and applies the website's mailer; a mail that failed for good shows in
  * «Thư gần đây». Its addresses are checked again when it is sent, as the lead notice's are.
@@ -121,7 +122,7 @@ final class LeadsHeldNotification extends Notification implements ShouldQueue
             ->subject(__('forms.held_email_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('forms.held_email_intro'))
-            ->line(__('forms.held_email_kept'))
+            ->line(__('forms.held_email_kept', ['days' => LeadRetention::SPAM_DAYS]))
             ->action(__('forms.lead_email_open_list'), $this->leadsUrl);
     }
 }

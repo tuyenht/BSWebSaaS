@@ -37,7 +37,7 @@ final readonly class LeadCsvExport
     public const int CHUNK = 1000;
 
     /** What a line needs, and nothing more. */
-    private const array COLUMNS = ['ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'data', 'created_at'];
+    private const array COLUMNS = ['ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'is_held', 'data', 'created_at'];
 
     /** The contact columns have their own cells: the answers cell holds the rest. */
     private const array OWN_CELLS = ['name', 'email', 'phone'];
@@ -206,7 +206,7 @@ final readonly class LeadCsvExport
             $formName !== '' ? $formName : Cast::string(__('leads.form_untitled')),
             Cast::string($row->source_url),
             $local === null ? '' : SiteTime::formatDay($local, $dayFormat, $locale).' '.$local->format('H:i'),
-            Cast::string(__('leads.st_'.Cast::string($row->status))),
+            Cast::string(__('leads.st_'.($row->status === 'spam' && (bool) $row->is_held ? 'held' : Cast::string($row->status)))),
             implode("\n", array_map(fn (array $a): string => $a['label'].': '.$a['value'], array_values($answers))),
         ];
     }

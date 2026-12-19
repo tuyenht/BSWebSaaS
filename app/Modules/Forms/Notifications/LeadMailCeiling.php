@@ -20,7 +20,7 @@ use Throwable;
  * How many «new lead» emails one website's owner gets in an hour
  * (`forms.lead_ceilings.owner_mails_per_site_per_hour`). A flood of leads (a bot on a domain with no
  * bot check, rotating its addresses) would otherwise fill the owner's inbox and spend the
- * platform's mail quota. Past the ceiling the lead is still kept, listed in «Khách liên hệ» and
+ * platform's mail quota. Past this ceiling the lead is still kept, listed in «Khách liên hệ» and
  * shown in the bell; only its email is held back. Counted per website (`site_id` of the form's
  * row), so one website's flood never mutes another's.
  *
@@ -98,7 +98,8 @@ final class LeadMailCeiling
             return;
         }
 
-        $notice = (new LeadsHeldNotification(route('admin.forms.index')))->forCurrentSite($recipients);
+        // the button opens the group this lead is in: «Thư rác» for a held one, else the list
+        $notice = (new LeadsHeldNotification(route('admin.forms.index', $lead->isHeld() ? ['status' => 'spam'] : [])))->forCurrentSite($recipients);
         $notice->locale(app(SiteLocale::class)->default());
 
         DB::afterCommit(function () use ($notice, $recipients): void {

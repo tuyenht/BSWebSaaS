@@ -14,10 +14,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * «Thư rác chưa xem lại» on «Khách liên hệ»: how many leads the automatic filter filed in «Thư rác»
- * since this member last opened that tab, without counting leads.
+ * «Thư rác chưa xem lại» on «Khách liên hệ»: how many leads were filed in «Thư rác» on arrival, by the
+ * automatic filter or held past the website's hourly ceiling («Bị giữ lại»), since this member last opened
+ * that tab, without counting leads. «Filed» below means either; unreadSql() also says how many are held.
  *
- *  - The website keeps a running number of the leads the filter filed there (site_counters, metric
+ *  - The website keeps a running number of the leads filed there (site_counters, metric
  *    ARRIVED, subject 0). SubmitForm raises it by 1 for each one, in the transaction that stores the
  *    lead (SiteCounterBatch writes it as the commit's last write). It is never lowered: a lead
  *    moved out of «Thư rác», trashed or purged still arrived. A lead a member moves into «Thư rác»
@@ -43,11 +44,11 @@ final readonly class LeadSpamReview
     public function __construct(private SiteCounterBatch $batch, private CurrentSite $current) {}
 
     /**
-     * Whether $lead is one the counter counted and sits in «Thư rác» as the filter left it: stored as
-     * spam by the filter (status spam with the review flag) and untouched since (updated_at still its
-     * created_at). A lead held back past the website's ceiling is stored «Mới» with the review flag:
-     * a member moving it into «Thư rác» later changes its updated_at, so it never reads as filed here,
-     * as it never raised the number. A filed lead a member moved out and back reads as seen.
+     * Whether $lead is one the counter counted and sits in «Thư rác» as it was stored: filed there on
+     * arrival (status spam with the flag is_spam: judged by the filter, or held past the website's
+     * ceiling, which adds is_held) and untouched since (updated_at still its created_at). A lead a member
+     * moves into «Thư rác» gets a later updated_at, so it never reads as filed here, as it never raised
+     * the number. A filed lead a member moved out and back (an undone release too) reads as seen.
      * filed() is the same rule in SQL (unreadSql() and markSeen() split it around their bounded scan).
      */
     public static function filedForReview(FormSubmission $lead): bool
@@ -81,14 +82,23 @@ final readonly class LeadSpamReview
     {
         [$sql, $bindings] = $this->unreadSql($userId);
 
-        return max(0, Cast::int(DB::scalar($sql, $bindings)));
+        return self::unreadOf(DB::scalar($sql, $bindings))['n'];
+    }
+
+    /** @return array{n: int, held: int} unreadSql()'s value, read: the leads waiting, and how many of them are held */
+    public static function unreadOf(mixed $value): array
+    {
+        $parts = explode(',', Cast::string($value));
+
+        return ['n' => max(0, Cast::int($parts[0])), 'held' => max(0, Cast::int($parts[1] ?? 0))];
     }
 
     /**
-     * unread() as one scalar SQL expression, to read beside other figures in one statement (the
-     * leads screen reads it with its group counts): the website's number less the member's mark (two
-     * rows by their unique keys), then the leads filed in «Thư rác» now, counted only up to that
-     * difference (none at all when it is 0) and never past MOST.
+     * unread() and how many of those leads are held, as one scalar SQL expression ("unread,held": read
+     * it with unreadOf()), to read beside other figures in one statement (the leads screen reads it with
+     * its group counts). It takes the website's number less the member's mark (two rows by their unique
+     * keys), then the newest leads filed in «Thư rác» now, counted only up to that difference (none at
+     * all when it is 0) and never past MOST.
      *
      * The scan is bounded too: only the MOST newest leads in «Thư rác» are read, in the order of the
      * status index, and filed()'s two other conditions are checked on those. Without that bound, a
@@ -102,14 +112,30 @@ final readonly class LeadSpamReview
     public function unreadSql(int $userId, ?Builder $leads = null): array
     {
         [$diff, $diffBindings] = $this->diffSql($userId);
-        $newest = self::newestSpam($leads, ['form_submissions.is_spam', 'form_submissions.created_at', 'form_submissions.updated_at']);
+        $newest = self::newestSpam($leads, ['form_submissions.is_spam', 'form_submissions.is_held', 'form_submissions.created_at', 'form_submissions.updated_at', 'form_submissions.ulid']);
 
         return [
-            'SELECT count(*) FROM (SELECT 1 FROM ('.$newest->toSql().') AS newest'
+            "SELECT count(*)::text || ',' || (count(*) FILTER (WHERE filed_now.is_held))::text FROM (SELECT newest.is_held FROM (".$newest->toSql().') AS newest'
                 .' WHERE newest.is_spam AND newest.updated_at = newest.created_at'
-                .' LIMIT LEAST('.$diff.', '.self::MOST.')) AS filed_now',
+                .' ORDER BY newest.created_at DESC, newest.ulid DESC LIMIT LEAST('.$diff.', '.self::MOST.')) AS filed_now',
             [...self::bindings($newest->getBindings()), ...$diffBindings],
         ];
+    }
+
+    /**
+     * How many leads sent in the last hour are still held, as one scalar SQL expression (the band on top
+     * of «Thư rác»): counted on that hour's leads in «Thư rác», the MOST newest at most, in the order of the
+     * status index.
+     *
+     * @param  Builder<FormSubmission>|null  $leads  the leads a screen may show (the kept ones by default)
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public static function heldLastHourSql(?Builder $leads = null): array
+    {
+        $newest = self::newestSpam($leads, ['form_submissions.is_held'])
+            ->where('form_submissions.created_at', '>=', CarbonImmutable::now()->subHour()->toIso8601String());
+
+        return ['SELECT count(*) FROM ('.$newest->toSql().') AS newest WHERE newest.is_held', self::bindings($newest->getBindings())];
     }
 
     /**

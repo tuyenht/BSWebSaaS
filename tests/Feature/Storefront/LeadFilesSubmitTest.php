@@ -288,7 +288,8 @@ it('counts each file toward the website\'s hourly ceiling; a lead past it keeps 
     lfsSend([lfsStep('c.step')])->assertSessionHas('form_success')->assertSessionHas('form_files_missed', 1);
 
     $held = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderByDesc('id')->first());
-    expect($held->status)->toBe('new')
+    expect($held->status)->toBe('spam')
         ->and($held->is_spam)->toBeTrue()
+        ->and($held->is_held)->toBeTrue()
         ->and(lfsRows())->toHaveCount(2);
 });

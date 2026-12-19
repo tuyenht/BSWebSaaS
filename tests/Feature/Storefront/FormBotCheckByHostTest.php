@@ -193,6 +193,17 @@ it('takes six clean leads from one address in a minute (many people share one ad
     expect(botLeads()->all())->toBe(array_fill(0, 6, ['status' => 'new', 'is_spam' => false]));
 });
 
+it('never counts a lead held past the website\'s ceiling as a post that failed the checks', function (): void {
+    $this->freezeSecond();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
+
+    foreach (range(1, 8) as $i) { // one clean, seven held: more than the failures a minute an address may have
+        botSend(ip: '203.0.113.79')->assertSessionHasNoErrors()->assertSessionHas('form_success');
+    }
+
+    expect(botLeads()->where('status', 'spam'))->toHaveCount(7);
+});
+
 it('still bounds clean posts from one address at twenty a minute', function (): void {
     $this->freezeSecond();
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 100]);
@@ -249,7 +260,7 @@ function leadReader(): User
     return $reader;
 }
 
-it('keeps every lead past the website\'s hourly ceiling, flagged for review and mailed to nobody, with one digest for the hour', function (): void {
+it('holds every lead past the website\'s hourly ceiling in «Thư rác», mailed to nobody, with one digest for the hour', function (): void {
     $this->freezeSecond();
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 2]);
     Event::fake([LeadReceived::class]);
@@ -259,15 +270,17 @@ it('keeps every lead past the website\'s hourly ceiling, flagged for review and 
         botSend(ip: '203.0.113.'.$i)->assertSessionHasNoErrors()->assertSessionHas('form_success'); // a person is never refused
     }
 
-    // stored, listed among the new leads, carrying the review flag
+    // stored in «Thư rác», marked held
     expect(botLeads()->all())->toBe([
         ['status' => 'new', 'is_spam' => false],
         ['status' => 'new', 'is_spam' => false],
-        ['status' => 'new', 'is_spam' => true],
-        ['status' => 'new', 'is_spam' => true],
-    ]);
+        ['status' => 'spam', 'is_spam' => true],
+        ['status' => 'spam', 'is_spam' => true],
+    ])->and(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->orderBy('id')->pluck('is_held')->all()))->toBe([false, false, true, true]);
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 2);
     Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
+    // its button opens the group the held leads are in
+    Notification::assertSentOnDemand(LeadsHeldNotification::class, fn (LeadsHeldNotification $notice, array $channels, object $to): bool => str_ends_with((string) $notice->toMail($to)->actionUrl, '/admin/forms?status=spam'));
     // no bell and no visitor confirmation for the two held leads (the webhook: LeadWebhookTest)
     Notification::assertSentToTimes($reader, SiteNotice::class, 2);
     Event::assertDispatchedTimes(LeadReceived::class, 2);

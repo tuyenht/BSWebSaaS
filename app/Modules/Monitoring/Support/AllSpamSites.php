@@ -12,9 +12,10 @@ use Throwable;
 
 /**
  * Websites whose newest LEADS are all spam: the last LAST leads (not in the Trash) of a website are
- * every one of them «spam» and the newest of those was filed since $since. A real visitor wrongly
- * filed as spam sends no mail, so this is the only way the operator hears of it. A website that
- * went quiet long ago is not repeated: its newest lead must be inside the day asked about.
+ * every one of them judged «spam» and the newest of those was filed since $since. A real visitor wrongly
+ * filed as spam sends no mail, so this is the only way the operator hears of it. A website with a held
+ * lead among them (past its hourly ceiling: in spam, but not judged so) is not reported. One that went
+ * quiet long ago is not repeated: its newest lead must be inside the day asked about.
  *
  * Read site by site as the application's own role, each inside its own Tenancy::enter, so RLS and
  * the explicit `site_id = ?` pick that website's rows only (no privileged connection). Per site one
@@ -62,9 +63,9 @@ final readonly class AllSpamSites
             ->orderByDesc('created_at')
             ->orderByDesc('ulid')
             ->limit(self::LAST)
-            ->get(['status', 'created_at']);
+            ->get(['status', 'is_held', 'created_at']);
 
-        if ($rows->count() < self::LAST || $rows->contains(fn (object $row): bool => $row->status !== 'spam')) {
+        if ($rows->count() < self::LAST || $rows->contains(fn (object $row): bool => $row->status !== 'spam' || (bool) $row->is_held)) {
             return null;
         }
 

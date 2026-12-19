@@ -124,7 +124,9 @@ final readonly class FormSubmissionController
             // found the lead clean: a post that fails the checks never uses the hour up.
             ceilingWeight: 1,
         );
-        if ($failures !== null && $lead->status === 'spam') {
+        // what the checks refused; a lead held past the website's ceiling passed them
+        $refused = $lead->status === 'spam' && ! $lead->isHeld();
+        if ($failures !== null && $refused) {
             RateLimiter::hit($failures, self::DECAY_SECONDS);
         }
 
@@ -147,7 +149,7 @@ final readonly class FormSubmissionController
 
         // The files that did not come through (refused, over the count, not written, or past the
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
-        $missed = $lead->status === 'spam' ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
+        $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
         return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
     }
