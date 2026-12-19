@@ -429,24 +429,31 @@ it('sends a trial website past its month\'s lead emails no held-leads email eith
     expect(tlmMails(2))->toBe(1)->and($held(2))->toBe(1)->and(tlmLeadCount(2))->toBe(2);
 });
 
-it('rings the bell once an hour for a trial\'s held leads once the month\'s lead emails are used up', function (): void {
+it('rings the bell once an hour for a trial\'s held leads when their email would reach nobody', function (int $limit, bool $toMember, int $rings): void {
     Queue::fake();
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
-    tlmPlan(1, 1);
+    tlmPlan(1, $limit);
     $reader = tlmMember(1);
+    if ($toMember) {
+        tlmStoreAddresses([$reader->email]);
+    }
     $bells = fn (): int => DB::connection('pgsql_admin')->table('site_notifications')->where('site_id', 1)->where('kind', 'lead.new')->where('user_id', $reader->id)->count();
 
     tlmPost();
     $before = $bells();
-    tlmPost(); // held: no digest, so the bell tells of it
-    expect($bells())->toBe($before + 1)
+    tlmPost(); // held
+    expect($bells())->toBe($before + $rings)
         ->and(app(Tenancy::class)->enter(1, fn (): int => FormSubmission::query()->where('is_held', true)->count()))->toBe(1);
 
     tlmPost();
-    $this->travel(6)->minutes(); // the digest's mark is gone, the bell's is not
+    $this->travel(6)->minutes(); // a refused digest's mark is gone, the bell's is not
     tlmPost();
-    expect($bells())->toBe($before + 1);
-});
+    expect($bells())->toBe($before + $rings);
+})->with([
+    'the month\'s lead emails used up' => [1, false, 1],
+    'no address of a member' => [10, false, 1],
+    'a member gets the email' => [10, true, 0],
+]);
 
 it('counts a released lead in the month it came in, and a held one in none', function (): void {
     tlmPlan(1, 1);

@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Notifications;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
@@ -56,7 +57,8 @@ final class LeadMailCeiling
      * store that fails sends nothing (it could not promise the notice is not repeated). A website whose
      * month's lead emails are used up (TrialLeadMails, the trial) gets no digest either: its owner's mail
      * stops; the bell is not mail and still rings. It rings there for a held lead too (one past the
-     * submission ceiling): that lead is cleared with the spam after a month, so someone has to hear of it.
+     * submission ceiling), and for one whose digest would reach none of the trial's addresses (NotifyRecipients):
+     * that lead is cleared with the spam after a month, so someone has to hear of it.
      */
     public static function heldBack(Form $form, FormSubmission $lead): void
     {
@@ -84,6 +86,10 @@ final class LeadMailCeiling
             }
 
             return;
+        }
+
+        if ($lead->isHeld() && app(NotifyRecipients::class)->allowed($recipients) === []) {
+            self::ringOnce($form, $lead);
         }
 
         // the mail says where this lead is, and its button opens that group: «Thư rác» for a held one, else the list
