@@ -348,8 +348,9 @@ final class ConsentNoticeSettings extends Component
      * (never the platform's), for that language's blank fields only (ConsentNoticeAiRun). Refused, nothing
      * sent or charged, while a field to send is over its length, or when the language was switched off
      * since the screen opened (its words could be neither kept nor published). A field that holds the
-     * platform's own words is not blank here: it would be sent and charged again on every press. Nothing
-     * is published.
+     * platform's own words is not blank here: it would be sent and charged again on every press. After a
+     * publish or a reload it is blank again (the website has no words of its own there), so a press then
+     * sends it once more. Nothing is published.
      */
     #[Authorize('settings.manage')]
     public function translate(): void

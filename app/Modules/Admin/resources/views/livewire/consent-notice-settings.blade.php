@@ -235,10 +235,10 @@
                     </x-bs-admin::alert>
                 @elseif ($shares === null)
                     <div class="{{ $ver }}" aria-busy="true">
-                        <span class="sr-only">{{ __('admin.int.cn.shares_loading') }}</span>
                         @foreach ([40, 46, 58] as $w)
                             <div class="{{ $verRow }}"><span class="block h-3 rounded bg-surface-muted" style="width: {{ $w }}%"></span><span class="block h-3 w-[12%] rounded bg-surface-muted"></span></div>
                         @endforeach
+                        <span class="sr-only">{{ __('admin.int.cn.shares_loading') }}</span>
                     </div>
                 @elseif ($shares['total'] === 0)
                     <p class="{{ $why }} mt-0"><x-bs-admin::icon name="ri-bar-chart" class="{{ $small }} mt-0.5" /><span>{{ __('admin.int.cn.shares_empty') }}</span></p>
