@@ -439,8 +439,11 @@ jobs:
       - name: Storefront menu state rules are scoped
         run: node scripts/sf-nav-scope-check.mjs
 
+      # --test-timeout: a test that fails while the module it loaded keeps a repeating timer (the slider turning
+      # its slides) would otherwise keep node alive until this job's time limit; a file still running after 60 s is
+      # ended and reported as failed. Not --test-force-exit: it hides an error thrown just after the last test.
       - name: JS unit tests (tree drag rule)
-        run: node --test 'tests/js/*.test.mjs'
+        run: node --test --test-timeout=60000 'tests/js/*.test.mjs'
 
       # The Claude Code hooks (.claude/hooks/): which commands they stop and which they let through. Pure Node.
       - name: Claude Code hook tests
