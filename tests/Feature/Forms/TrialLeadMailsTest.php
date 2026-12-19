@@ -411,6 +411,10 @@ it('sends a trial website past its month\'s lead emails no held-leads email eith
     config(['forms.lead_ceilings.submissions_per_site_per_hour' => 1]);
     tlmPlan(1, 1); // website 1: its one lead email of the month goes to the hour's first lead
     tlmPlan(2, 5); // website 2: room left this month
+    $owner = User::factory()->create(['email' => 'sales@anvinh.test']); // the address both forms mail
+    foreach ([1, 2] as $site) {
+        app(Tenancy::class)->enter($site, fn () => grantRole($owner, 'admin', ['forms.view', 'forms.manage']));
+    }
     $held = fn (int $site): int => Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof LeadsHeldNotification
         && $job->notification->siteId === $site)->count();
 
@@ -462,6 +466,28 @@ it('counts a released lead in the month it came in, and a held one in none', fun
 
     app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->update(['status' => 'new', 'is_spam' => false, 'is_held' => false]));
     expect(tlmUsedUp(1))->toBeTrue();
+});
+
+it('rings the bell for a held lead though one that was not held found first that the email reaches nobody', function (): void {
+    Queue::fake();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 2, 'forms.lead_ceilings.owner_mails_per_site_per_hour' => 1]);
+    tlmPlan(1, 10); // emails left, to an address of no member
+    $reader = tlmMember(1);
+    $bells = fn (): int => DB::connection('pgsql_admin')->table('site_notifications')->where('site_id', 1)->where('kind', 'lead.new')->where('user_id', $reader->id)->count();
+
+    tlmPost();
+    tlmPost(); // past the hour's emails only: in the inbox, with its own bell
+    $before = $bells();
+    tlmPost(); // held
+    tlmPost();
+    expect($bells())->toBe($before + 1)
+        ->and(app(Tenancy::class)->enter(1, fn (): int => FormSubmission::query()->where('is_held', true)->count()))->toBe(2);
+
+    // an address verified meanwhile: the digest comes once the 5 minutes are over
+    tlmStoreAddresses([$reader->email]);
+    $this->travel(6)->minutes();
+    tlmPost();
+    expect(Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof LeadsHeldNotification))->toHaveCount(1);
 });
 
 it('sends nothing from a lead notice of no website, and checks one sent at once inside its own', function (): void {
