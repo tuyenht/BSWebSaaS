@@ -329,37 +329,61 @@ test('the page asked first, «Ở lại» in the block: the page still guards wh
     }, { pageFirst: true });
 });
 
-for (const [name, fails] of [['both fail', [true, true]], ['the first fails', [true, false]], ['the second fails', [false, true]]]) {
-    test(`two guards whose words could not be dropped (${name}): each asks once, the page is left`, () => {
-        last?.destroy(); // the block of the test before listens too
-        const before = window.Livewire.navigate;
-        let through = 0;
-        window.Livewire.navigate = (url) => {
-            if (document.dispatchEvent(new window.CustomEvent('livewire:navigate', { cancelable: true, detail: { url: new URL(url), history: false } }))) {
-                through++;
-            }
-        };
-        const guards = fails.map((fail) => {
-            const g = { on: true, asked: [] };
-            g.off = guardLeave({ dirty: () => g.on, ask: (go) => g.asked.push(() => { g.on = fail; go(); }) });
-
-            return g;
-        });
-        const asked = () => guards.map((g) => g.asked.length);
-        try {
-            window.Livewire.navigate('https://a.test/admin/posts');
-            guards[0].asked[0]();
-            assert.deepEqual([asked(), through], [[1, 1], 0]); // the second one may still keep the page:
-            assert.equal(closing(), true);
-            guards[1].asked[0]();
-            assert.deepEqual([asked(), through], [[1, 1], 1]);
-            assert.equal(closing(), false);
-        } finally {
-            guards.forEach((g) => g.off());
-            window.Livewire.navigate = before;
+// Two bare guards, each holding unsaved words while g.on; g.asked holds the go() of each of its questions,
+// and arrived() counts the links no guard stopped.
+function twoGuards(run) {
+    last?.destroy(); // the block of the test before listens too
+    const before = window.Livewire.navigate;
+    let through = 0;
+    const link = (url) => {
+        if (document.dispatchEvent(new window.CustomEvent('livewire:navigate', { cancelable: true, detail: { url: new URL(url), history: false } }))) {
+            through++;
         }
+    };
+    window.Livewire.navigate = link;
+    const guards = [0, 1].map(() => {
+        const g = { on: true, asked: [] };
+        g.off = guardLeave({ dirty: () => g.on, ask: (go) => g.asked.push(go) });
+
+        return g;
+    });
+    try {
+        run({ a: guards[0], b: guards[1], link, seen: () => [guards[0].asked.length, guards[1].asked.length, through] });
+    } finally {
+        guards.forEach((g) => g.off());
+        window.Livewire.navigate = before;
+    }
+}
+
+for (const [name, aFails, bFails] of [['both fail', true, true], ['the first fails', true, false], ['the second fails', false, true]]) {
+    test(`two guards whose words could not be dropped (${name}): each asks once, the page is left`, () => {
+        twoGuards(({ a, b, link, seen }) => {
+            link('https://a.test/admin/posts');
+            a.on = aFails;
+            a.asked[0]();
+            assert.deepEqual(seen(), [1, 1, 0]);
+            assert.equal(closing(), true); // the second one may still keep the page
+            b.on = bFails;
+            b.asked[0]();
+            assert.deepEqual(seen(), [1, 1, 1]);
+            assert.equal(closing(), false);
+        });
     });
 }
+
+test('a guard that let one click through asks again at the next one', () => {
+    twoGuards(({ a, b, link, seen }) => {
+        link('https://a.test/admin/posts');
+        a.on = false;
+        a.asked[0](); // and «Ở lại» in the second: the page stays open
+        link('https://a.test/admin/media');
+        assert.deepEqual(seen(), [1, 2, 0]);
+        a.on = true; // typed while the second one asks
+        b.on = false;
+        b.asked[1]();
+        assert.deepEqual(seen(), [2, 2, 0]);
+    });
+});
 
 test('taken off with the page: neither the guard nor the preview listens any more', async () => {
     const b = block();

@@ -346,7 +346,10 @@ final class ConsentNoticeSettings extends Component
     /**
      * «Dịch từ <ngôn ngữ mặc định> (AI)» on another language's tab: the default language's own words
      * (never the platform's), for that language's blank fields only (ConsentNoticeAiRun). Refused, nothing
-     * sent or charged, while a field to send is over its length. Nothing is published.
+     * sent or charged, while a field to send is over its length, or when the language was switched off
+     * since the screen opened (its words could be neither kept nor published). A field that holds the
+     * platform's own words is not blank here: it would be sent and charged again on every press. Nothing
+     * is published.
      */
     #[Authorize('settings.manage')]
     public function translate(): void
@@ -357,8 +360,13 @@ final class ConsentNoticeSettings extends Component
         if ($to === $this->source || ! in_array($to, $this->langs, true)) {
             return;
         }
+        if (! app(SiteLocale::class)->isEnabled($to)) {
+            $this->aiNote = Cast::string(__('admin.int.cn.ai_failed'));
+
+            return;
+        }
         $this->text = $this->cleanText();
-        $target = ConsentNoticeWords::own($to, $this->text[$to]);
+        $target = array_map(ConsentNoticeWords::trim(...), $this->text[$to]);
         $source = [];
         foreach (ConsentNoticeWords::own($this->source, $this->text[$this->source]) as $part => $value) {
             if ($value !== '' && $target[$part] === '') {

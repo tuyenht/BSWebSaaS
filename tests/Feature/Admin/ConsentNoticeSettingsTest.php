@@ -688,6 +688,7 @@ it('answers words that are not text with a field error, not a failure', function
 it('refuses all the words replaced by a scalar, without a failure, the words kept', function (): void {
     cnsetEnglish();
     $admin = cnsetAdmin();
+    config(['app.debug' => false]); // in debug Livewire throws its own error instead of the answer a member gets
     cnsetOpen($admin, function (Testable $c): void {
         $c->set('text.vi.title', 'Tiêu đề riêng')->set('text', 'x')->assertStatus(419);
     });
@@ -816,6 +817,32 @@ it('translates the default language’s words into the blank fields of the open 
         ->and(cnsetEvents())->toHaveCount(1)
         ->and(cnsetEvents()[0])->toMatchArray(['site_id' => 1, 'status' => 'ok', 'units_charged' => 3])
         ->and(cnsetRows())->toBe([]);   // nothing published
+});
+
+it('sends and charges nothing for a language switched off since the screen opened', function (): void {
+    cnsetEnglish();
+    cnsetAi();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en');
+        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
+        app(SiteLanguages::class)->forget();
+        $c->call('translate')
+            ->assertSet('aiNote', __('admin.int.cn.ai_failed'))
+            ->assertSet('text.en.title', '');
+    });
+    expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
+});
+
+it('does not send a part again whose translation is the platform\'s own words', function (): void {
+    cnsetEnglish();
+    $default = ConsentNotices::defaultText('en')['accept'];
+    cnsetAi(fn (array $texts): array => ['translations' => array_fill(0, count($texts), $default)]);
+    $c = cnsetOpen(cnsetAdmin(), fn (Testable $c): Testable => $c->set('text.vi.accept', 'Đồng ý hết')->call('selectTab', 'en')->call('translate'));
+    $c->assertSet('text.en.accept', $default);
+    $used = cnsetUsed();
+    // a request of its own: the first one's place in the line is given back once it has committed
+    app(Tenancy::class)->enter(1, fn () => $c->call('translate')->assertSet('aiNote', __('admin.int.cn.ai_nothing', ['lang' => 'Tiếng Việt'])));
+    expect($GLOBALS['cnset_asked'])->toHaveCount(1)->and($used)->toBeGreaterThan(0)->and(cnsetUsed())->toBe($used);
 });
 
 it('charges only the words of the parts the AI brought back', function (): void {
