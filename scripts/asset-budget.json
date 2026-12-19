@@ -211,7 +211,7 @@
       "css": 36159
     },
     "resources/js/admin-unsaved.js": {
-      "js": 2816,
+      "js": 2913,
       "css": 0
     },
     "resources/js/admin-site-preview.js": {
@@ -247,7 +247,7 @@
       "css": 0
     },
     "resources/js/admin-email-template.js": {
-      "js": 3312,
+      "js": 3425,
       "css": 0
     },
     "resources/js/admin-builder.js": {
@@ -299,7 +299,7 @@
       "css": 0
     },
     "resources/js/admin-consent-notice.js": {
-      "js": 973,
+      "js": 1016,
       "css": 0
     }
   }

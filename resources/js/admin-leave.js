@@ -8,37 +8,38 @@
 //
 // Two guards on one page (a settings page and a block in it that guards its own words) ask one after
 // the other: the first one dirty takes the link, the others leave that event alone, and the go() of the
-// first sends it again for the next one to ask. When that one keeps the page, the first is on guard again.
+// first sends it again for the next one to ask. A guard asks once per click: it lets the link it has
+// already agreed to pass when another guard sends it, even with its words still there (dropping them
+// failed). When another guard keeps the page, all are on guard again.
 const taken = new WeakSet(); // the events a guard has put its question about
+let agreed = null; // while a go() sends its link again: the guards that have let this click through
 
 export function guardLeave({ dirty, ask = null, win = window, doc = document, navigate = (url) => win.Livewire.navigate(url) }) {
-    let leaving = false;
-    let passed = null; // the event of the last link this guard let through after its own go()
+    const self = { leaving: false };
     const unload = (e) => {
-        if (!leaving && dirty()) {
+        if (!self.leaving && dirty()) {
             e.preventDefault();
             e.returnValue = '';
         }
     };
     const nav = (e) => {
-        if (leaving) {
-            passed = e;
-
-            return;
-        }
-        if (taken.has(e) || !dirty() || (e.detail && e.detail.history)) {
+        if (self.leaving || taken.has(e) || !dirty() || (e.detail && e.detail.history)) {
             return;
         }
         taken.add(e);
         e.preventDefault();
+        const passed = agreed ?? new Set();
+        passed.forEach((guard) => (guard.leaving = false)); // this question may still keep the page
         const url = e.detail && e.detail.url ? (e.detail.url.href ?? String(e.detail.url)) : null;
         ask(() => {
             if (url) {
-                leaving = true;
-                passed = null;
-                navigate(url); // sends the event at once
-                if (passed && taken.has(passed)) {
-                    leaving = false; // another guard asks now, and may keep the page
+                passed.add(self);
+                passed.forEach((guard) => (guard.leaving = true));
+                agreed = passed;
+                try {
+                    navigate(url); // sends the event at once
+                } finally {
+                    agreed = null;
                 }
             }
         }, url);

@@ -1,6 +1,7 @@
 // «Thông báo cookie» (Cài đặt › Tích hợp, board c-dong-y-cookie 5 and 5b-4): no typed word is lost
 // on the way out of the screen by a link, closing the tab or reloading, and the preview never shows
-// older words than the form. Back and forward through the history ask nothing, on this screen as on
+// older words than the form (but for a support session, which may keep no draft: it sees the member's
+// draft or the published words). Back and forward through the history ask nothing, on this screen as on
 // every other (guardLeave): words the server has are in the member's draft for ten minutes, words not
 // yet sent are lost.
 //
