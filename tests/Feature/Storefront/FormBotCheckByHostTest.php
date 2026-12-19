@@ -281,6 +281,7 @@ it('holds every lead past the website\'s hourly ceiling in «Thư rác», mailed
     Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
     // its button opens the group the held leads are in
     Notification::assertSentOnDemand(LeadsHeldNotification::class, fn (LeadsHeldNotification $notice, array $channels, object $to): bool => str_ends_with((string) $notice->toMail($to)->actionUrl, '/admin/forms?status=spam'));
+    Notification::assertSentOnDemand(LeadsHeldNotification::class, fn (LeadsHeldNotification $notice, array $channels, object $to): bool => in_array(__('forms.held_email_kept', ['days' => 30]), $notice->toMail($to)->introLines, true));
     // no bell and no visitor confirmation for the two held leads (the webhook: LeadWebhookTest)
     Notification::assertSentToTimes($reader, SiteNotice::class, 2);
     Event::assertDispatchedTimes(LeadReceived::class, 2);
@@ -307,6 +308,14 @@ it('holds back the owner\'s email past the website\'s hourly mail ceiling, keepi
     expect(botLeads()->all())->toBe(array_fill(0, 3, ['status' => 'new', 'is_spam' => false]));
     Notification::assertSentOnDemandTimes(NewLeadNotification::class, 1);
     Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1); // one digest, not one per held mail
+    // nothing is held yet: the mail never says some contacts are, and opens the whole list
+    Notification::assertSentOnDemand(LeadsHeldNotification::class, function (LeadsHeldNotification $notice, array $channels, object $to): bool {
+        $mail = $notice->toMail($to);
+
+        return in_array(__('forms.held_email_listed', ['days' => 30]), $mail->introLines, true)
+            && ! in_array(__('forms.held_email_kept', ['days' => 30]), $mail->introLines, true)
+            && str_ends_with((string) $mail->actionUrl, '/admin/forms');
+    });
 
     // the other website still mails its owner
     botSend('b.test', ip: '203.0.113.3');

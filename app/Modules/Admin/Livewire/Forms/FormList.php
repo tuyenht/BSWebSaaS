@@ -319,8 +319,8 @@ final class FormList extends Component
     }
 
     /**
-     * The leads each form took, spam left out, counted up to LEAD_CAP + 1 in one statement (the
-     * (site_id, form_id, created_at) index answers each).
+     * The leads each form took, spam left out (a held lead is a real contact: counted), up to LEAD_CAP + 1
+     * in one statement (the (site_id, form_id, created_at) index answers each).
      *
      * @param  list<int>  $ids
      * @return array<int, int>
@@ -333,7 +333,7 @@ final class FormList extends Component
         $site = app(CurrentSite::class)->id();
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $rows = DB::select(
-            'select f.id, (select count(*) from (select 1 from form_submissions s where s.site_id = ? and s.form_id = f.id and s.status <> \'spam\''.($withTrash ? '' : ' and s.deleted_at is null').' limit '.(self::LEAD_CAP + 1).') x) as n
+            'select f.id, (select count(*) from (select 1 from form_submissions s where s.site_id = ? and s.form_id = f.id and (s.status <> \'spam\' or s.is_held)'.($withTrash ? '' : ' and s.deleted_at is null').' limit '.(self::LEAD_CAP + 1).') x) as n
              from forms f where f.site_id = ? and f.id in ('.$marks.')',
             [$site, $site, ...$ids],
         );

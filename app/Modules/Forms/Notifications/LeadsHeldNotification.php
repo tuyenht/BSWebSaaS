@@ -36,7 +36,17 @@ final class LeadsHeldNotification extends Notification implements ShouldQueue
     /** @var list<string> */
     public array $recipients = [];
 
-    public function __construct(private readonly string $leadsUrl) {}
+    /**
+     * Whether the lead that sends the digest is held in «Thư rác» (past the submission ceiling). False when only
+     * its email was held back (past the mail ceiling): the lead is listed as «Mới» and the mail says so. A plain
+     * property with a default, so a digest queued by the code before it still unserializes.
+     */
+    public bool $held = false;
+
+    public function __construct(private readonly string $leadsUrl, bool $held = false)
+    {
+        $this->held = $held;
+    }
 
     /**
      * @param  list<string>  $recipients
@@ -122,7 +132,7 @@ final class LeadsHeldNotification extends Notification implements ShouldQueue
             ->subject(__('forms.held_email_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('forms.held_email_intro'))
-            ->line(__('forms.held_email_kept', ['days' => LeadRetention::SPAM_DAYS]))
+            ->line(__($this->held ? 'forms.held_email_kept' : 'forms.held_email_listed', ['days' => LeadRetention::SPAM_DAYS]))
             ->action(__('forms.lead_email_open_list'), $this->leadsUrl);
     }
 }

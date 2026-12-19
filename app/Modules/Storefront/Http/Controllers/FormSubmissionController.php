@@ -40,7 +40,7 @@ use Throwable;
  * people behind one mobile carrier's address are not refused for each other's clean leads.
  * Past the website's hourly ceiling (`forms.lead_ceilings.submissions_per_site_per_hour`, counted
  * per site_id by SubmitForm for a lead that passed the honeypot and the bot check, each file kept
- * counting one more) a person is never refused: the lead is saved, flagged for review and mailed to
+ * counting one more) a person is never refused: the lead is held in «Thư rác» to review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another

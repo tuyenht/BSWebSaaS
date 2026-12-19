@@ -139,6 +139,32 @@ it('counts the leads in the Trash in the question, since they go with the form t
     expect(formRowsLeft($form))->toBe(['forms' => 0, 'fields' => 0, 'leads' => 0]);
 });
 
+it('counts the leads held past the hourly ceiling as contacts, not as spam, in the list, the question and the audit row', function (): void {
+    $manager = blockLibraryUser(1, 'admin');
+    $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', spam: 3);
+    // two of the three were held: real contacts kept in «Thư rác»
+    $held = DB::connection('pgsql_admin')->table('form_submissions')->where('form_id', $form->id)->orderBy('id')->limit(2)->pluck('id')->all();
+    DB::connection('pgsql_admin')->table('form_submissions')->whereIn('id', $held)->update(['is_held' => true]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        Livewire::actingAs($manager)->test(FormList::class)
+            ->call('askDelete', $form->ulid)
+            ->assertSet('deleting.leads', 2)
+            ->assertSee(__('form_builder.del_suggest_q'));
+
+        // shown one, two are there: asked again, deleted inline or in batches
+        $this->actingAs($manager);
+        expect(app(DeleteForm::class)->handle($form, 1))->toBe(['deleted' => false, 'leads' => 2, 'later' => false]);
+        config(['forms.delete_inline_max_leads' => 1]);
+        expect(app(DeleteForm::class)->handle($form, 1))->toBe(['deleted' => false, 'leads' => 2, 'later' => false]);
+        config(['forms.delete_inline_max_leads' => 5000]);
+        expect(app(DeleteForm::class)->handle($form, 2))->toBe(['deleted' => true, 'leads' => 2, 'later' => false]);
+    });
+
+    $audit = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'forms.form.deleted')->orderByDesc('id')->first();
+    expect(json_decode((string) $audit?->meta, true))->toEqual(['key' => 'bao-gia', 'leads' => 2, 'spam' => 1]);
+});
+
 it('offers no switch-off for a form that is off or has no leads', function (string $status, int $leads): void {
     $manager = blockLibraryUser(1, 'admin');
     $form = deletableForm(1, 'bao-gia', 'Yêu cầu báo giá', leads: $leads, status: $status);

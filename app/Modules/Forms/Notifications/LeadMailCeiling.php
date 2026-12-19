@@ -98,8 +98,8 @@ final class LeadMailCeiling
             return;
         }
 
-        // the button opens the group this lead is in: «Thư rác» for a held one, else the list
-        $notice = (new LeadsHeldNotification(route('admin.forms.index', $lead->isHeld() ? ['status' => 'spam'] : [])))->forCurrentSite($recipients);
+        // the mail says where this lead is, and its button opens that group: «Thư rác» for a held one, else the list
+        $notice = (new LeadsHeldNotification(route('admin.forms.index', $lead->isHeld() ? ['status' => 'spam'] : []), $lead->isHeld()))->forCurrentSite($recipients);
         $notice->locale(app(SiteLocale::class)->default());
 
         DB::afterCommit(function () use ($notice, $recipients): void {

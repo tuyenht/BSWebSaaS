@@ -40,7 +40,7 @@ final class DeleteForm
 {
     /**
      * @param  int|null  $atMost  the leads the member was shown; null: any number
-     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out (what the list
+     * @return array{deleted: bool, leads: int, later: bool}|null null: the form is gone; leads: spam left out, held ones in (what the list
      *                                                            shows; for a delete in batches, the count the member was shown);
      *                                                            later: its leads are being deleted in batches off the request
      *
@@ -65,7 +65,7 @@ final class DeleteForm
 
             $counts = (array) FormSubmission::query()->where('form_id', $locked->id)
                 ->toBase()
-                ->selectRaw("count(*) filter (where status <> 'spam') as leads, count(*) filter (where status = 'spam') as spam")
+                ->selectRaw("count(*) filter (where status <> 'spam' or is_held) as leads, count(*) filter (where status = 'spam' and not is_held) as spam")
                 ->first();
             $leads = Cast::int($counts['leads'] ?? 0);
             $spam = Cast::int($counts['spam'] ?? 0);
@@ -111,7 +111,7 @@ final class DeleteForm
     {
         if ($atMost !== null) {
             $leads = Cast::int(DB::scalar(
-                "select count(*) from (select 1 from form_submissions where site_id = ? and form_id = ? and status <> 'spam' limit ?) x",
+                "select count(*) from (select 1 from form_submissions where site_id = ? and form_id = ? and (status <> 'spam' or is_held) limit ?) x",
                 [$locked->site_id, $locked->id, $atMost + 1],
             ));
             if ($leads > $atMost) {

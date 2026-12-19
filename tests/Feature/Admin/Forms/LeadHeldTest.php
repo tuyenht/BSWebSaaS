@@ -79,6 +79,15 @@ function lhState(FormSubmission $lead): array
 
 const LH_HELD = ['spam', true, true];
 
+/** How many «Bị giữ lại» chips a page draws (its help text names the mark too, so the words alone prove nothing). */
+function lhHeldChips(string $html): int
+{
+    // Livewire puts marker comments between the chip's icon and its words
+    $html = (string) preg_replace('/<!--.*?-->/s', '', $html);
+
+    return (int) preg_match_all('/rounded-full[^"]*text-warning-text">\s*<[^>]*>(?:(?!<\/span>).)*?'.preg_quote(__('leads.st_held'), '/').'\s*<\/span>/su', $html);
+}
+
 /** Today's «Khách liên hệ» number of website 1. */
 function lhCounted(): int
 {
@@ -91,13 +100,14 @@ it('shows a held lead with its own chip and band in «Thư rác», never as one 
 
     app(Tenancy::class)->enter(1, function () use ($manager, $lead): void {
         $page = Livewire::actingAs($manager)->withQueryParams(['status' => 'spam', 'lead' => $lead->ulid])->test(Inbox::class)
-            ->assertSee(__('leads.st_held'))
             ->assertSeeHtml('data-state="held"')
             ->assertSee(__('leads.held_title'))
             ->assertSee(__('leads.held_files_again'))
             ->assertSee(__('leads.held_release'))
             ->assertDontSee(__('leads.spam_note'))
             ->assertDontSee(__('leads.flagged'));
+        // on its row and on the lead being read
+        expect(lhHeldChips($page->html()))->toBe(2);
         // the band's button and both ⋮ menus release it into the inbox; none offers «Không phải thư rác»
         preg_match_all('/setStatus\([^,]+, (?:\'|&#0?39;)([a-z]+)/', $page->html(), $calls);
         expect($calls[1])->toBe(['new', 'new', 'new']);
@@ -314,8 +324,9 @@ it('keeps an older lead flagged in the inbox as it was shown, with no held mark'
 
     app(Tenancy::class)->enter(1, function () use ($manager, $old): void {
         expect(lhState($old))->toBe(['new', true, false]);
-        Livewire::actingAs($manager)->test(Inbox::class)->assertSee(__('leads.flagged_off'))->assertDontSee(__('leads.st_held'))
-            ->call('setStatus', $old->ulid, 'archived');
+        $page = Livewire::actingAs($manager)->test(Inbox::class)->assertSee(__('leads.flagged_off'));
+        expect(lhHeldChips($page->html()))->toBe(0);
+        $page->call('setStatus', $old->ulid, 'archived');
         expect(lhState($old))->toBe(['archived', true, false]);
     });
 });
