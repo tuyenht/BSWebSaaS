@@ -12,22 +12,23 @@
     $why = 'mt-2 flex items-start gap-1.5 text-caption leading-normal text-text-muted';
     $btn = 'hit-area inline-flex min-h-control items-center gap-1.5 rounded-md border px-3.5 text-caption font-semibold transition-colors';
     $btnOutline = $btn.' border-border-strong bg-surface text-text hover:border-primary-text';
-    $btnPrimary = $btn.' border-admin-primary bg-admin-primary text-on-primary hover:brightness-95';
+    $btnPrimary = $btn.' border-primary bg-primary text-on-primary hover:brightness-95';
     $btnLocked = $btn.' cursor-not-allowed border-border bg-surface-muted text-text-muted';
     $ver = 'flex flex-col rounded-md border border-border';
     $verRow = 'flex justify-between gap-2 border-t border-border-soft px-3 py-2.5 first:border-t-0 text-caption';
     $pill = 'shrink-0 self-start whitespace-nowrap rounded-full bg-success-soft px-2 py-0.5 text-caption font-semibold text-success-text';
-    $alertErr = 'flex items-start gap-2 rounded-md bg-danger-soft px-3 py-2.5 text-caption leading-normal text-danger-text';
     $multi = count($langs) > 1;
     $tabName = Locales::label($tab);
     $defaults = ConsentNotices::defaultText($tab);
-    $dirtyNames = implode(', ', array_map(fn (string $l): string => Locales::label($l), $dirty));
+    // words the server has not seen yet are the open language's
+    $dirtyNames = implode(', ', array_map(fn (string $l): string => Locales::label($l), $dirty === [] ? [$tab] : $dirty));
+    $locked = $dirty === [] || $conflict !== null;
 @endphp
 {{-- data-unsaved-skip: the block guards its own words (bsConsentLeave); the page's save bar around it does not count them --}}
-<section class="{{ $card }} @container/cn" aria-labelledby="cn-title" data-unsaved-skip
+<section class="{{ $card }} @container/cn" aria-labelledby="cn-heading" data-unsaved-skip
          x-data
          x-on:cn-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())">
-    {{-- leave guard: lazy part, reads the redrawn [data-cn-dirty] span --}}
+    {{-- leave guard and preview: lazy part, reads the redrawn [data-cn-dirty] span --}}
     <div x-ignore wire:ignore.self data-bs-lazy="bsConsentLeave"
          x-data="bsConsentLeave(@js(['title' => __('admin.int.cn.leave_title'), 'discard' => __('admin.int.cn.leave_discard'), 'stay' => __('admin.int.cn.leave_stay')]))">
         <span hidden data-cn-dirty="{{ $dirty === [] ? '0' : '1' }}" data-cn-body="{{ __('admin.int.cn.leave_body', ['langs' => $dirtyNames]) }}"></span>
@@ -35,36 +36,27 @@
 
     <div class="flex items-center gap-2.5 border-b border-border-soft px-5 py-4">
         <x-bs-admin::icon name="ri-shield-check" class="{{ $glyph }} text-primary-text" />
-        <h2 id="cn-title" class="text-[calc(0.9375rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.cn.title') }}</h2>
+        <h2 id="cn-heading" class="text-[calc(0.9375rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.cn.title') }}</h2>
     </div>
 
     <div class="grid gap-5 px-5 py-4 @min-[45rem]/cn:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div class="min-w-0">
             @if ($done !== '')
-                <div class="mb-3 flex items-start gap-2 rounded-md bg-success-soft px-3 py-2.5 text-caption leading-normal text-success-text" role="status">
-                    <x-bs-admin::icon name="ri-checkbox-circle" class="{{ $small }} mt-0.5" /><span>{{ $done }}</span>
-                </div>
+                <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status" class="mb-3">{{ $done }}</x-bs-admin::alert>
             @endif
             @if ($conflict !== null)
-                <div class="{{ $alertErr }}" role="alert">
-                    <x-bs-admin::icon name="ri-error-warning" class="{{ $small }} mt-0.5" />
-                    <span>{{ $conflict['author'] !== ''
-                        ? __('admin.int.cn.conflict', ['name' => $conflict['author'], 'n' => $conflict['version'], 'time' => $conflict['time']])
-                        : __('admin.int.cn.conflict_anon', ['n' => $conflict['version'], 'time' => $conflict['time']]) }}</span>
-                </div>
+                <x-bs-admin::alert id="cn-conflict" color="danger" icon="ri-error-warning">{{ $conflict['author'] !== ''
+                    ? __('admin.int.cn.conflict', ['name' => $conflict['author'], 'n' => $conflict['version'], 'time' => $conflict['time']])
+                    : __('admin.int.cn.conflict_anon', ['n' => $conflict['version'], 'time' => $conflict['time']]) }}</x-bs-admin::alert>
                 <button type="button" class="{{ $btnOutline }} mt-2" wire:click="reloadLatest" wire:loading.attr="aria-busy" wire:target="reloadLatest">
                     <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ __('admin.int.cn.reload_latest') }}
                 </button>
             @endif
             @if ($failed !== '')
-                <div class="{{ $alertErr }} mt-2" role="alert">
-                    <x-bs-admin::icon name="ri-error-warning" class="{{ $small }} mt-0.5" /><span>{{ $failed }}</span>
-                </div>
+                <x-bs-admin::alert color="danger" icon="ri-error-warning" class="mt-2">{{ $failed }}</x-bs-admin::alert>
             @endif
             @if ($invalid > 0 && $errors->any())
-                <div class="{{ $alertErr }} mt-2" role="alert">
-                    <x-bs-admin::icon name="ri-error-warning" class="{{ $small }} mt-0.5" /><span>{{ __('admin.int.cn.invalid', ['count' => $invalid]) }}</span>
-                </div>
+                <x-bs-admin::alert color="danger" icon="ri-error-warning" class="mt-2">{{ __('admin.int.cn.invalid', ['count' => $invalid]) }}</x-bs-admin::alert>
             @endif
 
             @if ($multi)
@@ -91,11 +83,11 @@
                     @php($key = 'text.'.$tab.'.'.$part)
                     <label for="cn-{{ $part }}" class="{{ $lab }}">{{ __('admin.int.cn.f_'.$part) }}</label>
                     @if ($part === 'body')
-                        <textarea id="cn-{{ $part }}" rows="4" wire:model.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}"
+                        <textarea id="cn-{{ $part }}" rows="4" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}"
                                   class="field min-h-24 w-full rounded-md border bg-surface px-3 py-2.5 leading-normal {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                   @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif></textarea>
                     @else
-                        <input id="cn-{{ $part }}" type="text" wire:model.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                        <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
                                class="field w-full rounded-md border bg-surface px-3 {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif>
                     @endif
@@ -125,7 +117,7 @@
                             @php($key = 'text.'.$tab.'.'.$part)
                             <div class="min-w-0">
                                 <label for="cn-{{ $part }}" class="sr-only">{{ __('admin.int.cn.f_'.$part) }}</label>
-                                <input id="cn-{{ $part }}" type="text" wire:model.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                                <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
                                        class="field w-full rounded-md border bg-surface px-3 {{ $errors->has($key) ? 'border-danger-text' : 'border-border-input' }}"
                                        @if ($errors->has($key)) aria-invalid="true" aria-describedby="cn-{{ $part }}-err" @endif>
                             </div>
@@ -140,7 +132,7 @@
             </div>
 
             <div class="mt-4 flex flex-wrap gap-2">
-                <a href="{{ route('admin.settings.integrations.consent-preview', ['locale' => $tab]) }}" target="_blank" rel="noopener" class="{{ $btnOutline }}">
+                <a href="{{ route('admin.settings.integrations.consent-preview', ['locale' => $tab]) }}" data-cn-preview target="_blank" rel="noopener" class="{{ $btnOutline }}">
                     <x-bs-admin::icon name="ri-eye" class="{{ $small }}" />{{ __('admin.int.cn.preview') }}
                 </a>
                 @if ($multi && $tab !== $langs[0])
@@ -155,13 +147,13 @@
                     </span>
                 @endif
                 {{-- one button in both states (focus kept across the redraw): locked, it points at the one line that
-                     says why (board 5b). A click first sends the field just typed in (wire:model.blur), then asks
-                     only if there is something to publish; the number is read when asked. --}}
-                <button type="button" wire:key="cn-publish" class="{{ $dirty === [] ? $btnLocked : $btnPrimary }}"
-                        @if ($dirty === []) aria-disabled="true" aria-describedby="cn-publish-why" @endif
+                     says why (board 5b): nothing changed, or a colleague's publish to reload first. A click first
+                     sends the field just typed in, then asks only if it can publish; the number is read when asked. --}}
+                <button type="button" wire:key="cn-publish" class="{{ $locked ? $btnLocked : $btnPrimary }}"
+                        @if ($locked) aria-disabled="true" aria-describedby="{{ $conflict !== null ? 'cn-conflict' : 'cn-publish-why' }}" @endif
                         data-cn-confirm="{{ __('admin.int.cn.confirm_ok', ['n' => $next]) }}"
                         wire:loading.attr="aria-busy" wire:target="publish"
-                        x-on:click="$wire.$commit().then(() => $el.getAttribute('aria-disabled') !== 'true' && $bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: $el.dataset.cnConfirm, cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' })).then(ok => ok && $wire.publish())">
+                        x-on:click="$wire.$commit().then(() => $el.getAttribute('aria-disabled') !== 'true' && $bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: @js(__('admin.int.cn.confirm_text')), confirm: $el.dataset.cnConfirm, cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' }), () => false).then(ok => ok && $wire.publish())">
                     <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
                 </button>
             </div>
@@ -230,11 +222,12 @@
             <h3 class="{{ $lab }}">{{ __('admin.int.cn.shares') }}</h3>
             <div wire:init="loadShares">
                 @if ($sharesFailed)
-                    <div class="{{ $alertErr }} items-center" role="alert">
-                        <x-bs-admin::icon name="ri-error-warning" class="{{ $small }}" />
-                        <span class="flex-1">{{ __('admin.int.cn.shares_error') }}</span>
-                        <button type="button" class="{{ $btnOutline }} shrink-0" wire:click="loadShares"><x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ __('admin.int.cn.reload') }}</button>
-                    </div>
+                    <x-bs-admin::alert color="danger" icon="ri-error-warning">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="flex-1">{{ __('admin.int.cn.shares_error') }}</span>
+                            <button type="button" class="{{ $btnOutline }} shrink-0" wire:click="loadShares"><x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ __('admin.int.cn.reload') }}</button>
+                        </div>
+                    </x-bs-admin::alert>
                 @elseif ($shares === null)
                     <div class="{{ $ver }}" aria-busy="true" aria-label="{{ __('admin.int.cn.shares_loading') }}">
                         @foreach ([40, 46, 58] as $w)

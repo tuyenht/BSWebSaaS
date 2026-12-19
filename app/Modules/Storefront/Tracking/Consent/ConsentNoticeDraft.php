@@ -15,10 +15,10 @@ use InvalidArgumentException;
  * The cookie notice words a member is still editing, for «Xem trước trên website»: one language's own
  * parts (the shape of a notice's text: ConsentNotices::PARTS, a blank part keeps the default), held in
  * the cache for TTL seconds for that member on the website in context only. The admin block keeps with
- * them the published words they were typed over and the number it meant to publish under (held()), so a
- * fresh open can tell the parts the member changed from those a colleague published since. The key names the website
- * and the member, and the value names them again and is checked on the way out, so no other website or
- * member can reach it. Writing and reading need settings.manage, like publishing (ConsentNotices). Never
+ * them their base, the published words they were typed over (held()), so a fresh open can tell the parts
+ * the member changed from those a colleague published since. The key names the website and the member,
+ * and the value names them again and is checked on the way out, so no other website or member can reach
+ * it. Writing and reading need settings.manage, like publishing (ConsentNotices). Never
  * a notice: nothing is recorded, and visitors never see these words (ConsentBanner reads them only for
  * the admin's preview).
  */
@@ -34,11 +34,10 @@ final readonly class ConsentNoticeDraft
      *
      * @param  array<mixed>  $text  the member's own words, by named part (ConsentNotices::PARTS)
      * @param  array<mixed>|null  $base  the published words $text was typed over, in the same shape (null: not known)
-     * @param  string|null  $next  the number the member was to publish $text under, read with $base
      *
      * @throws InvalidArgumentException a language the website lacks, or a text that is not a notice's words
      */
-    public function put(string $locale, array $text, ?array $base = null, ?string $next = null): void
+    public function put(string $locale, array $text, ?array $base = null): void
     {
         abort_unless(Gate::allows('settings.manage'), 403);
 
@@ -48,13 +47,9 @@ final readonly class ConsentNoticeDraft
         }
         self::checkWords($text);
         $held = ['site' => $this->site->id(), 'user' => Cast::int(auth()->id()), 'text' => $text];
-        if ($base !== null && $next !== null) {
+        if ($base !== null) {
             self::checkWords($base);
-            if (preg_match(ConsentNotices::VERSION, $next) !== 1) {
-                throw new InvalidArgumentException('A cookie notice draft names a version label.');
-            }
             $held['base'] = $base;
-            $held['next'] = $next;
         }
 
         Cache::put($key, $held, self::TTL);
@@ -77,21 +72,21 @@ final readonly class ConsentNoticeDraft
 
     /**
      * The signed-in member's draft of $locale on this website with the published words it was typed
-     * over and the number it was to be published under; null when there is none, or when it was kept
-     * without them (its changed parts cannot be told apart, so it is never written back).
+     * over; null when there is none, or when it was kept without them (its changed parts cannot be told
+     * apart, so it is never written back).
      *
-     * @return array{text: array<string, string>, base: array<string, string>, next: string}|null
+     * @return array{text: array<string, string>, base: array<string, string>}|null
      */
     public function held(string $locale): ?array
     {
         abort_unless(Gate::allows('settings.manage'), 403);
 
         $held = $this->read($locale);
-        if ($held === null || ! is_array($held['base']) || ! is_string($held['next']) || preg_match(ConsentNotices::VERSION, $held['next']) !== 1) {
+        if ($held === null || ! is_array($held['base'])) {
             return null;
         }
 
-        return ['text' => self::words($held['text']), 'base' => self::words($held['base']), 'next' => $held['next']];
+        return ['text' => self::words($held['text']), 'base' => self::words($held['base'])];
     }
 
     /** Drops the signed-in member's draft of $locale on this website (once published, or discarded). */
@@ -108,7 +103,7 @@ final readonly class ConsentNoticeDraft
     /**
      * The value kept for the signed-in member's draft of $locale on this website, when it names them.
      *
-     * @return array{text: array<mixed>, base: mixed, next: mixed}|null
+     * @return array{text: array<mixed>, base: mixed}|null
      */
     private function read(string $locale): ?array
     {
@@ -118,7 +113,7 @@ final readonly class ConsentNoticeDraft
             return null;
         }
 
-        return ['text' => $held['text'], 'base' => $held['base'] ?? null, 'next' => $held['next'] ?? null];
+        return ['text' => $held['text'], 'base' => $held['base'] ?? null];
     }
 
     /**

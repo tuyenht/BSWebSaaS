@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\File;
 const ADMIN_HAND_BUILT_PARTS = [
     // the sign-in surface's own error box (.auth-alert of the sign-in board), outside the admin frame
     'accept-invitation.blade.php' => [0, 3, 0],
+    // two muted lines under the AI button, as the board draws them: «đang dịch…» while it works, and
+    // what it answered (the block's message boxes are the shared alert)
+    'consent-notice-settings.blade.php' => [0, 2, 0],
     // error lines under the inline name and slug fields
     'catalog/index.blade.php' => [0, 2, 0],
     // error lines under the panel's fields, the tree's error state and lines read out inside a shared alert

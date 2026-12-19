@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\ConsentNoticeSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
+use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
@@ -16,6 +17,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -112,6 +114,28 @@ function cnsetEvents(): array
         ->map(fn (object $row): array => (array) $row)->all();
 }
 
+/**
+ * $other publishes $byLocale on the website while $me has the block open.
+ *
+ * @param  array<string, array<string, string>>  $byLocale
+ */
+function cnsetMeanwhile(User $other, User $me, array $byLocale): void
+{
+    test()->actingAs($other);
+    app(ConsentNotices::class)->publishAll($byLocale);
+    test()->actingAs($me);
+}
+
+/** @return list<string> the published rows: language:number:title / body */
+function cnsetWords(): array
+{
+    return array_map(function (object $r): string {
+        $text = json_decode($r->text, true);
+
+        return $r->locale.':'.$r->version.':'.$text['title'].' / '.$text['body'];
+    }, cnsetRows());
+}
+
 /** @return list<object> */
 function cnsetRows(): array
 {
@@ -195,7 +219,7 @@ it('reads a published language with blank fields as unchanged, right after publi
             ->assertDontSee('(có thay đổi chưa xuất bản)')
             ->assertSeeHtml('data-cn-dirty="0"')
             ->assertSet('text.vi.body', '')
-            ->assertSet('published.vi.body', '');
+            ->assertSet('base.vi.body', '');
         // a second click finds nothing to publish: no version with the same words again
         $c->call('publish')->assertSee('Chưa có thay đổi nào để xuất bản.');
     });
@@ -301,6 +325,234 @@ it('reads a kept draft without the words it was typed over as no draft, so it ne
         app(ConsentNoticeDraft::class)->put('vi', ['title' => 'Cũ', 'body' => '']);
     });
     cnsetOpen($me, fn (Testable $c) => $c->assertSet('text.vi.title', '')->assertSet('text.vi.body', 'Thân bài của người khác'));
+});
+
+it('never publishes a colleague\'s older words as the member\'s: another publish between the clash and the reload', function (bool $reopened): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của Ngọc')->set('text.vi.body', 'Thân bài v2')->call('publish')->assertHasNoErrors());
+    $newer = ['vi' => ['title' => 'Tiêu đề của Ngọc', 'body' => 'Thân bài v3']];
+    $finish = function (Testable $c): void {
+        $c->call('reloadLatest')
+            ->assertSet('text.vi.title', 'Tiêu đề của tôi')
+            ->assertSet('text.vi.body', 'Thân bài v3')
+            ->assertSet('next', '4')
+            ->call('publish')
+            ->assertHasNoErrors()
+            ->assertSee('Đã xuất bản bản 4.');
+    };
+    cnsetOpen($me, function (Testable $c) use ($me, $other, $newer, $reopened, $finish): void {
+        $c->assertSee('Trần Thị Bích Ngọc vừa xuất bản bản 2 lúc')
+            ->assertSet('text.vi.body', 'Thân bài v2')
+            ->assertSet('base.vi', ['title' => '', 'body' => 'Thân bài v2', 'options' => '', 'reject' => '', 'accept' => '']);
+        cnsetMeanwhile($other, $me, $newer);
+        if (! $reopened) {
+            $finish($c);
+        }
+    });
+    if ($reopened) {
+        cnsetOpen($me, function (Testable $c) use ($finish): void {
+            $c->assertSee('vừa xuất bản bản 3 lúc')->assertSet('text.vi.body', 'Thân bài v3');
+            $finish($c);
+        });
+    }
+    expect(cnsetWords())->toBe([
+        'vi:2:Tiêu đề của Ngọc / Thân bài v2',
+        'vi:3:Tiêu đề của Ngọc / Thân bài v3',
+        'vi:4:Tiêu đề của tôi / Thân bài v3',
+    ]);
+})->with(['in one open' => [false], 'across a reopen' => [true]]);
+
+it('shows the conflict again when a colleague publishes the same part after the reload', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Ngọc v2')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->call('reloadLatest')->assertSet('conflict', null);
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v3']]);
+        $c->call('publish')->assertSee('vừa xuất bản bản 3 lúc')->assertSet('done', '');
+    });
+    // left there: the draft stands on version 2, so the next open shows version 3 as a conflict too
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSee('vừa xuất bản bản 3 lúc')
+            ->assertSet('text.vi.title', 'Tiêu đề của tôi')
+            ->assertSet('base.vi.title', 'Ngọc v2')
+            ->call('reloadLatest')
+            ->assertSet('base.vi.title', 'Ngọc v3')
+            ->call('publish')
+            ->assertSee('Đã xuất bản bản 4.');
+    });
+    expect(array_map(fn (string $row): string => strstr($row, ' / ', true) ?: '', cnsetWords()))->toBe(['vi:2:Ngọc v2', 'vi:3:Ngọc v3', 'vi:4:Tiêu đề của tôi']);
+});
+
+it('counts the member\'s words as no longer changed once a colleague published the same ones', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Cùng một câu'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Cùng một câu')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSet('conflict', null)->assertSeeHtml('data-cn-dirty="0"')->assertSet('base.vi.title', 'Cùng một câu');
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toBeNull();
+        $c->call('publish')->assertSet('done', '');
+    });
+    expect(cnsetRows())->toHaveCount(1);
+});
+
+it('holds back every language while one of them is in conflict, then publishes all the member changed', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'VI của tôi')->set('text.en.title', 'EN mine'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'VI của Ngọc')->set('text.en.body', 'EN body of Ngọc')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSee('vừa xuất bản bản 2 lúc')
+            ->assertSet('base.vi.title', '')
+            ->assertSet('text.en.body', 'EN body of Ngọc')
+            ->assertSet('base.en.body', 'EN body of Ngọc')
+            ->call('publish')
+            ->assertSet('done', '');
+        expect(cnsetRows())->toHaveCount(2);
+        $c->call('reloadLatest')->call('publish')->assertSee('Đã xuất bản bản 3.');
+    });
+    $rows = array_values(array_filter(cnsetWords(), fn (string $row): bool => str_contains($row, ':3:')));
+    expect($rows)->toBe(['vi:3:VI của tôi / '.__('storefront.cookie.body', [], 'vi'), 'en:3:EN mine / EN body of Ngọc']);
+});
+
+it('keeps the conflict and publishes nothing until the newest version is reloaded, whatever is typed or clicked', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['body' => 'Thân bài của Ngọc']]);
+        $c->call('publish')->assertSee('vừa xuất bản bản 2 lúc');
+        $c->call('publish')
+            ->set('text.vi.accept', 'Đồng ý nhé')
+            ->call('publish')
+            ->assertSee('vừa xuất bản bản 2 lúc')
+            ->assertSee('Tải lại bản mới nhất')
+            ->assertSet('done', '');
+        expect(app(ConsentNotices::class)->versions(5))->toHaveCount(1);
+        // the locked button points at the line that says why
+        expect($c->html())->toMatch('/aria-disabled="true"\s+aria-describedby="cn-conflict"/')->toContain('id="cn-conflict"');
+
+        $c->call('reloadLatest')->call('publish')->assertSee('Đã xuất bản bản 3.');
+    });
+    expect(cnsetWords()[1])->toBe('vi:3:Tiêu đề của tôi / Thân bài của Ngọc');
+});
+
+it('refuses a publish when a colleague published while the block was reading the newest words', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    $armed = true;
+    DB::listen(function (QueryExecuted $query) use (&$armed, $me, $other): void {
+        if ($armed && preg_match('/distinct on \(locale\)|max\(version::bigint\)/', $query->sql) === 1) {
+            $armed = false;   // after the first of the two reads, before the second
+            cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Tiêu đề của Ngọc']]);
+        }
+    });
+    cnsetOpen($me, function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->call('publish')
+            ->assertSet('done', '')
+            ->assertSee('Trần Thị Bích Ngọc vừa xuất bản bản 2 lúc');
+        expect(app(ConsentNotices::class)->versions(5))->toHaveCount(1);
+        $c->call('reloadLatest')->call('publish')->assertSee('Đã xuất bản bản 3.');
+    });
+    expect($armed)->toBeFalse();
+});
+
+it('shows the newest published words, and no conflict, after «Bỏ thay đổi» on a clash', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của Ngọc')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSee('vừa xuất bản bản 2 lúc')
+            ->call('discard')
+            ->assertSet('conflict', null)
+            ->assertSet('text.vi.title', 'Tiêu đề của Ngọc')
+            ->assertSet('base.vi.title', 'Tiêu đề của Ngọc')
+            ->assertSet('next', '3')
+            ->assertSeeHtml('data-cn-dirty="0"');
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toBeNull();
+        $c->set('text.vi.body', 'Thân bài mới')->call('publish')->assertSee('Đã xuất bản bản 3.');
+    });
+    expect(cnsetWords()[1])->toBe('vi:3:Tiêu đề của Ngọc / Thân bài mới');
+});
+
+it('stands every part on the newest published words by one rule', function (string $typed, string $base, string $newest, string $text, string $newBase, array $clash): void {
+    $words = fn (string $title): array => ['title' => $title, 'body' => '', 'options' => '', 'reject' => '', 'accept' => ''];
+    $r = ConsentNoticeWords::rebase('vi', $words($typed), $words($base), $words($newest));
+    expect($r['text']['title'])->toBe($text)
+        ->and($r['base']['title'])->toBe($newBase)
+        ->and($r['clash'])->toBe($clash)
+        ->and($r['text']['body'])->toBe('')
+        ->and($r['base']['body'])->toBe('');
+})->with([
+    'not changed, nothing new' => ['A', 'A', 'A', 'A', 'A', []],
+    'not changed, newer words' => ['A', 'A', 'B', 'B', 'B', []],
+    'not changed but for spaces around, newer words' => ["\u{00A0}A ", 'A', 'B', 'B', 'B', []],
+    'not changed: the platform words typed over a blank part' => ['Website dùng cookie', '', 'B', 'B', 'B', []],
+    'changed, nothing new' => [' M ', 'A', 'A', ' M ', 'A', []],
+    'changed, nothing new: the member emptied it' => ['', 'A', 'A', '', 'A', []],
+    'changed, the same words published since' => [' M', 'A', 'M', 'M', 'M', []],
+    'changed, other words published since' => ['M', 'A', 'B', 'M', 'A', ['title']],
+    'changed, the part emptied since' => ['M', 'A', '', 'M', 'A', ['title']],
+    'emptied by the member, other words published since' => ['', 'A', 'B', '', 'A', ['title']],
+]);
+
+it('reads the spaces of any keyboard around the words as no words, for the change, the length and the AI', function (string $space): void {
+    cnsetEnglish();
+    cnsetAi();
+    cnsetOpen(cnsetAdmin(), function (Testable $c) use ($space): void {
+        $c->set('text.vi.body', $space.$space)->assertSeeHtml('data-cn-dirty="0"')
+            ->set('text.vi.title', $space.str_repeat('a', 60).$space)
+            ->assertHasNoErrors()
+            ->call('selectTab', 'en')
+            ->set('text.en.title', $space)   // reads as blank, so the AI may fill it
+            ->call('translate')
+            ->assertSet('text.en.title', 'EN: '.str_repeat('a', 60));
+        expect($GLOBALS['cnset_asked'])->toBe([[str_repeat('a', 60)]]);
+        $c->set('text.en.title', '')->call('publish')->assertHasNoErrors()->assertSee('Đã xuất bản bản 2.');
+    });
+    expect(cnsetWords())->toBe(['vi:2:'.str_repeat('a', 60).' / '.__('storefront.cookie.body', [], 'vi')]);
+})->with(['no-break' => ["\u{00A0}"], 'ideographic' => ["\u{3000}"], 'thin' => ["\u{2009}"]]);
+
+it('checks and keeps as drafts the words of a whole language, or of every language, sent at once', function (): void {
+    cnsetEnglish();
+    $all = fn (string $w): array => ['title' => $w.' title', 'body' => $w.' body', 'options' => $w, 'reject' => $w, 'accept' => $w];
+    cnsetOpen(cnsetAdmin(), function (Testable $c) use ($all): void {
+        // the browser sends one update for a language whose every field changed since the last answer
+        $c->set('text.vi', ['title' => str_repeat('x', 61)] + $all('VI'))->assertHasErrors('text.vi.title');
+        expect(app(ConsentNoticeDraft::class)->held('vi'))->toMatchArray(['base' => array_fill_keys(array_keys(ConsentNoticeSettings::FIELDS), '')])
+            ->and(app(ConsentNoticeDraft::class)->get('vi')['body'] ?? null)->toBe('VI body');
+        $c->set('text', ['vi' => $all('VI'), 'en' => $all('EN')])->assertHasNoErrors();
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toBe($all('VI'))
+            ->and(app(ConsentNoticeDraft::class)->get('en'))->toBe($all('EN'));
+    });
+});
+
+it('gives every element its own id, so each label names its own field', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        preg_match_all('/\sid="([^"]+)"/', $c->html(), $ids);
+        expect(array_diff_assoc($ids[1], array_unique($ids[1])))->toBe([]);
+        expect($ids[1])->toContain('cn-heading', 'cn-title', 'cn-body');
+    });
+});
+
+it('sends every field when it is left, and marks what the leave question and the preview read', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $html = $c->html();
+        foreach (array_keys(ConsentNoticeSettings::FIELDS) as $part) {
+            expect($html)->toContain('wire:model.live.blur="text.vi.'.$part.'"');
+        }
+        expect($html)->not->toContain('wire:model.blur=')
+            ->and($html)->toMatch('/<a [^>]*data-cn-preview[^>]*target="_blank" rel="noopener"/')
+            // words still in the browser: the question names the open language
+            ->and($html)->toContain('data-cn-body="Bạn đã sửa câu chữ của Tiếng Việt nhưng chưa xuất bản.');
+    });
 });
 
 it('counts spaces around the words as no change and publishes the words without them', function (): void {
