@@ -79,7 +79,7 @@ final class LeadMailCeiling
             return;
         }
 
-        // Asked only for the hour's first held lead: a flood on a paid plan costs one query an hour, not one a lead.
+        // Asked only for the hour's first held lead: a flood on a paid plan costs two queries an hour, not two a lead.
         // When the digest would reach nobody the mark says so and is kept for 5 minutes only, so a website that
         // upgrades, enters a new month or verifies an address inside the hour gets its digest again soon.
         if (! app(TrialLeadMails::class)->allows($lead) || app(NotifyRecipients::class)->allowed($recipients) === []) {
