@@ -28,7 +28,7 @@ Không để một script làm sập cả phòng (19/12 09:50: một test node c
 - node, jsdom, trình duyệt giả lập và mọi test tải chỉ chạy trong container có giới hạn: `timeout 120 docker run --rm --pull=never --memory=1g …` (build: 2g). Ghi dòng này vào mọi brief cho helper.
 - Helper ghi từng kết quả ra file ngay khi có (review: từng lỗi; viết mã: từng bước vào file ghi chú). Bị ngắt thì lượt sau đọc file đó rồi làm tiếp, không làm lại từ đầu.
 - Test JS không so sánh thẳng window, document hay một phần tử bằng `assert.equal`: khi đỏ, node in cả trang ra và phình bộ nhớ. Dùng `assert.ok(a === b)`.
-- Chạy test JS bằng `node --test --test-force-exit …` (như CI). Thiếu cờ này, một test báo đỏ lúc mã nó nạp còn hẹn giờ đang chạy sẽ không bao giờ kết thúc (18–19/12: một lượt của phòng TT treo 17 giờ).
+- Chạy test JS bằng `node --test --test-timeout=60000 …` (như CI). Thiếu giới hạn này, một test báo đỏ lúc mã nó nạp còn hẹn giờ lặp lại (băng chuyển ảnh tự chạy) sẽ không kết thúc (18–19/12: một lượt của phòng TT treo 17 giờ). Không dùng `--test-force-exit`: cờ đó che lỗi xảy ra ngay sau test cuối.
 
 «Việc chờ anh» trong mọi báo cáo cho owner (owner 18/12/2026: «sau nếu có như kiểu này cho tôi link file để tôi click thì mở ra nó … áp dụng cho mọi phòng»):
 - Đầu mục là link bấm được tới tệp danh sách: [plans/viec-cua-anh.md](/opt/bswebsaas/dev/plans/viec-cua-anh.md). Phiên có SendUserFile thì gửi kèm chính tệp đó, để owner mở được trên điện thoại hay máy khác.
