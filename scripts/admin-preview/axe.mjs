@@ -13,7 +13,8 @@
  * (the owner wants the gallery scanned "with the modal open"). Known, out-of-scope violations live in
  * axe-allowlist.json (rule + selector + reason + debt id) — never a whole-rule disable.
  *
- * Exit 1 on any violation not in the allowlist.
+ * Exit 1 on any violation not in the allowlist, and on any allowlist entry that matches nothing: the debt is
+ * paid, and the entry would only hide the next fault. Remove it.
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -30,10 +31,16 @@ const SCREENS = ['dashboard', 'list', 'list-tree', 'list-tree-search', 'form', '
 const THEMES = ['light', 'dark'];
 const ALLOWLIST = JSON.parse(readFileSync(new URL('./axe-allowlist.json', import.meta.url), 'utf8'));
 
-const isAllowed = (screen, rule, node) => ALLOWLIST.some((entry) =>
-    entry.rule === rule
-    && (!entry.screen || entry.screen === screen)
-    && node.target.some((selector) => String(selector).includes(entry.selector)));
+const used = new Set();
+
+const isAllowed = (screen, rule, node) => {
+    const matches = ALLOWLIST.filter((entry) =>
+        entry.rule === rule
+        && (!entry.screen || entry.screen === screen)
+        && node.target.some((selector) => String(selector).includes(entry.selector)));
+    matches.forEach((entry) => used.add(entry));
+    return matches.length > 0;
+};
 
 async function scan(screen, theme, html) {
     // Parse the screen, then move its head + body into axe's own document (same realm).
@@ -84,4 +91,6 @@ for (const screen of SCREENS) {
 console.log('### Admin axe — WCAG 2A/2AA (structural; color-contrast owned by contrast-check.mjs)');
 console.log(offenders.length ? [...new Set(offenders)].join('\n') : '(không có vi phạm mới)');
 console.log(`\nĐã cho phép (nợ đã biết trong allowlist): ${allowlisted} · Vi phạm MỚI: ${offenders.length}`);
-process.exitCode = offenders.length === 0 ? 0 : 1;
+const stale = ALLOWLIST.filter((entry) => !used.has(entry));
+stale.forEach((entry) => console.log(`❌ allowlist entry matches nothing, remove it: ${entry.rule} · ${entry.selector}${entry.screen ? ` (screen ${entry.screen})` : ''}`));
+process.exitCode = offenders.length === 0 && stale.length === 0 ? 0 : 1;
