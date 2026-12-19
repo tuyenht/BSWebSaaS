@@ -135,13 +135,14 @@ it('places a member by the level on this site only, whatever role he holds on an
     expect(sortNames(MemberDirectory::SORT_LEVEL))->toBe(['Zzz', 'Zed', 'An', 'Bình']);
 });
 
-it('pages names whose Vietnamese order differs from the database default one row at a time, each exactly once both ways', function (): void {
+it('pages names whose Vietnamese order differs from the database default one row at a time, each exactly once both ways', function (array $names): void {
     sortOwner();
-    foreach (['Dương', 'Đặng', 'Dũng'] as $name) {
-        sortMember($name);
+    foreach ([1, 2, 0] as $i) {
+        sortMember($names[$i]);
     }
 
-    foreach ([MemberDirectory::SORT_AZ => ['Dũng', 'Dương', 'Đặng', 'Zzz'], MemberDirectory::SORT_ZA => ['Zzz', 'Đặng', 'Dương', 'Dũng']] as $sort => $expected) {
+    $az = [...$names, 'Zzz'];
+    foreach ([MemberDirectory::SORT_AZ => $az, MemberDirectory::SORT_ZA => array_reverse($az)] as $sort => $expected) {
         app(Tenancy::class)->enter(1, function () use ($sort, $expected): void {
             $directory = app(MemberDirectory::class);
             $forward = [];
@@ -164,7 +165,10 @@ it('pages names whose Vietnamese order differs from the database default one row
             expect($forward)->toBe($expected)->and($backward)->toBe(array_reverse($expected));
         });
     }
-});
+})->with([
+    'one-word names' => [['Dũng', 'Dương', 'Đặng']],
+    'one given name, the full name decides' => [['Dũng An', 'Dương An', 'Đặng An']],
+]);
 
 it('pages every order across names that are equal without skipping or repeating a member', function (): void {
     sortOwner();

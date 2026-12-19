@@ -362,6 +362,25 @@ it('closes a list opened while the prompt was open when the prompt is cancelled,
     $this->assertGuest();
 })->with(['app code' => [true], 'emailed code' => [false]]);
 
+it('closes a list opened while the prompt was open when the answer comes back locked, so the lock line shows', function (bool $app): void {
+    [$user] = s2Member($app);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user, $key): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin')->call('openMethods')->assertSet('methodsOpen', true);
+        $options = $page->get('pkOptions');
+        s2SpendBudget($user);
+        $page->call('passkeyAnswer', $key->get($options))
+            ->assertNoRedirect()
+            ->assertSet('methodsOpen', false)
+            ->assertSet('pkMsg', 'locked')
+            ->assertSee(__('auth.step2_pk_locked'))
+            ->assertDontSeeHtml('class="auth-step-list"');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
 it('sends back to sign-in when nobody waits at step two any more', function (bool $app): void {
     [$user] = s2Member($app);
     $key = s2Key($user);
