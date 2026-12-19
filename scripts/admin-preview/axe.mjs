@@ -92,5 +92,5 @@ console.log('### Admin axe — WCAG 2A/2AA (structural; color-contrast owned by 
 console.log(offenders.length ? [...new Set(offenders)].join('\n') : '(không có vi phạm mới)');
 console.log(`\nĐã cho phép (nợ đã biết trong allowlist): ${allowlisted} · Vi phạm MỚI: ${offenders.length}`);
 const stale = ALLOWLIST.filter((entry) => !used.has(entry));
-stale.forEach((entry) => console.log(`❌ allowlist entry matches nothing, remove it: ${entry.rule} · ${entry.selector}`));
+stale.forEach((entry) => console.log(`❌ allowlist entry matches nothing, remove it: ${entry.rule} · ${entry.selector}${entry.screen ? ` (screen ${entry.screen})` : ''}`));
 process.exitCode = offenders.length === 0 && stale.length === 0 ? 0 : 1;
