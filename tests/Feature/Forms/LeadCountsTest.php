@@ -135,6 +135,20 @@ it('recounts the last 14 days on the nightly reconcile and removes older rows', 
     $this->artisan('counters:reconcile')->expectsOutputToContain('corrected 0')->assertSuccessful();
 });
 
+it('recounts a released lead and never a held one', function (): void {
+    $form = lcForm();
+    lcSubmit($form, 'Khách A');
+    $held = ['form_id' => $form->id, 'data' => ['message' => 'x'], 'status' => 'spam', 'is_spam' => true, 'is_held' => true];
+    $today = lcToday();
+    app(Tenancy::class)->enter(1, function () use ($held): void {
+        FormSubmission::query()->create(['name' => 'Khách bị giữ', ...$held]);
+        FormSubmission::query()->create(['name' => 'Khách đã nhận', ...$held, 'status' => 'new', 'is_spam' => false, 'is_held' => false]);
+    });
+
+    $this->artisan('counters:reconcile')->assertSuccessful();
+    expect(lcDays()[$today])->toBe(2);
+});
+
 it('reads the last seven days and the seven before them in one expression', function (): void {
     $form = lcForm();
     foreach ([0, 0, 6, 7, 13, 14] as $ago) {

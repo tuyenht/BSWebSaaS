@@ -217,6 +217,18 @@ it('does not list a website with fewer than 10 leads', function (): void {
     expect(summaryTextAtMorning())->toBeNull();
 });
 
+it('leaves leads held past the hourly ceiling out of the ten: they neither cause the report nor silence it', function (int $spam, bool $told): void {
+    spamLeads(1, array_fill(0, $spam + 1, 'spam'), Carbon::parse('2026-10-09 10:00:00', 'UTC'));
+    $admin = DB::connection('pgsql_admin');
+    $newest = $admin->table('form_submissions')->where('site_id', 1)->orderByDesc('created_at')->orderByDesc('ulid')->value('id');
+    $admin->table('form_submissions')->where('id', $newest)->update(['is_held' => true]);
+
+    expect(str_contains(summaryTextAtMorning() ?? '', 'a.test'))->toBe($told);
+})->with([
+    'nine judged spam and one held' => [9, false],
+    'ten judged spam and one held' => [10, true],
+]);
+
 it('does not repeat a website whose newest spam lead is older than the closed day', function (): void {
     spamLeads(1, array_fill(0, 10, 'spam'), Carbon::parse('2026-10-08 10:00:00', 'UTC'));
 

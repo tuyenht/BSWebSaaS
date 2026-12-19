@@ -44,6 +44,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'trial.form_submissions_monthly')->delete();
     deleteAllPlans();
+    app(UpgradeInvitation::class)->set(false); // the whole platform's switch: the next file starts with it off
 });
 
 /** Website 1 alone on a plan of its own, the free one (the trial) or a paid one, with its monthly lead limit when given. */

@@ -19,7 +19,8 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * A lead counts on the day it was received while it is not spam (status <> 'spam'), whether it sits
  * in the Trash or not: the card says how many people got in touch, and moving a lead to the Trash
- * does not undo that. Only the last DAYS days are kept: the card reads two windows of seven, and
+ * does not undo that. A lead held past the hourly ceiling sits in spam, so it counts once released, on
+ * the day it was sent. Only the last DAYS days are kept: the card reads two windows of seven, and
  * the nightly `counters:reconcile` (LeadCountsReconciler) recounts those days and removes older
  * rows. A change to a day older than that is not written, so a removed row never comes back.
  *
