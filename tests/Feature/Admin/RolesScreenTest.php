@@ -35,6 +35,10 @@ beforeEach(function (): void {
     Notification::fake();
 });
 
+afterEach(function (): void {
+    app(UpgradeInvitation::class)->set(false); // the whole platform's switch: the next file starts with it off
+});
+
 /** Every corporate system role on $site, at its template level and permissions. */
 function rscSystemRoles(int $site = 1): void
 {

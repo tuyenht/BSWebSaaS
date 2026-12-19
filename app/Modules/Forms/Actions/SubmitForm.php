@@ -41,10 +41,12 @@ use Throwable;
  * field's «Số tệp tối đa» per field, whatever the sender sends; a refused file is given back), so
  * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
  * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
- * controller's cross-site check). A lead past the ceiling is never refused: it is stored 'new' with
- * the review flag (is_spam) the inbox shows on a listed lead, keeps no file, and wakes nobody (no
- * owner email, no bell, no visitor confirmation, no webhook); the owner gets one digest mail for the
- * hour, or, on a form that mails nobody, one bell notice for the hour (LeadMailCeiling::heldBack).
+ * controller's cross-site check). A lead past the ceiling is never refused: it is held («Bị giữ lại»),
+ * stored in «Thư rác» (status 'spam', is_spam) with is_held, which tells it from what the filter judged.
+ * It keeps no file and wakes nobody (no owner email, no bell, no visitor confirmation, no webhook);
+ * the owner gets one digest mail for the hour, or, on a form that mails nobody, one bell notice for the
+ * hour (LeadMailCeiling::heldBack). A member releases it into the inbox («Đưa vào hộp thư»), else it is
+ * purged with the spam (LeadRetention::SPAM_DAYS).
  * On a plan that limits the leads a month that email the owner (the free trial's
  * `trial.form_submissions_monthly`, TrialLeadMails), a lead past it is kept, listed and rung in the
  * bell as any other, and the visitor sees the usual thank-you; only its email is not sent (and takes
@@ -57,7 +59,7 @@ use Throwable;
  * up to the field's «Số tệp tối đa» each goes through StoreLeadFile (kept, or refused with a row),
  * the rest are recorded as refused unread. Each file runs in its own savepoint, so one that cannot
  * be written (the disk is down) is reported and left out while the lead and the other files stay:
- * a file never costs the visitor their lead. A spam lead keeps no file at all. The lead comes back
+ * a file never costs the visitor their lead. A spam or held lead keeps no file at all. The lead comes back
  * with the rows written as its `files` relation, and the email says how many came.
  */
 final readonly class SubmitForm
@@ -104,13 +106,14 @@ final readonly class SubmitForm
             'source_url' => $this->cap($meta['source_url'] ?? null, 255),
             'ip_address' => $ip,
             'user_agent' => $meta['user_agent'] ?? null,
-            'status' => $isSpam ? 'spam' : 'new',
+            'status' => $isSpam || $overCeiling ? 'spam' : 'new',
             'is_spam' => $isSpam || $overCeiling,
+            'is_held' => $overCeiling,
         ]);
-        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not spam counts on its day. Recorded now,
+        // «Khách liên hệ · 7 ngày» on Tổng quan: a lead that is not in spam counts on its day. Recorded now,
         // written when the request's transaction commits (SiteCounterBatch), after the files and notices
         app(LeadCounts::class)->received($submission);
-        // «Thư rác chưa xem lại» on Khách liên hệ: a lead the filter filed as spam raises the website's
+        // «Thư rác chưa xem lại» on Khách liên hệ: a lead filed as spam or held raises the website's
         // number, in this same transaction (written at its commit, like the day count above)
         app(LeadSpamReview::class)->received($submission);
 

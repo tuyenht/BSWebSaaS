@@ -24,10 +24,15 @@ Merge (CLAUDE.md §8 bước 9, owner 09/12/2026): PR tầng owner được phò
 Mô hình (CLAUDE.md §10): opus cho schema/migration/§2/tiền/hiệu năng storefront; sonnet cho test, tài liệu theo spec rõ; haiku cho tìm kiếm, đo đạc. Mỗi PR một việc, ghi «Merge tier: …» trong thân PR.
 Báo cáo: tiến độ và kết quả ghi bằng comment vào CHÍNH issue của việc (để các phòng khác và phiên điều phối đọc được, owner không phải chuyển lời). Không chờ owner duyệt (owner 09/12/2026: «Sau toàn bộ các lệnh thế này cho phép tự động chạy mà không cần chờ nhé, áp dụng toàn bộ project nhé.»): việc COUNCIL hay câu hỏi cho owner thì comment đề xuất + 1 khuyến nghị vào issue rồi làm luôn theo khuyến nghị; owner không đồng ý thì trả lời trong issue. Vẫn giữ: điều kiện merge (CLAUDE.md §8 bước 9), bí mật, lệnh deploy prod, lệnh git chỉ owner làm. Báo cáo cuối: danh sách đánh số; mỗi mục ghi việc đã làm, bằng chứng thật (lệnh + output pest/phpstan/pint, CI của PR), còn vướng gì. Tự rà lại theo vòng (đọc lại diff → chạy guardrails → sửa → chạy lại) cho tới khi xanh rồi mới báo.
 
+Không để một script làm sập cả phòng (19/12 09:50: một test node chạy thẳng trên máy chủ phình 3,2 GB, phòng TT2 bị tắt theo; phòng mở từ trước 19/12 10:00 vẫn còn kiểu tắt theo này cho tới lần mở lại kế tiếp):
+- node, jsdom, trình duyệt giả lập và mọi test tải chỉ chạy trong container có giới hạn: `timeout 120 docker run --rm --pull=never --memory=1g …` (build: 2g). Ghi dòng này vào mọi brief cho helper.
+- Helper ghi từng kết quả ra file ngay khi có (review: từng lỗi; viết mã: từng bước vào file ghi chú). Bị ngắt thì lượt sau đọc file đó rồi làm tiếp, không làm lại từ đầu.
+- Test JS không so sánh thẳng window, document hay một phần tử bằng `assert.equal`: khi đỏ, node in cả trang ra và phình bộ nhớ. Dùng `assert.ok(a === b)`.
+
 «Việc chờ anh» trong mọi báo cáo cho owner (owner 18/12/2026: «sau nếu có như kiểu này cho tôi link file để tôi click thì mở ra nó … áp dụng cho mọi phòng»):
 - Đầu mục là link bấm được tới tệp danh sách: [plans/viec-cua-anh.md](/opt/bswebsaas/dev/plans/viec-cua-anh.md). Phiên có SendUserFile thì gửi kèm chính tệp đó, để owner mở được trên điện thoại hay máy khác.
 - Mỗi việc một dòng: số dòng trong tệp + tên việc bằng lời thường + link đầy đủ tới issue hoặc PR trên GitHub (`https://github.com/tuyenht/BSWebSaaS/issues/<số>`) + đúng việc owner cần làm (bấm gì, trả lời câu nào). Không ghi «Dòng 174» trơn.
 - Lấy danh sách từ tệp ngay trước khi báo (mọi dòng còn mở của mọi phòng, các mục ▶ 💬 trước), không chép lại từ lần báo trước.
 ```
 
-Cập nhật: 18/12/2026 (lần 6: «Việc chờ anh» kèm link bấm được tới tệp và issue). Trước đó: 09/12/2026 (lần 2: bỏ chờ owner duyệt; lần 3: phòng tự merge PR tầng owner sau review Opus, thêm Fable với bảng dữ liệu, bảo mật, tiền; lần 4: khớp §10.1, nâng major cần owner, Fable 5.2; lần 5: quyết định merge phải là khuyến nghị đã qua phản biện).
+Cập nhật: 19/12/2026 (lần 7: script node chạy trong container có giới hạn, helper ghi kết quả dở ra file). Trước đó: 18/12/2026 (lần 6: «Việc chờ anh» kèm link bấm được tới tệp và issue). Trước đó: 09/12/2026 (lần 2: bỏ chờ owner duyệt; lần 3: phòng tự merge PR tầng owner sau review Opus, thêm Fable với bảng dữ liệu, bảo mật, tiền; lần 4: khớp §10.1, nâng major cần owner, Fable 5.2; lần 5: quyết định merge phải là khuyến nghị đã qua phản biện).

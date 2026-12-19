@@ -38,8 +38,8 @@ return [
 
     // Ceilings per website and hour on the public lead form, on top of the per-address limit (5 a minute
     // per form and address, an IPv6 line counted by its /64). They keep a bot that rotates addresses on a
-    // domain with no bot check from burying a website: past `submissions_per_site_per_hour` the form
-    // comes back with what was typed and a plain sentence; past `owner_mails_per_site_per_hour` the lead
+    // domain with no bot check from burying a website: past `submissions_per_site_per_hour` a lead
+    // is held in «Thư rác» as «Bị giữ lại» and mailed to nobody; past `owner_mails_per_site_per_hour` the lead
     // is still kept and listed, only the owner's email about it is held back. Sized well above a busy
     // small-business website's real traffic.
     'lead_ceilings' => [

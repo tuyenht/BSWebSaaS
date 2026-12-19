@@ -51,6 +51,11 @@ beforeEach(function (): void {
     ]);
 });
 
+afterEach(function (): void {
+    // the whole platform's switch: the next file starts with it off (no bindings: one test refuses every read of it)
+    DB::connection('pgsql_admin')->statement("delete from platform_settings where group_name = 'plans'");
+});
+
 /** A member of site 1 holding exactly $permissions. */
 function dashMember(array $permissions, string $name = 'Thành viên'): User
 {

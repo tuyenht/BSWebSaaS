@@ -277,9 +277,9 @@ it('marks «Mới vào» on no more than the newest leads the member had not see
     });
 });
 
-it('never reads a held-back lead a member moved into «Thư rác» as filed by the filter', function (): void {
+it('never reads a flagged lead a member moved into «Thư rác» as filed by the filter', function (): void {
     $a = srMember();
-    // held back past the website's ceiling: stored «Mới» with the review flag, an hour ago
+    // an older row: kept past the website's ceiling as «Mới» with the review flag, before leads were held in «Thư rác»
     $form = srForm();
     $held = app(Tenancy::class)->enter(1, fn () => $form->submissions()->create([
         'name' => 'Khách đông giờ cao điểm', 'data' => ['name' => 'Khách đông giờ cao điểm'], 'status' => 'new', 'is_spam' => true,
@@ -311,7 +311,7 @@ it('counts the filed leads among the newest in «Thư rác» when newer ones the
     $form = srForm();
     app(Tenancy::class)->enter(1, function () use ($form): void {
         $add = fn (string $name, array $values) => $form->submissions()->create(['name' => $name, 'data' => ['name' => $name], 'status' => 'spam'] + $values);
-        // newer than the filed ones: leads members moved into «Thư rác» (one held back with the flag first)
+        // newer than the filed ones: leads members moved into «Thư rác» (an older one carried the flag)
         foreach ([1, 2, 3] as $hours) {
             $add('Chuyển tay '.$hours, ['is_spam' => false, 'created_at' => now()->subHours($hours), 'updated_at' => now()->subHours($hours)]);
         }
