@@ -439,8 +439,10 @@ jobs:
       - name: Storefront menu state rules are scoped
         run: node scripts/sf-nav-scope-check.mjs
 
+      # --test-force-exit: a test that fails while the module it loaded still has a timer running (the slider
+      # turning its slides) would otherwise keep node alive until this job's time limit.
       - name: JS unit tests (tree drag rule)
-        run: node --test 'tests/js/*.test.mjs'
+        run: node --test --test-force-exit 'tests/js/*.test.mjs'
 
       # The Claude Code hooks (.claude/hooks/): which commands they stop and which they let through. Pure Node.
       - name: Claude Code hook tests
