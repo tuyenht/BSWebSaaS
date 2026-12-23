@@ -4,6 +4,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
 use Tests\Fixtures\StorefrontCards;
 
@@ -148,11 +149,11 @@ it('shows the quote button beside the phone while no menu is assigned: the conta
 
     // no contact page: the button calls the site's number
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->where('key', 'contact_page')->delete());
-    app()->forgetScopedInstances(); // each request of a worker reads the settings afresh
+    app(StorefrontSettings::class)->forget(); // a new request of a worker reads the settings afresh
     expect(emptyStatesPage('/'))->toMatch('#<a class="sf-bar__quote" href="tel:[^"]+">Liên hệ báo giá</a>#');
 
     // neither a contact page nor a number: no button that leads nowhere
     app(Tenancy::class)->enter($site, fn () => $brand(['name' => 'Xưởng Mẫu']));
-    app()->forgetScopedInstances();
+    app(StorefrontSettings::class)->forget();
     expect(emptyStatesPage('/'))->not->toContain('sf-bar__quote')->not->toContain('sf-bar__contact')->not->toContain('sf-bar__inner--nomenu');
 });
