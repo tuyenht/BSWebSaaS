@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route as Routes;
 use Throwable;
@@ -156,6 +157,8 @@ final readonly class AccessRequests
 
             return 'ready';
         }
+        // the notices go with the request's transaction, so the mark that they were sent does too
+        DB::afterRollBack(fn () => rescue(fn () => $this->unask($user, $screen)));
 
         return 'sent';
     }

@@ -4,16 +4,13 @@ use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\Users\Index;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
-use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\MailHostGuard;
-use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
-use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\Site;
@@ -24,18 +21,15 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Timebox;
 use Livewire\Livewire;
-use Tests\Fixtures\FaultAfterController;
 use Tests\Fixtures\RecordingQueue;
 use Tests\Fixtures\SoftPasskey;
 
 /*
- * Mail about a row the request writes (an invitation's or a reset link's token, a passkey, a support
- * session) is queued only once that row is committed: a request that ends in a fault sends nobody a dead
+ * Mail about a row the request writes (an invitation's or a reset link's token, a passkey)
+ * is queued only once that row is committed: a request that ends in a fault sends nobody a dead
  * link or news of something that did not happen. With no open transaction it leaves at once. The reset
  * mail's later push must not tell an address with an account from one without.
  */
-
-const AM_UA = 'Mozilla/5.0 (X11; Linux x86_64) AccountMail';
 
 beforeEach(function (): void {
     truncateRbac();
@@ -147,22 +141,6 @@ it('queues a passkey notice only once its request commits', function (bool $fail
     expect($early)->toBe(0)
         ->and($this->queue->notices(TwoFactorDisabledNotification::class))->toBe($fails ? 0 : 2)
         ->and(DB::connection('pgsql_admin')->table('user_passkeys')->count())->toBe($fails ? 0 : 1);
-})->with(['fault' => [true], 'success' => [false]]);
-
-it('tells the owners of a support session only once its request commits', function (bool $fails): void {
-    $owner = mailCommitMember('owner');
-    $staff = User::factory()->create(['name' => 'Staff support']);
-    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
-    app(PlatformAccess::class)->forgetMemo();
-    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa', 30, AM_UA);
-    if ($fails) {
-        FaultAfterController::on('admin.support.enter');
-    }
-
-    $this->withHeader('User-Agent', AM_UA)->get('http://a.test/admin/support/enter?token='.$token)->assertStatus($fails ? 500 : 303);
-
-    expect($this->queue->notices(SupportSignInNotification::class) > 0)->toBe(! $fails)
-        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'support.session.entered')->exists())->toBe(! $fails);
 })->with(['fault' => [true], 'success' => [false]]);
 
 it('sends every notice of a changed sign-in factor after the commit', function (string $file): void {

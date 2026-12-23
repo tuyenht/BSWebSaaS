@@ -330,7 +330,7 @@ it('answers every «Quên mật khẩu» ask after the same floor, whoever the a
 
     $ask();
 
-    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US]);
+    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::QUEUE_FLOOR_US]);
 })->with(['unknown address', 'not a member', 'member', 'member asking again']);
 
 it('answers every reset attempt on a website after the same floor, whoever the address belongs to', function (string $who): void {
@@ -513,9 +513,9 @@ it('lets one address start only a few floored replies a minute, refusing the res
         $page()->assertHasErrors('email')->assertSee(Str::before(__('auth.too_many_attempts'), ':seconds'));
     }
 
-    // ten on «Quên mật khẩu», and ten link checks on opening plus ten submits on the reset page (the
+    // ten on «Quên mật khẩu», each with the short floor of its mail, and ten link checks on opening plus ten submits on the reset page (the
     // opening check has its own per-minute limit, so its eleventh opening is not floored)
-    expect($box->floors)->toHaveCount(30);
+    expect($box->floors)->toHaveCount(40);
 });
 
 /** A site-1 owner who may invite, with the viewer role ready to grant. */

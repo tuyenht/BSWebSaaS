@@ -282,7 +282,7 @@ it('opens no support session, and ends no other one, when the request fails afte
     $enter()->assertStatus(500);
 
     expect(suSessionUser())->toBeNull()
-        ->and(session()->all())->not->toHaveKey('support')
+        ->and(session()->all())->not->toHaveKey('support_session')
         ->and(array_count_values(suAudits())['support.session.entered'] ?? 0)->toBe(1)
         ->and(suAudits())->not->toContain('support.session.ended');
 });

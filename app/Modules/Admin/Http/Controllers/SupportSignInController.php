@@ -155,8 +155,9 @@ final readonly class SupportSignInController
     }
 
     /**
-     * Every owner of the website hears of it — in the bell and by mail (a locked notice), queued once
-     * the request commits: they are never told of a session that was not opened.
+     * Every owner of the website hears of it — in the bell and by mail (a locked notice). Queued before
+     * the commit, unlike other mail about a written row: a notice that cannot be queued must stop the
+     * session from opening. Should the request fail after this, they hear of an attempt.
      */
     private function tellOwners(User $staff, User $member, string $reason): void
     {
@@ -173,7 +174,7 @@ final readonly class SupportSignInController
                 SupportSession::labelOf($member),
                 $reason,
                 $at,
-            ))->forCurrentSite()->afterCommit());
+            ))->forCurrentSite());
         }
     }
 }

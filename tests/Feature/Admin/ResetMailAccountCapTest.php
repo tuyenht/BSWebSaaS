@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Passwords\PasswordBrokerManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -207,13 +208,14 @@ it('counts no ask past the sixth mail, so the hour still holds exactly six', fun
     Notification::assertSentToTimes($user, ResetPasswordLinkNotification::class, 6);
 });
 
-it('gives the count back when sending the mail fails, and lets the failure through', function (): void {
+it('gives the count back when the mail cannot be queued, logs the failure and answers as usual', function (): void {
     $user = User::factory()->create();
 
     rmcAsk($user->email, '203.0.113.1');
     rmcAsk($user->email, '203.0.113.2');
     expect(rmcCount($user))->toBe(2);
 
+    Exceptions::fake();
     $working = Notification::getFacadeRoot();
     Notification::swap(new class extends NotificationFake
     {
@@ -222,8 +224,9 @@ it('gives the count back when sending the mail fails, and lets the failure throu
             throw new RuntimeException('mail transport down');
         }
     });
-    expect(fn () => rmcAsk($user->email, '203.0.113.3'))->toThrow(RuntimeException::class, 'mail transport down')
-        ->and(rmcCount($user))->toBe(2);
+    rmcAsk($user->email, '203.0.113.3');
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'mail transport down');
+    expect(rmcCount($user))->toBe(2);
 
     Notification::swap($working);
     rmcAsk($user->email, '203.0.113.4');
