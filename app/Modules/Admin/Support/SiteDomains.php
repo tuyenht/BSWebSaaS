@@ -22,16 +22,22 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainGroups;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Domains\PointingRecords;
+use App\Modules\Tenancy\Domains\ProbeResults;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
 
 /**
  * Who may change a site's own domains, and the trail each change leaves (design.md §28) — the one
@@ -78,21 +84,66 @@ final readonly class SiteDomains
     }
 
     /**
-     * Does the domain point here? Verifies it when it does. A site that loses a contested domain
-     * gets its own trail entry.
+     * Does the domain point here? Asks DNS on the queue (ProbeDomain) once this request commits, and
+     * writes nothing: finishCheck(), in a later request of the same member, does. A queue that takes
+     * no job is told there as "could not be asked".
+     *
+     * @return string the token finishCheck() takes the answers with
      *
      * @throws AuthorizationException
      * @throws DomainChangeRejectedException invalid · not_found
      */
-    public function check(User $actor, string $domain, ?Site $site = null): DomainCheck
+    public function startCheck(User $actor, string $domain, ?Site $site = null): string
     {
         $siteId = $this->allowed($actor, $site);
-        // The DNS lookups come first, once the actor may check: no domain row is locked while a
-        // nameserver answers and, on the console, the site's transaction is not open yet.
-        $probe = app(CheckDomain::class)->probe($domain, $siteId);
+        $host = DomainName::parse($domain);
+
+        if (! Domain::query()->where('site_id', $siteId)->where('kind', 'custom')->where('hostname', $host)->exists()) {
+            throw new DomainChangeRejectedException('not_found');
+        }
+
+        $token = ProbeResults::token();
+
+        // Handed over HERE, not from the queue's own after-commit hook, so a failure is caught.
+        DB::afterCommit(static function () use ($siteId, $host, $token): void {
+            try {
+                Bus::dispatch(new ProbeDomain($siteId, $host, $token));
+            } catch (Throwable $e) {
+                report($e);
+                rescue(fn () => app(ProbeResults::class)->keepFailure($token, $siteId, $host));
+            }
+        });
+
+        return $token;
+    }
+
+    /**
+     * Write what the check startCheck() began found: verifies the domain when it points here. The
+     * actor is authorized again, as at the start. A site that loses a contested domain gets its own
+     * trail entry. Null while the answers are not in; `dns_unknown`, with nothing written, when DNS
+     * could not be asked. The answers are taken once.
+     *
+     * @throws AuthorizationException
+     * @throws DomainChangeRejectedException invalid · not_found
+     */
+    public function finishCheck(User $actor, string $domain, string $token, ?Site $site = null): ?DomainCheck
+    {
+        $siteId = $this->allowed($actor, $site);
+        $host = DomainName::parse($domain);
+        $probe = app(ProbeResults::class)->take($token, $siteId, $host);
+
+        if ($probe === null) {
+            return null;
+        }
+
+        if ($probe === false) {
+            $proof = app(OwnershipProof::class);
+
+            return new DomainCheck('dns_unknown', $proof->recordName($host), $proof->recordValue($siteId, $host));
+        }
 
         return $this->inSite($site, $siteId, function (int $siteId) use ($actor, $domain, $probe): DomainCheck {
-            $check = app(CheckDomain::class)->apply($probe);
+            $check = app(CheckDomain::class)->apply($probe, waited: true);
 
             if ($check->twin?->verified() === true) {
                 $this->audit($actor, $siteId, 'tenancy.domain.verified', ['hostname' => DomainName::sibling(DomainName::parse($domain)), 'took_over_from' => count($check->twin->evictedSiteIds)]);

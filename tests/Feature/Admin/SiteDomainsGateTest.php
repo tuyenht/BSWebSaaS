@@ -9,8 +9,10 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
@@ -85,6 +87,23 @@ function sdOnSite(User $member, Closure $action, int $site = 1, bool $support = 
     }
 }
 
+/** Run the DNS job the last check queued, as the queue's worker does: in no site, with nobody signed in. */
+function sdAnswer(): void
+{
+    $job = Queue::pushed(ProbeDomain::class)->last();
+    assert($job instanceof ProbeDomain);
+    app()->call([$job, 'handle']);
+}
+
+/** A whole check on the admin of $site: started in one request, asked on the queue, written in a later one. */
+function sdCheck(User $member, string $domain, int $site = 1): ?DomainCheck
+{
+    $token = sdOnSite($member, fn () => app(SiteDomains::class)->startCheck($member, $domain), $site);
+    sdAnswer();
+
+    return sdOnSite($member, fn () => app(SiteDomains::class)->finishCheck($member, $domain, $token), $site);
+}
+
 /** @return list<array{action: string, actor_label: ?string, site_id: int}> */
 function sdTrail(): array
 {
@@ -109,11 +128,11 @@ it('lets a member who manages domains take a domain from attached to primary, na
 
         $created = $domains->attach($member, 'https://Shop.Example/');
         expect(array_map(fn ($row) => $row->hostname, $created))->toBe(['shop.example', 'www.shop.example']);
-
-        // Verified, and its HTTPS requested with it in the member's name: no step of their own.
-        $check = $domains->check($member, 'shop.example');
-        expect($check->verified())->toBeTrue()->and($check->httpsRequested)->toBe(['shop.example']);
     });
+
+    // Verified, and its HTTPS requested with it in the member's name: no step of their own.
+    $check = sdCheck($member, 'shop.example');
+    expect($check?->verified())->toBeTrue()->and($check?->httpsRequested)->toBe(['shop.example']);
 
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->update(['ssl_status' => 'active']);
 
@@ -149,7 +168,8 @@ it('refuses a member without domains.manage, changing nothing', function (string
 
     expect(fn () => sdOnSite($editor, fn () => match ($what) {
         'attach' => app(SiteDomains::class)->attach($editor, 'shop.example'),
-        'check' => app(SiteDomains::class)->check($editor, 'kept.example'),
+        'start a check' => app(SiteDomains::class)->startCheck($editor, 'kept.example'),
+        'finish a check' => app(SiteDomains::class)->finishCheck($editor, 'kept.example', 'token'),
         'https' => app(SiteDomains::class)->enableHttps($editor, 'kept.example'),
         'primary' => app(SiteDomains::class)->makePrimary($editor, 'kept.example'),
         'remove' => app(SiteDomains::class)->remove($editor, 'kept.example'),
@@ -157,7 +177,7 @@ it('refuses a member without domains.manage, changing nothing', function (string
     }))->toThrow(AuthorizationException::class);
 
     expect(sdCustomDomains())->toBe(2)->and(sdTrail())->toBe([]);
-})->with(['attach', 'check', 'https', 'primary', 'remove', 'switch spelling']);
+})->with(['attach', 'start a check', 'finish a check', 'https', 'primary', 'remove', 'switch spelling']);
 
 it('refuses a member of another site: the permission counts only where it was granted', function (): void {
     $ownerOfB = sdMember(2, 'owner');
@@ -175,7 +195,8 @@ it('locks every domain change while staff are signed in as a member', function (
 
     expect(fn () => sdOnSite($owner, fn () => match ($what) {
         'attach' => app(SiteDomains::class)->attach($owner, 'shop.example'),
-        'check' => app(SiteDomains::class)->check($owner, 'kept.example'),
+        'start a check' => app(SiteDomains::class)->startCheck($owner, 'kept.example'),
+        'finish a check' => app(SiteDomains::class)->finishCheck($owner, 'kept.example', 'token'),
         'https' => app(SiteDomains::class)->enableHttps($owner, 'kept.example'),
         'primary' => app(SiteDomains::class)->makePrimary($owner, 'kept.example'),
         'remove' => app(SiteDomains::class)->remove($owner, 'kept.example'),
@@ -183,7 +204,7 @@ it('locks every domain change while staff are signed in as a member', function (
     }, support: true))->toThrow(AuthorizationException::class, __('admin.support.locked'));
 
     expect(sdCustomDomains())->toBe(2)->and(sdTrail())->toBe([]);
-})->with(['attach', 'check', 'https', 'primary', 'remove', 'switch spelling']);
+})->with(['attach', 'start a check', 'finish a check', 'https', 'primary', 'remove', 'switch spelling']);
 
 it('lets platform staff who manage sites change a site\'s domains from the console', function (): void {
     $staff = sdStaff('super_admin');
@@ -193,7 +214,9 @@ it('lets platform staff who manage sites change a site\'s domains from the conso
     auth()->login($staff);
     $domains = app(SiteDomains::class);
     $domains->attach($staff, 'shop.example', site: $site);
-    expect($domains->check($staff, 'shop.example', $site)->verified())->toBeTrue();
+    $token = $domains->startCheck($staff, 'shop.example', $site);
+    sdAnswer();
+    expect($domains->finishCheck($staff, 'shop.example', $token, $site)?->verified())->toBeTrue();
 
     expect(app(SiteResolver::class)->resolve('shop.example')?->siteId)->toBe(2)
         ->and(sdTrail())->toBe([
@@ -220,17 +243,13 @@ it('tells the site that loses a contested domain, in its own trail', function ()
     $ownerB = sdMember(2, 'owner');
     $this->dns->pointHere('shop.example');
 
-    sdOnSite($ownerA, function () use ($ownerA): void {
-        app(SiteDomains::class)->attach($ownerA, 'shop.example');
-        app(SiteDomains::class)->check($ownerA, 'shop.example');
-    });
+    sdOnSite($ownerA, fn () => app(SiteDomains::class)->attach($ownerA, 'shop.example'));
+    sdCheck($ownerA, 'shop.example');
 
     $this->dns->txt['_site-verification.shop.example'] = [app(OwnershipProof::class)->recordValue(2, 'shop.example')];
 
-    sdOnSite($ownerB, function () use ($ownerB): void {
-        app(SiteDomains::class)->attach($ownerB, 'shop.example');
-        expect(app(SiteDomains::class)->check($ownerB, 'shop.example')->evictedSiteIds)->toBe([1]);
-    }, site: 2);
+    sdOnSite($ownerB, fn () => app(SiteDomains::class)->attach($ownerB, 'shop.example'), site: 2);
+    expect(sdCheck($ownerB, 'shop.example', site: 2)?->evictedSiteIds)->toBe([1]);
 
     expect(array_slice(sdTrail(), -1))->toBe([
         ['action' => 'tenancy.domain.taken_over', 'actor_label' => $ownerB->email, 'site_id' => 1],
@@ -244,4 +263,76 @@ it('leaves no trail for a refused change', function (): void {
         ->toThrow(DomainChangeRejectedException::class);
 
     expect(sdTrail())->toBe([]);
+});
+
+// ── A check in two requests: asked on the queue, written by the member ──────────────────────
+
+it('names the member, their address and nobody else on every row a check writes', function (): void {
+    $member = sdMember(1, 'owner');
+    $this->dns->pointHere('shop.example');
+    sdOnSite($member, fn () => app(SiteDomains::class)->attach($member, 'shop.example'));
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
+    request()->server->set('REMOTE_ADDR', '198.51.100.7');
+
+    sdCheck($member, 'shop.example');
+
+    $rows = DB::connection('pgsql_admin')->table('audit_logs')->orderBy('id')->get();
+    expect($rows->pluck('action')->all())->toBe(['tenancy.domain.verified', 'tenancy.domain.https_requested']);
+    foreach ($rows as $row) {
+        expect($row)->site_id->toBe(1)->actor_id->toBe($member->id)->actor_label->toBe($member->email)
+            ->ip_address->toBe('198.51.100.7')
+            ->impersonator_id->toBeNull()->impersonator_label->toBeNull()->support_session_ulid->toBeNull();
+    }
+    expect(json_decode($rows[0]->meta, true))->toBe(['hostname' => 'shop.example', 'took_over_from' => 0])
+        ->and(json_decode($rows[1]->meta, true))->toBe(['hostnames' => ['shop.example']]);
+});
+
+it('asks who the actor is again before writing the answers', function (string $change): void {
+    $member = sdMember(1, 'owner');
+    $this->dns->pointHere('shop.example');
+    sdOnSite($member, fn () => app(SiteDomains::class)->attach($member, 'shop.example'));
+    $token = sdOnSite($member, fn () => app(SiteDomains::class)->startCheck($member, 'shop.example'));
+    sdAnswer();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
+
+    if ($change === 'lost the permission') {
+        app(Tenancy::class)->enter(1, fn () => $member->syncRoles([]));
+        app(TeamContext::class)->forget();
+        $member = $member->fresh();
+    }
+
+    expect(fn () => sdOnSite($member, fn () => app(SiteDomains::class)->finishCheck($member, 'shop.example', $token), support: $change === 'is staff signed in for support'))
+        ->toThrow(AuthorizationException::class);
+
+    expect(DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->value('verified_at'))->toBeNull()
+        ->and(sdTrail())->toBe([]);
+})->with(['lost the permission', 'is staff signed in for support']);
+
+it('starts no check of a name the site does not have, its platform subdomain included', function (string $name): void {
+    $ownerB = sdMember(2, 'owner');
+    sdOnSite($ownerB, fn () => app(SiteDomains::class)->attach($ownerB, 'shop.example'), site: 2);
+    $owner = sdMember(1, 'owner');
+
+    expect(fn () => sdOnSite($owner, fn () => app(SiteDomains::class)->startCheck($owner, $name)))
+        ->toThrow(DomainChangeRejectedException::class, 'not_found');
+    Queue::assertNotPushed(ProbeDomain::class);
+})->with(['shop.example', 'a.test']);
+
+it('gives a check\'s answers to the site, name and token they were asked for, once', function (): void {
+    $ownerA = sdMember(1, 'owner');
+    $ownerB = sdMember(2, 'owner');
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => '2'])->assertSuccessful();
+    $this->dns->pointHere('shop.example', 'other.example');
+    foreach ([[$ownerA, 1, 'shop.example'], [$ownerA, 1, 'other.example'], [$ownerB, 2, 'shop.example']] as [$owner, $site, $name]) {
+        sdOnSite($owner, fn () => app(SiteDomains::class)->attach($owner, $name), $site);
+    }
+    $token = sdOnSite($ownerA, fn () => app(SiteDomains::class)->startCheck($ownerA, 'shop.example'));
+    sdAnswer();
+    $take = fn (User $owner, int $site, string $name, string $with): ?DomainCheck => sdOnSite($owner, fn () => app(SiteDomains::class)->finishCheck($owner, $name, $with), $site);
+
+    expect($take($ownerB, 2, 'shop.example', $token))->toBeNull()
+        ->and($take($ownerA, 1, 'other.example', $token))->toBeNull()
+        ->and($take($ownerA, 1, 'shop.example', 'unknown'))->toBeNull()
+        ->and($take($ownerA, 1, 'shop.example', $token)?->status)->toBe('needs_proof')
+        ->and($take($ownerA, 1, 'shop.example', $token))->toBeNull();
 });

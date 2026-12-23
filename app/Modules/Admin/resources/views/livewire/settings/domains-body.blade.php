@@ -115,6 +115,7 @@
                         $g->alt !== null ? [$g->alt, __('admin.domains_role_redirect', ['host' => $display($g->runs)]), $g->rowState(false)] : null,
                     ]));
                 $pill = $g->platform ? 'active' : $g->state;
+                $checking = isset($checks[$g->name]);
             @endphp
             <div wire:key="dg-{{ $g->name }}" class="flex flex-wrap gap-x-3 gap-y-2 px-4 py-3.5 @max-[37.4999rem]:p-3 {{ $loop->first ? '' : 'border-t border-border' }}">
                 <div class="flex min-w-0 flex-[1_1_0] flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -126,7 +127,11 @@
                         <x-bs-admin::status-pill status="domain-platform">{{ __('admin.domains_chip_platform') }}</x-bs-admin::status-pill>
                     @endif
                     <span wire:loading.remove wire:target="check({{ Js::from($g->name) }})" class="contents">
-                        <x-bs-admin::status-pill :status="'domain-'.$pill">{{ $g->state === 'expiring' ? __('admin.domains_st_expiring', ['n' => $g->daysLeft]) : __('admin.domains_st_'.$pill) }}</x-bs-admin::status-pill>
+                        @if ($checking)
+                            <x-bs-admin::status-pill status="domain-verified">{{ __('admin.domains_st_checking') }}</x-bs-admin::status-pill>
+                        @else
+                            <x-bs-admin::status-pill :status="'domain-'.$pill">{{ $g->state === 'expiring' ? __('admin.domains_st_expiring', ['n' => $g->daysLeft]) : __('admin.domains_st_'.$pill) }}</x-bs-admin::status-pill>
+                        @endif
                     </span>
                     <span wire:loading wire:target="check({{ Js::from($g->name) }})">
                         <x-bs-admin::status-pill status="domain-verified">{{ __('admin.domains_st_checking') }}</x-bs-admin::status-pill>
@@ -143,13 +148,15 @@
                                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_enable') }}
                             </span>
                         @endif
-                        <span role="status" wire:loading.inline-flex wire:target="check({{ Js::from($g->name) }})" class="min-h-control items-center gap-1.5 text-small text-info-text">
+                        {{-- The press shows at once (wire:loading), then until the outcome is in. --}}
+                        <span role="status" wire:key="{{ $checking ? 'tm-checking-' : 'tm-check-press-' }}{{ $g->name }}" class="{{ $checking ? 'inline-flex ' : '' }}min-h-control items-center gap-1.5 text-small text-info-text"
+                            @if (! $checking) wire:loading.inline-flex wire:target="check({{ Js::from($g->name) }})" @endif>
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_check') }}
                         </span>
                         @if ($next)
                             <x-bs-admin::button variant="outline" color="primary" size="sm" class="@max-[37.4999rem]:flex-1" data-guide="row-next" wire:click="{{ $next[0] }}({{ Js::from($g->name) }})"
                                 wire:loading.attr="disabled" wire:target="{{ $next[0] }}({{ Js::from($g->name) }})"
-                                :aria-disabled="$locked ? 'true' : null">
+                                :aria-disabled="$locked || ($checking && $next[0] === 'check') ? 'true' : null">
                                 <x-bs-admin::icon :name="$next[1]" :class="$glyph" />
                                 <span>{{ $next[2] }}</span>
                             </x-bs-admin::button>

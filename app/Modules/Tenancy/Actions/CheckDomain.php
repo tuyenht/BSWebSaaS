@@ -62,7 +62,7 @@ final readonly class CheckDomain
 {
     /**
      * Seconds every DNS lookup of one check shares (both spellings: addresses, the target's, the
-     * TXT proof), so a check by hand ends well inside a web request's 30-second limit.
+     * TXT proof), so the job behind a check by hand (ProbeDomain) ends well inside its own limit.
      */
     public const float DNS_BUDGET_SECONDS = 20.0;
 
@@ -137,9 +137,16 @@ final readonly class CheckDomain
      * sweep ran) keeps their answer: a negative result from here is not written over it, so a
      * name that just went live never starts a failing streak from an older lookup.
      *
+     * $waited says the answers waited between two requests (a check by hand, up to two minutes)
+     * instead of being written at once. The same comparison — how the row stood when it was looked
+     * up, against the row as it stands now, under its lock — then guards the good answers as well:
+     * a spelling changed since the look and still not live (or failing) is neither verified nor
+     * brought back by the older look; it answers `dns_unknown` and the next look settles it. A row
+     * removed since is `not_found`, and another site's claim made since is read under the lock.
+     *
      * @throws DomainChangeRejectedException not_found
      */
-    public function apply(DomainProbe $probe): DomainCheck
+    public function apply(DomainProbe $probe, bool $waited = false): DomainCheck
     {
         $siteId = $this->current->id();
 
@@ -149,12 +156,12 @@ final readonly class CheckDomain
 
         $host = $probe->host;
         $twin = DomainName::sibling($host);
-        $check = $this->write($probe) ?? throw new DomainChangeRejectedException('not_found');
+        $check = $this->write($probe, waited: $waited) ?? throw new DomainChangeRejectedException('not_found');
 
         // The other spelling is checked too while it waits — and when this check found the name
         // failing or back, so both spellings move (and are announced) together. Whether it still
         // waits is read under its lock, in write().
-        $twinCheck = $probe->twin !== null ? $this->write($probe->twin, twin: true, streakMoved: $check->streak !== null) : null;
+        $twinCheck = $probe->twin !== null ? $this->write($probe->twin, twin: true, streakMoved: $check->streak !== null, waited: $waited) : null;
         if ($twinCheck !== null) {
             $check = $check->withTwin($twinCheck);
         }
@@ -242,7 +249,7 @@ final readonly class CheckDomain
      *
      * @throws DomainChangeRejectedException not_found
      */
-    private function write(DomainProbe $probe, bool $twin = false, bool $streakMoved = false): ?DomainCheck
+    private function write(DomainProbe $probe, bool $twin = false, bool $streakMoved = false, bool $waited = false): ?DomainCheck
     {
         $host = $probe->host;
         $siteId = $probe->siteId;
@@ -252,7 +259,7 @@ final readonly class CheckDomain
         $proved = $probe->proved;
         $seen = $probe->seen;
 
-        $check = DB::transaction(function () use ($host, $siteId, $txtName, $txtValue, $pointing, $proved, $seen, $twin, $streakMoved): ?DomainCheck {
+        $check = DB::transaction(function () use ($host, $siteId, $txtName, $txtValue, $pointing, $proved, $seen, $twin, $streakMoved, $waited): ?DomainCheck {
             // Every site's row for this name, locked: two sites checking at once must not both win.
             $rows = Domain::query()->where('hostname', $host)->where('kind', 'custom')->lockForUpdate()->get();
             $mine = $rows->firstWhere('site_id', $siteId);
@@ -298,6 +305,12 @@ final readonly class CheckDomain
                 ])->save();
 
                 return new DomainCheck($pointing, $txtName, $txtValue, streak: $starts ? 'started' : null);
+            }
+
+            // Points here, says a look older than the row: a later one may have found otherwise, so
+            // it verifies nothing and ends no streak (a row that is live and well has nothing to gain).
+            if ($waited && $changed && ($mine->verified_at === null || $mine->failing_since !== null)) {
+                return new DomainCheck('dns_unknown', $txtName, $txtValue);
             }
 
             $others = $rows->where('site_id', '!==', $siteId);

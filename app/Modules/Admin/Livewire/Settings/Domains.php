@@ -52,6 +52,10 @@ use Throwable;
  *  - `domains` has no row-level security: every name the browser sends is looked up among the
  *    site's own names, by name (never by id); a name of another site is "not found".
  *  - Livewire's update endpoint passes no route middleware, so each public method checks again.
+ *  - «Kiểm tra» asks DNS on the queue: the press only starts it, the name shows as being checked, and
+ *    the screen asks for the outcome every 2 seconds (finishChecks) for as long as a check of this tab
+ *    runs. The outcome is written then, as the member's own change. Leaving the page meanwhile writes
+ *    nothing: the automatic looks go on, and the name may be checked again after its minute.
  */
 final class Domains extends Component
 {
@@ -59,6 +63,15 @@ final class Domains extends Component
 
     /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
     public const string CHANGED = 'site-domains-changed';
+
+    /** Seconds a check may stay without an answer before the screen says DNS could not be asked. */
+    private const int CHECK_SECONDS = 45;
+
+    /**
+     * Checks a website may start in a minute, all names together: five of the slowest (20 s of DNS
+     * each) fit in one minute of the queue's two workers, so one website never keeps them all.
+     */
+    private const int CHECKS_A_MINUTE = 5;
 
     /** The site, when the platform console opened the page; null on the site's own admin. */
     #[Locked]
@@ -105,6 +118,15 @@ final class Domains extends Component
      */
     #[Locked]
     public array $apex = [];
+
+    /**
+     * The checks this tab started and has no outcome of yet, by name: the token of the answers, when
+     * it was pressed (unix time), and how the name stood then (the outcome's sentence depends on it).
+     *
+     * @var array<string, array{token: string, since: int, runs: string, alt: string|null, state: string, altClaim: bool}>
+     */
+    #[Locked]
+    public array $checks = [];
 
     /** When the screen began looking again for a certificate on its way (unix time); null when none is. */
     #[Locked]
@@ -287,19 +309,53 @@ final class Domains extends Component
 
     // ── Changes to one name ─────────────────────────────────────────────────
 
+    /** Starts a check; finishChecks() writes and tells its outcome. */
     public function check(string $name): void
     {
         $this->withGroup($name, function (DomainGroup $group): void {
-            // Every check asks DNS several times: one a minute per name, whatever its state.
-            if (! RateLimiter::attempt('domain-check:'.$this->siteId().':'.$group->name, 1, fn (): bool => true, 60)) {
+            if (! $this->takeCheckTurn($group->name)) {
                 $this->flash(__('admin.domains_toast_throttle'), 'error');
 
                 return;
             }
 
-            $result = $this->change(fn (SiteDomains $d) => $d->check($this->user(), $group->runs, $this->site()));
-            $this->checked($group, $result);
+            $this->checks[$group->name] = [
+                'token' => app(SiteDomains::class)->startCheck($this->user(), $group->runs, $this->site()),
+                'since' => now()->getTimestamp(),
+                'runs' => $group->runs,
+                'alt' => $group->alt,
+                'state' => $group->state,
+                'altClaim' => $group->altClaim,
+            ];
         });
+    }
+
+    /**
+     * The screen's poll while a check of this tab runs: writes the first outcome that is in and says
+     * it — one a look, so each sentence is seen. Who may check is asked again first. Someone who no
+     * longer may gets nothing written and the screen as they may see it now: refusing the request
+     * instead would leave the old screen polling.
+     */
+    public function finishChecks(): void
+    {
+        $locked = $this->supportActive();
+
+        if (! $this->mayView() || $locked || ! $this->mayManage()) {
+            if ($locked && $this->checks !== [] && $this->mayView()) {
+                $this->flash(__('admin.domains_locked'), 'error');
+            }
+            $this->checks = [];
+
+            return;
+        }
+
+        foreach ($this->checks as $name => $check) {
+            if ($this->finishCheck($name, $check)) {
+                break;
+            }
+        }
+
+        $this->announceChange();
     }
 
     public function enableHttps(string $name): void
@@ -423,7 +479,7 @@ final class Domains extends Component
                 $this->flash(__('admin.domains_toast_spelling_set', ['host' => DomainName::display($group->alt)]));
             } elseif ($kind === 'remove') {
                 $this->change(fn (SiteDomains $d) => $d->remove($actor, $group->runs, $site));
-                unset($this->seen[$group->name], $this->panels[$group->name], $this->apex[$group->name]);
+                unset($this->seen[$group->name], $this->panels[$group->name], $this->apex[$group->name], $this->checks[$group->name]);
                 $message = __('admin.domains_toast_removed', ['name' => DomainName::display($group->name)]);
 
                 if ($group->primary) {
@@ -660,6 +716,78 @@ final class Domains extends Component
 
     // ── Results ──────────────────────────────────────────────────────────────
 
+    /**
+     * Every check asks DNS several times: one a minute per name, whatever its state, and
+     * CHECKS_A_MINUTE per website. A press the website's limit refuses leaves the name its turn, and
+     * one the name's own turn refuses costs the website nothing.
+     */
+    private function takeCheckTurn(string $name): bool
+    {
+        $site = 'domain-checks:'.$this->siteId();
+
+        if (RateLimiter::tooManyAttempts($site, self::CHECKS_A_MINUTE)
+            || ! RateLimiter::attempt('domain-check:'.$this->siteId().':'.$name, 1, fn (): bool => true, 60)) {
+            return false;
+        }
+
+        RateLimiter::hit($site, 60);
+
+        return true;
+    }
+
+    /**
+     * One running check: true when it ended with something to say, false while its answers are not in.
+     *
+     * @param  array{token: string, since: int, runs: string, alt: string|null, state: string, altClaim: bool}  $check
+     */
+    private function finishCheck(string $name, array $check): bool
+    {
+        $group = $this->find($name);
+
+        if ($group === null) {
+            unset($this->checks[$name]);
+            $this->flash(__('admin.domains_err_not_found'), 'error');
+
+            return true;
+        }
+
+        try {
+            $result = app(SiteDomains::class)->finishCheck($this->user(), $check['runs'], $check['token'], $this->site());
+        } catch (DomainChangeRejectedException $e) {
+            unset($this->checks[$name]);
+            $this->overviewMemo = null;
+            $this->flash($this->rejectionMessage($e->getMessage(), $check['runs']), 'error');
+
+            return true;
+        }
+
+        if ($result !== null) {
+            unset($this->checks[$name]);
+            $this->overviewMemo = null;
+            $this->touched = true;
+            $this->checked(new DomainGroup($name, false, $check['state'], $check['runs'], $check['alt'], false, altClaim: $check['altClaim']), $result);
+
+            return true;
+        }
+
+        if (now()->getTimestamp() - $check['since'] < self::CHECK_SECONDS) {
+            return false;
+        }
+
+        unset($this->checks[$name]);
+
+        // Settled meanwhile by another look (or by this one, its reply lost on the way): the row
+        // already says how the name stands, and "could not be asked" would be wrong.
+        if ($group->state !== $check['state']) {
+            return false;
+        }
+
+        $this->flash(__('admin.domains_toast_dns_unknown', ['name' => DomainName::display($name)]), 'error');
+
+        return true;
+    }
+
+    /** @param  DomainGroup  $before  how the name stood when the check was pressed */
     private function checked(DomainGroup $before, DomainCheck $result): void
     {
         $name = DomainName::display($before->name);
@@ -972,7 +1100,8 @@ final class Domains extends Component
     }
 
     /**
-     * Every change goes through here: it drops this request's read of the names, and only a change
+     * Every change made by a press goes through here (a check's outcome does the same in
+     * finishCheck(), only once it is in): it drops this request's read of the names, and only a change
      * that went through (no rejection thrown) is marked for the website page's header.
      *
      * @template T
