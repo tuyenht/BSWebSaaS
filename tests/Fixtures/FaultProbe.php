@@ -14,7 +14,7 @@ use RuntimeException;
 
 /**
  * A Livewire screen that writes a row, queues after-commit work and registers an after-rollback cleanup,
- * then ends the way it is told: as usual, with a refusal, or with a fault while it draws itself.
+ * then ends the way it is told: as usual, with a refusal, or with a fault in its own code or while it draws itself.
  */
 final class FaultProbe extends Component
 {
@@ -31,6 +31,7 @@ final class FaultProbe extends Component
             'validation' => throw ValidationException::withMessages(['value' => 'refused']),
             'forbidden' => abort(403),
             'missing' => abort(404),
+            'type' => array_sum(self::notAList()),
             default => null,
         };
     }
@@ -41,6 +42,12 @@ final class FaultProbe extends Component
         MarkAfterCommitJob::dispatch('refuse');
         Audit::record('auth.login.succeeded', ['actor_label' => 'done']);
         Audit::record('auth.login.failed', ['actor_label' => 'refused', 'meta' => ['reason' => 'invalid_credentials']]);
+    }
+
+    /** What a broken caller hands to array_sum(): the TypeError is the point. */
+    private static function notAList(): mixed
+    {
+        return 'not a list';
     }
 
     public function render(): string

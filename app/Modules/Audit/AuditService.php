@@ -45,7 +45,10 @@ final class AuditService
      */
     public const string SUPPORT_SESSION_ENDED = 'support.session.ended';
 
-    /** Tries the app refused: record() keeps these rows when the transaction they were written in rolls back. */
+    /**
+     * Tries the app refused: record() keeps these rows when the transaction they were written in rolls
+     * back. The other mails that could not be sent are recorded by the queue worker, outside any request.
+     */
     public const array REFUSALS = [
         'auth.2fa.locked',
         'auth.login.captcha_failed',
@@ -139,7 +142,17 @@ final class AuditService
             if ($connection->transactionLevel() > 0) {
                 // only a savepoint rolled back: the transaction around it may still do the same
                 $this->keepAfterRollback($again);
-                $connection->transaction(fn (): bool => $again->save());
+                // A savepoint Laravel does not know of: it still stands on the one that rolled back, and
+                // a failed insert under transaction() would run these same callbacks again, without end.
+                $connection->unprepared('savepoint audit_kept');
+                try {
+                    $again->save();
+                    $connection->unprepared('release savepoint audit_kept');
+                } catch (Throwable $e) {
+                    $connection->unprepared('rollback to savepoint audit_kept');
+
+                    throw $e;
+                }
 
                 return;
             }

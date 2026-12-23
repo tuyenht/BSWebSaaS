@@ -8,6 +8,7 @@ use App\Modules\Tenancy\Models\TenantProbe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
+use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -108,20 +109,29 @@ it('undoes a Livewire update whose screen cannot be drawn, and serves the error 
     Log::shouldNotHaveReceived('warning', fn (string $message, array $context = []): bool => array_key_exists('sqlstate', $context));
 });
 
+it('undoes a Livewire update that ends in a TypeError, which Livewire answers as a 419', function (): void {
+    Exceptions::fake();
+
+    faultUpdate('type')->assertStatus(419);
+
+    faultExpectUndone('type');
+    Exceptions::assertReported(TypeError::class);
+});
+
 it('keeps the record of a refused try when a later call of the same update faults', function (): void {
     Exceptions::fake();
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
 
     faultCalls([
         ['method' => 'refuse', 'params' => [], 'metadata' => []],
-        ['method' => 'noSuchMethod', 'params' => [], 'metadata' => []],
+        ['method' => 'write', 'params' => ['fault'], 'metadata' => []],
     ])->assertStatus(500);
 
     // the row about something done goes with the request, and so does its after-commit work
     $row = AuditLog::sole();
     expect([$row->action, $row->site_id, $row->meta])->toBe(['auth.login.failed', 1, ['reason' => 'invalid_credentials']])
-        ->and(Cache::has('after-commit-job:refuse'))->toBeFalse()
-        ->and(DB::transactionLevel())->toBe(0);
+        ->and(Cache::has('after-commit-job:refuse'))->toBeFalse();
+    faultExpectUndone('fault');
 });
 
 it('keeps what a Livewire update wrote when it ends as usual or with a refusal', function (string $end, int $status): void {
@@ -155,7 +165,7 @@ it('keeps what a page wrote before it refused the request', function (Closure $e
     'back to the form' => [fn () => throw ValidationException::withMessages(['name' => 'refused']), 302],
     'no right' => [fn () => abort(403), 403],
     'not found' => [fn () => abort(404), 404],
-    'page expired' => [fn () => abort(419), 419],
+    'page expired' => [fn () => throw new TokenMismatchException, 419],
     'too many tries' => [fn () => abort(429), 429],
 ]);
 
@@ -180,6 +190,7 @@ it('tells a fault from an answer by the exception and the status together', func
     'page, 500, exception' => [Response::class, 500, true, false],
     'json, 503, exception' => [JsonResponse::class, 503, true, false],
     'page, 499, exception' => [Response::class, 499, true, true],
+    'page, 419, exception of its own' => [Response::class, 419, true, true],
     'json, 422, exception' => [JsonResponse::class, 422, true, true],
     'redirect, exception' => [RedirectResponse::class, 302, true, true],
     'page, 500, no exception' => [Response::class, 500, false, true],

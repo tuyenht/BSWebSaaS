@@ -293,12 +293,16 @@ function auditMonthlyMigration(): Migration
 
 it('keeps one record of a refused try, however its transaction ends', function (Closure $work, bool $commits): void {
     $committed = false;
-    rescue(fn () => DB::transaction(function () use ($work, &$committed): void {
-        DB::afterCommit(function () use (&$committed): void {
-            $committed = true;
+    try {
+        DB::transaction(function () use ($work, &$committed): void {
+            DB::afterCommit(function () use (&$committed): void {
+                $committed = true;
+            });
+            $work(fn () => Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']));
         });
-        $work(fn () => Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']));
-    }), report: false);
+    } catch (RuntimeException) {
+        // the outcome asked for (a failed statement's QueryException is one too)
+    }
 
     expect(AuditLog::query()->pluck('actor_label')->all())->toBe(['a@example.test'])
         ->and(DB::transactionLevel())->toBe(0)
@@ -326,6 +330,28 @@ it('keeps one record of a refused try, however its transaction ends', function (
         DB::statement('select no_such_function()');
     }, false],
 ]);
+
+it('leaves the transaction around a rolled back savepoint usable when the record cannot be written again', function (): void {
+    Exceptions::fake();
+    $tries = 0;
+    AuditLog::creating(function (AuditLog $row) use (&$tries): void {
+        if (++$tries === 2) {
+            $row->action = str_repeat('x', 300);
+        }
+    });
+
+    $answer = DB::transaction(function (): int {
+        rescue(fn () => DB::transaction(function (): never {
+            Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']);
+            throw new LogicException('broken');
+        }), report: false);
+
+        return (int) DB::scalar('select 1');
+    });
+
+    expect([$answer, $tries, DB::transactionLevel(), AuditLog::count()])->toBe([1, 2, 0, 0]);
+    Exceptions::assertReportedCount(1);
+});
 
 it('lists every try the app refuses among the records kept after a rollback', function (): void {
     $refusals = [];
