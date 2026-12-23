@@ -93,9 +93,9 @@ final readonly class PageChrome
             'header' => $header,
             'drawerProducts' => $drawerProducts,
             // The contact page for the header's quote button, which stands there only while no menu is assigned:
-            // looked up only then (null: no such page in this language, the button calls the site's phone instead).
+            // looked up only then (null: not looked up; '': no such page in this language, the button calls the site's phone).
             'headerQuote' => $header !== null && ! $hasDrawer
-                ? app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
+                ? (string) app(ProductDetail::class)->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY)))
                 : null,
             'footer' => $footer,
             // null = off or no channel to show.

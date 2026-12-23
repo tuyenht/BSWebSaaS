@@ -174,6 +174,9 @@ it('shows the quote button beside the phone while no menu is assigned: the conta
     // the contact page is no longer published: the button calls the site's number, and steps aside with the phone
     app(Tenancy::class)->enter($site, fn () => Entry::query()->where('ulid', $ulid)->update(['status' => 'draft']));
     expect(emptyStatesPage('/'))->toMatch('#<a class="sf-bar__quote sf-bar__quote--hasbar" href="tel:[^"]+">Liên hệ báo giá</a>#');
+    $lookups = 0;
+    test()->get(EMPTY_STATES_HOST.'/khong-co-trang-nay')->assertNotFound();
+    expect($lookups)->toBe(1);
 
     // no contact page set, no bottom bar
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->whereIn('key', ['contact_page', 'floating_contact'])->delete());

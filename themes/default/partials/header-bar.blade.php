@@ -99,7 +99,7 @@
         $sfBarPhone = $sfNoMenu && $sfCallHref !== null;
         // Beside it the quote button: the site's contact page, else a call to the same number (then it steps aside
         // for the phone bottom bar as the phone does); without both, no button.
-        $headerQuote ??= null;
+        $headerQuote = ($headerQuote ?? '') ?: null;
         $sfBarQuote = $sfNoMenu ? $headerQuote ?? $sfCallHref : null;
     @endphp
     <div class="sf-bar">
