@@ -61,6 +61,10 @@ final readonly class LlmsTxtController
         }
         $locale ??= $default;
         abort_unless($this->seo->readableByAi(), 404);
+        if (($request->getQueryString() ?? '') !== '') {
+            // one address per file, like the sitemap: no edge keeps one with a query string
+            return redirect()->to($request->url(), 301);
+        }
 
         $brand = $this->identity->for($locale) ?? [];
         $name = MarkdownWriter::text(Cast::string($brand['name'] ?? null) ?: $this->directory->nameOfCurrent($this->current));

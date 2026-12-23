@@ -479,7 +479,8 @@ it('leaves files and redirects as they are', function (): void {
     pmSite();
 
     expect(pmGet('/robots.txt?format=markdown')->assertOk()->headers->get('Content-Type'))->toStartWith('text/plain')
-        ->and(pmGet('/sitemap.xml?format=markdown')->assertOk()->getContent())->toStartWith('<?xml');
+        ->and(pmGet('/sitemap.xml')->assertOk()->getContent())->toStartWith('<?xml');
+    pmGet('/sitemap.xml?format=markdown')->assertStatus(301)->assertRedirect(PM_HOST.'/sitemap.xml');
     pmGet('/vi/bao-gia?format=markdown')->assertStatus(301)->assertRedirect(PM_HOST.'/bao-gia');
 });
 

@@ -160,7 +160,7 @@ it('asks the database at most eight questions of its own, however much the websi
         ->and(substr_count($text, '/hang-'))->toBe(20);
 });
 
-it('starts a language\'s lists from the newest thousand items, however few of them that language has', function (): void {
+it('lists a language\'s few old posts on a website with thousands of newer ones, the newest first', function (): void {
     $siteId = llmsSite(posts: 1, products: 1);
     app(Tenancy::class)->enter($siteId, function () use ($siteId): void {
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
@@ -175,7 +175,7 @@ it('starts a language\'s lists from the newest thousand items, however few of th
     });
     Cache::flush();
 
-    expect(llmsGet('/en/llms.txt')->assertOk()->getContent())->toContain('/en/newest)')->not->toContain('/en/old)');
+    expect(llmsGet('/en/llms.txt')->assertOk()->getContent())->toMatch('~/en/newest\)\n[^\n]*/en/old\)~');
 });
 
 it('lists the pages under another page with the top ones, the home page first', function (): void {
@@ -189,6 +189,13 @@ it('lists the pages under another page with the top ones, the home page first', 
 
     expect($text)->toMatch('~## Trang chính\n\n- \[[^\]]+\]\('.preg_quote(LLMS_HOST, '~').'/\)\n~')
         ->and(strpos($text, '/gioi-thieu-chung)'))->toBeLessThan((int) strpos($text, '/gioi-thieu-chung/doi-ngu)'));
+});
+
+it('has one address: with a query string it answers with the plain one', function (): void {
+    llmsSite();
+
+    llmsGet('/llms.txt?x=1')->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
+    llmsGet('/llms.txt?format=markdown')->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
 });
 
 it('has one text per public language, and one address for each', function (): void {

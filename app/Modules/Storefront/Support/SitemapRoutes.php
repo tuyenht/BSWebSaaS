@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -173,9 +175,10 @@ final readonly class SitemapRoutes
      * nothing past its end time) with its title: at most $group information pages (the home page, then the
      * shortest addresses) and categories (the top ones first, no tag), at most $newest posts and products.
      *
-     * Each list first takes at most EXAMINE candidates from its own table, in the order of an index, and only
-     * then looks up their addresses and words: a website of a million posts with five of them in English costs
-     * the English list EXAMINE rows, never a million. Such a list may miss older entries and be short.
+     * Each list first takes its candidates from two bounded reads along an index, and only then looks up their
+     * addresses and words: at most EXAMINE of its own table in the list's order, and at most EXAMINE that have
+     * words in $locale. So a website of a million posts with five old ones in English still lists those five, for
+     * a few thousand rows. Only a language with more than EXAMINE items, none of them among the newest, may miss some.
      *
      * @return array{pages: list<array{path: string, title: string}>, categories: list<array{path: string, title: string}>, posts: list<array{path: string, title: string}>, products: list<array{path: string, title: string}>}
      */
@@ -202,7 +205,9 @@ final readonly class SitemapRoutes
         $candidates = $this->openEntries()->whereRaw("entries.type = 'page'")->whereNull('entries.parent_id')
             ->orderBy('entries.position')->orderBy('entries.id')->limit(self::EXAMINE)->select('entries.id')->toBase()
             ->unionAll($this->openEntries()->whereRaw("entries.type = 'page'")->whereNotNull('entries.parent_id')
-                ->orderBy('entries.parent_id')->limit(self::EXAMINE)->select('entries.id')->toBase());
+                ->orderBy('entries.parent_id')->limit(self::EXAMINE)->select('entries.id')->toBase())
+            ->union($this->openEntries()->whereRaw("entries.type = 'page'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
+                ->select('entries.id')->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'length(named.path), named.path', $limit);
     }
@@ -211,7 +216,9 @@ final readonly class SitemapRoutes
     private function newestPosts(string $locale, int $limit): array
     {
         $candidates = $this->openEntries()->whereRaw("entries.type = 'post'")
-            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at'])->toBase();
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at'])->toBase()
+            ->union($this->openEntries()->whereRaw("entries.type = 'post'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
+                ->select(['entries.id', 'entries.published_at'])->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'candidates.published_at DESC NULLS LAST, candidates.id DESC', $limit);
     }
@@ -219,10 +226,12 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string}> read along the index of the product lists */
     private function newestProducts(string $locale, int $limit): array
     {
-        $candidates = Product::query()
+        $open = Product::query()
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
-            ->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')->limit(self::EXAMINE)->select(['products.id', 'products.published_at'])->toBase();
+            ->select(['products.id', 'products.published_at']);
+        $candidates = $open->clone()->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')->limit(self::EXAMINE)->toBase()
+            ->union($open->whereIn('products.id', $this->writtenIn(ProductTranslation::query(), 'product_id', $locale))->toBase());
 
         $named = $this->named($locale)->whereColumn('routes.product_id', 'candidates.id')
             ->join('product_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.product_id', '=', 'routes.product_id')->where('words.locale', $locale))
@@ -244,6 +253,19 @@ final readonly class SitemapRoutes
             ->selectRaw('words.name as title');
 
         return $this->titled($candidates, $named, 'candidates.level, candidates.position, candidates.id', $limit);
+    }
+
+    /**
+     * At most EXAMINE items with words in $locale, whichever the index gives first.
+     *
+     * @template TWords of EntryTranslation|ProductTranslation
+     *
+     * @param  Builder<TWords>  $words
+     * @return Builder<TWords>
+     */
+    private function writtenIn(Builder $words, string $item, string $locale): Builder
+    {
+        return $words->where('locale', $locale)->limit(self::EXAMINE)->select($item);
     }
 
     /** @return Builder<Entry> entries a visitor can open, whatever the language */
