@@ -7522,6 +7522,7 @@
     "admin.rd.chip_external_off": "Not running: redirects to other websites are off for this website",
     "admin.rd.ed_to_hint_ext": "A page on this website (starting with “/”) or the full address of another website, e.g. https://example.com.",
     "admin.rd.err_from_system": "This address is used for signing in, the admin area or the system, so it cannot be redirected. Choose another address.",
+    "admin.rd.err_from_prefixed": "This old address starts with a language code. The website takes that code off before it looks for a redirect, so this one would never work. Choose the language and remove the code from the start of the address.",
     "admin.rd.err_to_long": "The new address is too long (up to :max characters). Shorten it and try again.",
     "admin.rd.err_to_external": "Another website’s address must be complete and start with https://, e.g. https://example.com/page — no user name, port or IP address.",
     "admin.rd.err_to_either": "Enter a page on this website (starting with “/”) or the full address of another website (starting with https://).",

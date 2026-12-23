@@ -599,3 +599,89 @@ it('gives up on a preview, an import and a saved row while another list is being
 
     expect(rimpRows(1))->toBe([]);
 });
+
+it('puts the request’s own lock_timeout back once a saved row or a file import has its turn', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(function () use ($admin): void {
+        DB::statement("set local lock_timeout = '7s'");
+
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->call('openAdd')->set('edFrom', '/cu')->set('edTo', '/moi')->call('save')->assertSet('edOpen', false);
+        expect(DB::scalar("select current_setting('lock_timeout')"))->toBe('7s');
+
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->call('openCsv')->set('csvFile', rimpFile("vi,/cu-hon,/moi,301\n"))->call('importCsv')
+            ->assertSet('toast', __('admin.rd.csv_done', ['n' => '1']));
+        expect(DB::scalar("select current_setting('lock_timeout')"))->toBe('7s');
+    });
+});
+
+it('takes the turn before it checks a saved row', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpWhileAnotherListRuns(function () use ($admin): void {
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->call('openAdd')->set('edFrom', '/cu')->call('save')
+            ->assertSet('toast', __('admin.settings.busy'))->assertHasNoErrors()->assertSet('edOpen', true);
+    });
+});
+
+it('writes nothing when another list took the turn between the preview and the import', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    $page = rimpIn(fn () => Livewire::actingAs($admin)->test(Redirects::class)
+        ->call('openCsv')->set('csvFile', rimpFile("vi,/cu,/moi,301\n"))->assertSet('csvOkN', 1));
+
+    rimpWhileAnotherListRuns(function () use ($page): void {
+        $page->call('importCsv')->assertSet('csvError', __('admin.settings.busy'))->assertSet('csvReady', false);
+    });
+
+    expect(rimpRows(1))->toBe([]);
+});
+
+it('refuses in the dialog a default-language old address the website would cut before looking, keeping such a row listed and removable', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    $old = rimpIn(fn () => Redirect::query()->create(['locale' => 'vi', 'from_path' => '/en/da-luu', 'to_path' => '/moi', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]));
+    $refused = ['edFrom' => __('admin.rd.err_from_prefixed')];
+
+    rimpIn(function () use ($admin, $old, $refused): void {
+        foreach (['/en/about-us', '/vi/x', '/EN'] as $from) {
+            $page = Livewire::actingAs($admin)->test(Redirects::class)
+                ->call('openAdd')->set('edFrom', $from)->set('edTo', '/moi')->call('save');
+            expect($page->errors()->first('edFrom'))->toBe($refused['edFrom'], $from);
+        }
+
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->assertSee('/en/da-luu')
+            ->call('openEdit', $old->ulid)->call('save')->assertHasErrors($refused)->call('closeEditor')
+            ->call('switchCode', $old->ulid)
+            ->call('trashOne', $old->ulid)
+            ->call('askPurge', $old->ulid)->call('purgeNow');
+    });
+    expect(rimpRows(1))->toBe([]);
+
+    // a language visitors cannot open is not cut: the address is looked up as it is
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'en')->update(['is_public' => false]);
+    rimpIn(function () use ($admin): void {
+        app(SiteLocale::class)->forget();
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->call('openAdd')->set('edFrom', '/en/about-us')->set('edTo', '/moi')->call('save')->assertHasNoErrors();
+    });
+    expect(array_column(rimpRows(1), 'from'))->toBe(['/en/about-us']);
+});
+
+it('skips a file’s default-language row whose old address the website would cut before looking', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    $csv = "vi,/en/about-us,/moi,301\n,/vi/x,/moi,301\nen,/en/about-us,/moi,301\n";
+
+    rimpIn(function () use ($admin, $csv): void {
+        Livewire::actingAs($admin)->test(Redirects::class)
+            ->call('openCsv')->set('csvFile', rimpFile($csv))
+            ->assertSet('csvOkN', 1)->assertSet('csvErrN', 2)
+            ->assertSee(rimpLine(1, __('admin.rd.err_from_prefixed')))->assertSee(rimpLine(2, __('admin.rd.err_from_prefixed')))
+            ->call('importCsv');
+    });
+
+    // a row of that language itself is stored without the prefix, as the website looks it up
+    expect(rimpRows(1))->toBe([['from' => '/about-us', 'to' => '/moi', 'code' => 301, 'locale' => 'en']]);
+});
