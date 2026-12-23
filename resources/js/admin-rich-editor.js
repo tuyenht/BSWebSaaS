@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { countWords, linkVerdict, moveInlineStyles, readMinutes, showBarOnAutoplay } from './admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquotes } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -631,6 +631,43 @@ function mountFrame(wrap) {
         run('unlink');
     };
 
+    // Indent and quote act on the paragraph under the caret: before the caret was ever in the text there
+    // is none, and the writer is told so.
+    const placed = (word) => {
+        if ((saved && body.contains(saved.commonAncestorContainer)) || liveRange()) {
+            return true;
+        }
+        toast(word);
+
+        return false;
+    };
+    const shift = (command) => {
+        if (placed(words.indentNone)) {
+            run(command);
+        }
+    };
+    // The quote choice turns a paragraph into a quote, and a quote back into plain text.
+    const quote = () => {
+        if (!placed(words.quoteNone)) {
+            return;
+        }
+        frame.restore();
+        const at = quoteOf(liveRange()?.startContainer, body);
+        if (!at) {
+            run('formatblock', 'blockquote');
+            toast(words.quoteOn);
+
+            return;
+        }
+        if (unquotes(at)) {
+            at.replaceWith(...at.childNodes);
+            editor.synchronizeValues();
+        } else {
+            run('formatblock', 'p');
+        }
+        toast(words.quoteOff);
+    };
+
     frame.leaveFullscreen = () => {
         if (frameEl.dataset.full === '1') {
             setFullscreen(false);
@@ -783,9 +820,16 @@ function mountFrame(wrap) {
         center: () => run('justifyCenter'),
         right: () => run('justifyRight'),
         justify: () => run('justifyFull'),
-        outdent: () => run('outdent'),
-        indent: () => run('indent'),
-        eraser: () => run('removeFormat'),
+        outdent: () => shift('outdent'),
+        indent: () => shift('indent'),
+        eraser: () => {
+            frame.restore();
+            const r = liveRange();
+            run('removeFormat');
+            if (r && !r.collapsed) {
+                toast(words.cleared);
+            }
+        },
         table,
         hr: () => insert('<hr><p><br></p>'),
         symbols: () => {
@@ -831,7 +875,11 @@ function mountFrame(wrap) {
             openMenu(d.rteMenu, e.detail === 0);
         } else if (d.rteBlock) {
             closeMenu();
-            run('formatblock', d.rteBlock);
+            if (d.rteBlock === 'blockquote') {
+                quote();
+            } else {
+                run('formatblock', d.rteBlock);
+            }
         } else if (d.rteSize) {
             closeMenu();
             frame.restore();
@@ -985,6 +1033,12 @@ function mountFrame(wrap) {
     editor.events.on(body, 'blur', () => push(editor.value));
     editor.events.on('focus', () => {
         activeFrame = frame;
+    });
+    // Pasted text arrives cleaned (editorOptions): say so, since it can look different from its source.
+    editor.events.on('afterPaste', (e) => {
+        if ([...(e?.clipboardData?.types || [])].includes('text/html')) {
+            toast(words.pasted);
+        }
     });
     // A click on a picture in the text opens its sheet.
     editor.events.on(body, 'click', (e) => {

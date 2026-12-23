@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, readMinutes, showBarOnAutoplay } from '../../resources/js/admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquotes } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -67,4 +67,21 @@ test('a frame saved with autoplay and a hidden bar shows the bar, as the storefr
     const bar = wrap(yt);
     assert.equal(showBarOnAutoplay(bar, doc), bar);
     assert.equal(showBarOnAutoplay('', doc), '');
+});
+
+test('a quote is found from the text inside it, and only inside the writing area', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { document } = new JSDOM('<blockquote id="out"><div id="body"><p>a</p><blockquote id="in"><p><b>c</b></p></blockquote></div></blockquote>').window;
+    const body = document.getElementById('body');
+    assert.equal(quoteOf(body.querySelector('b').firstChild, body).id, 'in');
+    assert.equal(quoteOf(body.querySelector('p').firstChild, body), null);
+    assert.equal(quoteOf(null, body), null);
+});
+
+test('a quote of paragraphs is unwrapped, a quote of bare text becomes a paragraph', async () => {
+    const { JSDOM } = await import('jsdom');
+    const quote = (html) => new JSDOM(`<blockquote>${html}</blockquote>`).window.document.querySelector('blockquote');
+    assert.equal(unquotes(quote('<p>a</p>\n<p>b</p>')), true);
+    assert.equal(unquotes(quote('a <b>b</b>')), false);
+    assert.equal(unquotes(quote('')), false);
 });

@@ -81,3 +81,17 @@ export function showBarOnAutoplay(html, doc = globalThis.document) {
 
     return changed ? tpl.innerHTML : html;
 }
+
+// The quote around a place in the writing area (`body`), or null.
+export function quoteOf(node, body) {
+    const el = node && node.nodeType === 3 ? node.parentNode : node;
+    const at = el && el.closest ? el.closest('blockquote') : null;
+
+    return at && at !== body && body.contains(at) ? at : null;
+}
+
+// Whether a quote holds paragraphs of its own, which stay as they are once the quote around them goes;
+// a quote of bare text has to become a paragraph instead.
+export function unquotes(quote) {
+    return [...quote.childNodes].every((n) => (n.nodeType === 3 ? n.textContent.trim() === '' : /^(P|H[1-6]|UL|OL|TABLE|FIGURE|PRE|DIV)$/.test(n.nodeName))) && quote.children.length > 0;
+}

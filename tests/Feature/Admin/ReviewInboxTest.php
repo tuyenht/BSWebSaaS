@@ -252,8 +252,19 @@ it('says plainly when there is nothing to review', function (): void {
 
         Livewire::actingAs($reviewer->fresh())
             ->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSee(__('admin.inbox.empty_title'))
             ->assertSee(__('admin.inbox.empty_queue'))
-            ->assertDontSee(__('admin.inbox.no_match'));
+            ->assertDontSee(__('admin.inbox.no_match'))
+            // An empty tab shows the way to the other one, and a search with no match shows how to clear it.
+            ->assertSee(__('admin.inbox.see_mine'))
+            ->assertSeeHtml("wire:click=\"setTab('mine')\"")
+            ->call('setTab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertSee(__('admin.inbox.see_queue'))
+            ->assertSeeHtml("wire:click=\"setTab('queue')\"")
+            ->set('search', 'không có bài này')
+            ->assertSee(__('admin.inbox.no_match'))
+            ->assertDontSee(__('admin.inbox.see_queue'));
     });
 });
 

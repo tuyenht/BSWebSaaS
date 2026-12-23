@@ -210,13 +210,17 @@
             </div>
 
             @if ($rows === [])
-                <div class="flex flex-col items-center gap-2.5 px-4 py-7 text-center">
-                    <x-bs-admin::icon :name="$search !== '' || $sectionFilter !== '' ? 'ri-search-eye' : 'ri-checkbox-circle'" class="size-6 text-placeholder" />
-                    <p class="max-w-[280px] text-[13px] leading-relaxed text-body-muted">
-                        {{ $search !== '' || $sectionFilter !== '' ? __('admin.inbox.no_match') : __('admin.inbox.empty_'.$tab) }}
-                    </p>
+                <div class="flex flex-col items-center gap-3 px-4 py-7 text-center">
                     @if ($search !== '' || $sectionFilter !== '')
+                        <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
+                        <p class="max-w-[280px] text-[13px] leading-relaxed text-body-muted">{{ __('admin.inbox.no_match') }}</p>
                         <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
+                    @else
+                        <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
+                        <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
+                        <p class="max-w-[520px] text-[13px] leading-relaxed text-body-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
+                        {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
+                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
                     @endif
                 </div>
             @else
