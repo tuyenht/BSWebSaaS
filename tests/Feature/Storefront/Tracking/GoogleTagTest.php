@@ -394,6 +394,7 @@ it('prints only a well-formed id, even from a hand-edited row', function (): voi
 
 it('purges the website’s pages from the edge when a tool is saved', function (): void {
     edgeCacheRecorder();
+    countEdgeLine();
     Bus::fake([PurgeEdgeLine::class]);
     $admin = blockLibraryUser(1, 'owner');
 
@@ -402,7 +403,7 @@ it('purges the website’s pages from the edge when a tool is saved', function (
         app(SiteIntegrations::class)->save('ga4', true, 'G-AAAA1111');
     });
 
-    expect(edgeLineSites())->toBe([1]);
+    expect(edgeLineSites())->toBe([1])->and(edgeLineAnnounced())->toBe(1);
 });
 
 it('skips the read of tools for a website whose tracking setting was never saved', function (): void {

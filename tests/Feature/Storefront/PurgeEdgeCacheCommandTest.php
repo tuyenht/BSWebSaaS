@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\EdgePurgePace;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeHosts;
@@ -97,7 +98,7 @@ it('retries a refused batch later, purging its homes at once', function (): void
 
     $job = (new PurgeEdgeHosts(['a.test', 'congty-an.vn', 'b.test']))->withFakeQueueInteractions();
     $job->job->attempts = 2;
-    $job->handle($edge, app(EdgePurgePace::class));
+    $job->handle($edge, app(EdgePurgePace::class), app(EdgePurgeLine::class));
 
     $job->assertReleased();
     expect($job->job->releaseDelay)->toBeGreaterThanOrEqual(120)->toBeLessThanOrEqual(150);
@@ -105,7 +106,7 @@ it('retries a refused batch later, purging its homes at once', function (): void
 
     $last = (new PurgeEdgeHosts(['a.test']))->withFakeQueueInteractions();
     $last->job->attempts = 5;
-    $last->handle($edge, app(EdgePurgePace::class));
+    $last->handle($edge, app(EdgePurgePace::class), app(EdgePurgeLine::class));
     $last->assertNotReleased();
     Log::shouldHaveReceived('error')->once();
 });

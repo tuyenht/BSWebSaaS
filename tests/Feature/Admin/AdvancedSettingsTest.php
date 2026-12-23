@@ -87,17 +87,20 @@ it('lets the owner turn maintenance on with words and a reopen time, stored in U
 it('purges the website’s pages from the edge when maintenance is switched, and records it', function (): void {
     edgeCacheRecorder();
     Bus::fake([PurgeEdgeLine::class]); // the websites stay in the line, to be read
+    countEdgeLine();
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id')); // the audit log outlives a test
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance')->call('save')->assertHasNoErrors());
-    expect(edgeLineSites())->toBe([1]);
+    expect(edgeLineSites())->toBe([1])->and(edgeLineAnnounced())->toBe(1);
     Bus::assertDispatched(PurgeEdgeLine::class);
 
     // the waiting purge is done with: the next switch puts the website in the line again
     forgetEdgePurgeLine();
+    countEdgeLine();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance')->call('save')->assertHasNoErrors());
     expect(edgeLineSites())->toBe([1])
+        ->and(edgeLineAnnounced())->toBe(1)
         ->and(advStored()['on'])->toBeFalse()
         ->and(app(Tenancy::class)->enter(1, fn () => AuditLog::query()->where('id', '>', $auditBefore)->orderBy('id')->pluck('action')->filter(fn (string $a): bool => str_starts_with($a, 'settings.maintenance.'))->values()->all()))
         ->toBe(['settings.maintenance.on', 'settings.maintenance.off']);
@@ -293,6 +296,7 @@ it('asks the owner to confirm the first save that turns code on, then saves it, 
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-11-22 03:00:00', 'UTC'));
     edgeCacheRecorder();
     Bus::fake([PurgeEdgeLine::class]); // the websites stay in the line, to be read
+    countEdgeLine();
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
     $code = '<script>window.dataLayer = []; /* secret-ish provider key 1234 */</script>';
@@ -339,7 +343,8 @@ it('asks the owner to confirm the first save that turns code on, then saves it, 
         ->and(advStored(2, 'embed_code'))->toBeNull()
         // the maintenance part did not change, so it was not written
         ->and(advStored())->toBeNull()
-        ->and(edgeLineSites())->toBe([1]);
+        ->and(edgeLineSites())->toBe([1])
+        ->and(edgeLineAnnounced())->toBe(1);
 
     $rows = advCodeAudits($auditBefore);
     expect($rows)->toHaveCount(1)

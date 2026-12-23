@@ -13,6 +13,7 @@ use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -712,6 +713,7 @@ function forgetContactClicks(): void
 | Edge cache recorder
 |--------------------------------------------------------------------------
 | Records every purge instead of calling an edge (Cloudflare); a.test / b.test sit in its zone.
+| With $hostsAccepted false it can take no purge by host now, as when its rate is used up.
 */
 function edgeCacheRecorder(bool $hostsAccepted = true): object
 {
@@ -722,11 +724,11 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
 
         public function __construct(private bool $hostsAccepted) {}
 
-        public function purgeHosts(array $hosts): bool
+        public function purgeHosts(array $hosts): EdgePurgeAnswer
         {
             $this->calls[] = ['hosts', $hosts];
 
-            return $this->hostsAccepted;
+            return $this->hostsAccepted ? EdgePurgeAnswer::Done : EdgePurgeAnswer::NotNow;
         }
 
         public function purgeUrls(array $urls): bool
@@ -836,7 +838,7 @@ function forgetEdgePurgeLine(): void
  */
 function edgeLineMembers(): array
 {
-    $members = array_keys(app(EdgePurgeLine::class)->take(10_000));
+    $members = Redis::zrange('edge_purge:line', 0, -1);
     sort($members);
 
     return $members;
@@ -849,6 +851,18 @@ function edgeLineSites(): array
     sort($sites);
 
     return $sites;
+}
+
+/** From here on edgeLineAnnounced() counts what is put in the purge line. For tests that only read the line. */
+function countEdgeLine(): void
+{
+    Redis::set('edge_purge:version', 9_000_000_000_000); // ahead of the clock, so each add is one more
+}
+
+/** How many websites and host names were put in the purge line since countEdgeLine(), a repeated one counted again. */
+function edgeLineAnnounced(): int
+{
+    return (int) Redis::get('edge_purge:version') - 9_000_000_000_000;
 }
 
 /** A queued run of the purge line starts: its one-job lock goes, as it does on a worker. */

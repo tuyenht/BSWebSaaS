@@ -18,10 +18,19 @@ use Throwable;
  * the time in milliseconds), and done() removes a member only while it still has the version that
  * was taken: a write made while its purge ran stays and is purged again. Each step is one Lua script.
  *
- * Keys: the members with their versions; the same members by the time they began to wait (taken in
- * that order, so a website written without pause cannot push itself back for ever); the last version
- * given; the mark saying a job was asked for; the refusals in a row and when the next try may run;
- * the versions whose home pages a refused batch already purged; when the alarm last went.
+ * One name the edge refuses must not hold the others. The members of a refused call are marked and go
+ * apart from then on, after the members never refused: ten to a call, then each alone, then each
+ * after a wait of its own that grows to an hour. A purge that goes through takes the mark away; a new
+ * write does not, and does not shorten the wait either, so a website that is always refused costs no
+ * more calls when it is edited all day.
+ *
+ * Keys: the members with their versions; all of them by the time they began to wait (the order they
+ * are taken in, so a website written without pause cannot push itself back for ever, and what the
+ * alarm reads); the members that go apart by the time they may go; how often each was refused; how
+ * far the purge of a website with many hosts has come; when a member that goes apart last went
+ * before the others; the last version given; the mark saying a job was asked for; the calls in a row
+ * the edge could not take and when the next may run; the versions whose home pages were already
+ * purged by address; when the alarm last went; which run holds the line.
  */
 final class EdgePurgeLine
 {
@@ -33,7 +42,15 @@ final class EdgePurgeLine
 
     private const string KICK = 'edge_purge:kick';
 
-    private const string REFUSALS = 'edge_purge:refusals';
+    private const string APART = 'edge_purge:apart';
+
+    private const string REFUSED = 'edge_purge:refused';
+
+    private const string SENT = 'edge_purge:sent';
+
+    private const string TURN = 'edge_purge:turn';
+
+    private const string FAILURES = 'edge_purge:failures';
 
     private const string RETRY_AT = 'edge_purge:retry_at';
 
@@ -41,8 +58,30 @@ final class EdgePurgeLine
 
     private const string ALARMED = 'edge_purge:alarmed';
 
+    private const string LEASE = 'edge_purge:lease';
+
     /** Every key of the line. */
-    public const array KEYS = [self::LINE, self::SINCE, self::VERSION, self::KICK, self::REFUSALS, self::RETRY_AT, self::HOMES, self::ALARMED];
+    public const array KEYS = [
+        self::LINE, self::SINCE, self::VERSION, self::KICK, self::APART, self::REFUSED, self::SENT, self::TURN,
+        self::FAILURES, self::RETRY_AT, self::HOMES, self::ALARMED, self::LEASE,
+    ];
+
+    /** The most host names one purge call takes, and so the most members taken for one. */
+    public const int PER_CALL = 100;
+
+    /** How many members refused once share a call. */
+    private const int PER_APART_CALL = 10;
+
+    /** Seconds before a member refused alone goes again: the first wait, which doubles, and the longest. */
+    private const int ALONE_FIRST = 300;
+
+    private const int ALONE_MOST = 3600;
+
+    /** Members that go apart and have been ready for OVERDUE go before the others, one call per this many seconds. */
+    private const int TURN_EVERY = 60;
+
+    /** Longer than a run can take: two calls of ten seconds, and a queue worker stops a job at sixty. */
+    private const int LEASE_MS = 60_000;
 
     /**
      * How long one request for a job spares later writes from asking again. A job that starts takes
@@ -50,7 +89,7 @@ final class EdgePurgeLine
      */
     private const int KICK_MS = 10_000;
 
-    /** Seconds added to the wait after each refusal in a row, and the longest wait. */
+    /** Seconds added to the wait after each call in a row the edge could not take, and the longest wait. */
     private const int RETRY_STEP = 60;
 
     private const int RETRY_MOST = 300;
@@ -60,14 +99,17 @@ final class EdgePurgeLine
 
     private const int ALARM_EVERY = 1800;
 
-    /** KEYS: line, since, version, kick. ARGV: now (ms), kick mark's life (ms), members. Returns 1 when the caller must queue a job. */
+    /** KEYS: line, since, version, kick, apart, refused. ARGV: now (ms), kick mark's life (ms), 1 when the edge just refused them, members. Returns 1 when the caller must queue a job. */
     private const string ADD = <<<'LUA'
         local now = tonumber(ARGV[1])
         local version = tonumber(redis.call('GET', KEYS[3])) or 0
-        for i = 3, #ARGV do
+        for i = 4, #ARGV do
             version = math.max(now, version + 1)
             redis.call('ZADD', KEYS[1], version, ARGV[i])
             redis.call('ZADD', KEYS[2], 'NX', now, ARGV[i])
+            if ARGV[3] == '1' and redis.call('HSETNX', KEYS[6], ARGV[i], 1) == 1 then
+                redis.call('ZADD', KEYS[5], 'NX', now, ARGV[i])
+            end
         end
         redis.call('SET', KEYS[3], string.format('%.0f', version))
         if redis.call('SET', KEYS[4], '1', 'NX', 'PX', ARGV[2]) then
@@ -76,30 +118,95 @@ final class EdgePurgeLine
         return 0
         LUA;
 
-    /** KEYS: line, since. ARGV: how many. Returns member, version, member, version… */
+    /**
+     * KEYS: line, since, version, apart, refused, sent, turn. ARGV: now (ms), how many, how many that
+     * go apart, ready too long after (ms), one such turn per (ms), longest wait of a member (ms).
+     * Returns whose turn it is (fresh, apart, late), then member, version, names already sent, member…
+     */
     private const string TAKE = <<<'LUA'
-        local taken = {}
-        for _, member in ipairs(redis.call('ZRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1)) do
-            local version = redis.call('ZSCORE', KEYS[1], member)
-            if version then
-                taken[#taken + 1] = member
-                taken[#taken + 1] = string.format('%.0f', tonumber(version))
-            else
-                redis.call('ZREM', KEYS[2], member)
+        local now = tonumber(ARGV[1])
+        local limit = tonumber(ARGV[2])
+        local answer = {}
+
+        -- a member found in one set only gets a new version and stands in both: it is purged once more at worst
+        local function restore(member)
+            local version = math.max(now, (tonumber(redis.call('GET', KEYS[3])) or 0) + 1)
+            redis.call('SET', KEYS[3], string.format('%.0f', version))
+            redis.call('ZADD', KEYS[1], 'NX', version, member)
+            redis.call('ZADD', KEYS[2], 'NX', now, member)
+        end
+        if redis.call('ZCARD', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then
+            for from = 1, 2 do
+                for _, member in ipairs(redis.call('ZRANGE', KEYS[from], 0, -1)) do
+                    if not redis.call('ZSCORE', KEYS[3 - from], member) then
+                        restore(member)
+                    end
+                end
             end
         end
-        return taken
+
+        local function give(member)
+            if not redis.call('ZSCORE', KEYS[1], member) then
+                restore(member)
+            end
+            -- a purge begun in an earlier call goes on with the version it began with
+            local version, sent = string.match(redis.call('HGET', KEYS[6], member) or '', '^(%d+):(%d+)$')
+            answer[#answer + 1] = member
+            answer[#answer + 1] = version or string.format('%.0f', tonumber(redis.call('ZSCORE', KEYS[1], member)))
+            answer[#answer + 1] = sent or '0'
+        end
+
+        -- a time further off than the longest wait was written by a clock that ran ahead
+        for _, member in ipairs(redis.call('ZRANGEBYSCORE', KEYS[4], '(' .. string.format('%.0f', now + tonumber(ARGV[6])), '+inf')) do
+            redis.call('ZADD', KEYS[4], now, member)
+        end
+        local first = redis.call('ZRANGEBYSCORE', KEYS[4], '-inf', now, 'WITHSCORES', 'LIMIT', 0, 1)
+        local turn = tonumber(redis.call('GET', KEYS[7]))
+        local late = first[1] and now - tonumber(first[2]) >= tonumber(ARGV[4])
+            and not (turn and turn <= now and now - turn < tonumber(ARGV[5]))
+
+        if not late then
+            answer[1] = 'fresh'
+            local from = 0
+            repeat
+                local page = redis.call('ZRANGE', KEYS[2], from, from + 199)
+                for _, member in ipairs(page) do
+                    if #answer < 1 + 3 * limit and not redis.call('ZSCORE', KEYS[4], member) then
+                        give(member)
+                    end
+                end
+                from = from + 200
+            until #page < 200 or #answer >= 1 + 3 * limit
+            if #answer > 1 or not first[1] then
+                return answer
+            end
+        end
+
+        answer[1] = late and 'late' or 'apart'
+        if redis.call('HGET', KEYS[5], first[1]) ~= '1' then
+            give(first[1])
+            return answer
+        end
+        for _, member in ipairs(redis.call('ZRANGEBYSCORE', KEYS[4], '-inf', now, 'LIMIT', 0, 1000)) do
+            if #answer < 1 + 3 * tonumber(ARGV[3]) and redis.call('HGET', KEYS[5], member) == '1' then
+                give(member)
+            end
+        end
+        return answer
         LUA;
 
-    /** KEYS: line, since, homes. ARGV: member, version, member, version… */
+    /** KEYS: line, since, apart, refused, sent, homes. ARGV: member, version, member, version… */
     private const string DONE = <<<'LUA'
         for i = 1, #ARGV, 2 do
             local version = redis.call('ZSCORE', KEYS[1], ARGV[i])
             if version then
+                redis.call('ZREM', KEYS[3], ARGV[i])
+                redis.call('HDEL', KEYS[4], ARGV[i])
+                redis.call('HDEL', KEYS[5], ARGV[i])
                 if tonumber(version) == tonumber(ARGV[i + 1]) then
                     redis.call('ZREM', KEYS[1], ARGV[i])
                     redis.call('ZREM', KEYS[2], ARGV[i])
-                    redis.call('HDEL', KEYS[3], ARGV[i])
+                    redis.call('HDEL', KEYS[6], ARGV[i])
                 else
                     -- written again since it was taken: it waits from that write
                     redis.call('ZADD', KEYS[2], version, ARGV[i])
@@ -109,10 +216,42 @@ final class EdgePurgeLine
         return 0
         LUA;
 
-    /** KEYS: refusals, retry_at, homes. ARGV: now (ms), step (ms), longest (ms), member, version… Returns the wait (ms), then the members whose homes are still to purge. */
-    private const string REFUSED = <<<'LUA'
-        local refusals = redis.call('INCR', KEYS[1])
-        local wait = math.min(refusals * tonumber(ARGV[2]), tonumber(ARGV[3]))
+    /** KEYS: line, apart, sent. ARGV: now (ms), member, version, names sent. */
+    private const string PART_SENT = <<<'LUA'
+        if redis.call('ZSCORE', KEYS[1], ARGV[2]) then
+            redis.call('HSET', KEYS[3], ARGV[2], ARGV[3] .. ':' .. ARGV[4])
+            redis.call('ZADD', KEYS[2], 'NX', ARGV[1], ARGV[2])
+        end
+        return 0
+        LUA;
+
+    /** KEYS: line, apart, refused. ARGV: now (ms), first wait (ms), longest wait (ms), members of the call. */
+    private const string REFUSE = <<<'LUA'
+        local now = tonumber(ARGV[1])
+        local alone = #ARGV == 4
+        for i = 4, #ARGV do
+            if redis.call('ZSCORE', KEYS[1], ARGV[i]) then
+                local times = redis.call('HINCRBY', KEYS[3], ARGV[i], 1)
+                if alone then
+                    if times < 3 then
+                        times = 3
+                        redis.call('HSET', KEYS[3], ARGV[i], times)
+                    end
+                    local wait = math.min(tonumber(ARGV[2]) * 2 ^ math.min(times - 3, 20), tonumber(ARGV[3]))
+                    redis.call('ZADD', KEYS[2], now + wait, ARGV[i])
+                else
+                    -- ready at once, in fewer names; it keeps the time it has been ready since
+                    redis.call('ZADD', KEYS[2], 'NX', now, ARGV[i])
+                end
+            end
+        end
+        return 0
+        LUA;
+
+    /** KEYS: failures, retry_at, homes. ARGV: now (ms), step (ms), longest (ms), member, version… Returns the wait (ms), then the members whose homes are still to purge. */
+    private const string POSTPONE = <<<'LUA'
+        local failures = redis.call('INCR', KEYS[1])
+        local wait = math.min(failures * tonumber(ARGV[2]), tonumber(ARGV[3]))
         redis.call('SET', KEYS[2], string.format('%.0f', tonumber(ARGV[1]) + wait), 'PX', 3600000)
         redis.call('PEXPIRE', KEYS[1], 3600000)
         local answer = { wait }
@@ -125,18 +264,22 @@ final class EdgePurgeLine
         return answer
         LUA;
 
-    /** KEYS: since, alarmed. ARGV: now (ms), overdue after (ms), once per (ms), how many. Returns the overdue members, or none. */
+    /** KEYS: lease. ARGV: owner. */
+    private const string RELEASE = <<<'LUA'
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            redis.call('DEL', KEYS[1])
+        end
+        return 0
+        LUA;
+
+    /** KEYS: since, alarmed. ARGV: now (ms), overdue after (ms), once per (ms), how many. Returns the overdue members, or none while the alarm is not due. */
     private const string OVERDUE_MEMBERS = <<<'LUA'
         local now = tonumber(ARGV[1])
         local last = tonumber(redis.call('GET', KEYS[2]))
         if last and now - last < tonumber(ARGV[3]) then
             return {}
         end
-        local members = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now - tonumber(ARGV[2]), 'LIMIT', 0, tonumber(ARGV[4]))
-        if #members > 0 then
-            redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[3])
-        end
-        return members
+        return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now - tonumber(ARGV[2]), 'LIMIT', 0, tonumber(ARGV[4]))
         LUA;
 
     /**
@@ -178,12 +321,35 @@ final class EdgePurgeLine
      */
     public function add(int $siteId, array $alsoHosts = []): bool
     {
-        $members = ['s:'.$siteId];
-        foreach ($alsoHosts as $host) {
-            $members[] = 'h:'.strtolower(rtrim($host, '.'));
-        }
+        return $this->put(['s:'.$siteId, ...$this->hostMembers($alsoHosts)], false);
+    }
 
-        return Cast::int($this->script(self::ADD, [self::LINE, self::SINCE, self::VERSION, self::KICK], [$this->now(), self::KICK_MS, ...$members])) === 1;
+    /**
+     * Put these hosts in the line after the edge refused a call that named them all, so the line finds
+     * the ones it refuses and purges the others. The caller sees to the job.
+     *
+     * @param  list<string>  $hosts
+     */
+    public function addRefused(array $hosts): void
+    {
+        $this->put($this->hostMembers($hosts), true);
+    }
+
+    /**
+     * Hold the line for one run. Null while another run holds it.
+     *
+     * @return string|null the owner to give back with release()
+     */
+    public function lease(): ?string
+    {
+        $owner = bin2hex(random_bytes(8));
+
+        return Redis::set(self::LEASE, $owner, 'PX', self::LEASE_MS, 'NX') ? $owner : null;
+    }
+
+    public function release(string $owner): void
+    {
+        $this->script(self::RELEASE, [self::LEASE], [$owner]);
     }
 
     /** A job has started: the next write asks for one again. */
@@ -193,71 +359,121 @@ final class EdgePurgeLine
     }
 
     /**
-     * The members waiting longest, each with its version. Removes nothing.
+     * The members of the next call, in the order they have waited. Removes nothing. Members never
+     * refused go first (`fresh`). Those that go apart follow when there are no others (`apart`), or,
+     * once they have been ready for ten minutes, before them (`late`, at most one call a minute).
      *
-     * @return array<string, string> member => version
+     * @return array{turn: string, members: array<string, string>, sent: array<string, int>} member => version, member => how many of its names went in earlier calls
      */
-    public function take(int $limit): array
+    public function take(): array
     {
-        $flat = Cast::strings((array) $this->script(self::TAKE, [self::LINE, self::SINCE], [$limit]));
-        $taken = [];
-        for ($i = 0; $i + 1 < count($flat); $i += 2) {
-            $taken[$flat[$i]] = $flat[$i + 1];
+        $flat = Cast::strings((array) $this->script(
+            self::TAKE,
+            [self::LINE, self::SINCE, self::VERSION, self::APART, self::REFUSED, self::SENT, self::TURN],
+            [$this->now(), self::PER_CALL, self::PER_APART_CALL, self::OVERDUE * 1000, self::TURN_EVERY * 1000, self::ALONE_MOST * 1000],
+        ));
+        $taken = ['turn' => $flat[0] ?? 'fresh', 'members' => [], 'sent' => []];
+        for ($i = 1; $i + 2 < count($flat); $i += 3) {
+            $taken['members'][$flat[$i]] = $flat[$i + 1];
+            $taken['sent'][$flat[$i]] = (int) $flat[$i + 2];
         }
 
         return $taken;
     }
 
+    /** A `late` call goes out: the next one gives way to the other members for a while. */
+    public function lateTurnTaken(): void
+    {
+        Redis::set(self::TURN, $this->now(), 'PX', self::TURN_EVERY * 1000);
+    }
+
     /**
-     * Remove the members nothing has written since they were taken.
+     * These members are purged: remove those nothing has written since they were taken. The others wait
+     * again like any new write.
      *
-     * @param  array<string, string>  $taken  as take() gave them
+     * @param  array<string, string>  $taken  member => version, as take() gave them
      */
     public function done(array $taken): void
     {
         if ($taken !== []) {
-            $this->script(self::DONE, [self::LINE, self::SINCE, self::HOMES], $this->pairs($taken));
+            $this->script(self::DONE, [self::LINE, self::SINCE, self::APART, self::REFUSED, self::SENT, self::HOMES], $this->pairs($taken));
         }
+    }
+
+    /** The first $sent names of a website with more than a call takes have gone: the rest go apart, a call at a time. */
+    public function partSent(string $member, string $version, int $sent): void
+    {
+        $this->script(self::PART_SENT, [self::LINE, self::APART, self::SENT], [$this->now(), $member, $version, $sent]);
     }
 
     public function waiting(): bool
     {
-        return Cast::int(Redis::zcard(self::LINE)) > 0;
+        return Cast::int(Redis::exists(self::LINE, self::SINCE)) > 0; // an empty set is no key
     }
 
     /**
-     * The edge refused these members' purge: the wait grows by a step with each refusal in a row.
+     * The edge refused the call of these members: from now on they go apart, in smaller calls. One
+     * refused alone waits before it goes again, twice as long each time.
+     *
+     * @param  list<string>  $members  every member of the call
+     */
+    public function refused(array $members): void
+    {
+        $this->script(self::REFUSE, [self::LINE, self::APART, self::REFUSED], [$this->now(), self::ALONE_FIRST * 1000, self::ALONE_MOST * 1000, ...$members]);
+    }
+
+    /**
+     * The members among these whose call the edge refused.
+     *
+     * @param  list<string>  $members
+     * @return list<string>
+     */
+    public function refusedAmong(array $members): array
+    {
+        $times = array_values((array) Redis::hmget(self::REFUSED, $members));
+
+        return array_values(array_filter($members, static fn (int $i): bool => Cast::int($times[$i] ?? 0) > 0, ARRAY_FILTER_USE_KEY));
+    }
+
+    /**
+     * The edge could not take the call of these members now: the whole line waits, a step longer with
+     * each such call in a row.
      *
      * @param  array<string, string>  $taken
      * @return array{wait: int, homes: list<string>} the wait before the next try (ms), and the members whose home pages are not yet purged
      */
-    public function refused(array $taken): array
+    public function postponed(array $taken): array
     {
-        $answer = (array) $this->script(self::REFUSED, [self::REFUSALS, self::RETRY_AT, self::HOMES], [$this->now(), self::RETRY_STEP * 1000, self::RETRY_MOST * 1000, ...$this->pairs($taken)]);
+        $answer = (array) $this->script(self::POSTPONE, [self::FAILURES, self::RETRY_AT, self::HOMES], [$this->now(), self::RETRY_STEP * 1000, self::RETRY_MOST * 1000, ...$this->pairs($taken)]);
 
         return ['wait' => Cast::int($answer[0] ?? 0), 'homes' => Cast::strings(array_slice($answer, 1))];
     }
 
-    /** A purge went through: the next refusal starts from the shortest wait again. */
-    public function succeeded(): void
+    /** The edge took or refused a call, so it can be reached: the next wait starts from the shortest again. */
+    public function answered(): void
     {
-        Redis::del(self::REFUSALS, self::RETRY_AT);
+        Redis::del(self::FAILURES, self::RETRY_AT);
     }
 
-    /** Milliseconds until a refused purge may be tried again; 0 when it may run now. */
+    /** Milliseconds until the edge may be called again; 0 when it may be now. Never more than the longest wait, whatever the clock did. */
     public function holdMs(): int
     {
-        return max(0, Cast::int(Redis::get(self::RETRY_AT)) - $this->now());
+        return min(self::RETRY_MOST * 1000, max(0, Cast::int(Redis::get(self::RETRY_AT)) - $this->now()));
     }
 
     /**
-     * Members waiting too long, when the alarm is due (it then counts as raised); otherwise none.
+     * Members waiting too long, longest first, when the alarm is due; otherwise none. alarmed() says it was raised.
      *
      * @return list<string>
      */
     public function overdue(int $limit): array
     {
         return Cast::strings((array) $this->script(self::OVERDUE_MEMBERS, [self::SINCE, self::ALARMED], [$this->now(), self::OVERDUE * 1000, self::ALARM_EVERY * 1000, $limit]));
+    }
+
+    public function alarmed(): void
+    {
+        Redis::set(self::ALARMED, $this->now(), 'PX', self::ALARM_EVERY * 1000);
     }
 
     /**
@@ -277,6 +493,25 @@ final class EdgePurgeLine
         }
 
         return $split;
+    }
+
+    /** @param list<string> $members */
+    private function put(array $members, bool $refused): bool
+    {
+        return Cast::int($this->script(
+            self::ADD,
+            [self::LINE, self::SINCE, self::VERSION, self::KICK, self::APART, self::REFUSED],
+            [$this->now(), self::KICK_MS, $refused ? 1 : 0, ...$members],
+        )) === 1;
+    }
+
+    /**
+     * @param  list<string>  $hosts
+     * @return list<string>
+     */
+    private function hostMembers(array $hosts): array
+    {
+        return array_map(static fn (string $host): string => 'h:'.strtolower(rtrim($host, '.')), $hosts);
     }
 
     /**

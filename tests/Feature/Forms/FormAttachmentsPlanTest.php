@@ -369,12 +369,13 @@ it('drops the websites\' cached pages when the plan they are on starts or stops 
     edgeCacheRecorder();
     Bus::fake([PurgeEdgeLine::class, PurgePlanEdgeCache::class]);
     $without = fapComposedPlan(['users.max' => 10]);   // customer 1 and its websites on it
+    countEdgeLine();
     // a plan staff set by hand that takes them
     $with = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'fap-hand', 'name' => 'Gói tay', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
     DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $with, 'feature_key' => 'forms.attachments', 'value' => 'true']);
 
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail($with), 'Khách mua gói kèm tệp');
-    expect(edgeLineSites())->toBe([1, 2]);
+    expect(edgeLineSites())->toBe([1, 2])->and(edgeLineAnnounced())->toBe(2);
 
     // staff take the switch off the plan
     app(SetPlanFeatures::class)->handle($with, []);

@@ -41,6 +41,7 @@ beforeEach(function (): void {
     Cache::flush();
     Notification::fake();
     edgeCacheRecorder();
+    countEdgeLine();
     Bus::fake([PurgeEdgeLine::class, PurgePlanEdgeCache::class, PurgeEdgeHosts::class]);
     // site 1's own domain, live with HTTPS on, in both spellings; the one without www runs
     DB::connection('pgsql_admin')->table('domains')->insert([
@@ -68,7 +69,8 @@ it('purges the site once a change to where its pages answer commits, never befor
         expect(sitePurgesQueued())->toBe([]); // still inside the transaction
     });
 
-    expect(sitePurgesQueued())->toBe([[1, $gone]]);
+    expect(sitePurgesQueued())->toBe([[1, $gone]])
+        ->and(edgeLineAnnounced())->toBe(1 + count($gone)); // announced once, not twice
 })->with([
     'a new primary domain' => [fn () => app(SetPrimaryDomain::class)->handle('congty-an.vn'), []],
     'the other spelling runs' => [fn () => app(ChooseRunningSpelling::class)->handle('www.congty-an.vn'), []],
@@ -95,7 +97,8 @@ it('purges nothing for a domain change that rolls back, or one that changes noth
 it('purges a site whose pages move with a domain notice, and only those notices', function (string $variant, ?array $gone): void {
     event(new DomainNeedsAttention(2, $variant, ['congty-binh.vn']));
 
-    expect(sitePurgesQueued())->toBe($gone === null ? [] : [[2, $gone]]);
+    expect(sitePurgesQueued())->toBe($gone === null ? [] : [[2, $gone]])
+        ->and(edgeLineAnnounced())->toBe($gone === null ? 0 : 1 + count($gone));
 })->with([
     'a live name starts failing' => ['failing', []],
     'a failing name is back' => ['recovered', []],
@@ -119,7 +122,8 @@ it('purges the site that loses its live domain to the owner who proves it', func
     $check = app(Tenancy::class)->enter(2, fn () => app(CheckDomain::class)->handle('shop.example'));
 
     expect($check->evictedSiteIds)->toBe([1])
-        ->and(sitePurgesQueued())->toBe([[1, ['shop.example']]]);
+        ->and(sitePurgesQueued())->toBe([[1, ['shop.example']]])
+        ->and(edgeLineAnnounced())->toBe(2); // the website and its lost name, once
 });
 
 it('purges every website of a customer moved to another plan, after the move commits', function (): void {
@@ -136,7 +140,8 @@ it('purges every website of a customer moved to another plan, after the move com
     expect(sitePurgesQueued())->toBe([]);
 
     app(ChangeCustomerPlan::class)->handle($customer->refresh(), $plan, 'Khách nâng gói');
-    expect(sitePurgesQueued())->toBe([[1, []], [2, []]]);
+    expect(sitePurgesQueued())->toBe([[1, []], [2, []]])
+        ->and(edgeLineAnnounced())->toBe(2);
 
     forgetEdgePurgeLine();
     app(ChangeCustomerPlan::class)->handle($customer, $plan, 'Bấm lại lần nữa'); // already on it

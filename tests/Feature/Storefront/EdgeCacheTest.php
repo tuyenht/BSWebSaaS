@@ -11,6 +11,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -243,7 +244,7 @@ it('asks Cloudflare to purge by host, 100 names a call, and reports a refusal', 
     $edge = new CloudflareEdgeCache('zone-1', 'secret-purge-token');
     $hosts = array_map(static fn (int $n): string => "site-{$n}.platform.test", range(1, 101));
 
-    expect($edge->purgeHosts($hosts))->toBeTrue()
+    expect($edge->purgeHosts($hosts))->toBe(EdgePurgeAnswer::Done)
         ->and($edge->purgeUrls(['https://a.test/']))->toBeFalse();
 
     Http::assertSentCount(3);
@@ -252,6 +253,30 @@ it('asks Cloudflare to purge by host, 100 names a call, and reports a refusal', 
     Http::assertSent(fn (HttpRequest $request): bool => ($request['hosts'] ?? null) === ['site-101.platform.test']);
     Http::assertSent(fn (HttpRequest $request): bool => ($request['files'] ?? null) === ['https://a.test/']);
 });
+
+it('tells a purge Cloudflare could not take now from one it refused for what it names', function (Closure $answer, EdgePurgeAnswer $expected): void {
+    Http::fake(fn (HttpRequest $request) => $answer($request));
+    Log::spy();
+
+    expect((new CloudflareEdgeCache('zone-1', 'token'))->purgeHosts(['a.test']))->toBe($expected);
+
+    $said = ['Done' => null, 'NotNow' => 'could not', 'Refused' => 'refused an edge cache purge for what it names'][$expected->name];
+    $said === null
+        ? Log::shouldNotHaveReceived('warning')
+        : Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, $said));
+})->with([
+    'taken' => [fn () => Http::response(['success' => true]), EdgePurgeAnswer::Done],
+    'refused in a 200' => [fn () => Http::response(['success' => false, 'errors' => []]), EdgePurgeAnswer::Refused],
+    '400' => [fn () => Http::response(['success' => false], 400), EdgePurgeAnswer::Refused],
+    '404' => [fn () => Http::response(['success' => false], 404), EdgePurgeAnswer::Refused],
+    '422' => [fn () => Http::response(['success' => false], 422), EdgePurgeAnswer::Refused],
+    'a 200 that is no answer of the API' => [fn () => Http::response('<html></html>'), EdgePurgeAnswer::NotNow],
+    '401' => [fn () => Http::response(['success' => false], 401), EdgePurgeAnswer::NotNow],
+    '403' => [fn () => Http::response(['success' => false], 403), EdgePurgeAnswer::NotNow],
+    '429' => [fn () => Http::response(['success' => false], 429), EdgePurgeAnswer::NotNow],
+    '503' => [fn () => Http::response('', 503), EdgePurgeAnswer::NotNow],
+    'no connection' => [fn (HttpRequest $request) => Http::failedConnection()($request), EdgePurgeAnswer::NotNow],
+]);
 
 it('keeps a page private when a proxy header names another host, port or path prefix', function (array $server, bool $shared): void {
     $response = $this->call('GET', 'http://a.test/', [], [], [], ['REMOTE_ADDR' => '172.16.0.5'] + $server)->assertOk();
@@ -428,12 +453,13 @@ it('logs an error naming the hosts, and reports it, when a purge has waited more
 
     $this->travel(9)->minutes();
     runEdgeLine();
+    $this->artisan('storefront:purge-edge-waiting');
     Log::shouldNotHaveReceived('error');
     Exceptions::assertReportedCount(0);
 
     $this->travel(2)->minutes();
-    runEdgeLine();
-    runEdgeLine();
+    $this->artisan('storefront:purge-edge-waiting');
+    $this->artisan('storefront:purge-edge-waiting');
     Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['hosts'] === ['a.test']);
     Exceptions::assertReported(fn (EdgePurgeRefused $e): bool => $e->hosts === ['a.test'] && str_contains($e->getMessage(), 'a.test'));
     Exceptions::assertReportedCount(1);
