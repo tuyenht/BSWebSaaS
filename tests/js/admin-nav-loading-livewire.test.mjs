@@ -427,34 +427,41 @@ test('Back to the kept copy of a page whose link is on its way: no late answer o
 });
 
 test('Back pressed just as a step back fails: no entry loses its address', options, async () => {
-    const page = await open();
-    await page.visit('#old');
-    await page.visit('#a');
-    await page.step(-1);
-    page.forget();
-    await page.step(1);
-    await page.step(-1);
-    await page.shows('busy /old /a usable');
-    const { history } = page.window;
-    history.go = (steps) => {
-        delete history.go;
-        history.go(-1); // the visitor's, on its way when ours starts
-        history.go(steps);
-    };
-    await page.settle(-1, 'fail');
-    await sleep(50);
-    await page.shows('failed /a /a covered');
-    await page.press('[data-nvb-stay]');
-    assert.deepEqual(page.problems, []);
-    const seen = [];
-    for (let i = 0; i < 2; i++) {
-        const moved = new Promise((resolve) => page.window.addEventListener('popstate', resolve, { once: true, capture: true }));
-        page.window.history.go(-1);
-        await moved;
-        seen.push(page.window.location.pathname);
+    // a browser counts our way back from where the visitor's step ended, or from where it was asked for
+    for (const later of [true, false]) {
+        const page = await open();
+        await page.visit('#old');
+        await page.visit('#a');
+        await page.step(-1);
+        page.forget();
+        await page.step(1);
+        await page.step(-1);
+        await page.shows('busy /old /a usable');
+        const { history } = page.window;
+        history.go = (steps) => {
+            delete history.go;
+            history.go(-1); // the visitor's, on its way when ours starts
+            if (later) {
+                setTimeout(() => history.go(steps), 5);
+            } else {
+                history.go(steps);
+            }
+        };
+        await page.settle(-1, 'fail');
+        await sleep(50);
+        await page.shows('failed /a /a covered');
+        await page.press('[data-nvb-stay]');
+        assert.deepEqual(page.problems, []);
+        const seen = [];
+        for (let i = 0; i < 2; i++) {
+            const moved = new Promise((resolve) => page.window.addEventListener('popstate', resolve, { once: true, capture: true }));
+            page.window.history.go(-1);
+            await moved;
+            seen.push(page.window.location.pathname);
+        }
+        assert.deepEqual(seen, ['/old', '/home']);
+        page.close();
     }
-    assert.deepEqual(seen, ['/old', '/home']);
-    page.close();
 });
 
 test('entries of two series are never taken for neighbours', options, async () => {

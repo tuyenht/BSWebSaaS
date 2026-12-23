@@ -267,28 +267,27 @@ function goHome() {
     const steps = home.state?.bsNav - window.history.state?.bsNav;
     if (steps !== 0 && Math.abs(steps) < 1000) {
         returning = setTimeout(arrive, RETURN_MS); // should the browser never say that it is there
-        goBy(steps);
+        goBy(steps, window.history.state.bsNav);
     } else {
         settleHome();
     }
 }
 
-function goBy(steps) {
-    way = { steps, to: window.history.state.bsNav + steps };
+function goBy(steps, from) {
+    way = { steps, to: from + steps };
     window.history.go(steps);
 }
 
 // A step seen while our way back is on its way. The visitor's own, pressed just before it, comes first and
 // moves its end by as much: the way back is then finished from there, so that no other entry is taken for ours.
-function onTheWay() {
-    const at = window.history.state?.bsNav;
+function onTheWay(at) {
     const rest = home?.state?.bsNav - at;
-    if (at !== way.to && Math.abs(at - way.to) < 1000) {
-        way.to = at + way.steps;
-    } else if (rest !== 0 && Math.abs(rest) < 1000) {
-        goBy(rest);
-    } else {
+    if (rest === 0 || ! (Math.abs(rest) < 1000)) {
         arrive();
+    } else if (at === way.to) {
+        goBy(rest, at);
+    } else {
+        way.to = at + way.steps;
     }
 }
 
@@ -354,7 +353,7 @@ export function watchHistory(win) {
     win.addEventListener('popstate', (e) => {
         if (returning !== null) {
             e.stopImmediatePropagation(); // our own way back: Livewire would open its copy of the page
-            onTheWay();
+            onTheWay(e.state?.bsNav); // the entry of this step: the browser may already be further
             return;
         }
         left = here;
