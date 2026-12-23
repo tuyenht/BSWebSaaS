@@ -10560,6 +10560,7 @@
     "admin.activity.title": "アクティビティログ",
     "admin.activity.desc": "ウェブサイトで誰がいつ何をしたかの記録です。サポート担当者がメンバーの代わりにログインした場合も含みます。",
     "admin.activity.empty_text": "メンバーがログインしたり、記事を編集したり、設定を変更したりすると、日時と操作した人がここに表示されます。",
+    "admin.activity.timeout_text": "検索が3秒を超えたため中止しました。絞り込みで「実行者」を選ぶか、「期間」を短くしてから、もう一度お試しください。",
     "admin.activity.noperm_title": "アクティビティログを見る権限がありません",
     "admin.activity.noperm_text": "アクティビティログを見られるのはサイトオーナーと管理者だけです。必要な場合はサイトオーナーに依頼してください。",
     "admin.activity.export_file": "website-activity-log-:date",

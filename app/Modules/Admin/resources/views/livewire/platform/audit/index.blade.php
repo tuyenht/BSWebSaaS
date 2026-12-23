@@ -132,7 +132,7 @@
         @if ($failed !== null)
             <div class="flex flex-col items-start gap-3 px-4 py-5" role="alert">
                 <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.audit.error_title') }}</h2>
-                <p class="m-0 max-w-[62ch]">{{ __($failed === 'timeout' ? 'admin.audit.timeout_text' : 'admin.audit.error_text') }}</p>
+                <p class="m-0 max-w-[62ch]">{{ __($failed === 'timeout' ? ($onSite ? 'admin.activity.timeout_text' : 'admin.audit.timeout_text') : 'admin.audit.error_text') }}</p>
                 <x-bs-admin::button wire:click="$refresh"><x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.audit.retry') }}</x-bs-admin::button>
             </div>
         @elseif ($rows->isEmpty() && ! $filtering)

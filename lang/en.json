@@ -10560,6 +10560,7 @@
     "admin.activity.title": "Activity log",
     "admin.activity.desc": "Who did what on the website and when, including when support staff signed in on a member’s behalf.",
     "admin.activity.empty_text": "When members sign in, edit posts or change settings, each action will appear here with its time and who did it.",
+    "admin.activity.timeout_text": "The search took more than 3 seconds and was stopped. Narrow it in the filters: choose a person under Done by, or a shorter Time, then try again.",
     "admin.activity.noperm_title": "You cannot view the activity log yet",
     "admin.activity.noperm_text": "Only the site owner and administrators can view the activity log. Ask the site owner if you need it.",
     "admin.activity.export_file": "website-activity-log-:date",

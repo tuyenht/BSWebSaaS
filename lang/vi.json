@@ -10560,6 +10560,7 @@
     "admin.activity.title": "Nhật ký hoạt động",
     "admin.activity.desc": "Ai đã làm gì trên website, lúc nào — kể cả khi nhân viên hỗ trợ đăng nhập thay thành viên.",
     "admin.activity.empty_text": "Khi thành viên đăng nhập, sửa bài hay đổi cài đặt, mỗi việc sẽ hiện ở đây kèm thời điểm và người làm.",
+    "admin.activity.timeout_text": "Tìm lâu quá 3 giây nên đã dừng. Hãy thu hẹp trong bộ lọc: chọn Người làm, hoặc chọn Thời gian ngắn hơn, rồi bấm Thử lại.",
     "admin.activity.noperm_title": "Bạn chưa được xem nhật ký",
     "admin.activity.noperm_text": "Chỉ Chủ website và Quản trị xem được nhật ký hoạt động. Nhờ chủ website nếu bạn cần xem.",
     "admin.activity.export_file": "nhat-ky-website-:date",

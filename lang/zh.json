@@ -10560,6 +10560,7 @@
     "admin.activity.title": "活动日志",
     "admin.activity.desc": "谁在什么时候对网站做了什么，包括支持人员代成员登录时的操作。",
     "admin.activity.empty_text": "成员登录、编辑文章或更改设置后，每项操作都会连同时间和操作人显示在这里。",
+    "admin.activity.timeout_text": "搜索超过 3 秒已停止。请在筛选中选择“操作人”，或缩短“时间”，然后重试。",
     "admin.activity.noperm_title": "您还不能查看活动日志",
     "admin.activity.noperm_text": "只有网站所有者和管理员可以查看活动日志。如需查看，请联系网站所有者。",
     "admin.activity.export_file": "website-activity-log-:date",
