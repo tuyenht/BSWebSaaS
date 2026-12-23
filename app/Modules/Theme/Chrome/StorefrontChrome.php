@@ -805,8 +805,9 @@ final class StorefrontChrome
      * Shows the consent bar before the first paint (theme::partials.consent-bar prints it right after
      * the hidden bar): unhides the bar when the visitor's consent cookie holds no answer for this page's
      * notice, by the rules resources/js/sf-consent.js reads it with, measures it (the height it needs
-     * for its title, two lines and buttons into --sf-cookie-min, by the module's own sum, so the bar does
-     * not grow once it is seen; then its height into --sf-consent-h) and keeps a tap on one of its buttons that lands before that module attaches
+     * for its title, two lines and buttons into --sf-cookie-min, by the module's own sum, so where
+     * scrollbars take no width the bar does not grow once it is seen; then its height into
+     * --sf-consent-h) and keeps a tap on one of its buttons that lands before that module attaches
      * (data-sf-consent-wait, which the module takes and replays). It decides nothing else: the module
      * stays the judge of consent and hides or shows the bar again when it disagrees. When the page has
      * loaded (module scripts have run by then) and the module never marked it (data-sf-consent-ready on

@@ -109,7 +109,7 @@ ${strip === undefined ? '' : '<div class="sf-fc-bar sf-fc-bar--ghost"></div><nav
             beforeParse(win) {
                 // jsdom lays nothing out: $sizes gives offsetTop and offsetHeight by class name, in place before the early script runs
                 for (const name of sizes === undefined ? [] : ['offsetTop', 'offsetHeight']) {
-                    Object.defineProperty(win.HTMLElement.prototype, name, { configurable: true, get() { return sizes[this.className]?.[name] ?? 0; } });
+                    Object.defineProperty(win.HTMLElement.prototype, name, { configurable: true, get() { const size = sizes[this.className]?.[name] ?? 0; return typeof size === 'function' ? size(this) : size; } });
                 }
                 if (gpc !== undefined) Object.defineProperty(win.navigator, 'globalPrivacyControl', { configurable: true, get: () => gpc });
                 if (cookie !== undefined) win.document.cookie = `${ownName(url)}=${cookie}; Path=/${url.startsWith('http:') ? '' : '; Secure'}`;
@@ -890,7 +890,8 @@ const BOOT_CASES = [
     { name: 'platform subdomain over plain HTTP: the `__Host-` name answered', url: 'http://b.baoson.net/', platform: true, view: `__Host-bs_consent=${V('110')}`, shown: false },
 ];
 
-const SIZES = { 'sf-cookie__title': { offsetTop: 14 }, 'sf-cookie__body': { offsetTop: 42 }, 'sf-cookie__actions': { offsetHeight: 90 }, 'sf-cookie': { offsetHeight: 203 } };
+// the bar is as tall as the height it was given, so reading it before that height is set gives another number
+const SIZES = { 'sf-cookie__title': { offsetTop: 14 }, 'sf-cookie__body': { offsetTop: 42 }, 'sf-cookie__actions': { offsetHeight: 90 }, 'sf-cookie': { offsetHeight: (bar) => parseFloat(bar.style.getPropertyValue('--sf-cookie-min') || '128') + 43 } };
 for (const { name, shown, ...rest } of BOOT_CASES) {
     const setup = { ...rest, sizes: SIZES };
     test(`the early script and the island agree on the bar: ${name}`, () => {

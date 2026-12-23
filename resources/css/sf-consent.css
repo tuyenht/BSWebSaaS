@@ -11,8 +11,9 @@
  * shows, --sf-consent-h (set by sf-consent.js) lifts the floating contact buttons above it and
  * .sf-cookie-room keeps the end of the page scrollable clear of it. On a phone whose page has the bottom
  * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The
- * bar's early script (StorefrontChrome) measures the height it needs before the first paint, so large text
- * does not make it grow once it is seen; only the strip's height is a guess until sf-consent.js measures it.
+ * bar's early script (StorefrontChrome) measures the height it needs before the first paint, so where
+ * scrollbars take no width (phones) large text does not make it grow once it is seen; only the strip's
+ * height is a guess until sf-consent.js measures it.
  */
 
 .sf-cookie,
