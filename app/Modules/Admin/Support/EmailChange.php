@@ -60,6 +60,8 @@ final class EmailChange
 
     public const string WAIT = 'wait';
 
+    public const string CAPPED = 'capped';
+
     public const string GONE = 'gone';
 
     public const string PASSED = 'passed';
@@ -97,18 +99,20 @@ final class EmailChange
 
     /**
      * Mail a fresh code: to the current address for the second step ($toNew false, only when the
-     * app is off), or to the new address once the second step passed. WAIT within the cooldown or
-     * past an hourly cap (the member sees the same answer either way), GONE when nothing fits.
+     * app is off), or to the new address once the second step passed. WAIT within the cooldown,
+     * CAPPED past an hourly cap (never which one, only when a send is possible again: the longest
+     * wait among the full caps), GONE when nothing fits. Only SENT touches the pending change: a
+     * refused send leaves the code already mailed, its age and its tries as they were.
      */
-    public function sendCode(User $user, string $sessionId, bool $toNew): string
+    public function sendCode(User $user, string $sessionId, bool $toNew): EmailCodeSend
     {
         $record = $this->pending($user, $sessionId);
         if ($record === null || $record['passed'] !== $toNew || (! $toNew && $record['factor'] !== self::FACTOR_MAIL)) {
-            return self::GONE;
+            return new EmailCodeSend(self::GONE);
         }
 
         if ($record['hash'] !== null && now()->getTimestamp() - $record['sent_at'] < self::RESEND_COOLDOWN) {
-            return self::WAIT;
+            return new EmailCodeSend(self::WAIT);
         }
 
         $to = $toNew ? $record['new'] : $record['old'];
@@ -120,19 +124,24 @@ final class EmailChange
             // stop the codes this address's own member needs for a second step
             'address' => ['email-change-send-to:'.($toNew ? 'new:' : 'current:').sha1(Str::lower($to)), self::MAX_SENDS_PER_HOUR_PER_ADDRESS],
         ];
+        $retryIn = 0;
         foreach ($caps as $cap => [$key, $max]) {
-            if (RateLimiter::tooManyAttempts($key, $max)) {
-                // one row per cap until it lifts, never one per refused click
-                if (Cache::add($key.':noted', true, max(1, RateLimiter::availableIn($key)))) {
-                    Audit::record('identity.email.code_throttled', [
-                        'actor_id' => $id,
-                        'actor_label' => $user->email,
-                        'meta' => ['cap' => $cap],
-                    ]);
-                }
-
-                return self::WAIT;
+            if (! RateLimiter::tooManyAttempts($key, $max)) {
+                continue;
             }
+            $lifts = max(1, RateLimiter::availableIn($key));
+            // The first full cap goes on record: one row until it lifts, never one per refused click.
+            if ($retryIn === 0 && Cache::add($key.':noted', true, $lifts)) {
+                Audit::record('identity.email.code_throttled', [
+                    'actor_id' => $id,
+                    'actor_label' => $user->email,
+                    'meta' => ['cap' => $cap],
+                ]);
+            }
+            $retryIn = max($retryIn, $lifts);
+        }
+        if ($retryIn > 0) {
+            return new EmailCodeSend(self::CAPPED, $retryIn, mailedBefore: $record['sent_at'] > 0);
         }
         foreach ($caps as [$key]) {
             RateLimiter::hit($key, 3600);
@@ -150,7 +159,7 @@ final class EmailChange
         // follow the account if its address changes before the worker sends it.
         Notification::route('mail', $to)->notify($note);
 
-        return self::SENT;
+        return new EmailCodeSend(self::SENT);
     }
 
     /** The second step: the app's code or a recovery code, else the code mailed to the current address. */

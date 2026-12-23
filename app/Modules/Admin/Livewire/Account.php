@@ -247,6 +247,18 @@ final class Account extends Component
     #[Locked]
     public string $emailSentTo = '';
 
+    /**
+     * The hourly number of code mails is used up: 'resend' when a code of the current step was
+     * already mailed, 'entry' when none was, '' when mails can go out. Set by the server's answer
+     * to the latest send.
+     */
+    #[Locked]
+    public string $emailCap = '';
+
+    /** Unix time from which a code can be mailed again (only while $emailCap is set). */
+    #[Locked]
+    public int $emailCapUntil = 0;
+
     public string $newEmail = '';
 
     public string $emailPassword = '';
@@ -1273,11 +1285,11 @@ final class Account extends Component
         $this->emailSentTo = '';
         if ($this->emailFactor === EmailChange::FACTOR_MAIL) {
             $this->emailSentTo = $user->email;
-            if ($change->sendCode($user, session()->getId(), toNew: false) !== EmailChange::SENT) {
-                $this->notify(__('admin.account.em_wait'), 'info');
-            }
         }
         $this->emailStep = 2;
+        if ($this->emailFactor === EmailChange::FACTOR_MAIL && $this->mailEmailCode($user) !== EmailChange::SENT) {
+            $this->notify($this->emailSendRefused(), 'info');
+        }
         $this->focus('ac-em-f');
     }
 
@@ -1316,18 +1328,21 @@ final class Account extends Component
         $this->reset('emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->emailStep = 3;
         $this->focus('ac-em-code');
-        $sent = $change->sendCode($user, session()->getId(), toNew: true) === EmailChange::SENT;
+        $sent = $this->mailEmailCode($user) === EmailChange::SENT;
         // one toast at a time: when the code must wait, the member still learns how many recovery codes are left
         $said = array_filter([
             $recovery ? __('admin.account.em_rc_used', ['count' => count($user->recoveryCodes())]) : '',
-            $sent ? '' : __('admin.account.em_wait'),
+            $sent ? '' : $this->emailSendRefused(),
         ]);
         if ($said !== []) {
             $this->notify(implode(' ', $said), $sent ? 'success' : 'info');
         }
     }
 
-    /** "Gửi lại mã": the code of the current step again, after the cooldown and within the hourly caps. */
+    /**
+     * "Gửi lại mã": the code of the current step again, after the cooldown and within the hourly
+     * caps. When a cap refuses it, digits already typed stay: the code mailed last still counts.
+     */
     public function resendEmailCode(): void
     {
         $this->writable();
@@ -1337,12 +1352,15 @@ final class Account extends Component
             return;
         }
 
-        match (app(EmailChange::class)->sendCode($user, session()->getId(), $toNew)) {
+        $result = $this->mailEmailCode($user);
+        match ($result) {
             EmailChange::SENT => $this->notify(__('admin.account.em_resent', ['email' => $this->emailSentTo])),
-            EmailChange::WAIT => $this->notify(__('admin.account.em_wait'), 'info'),
+            EmailChange::WAIT, EmailChange::CAPPED => $this->notify($this->emailSendRefused(), 'info'),
             default => $this->emailChangeGone(),
         };
-        $this->reset($toNew ? 'emailCode' : 'emailFactorCode');
+        if ($result !== EmailChange::CAPPED) {
+            $this->reset($toNew ? 'emailCode' : 'emailFactorCode');
+        }
     }
 
     /**
@@ -1545,6 +1563,7 @@ final class Account extends Component
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             'twoFactorSince' => $twoFactorSince,
             'codesLeft' => $codesLeft,
+            'emailCapText' => $this->emailCapText(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -2073,6 +2092,49 @@ final class Account extends Component
         return $email;
     }
 
+    /** Ask for a code mail of the current step and keep what the hourly caps answered for the dialog. */
+    private function mailEmailCode(User $user): string
+    {
+        $send = app(EmailChange::class)->sendCode($user, session()->getId(), toNew: $this->emailStep === 3);
+        $this->reset('emailCap', 'emailCapUntil');
+        if ($send->result === EmailChange::CAPPED) {
+            $this->emailCap = $send->mailedBefore ? 'resend' : 'entry';
+            $this->emailCapUntil = now()->getTimestamp() + $send->retryIn;
+        }
+
+        return $send->result;
+    }
+
+    /** Why the code mail just asked for did not go out: the hourly caps, else the short wait. */
+    private function emailSendRefused(): string
+    {
+        return $this->emailCapText() ?? __('admin.account.em_wait');
+    }
+
+    /**
+     * The sentence of the used-up hourly number, or null when mails can go out: from what time on
+     * the website's clock (the full minute after the caps lift, so never too early) and how many
+     * minutes that is from now, rounded up. The same words whichever cap is full.
+     */
+    private function emailCapText(): ?string
+    {
+        if ($this->emailCap === '') {
+            return null;
+        }
+
+        $opens = CarbonImmutable::createFromTimestampUTC((int) ceil($this->emailCapUntil / 60) * 60);
+        $key = match (true) {
+            $this->emailCap === 'resend' => 'em_cap_resend',
+            $this->emailStep === 3 => 'em_cap_entry_new',
+            default => 'em_cap_entry_current',
+        };
+
+        return __('admin.account.'.$key, [
+            'time' => (string) app(SiteTime::class)->forDisplay($opens)?->format('H:i'),
+            'minutes' => max(1, (int) ceil(($this->emailCapUntil - now()->getTimestamp()) / 60)),
+        ]);
+    }
+
     /** A code of the change was refused: say why, on $field (a gone change starts again). */
     private function emailCodeRefused(string $field, string $result, User $user, bool $recovery): void
     {
@@ -2116,7 +2178,7 @@ final class Account extends Component
 
     private function resetEmailChange(): void
     {
-        $this->reset('emailStep', 'emailFactor', 'emailSentTo', 'newEmail', 'emailPassword', 'emailFactorCode', 'emailUseRecovery', 'emailCode');
+        $this->reset('emailStep', 'emailFactor', 'emailSentTo', 'emailCap', 'emailCapUntil', 'newEmail', 'emailPassword', 'emailFactorCode', 'emailUseRecovery', 'emailCode');
         $this->resetErrorBag(['newEmail', 'emailPassword', 'emailFactorCode', 'emailCode']);
     }
 
