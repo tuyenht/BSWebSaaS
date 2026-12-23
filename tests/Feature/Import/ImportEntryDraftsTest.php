@@ -653,6 +653,6 @@ it('asks the database a fixed number of things per item', function (): void {
 
     // measured: 757 for 25 new pages under one parent (30 each, three of them for the website's page and
     // storage totals), 186 when all are already here (7 each)
-    expect($full)->toBeLessThanOrEqual(790)
+    expect($full)->toBeLessThanOrEqual(775)
         ->and($again)->toBeLessThanOrEqual(200);
 });
