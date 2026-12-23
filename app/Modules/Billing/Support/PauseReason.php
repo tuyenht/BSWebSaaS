@@ -58,9 +58,10 @@ final readonly class PauseReason
 
     /**
      * When a member last opened the admin before $pause, given sites.last_admin_seen_at; null when that is not
-     * known. The column counts idle days, and two things start them again without a visit: staff opening the
-     * website from the console, and a plan change that puts it on the free trial. A moment one of those has on
-     * record (within a minute: the row and the column are written by one transaction, on two clocks) is no visit.
+     * known. The column counts idle days, and three things start them without a visit: staff opening the website
+     * from the console, a plan change that puts it on the free trial, and the release that added the column. A
+     * moment one of the first two has on record (within a minute: the row and the column are written by one
+     * transaction, on two clocks) is no visit, nor is the first moment the column holds (AdminVisits::anyBefore).
      */
     public function visitBefore(PauseRecord $pause, int $siteId, int $tenantId, ?CarbonInterface $seen): ?CarbonInterface
     {
@@ -74,7 +75,8 @@ final readonly class PauseReason
                 ->where('site_id', $siteId)->where('action', ResumeIdleSite::AUDIT)
                 ->whereNotNull('meta->reason')
                 ->whereBetween('created_at', [$from->format('Y-m-d H:i:s.uP'), $to->format('Y-m-d H:i:s.uP')])->exists()
-                || app(AdminVisits::class)->planChangedBetween($tenantId, $from, $to));
+                || app(AdminVisits::class)->planChangedBetween($tenantId, $from, $to)
+                || ! app(AdminVisits::class)->anyBefore($seen));
         } catch (QueryException $e) {
             report($e);
 

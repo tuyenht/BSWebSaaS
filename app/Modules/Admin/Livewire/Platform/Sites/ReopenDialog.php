@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Platform\Sites;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Sites\SitePermissions;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Support\PauseReason;
@@ -134,7 +135,7 @@ class ReopenDialog extends Component
         }
         $this->tried = true;
         $this->reason = mb_substr($this->reason, 0, ResumeIdleSite::REASON_MAX);
-        if (Str::trim($this->reason) === '') {
+        if (! ResumeIdleSite::saysSomething($this->reason)) {
             $this->js("document.getElementById('wn-reason')?.focus()");
 
             return;
@@ -154,7 +155,7 @@ class ReopenDialog extends Component
             report($e);
             // what follows the commit (the caches, the queue) may fail once the website is open: its status says which
             if ($this->isNowOpen()) {
-                $this->finish(Cast::string(__('admin.psites.reopen_done', ['name' => $this->siteName])));
+                $this->finish($this->openedBy($staff) ? Cast::string(__('admin.psites.reopen_done', ['name' => $this->siteName])) : $this->nothingToOpen(true));
             } else {
                 $this->failure = 'failed';
             }
@@ -207,6 +208,21 @@ class ReopenDialog extends Component
     {
         try {
             return Site::query()->where('ulid', $this->siteUlid)->value('status') === 'active';
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /** Whether the newest opening on record is $staff's; false when it cannot be read. */
+    private function openedBy(User $staff): bool
+    {
+        try {
+            $actor = AuditLog::query()->where('action', ResumeIdleSite::AUDIT)
+                ->where('site_id', Site::query()->where('ulid', $this->siteUlid)->value('id'))
+                ->whereNotNull('meta->reason')
+                ->orderByDesc('created_at')->orderByDesc('id')->value('actor_id');
+
+            return $actor !== null && Cast::int($actor) === Cast::int($staff->getKey());
         } catch (Throwable) {
             return false;
         }

@@ -399,14 +399,31 @@ it('says the website is open when only what follows the opening failed', functio
     expect(rpSite('status'))->toBe('active')->and(rpResumed())->toHaveCount(1);
 });
 
-it('takes no reason made only of spaces, whatever their kind', function (string $spaces): void {
+it('does not claim an opening that its owner made while its own try failed', function (): void {
+    rpPause();
+    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    expect(app(ResumeIdleSite::class)->attempt(1))->toBe(ResumeOutcome::Opened);
+    DB::listen(function ($query): void {
+        if (str_starts_with($query->sql, "update sites set status = 'active'")) {
+            throw new RuntimeException('connection lost');
+        }
+    });
+
+    $dialog->call('submit')->assertSet('isOpen', false)
+        ->assertDispatched('bs-toast', text: '“Tiệm bánh An” đã được mở lại trước đó.');
+
+    expect(rpResumed())->toHaveCount(1);
+});
+
+it('takes no reason without a word in it, and says so', function (string $spaces): void {
     rpPause();
     Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))
-        ->set('reason', $spaces)->call('submit')->assertSet('isOpen', true)->assertSet('tried', true);
+        ->set('reason', $spaces)->call('submit')->assertSet('isOpen', true)->assertSet('tried', true)
+        ->assertSeeHtml('x-show="(true || left) && empty"');
 
     expect(rpSite('status'))->toBe('paused')->and(rpResumed())->toBe([])
         ->and(fn () => app(ResumeIdleSite::class)->reopenForStaff(1, rpStaff(), $spaces))->toThrow(InvalidArgumentException::class);
-})->with(['plain' => '   ', 'no-break' => "\u{00A0}\u{00A0}", 'zero width' => "\u{200B}", 'wide' => "\u{3000}"]);
+})->with(['plain' => '   ', 'no-break' => "\u{00A0}\u{00A0}", 'zero width' => "\u{200B}", 'wide' => "\u{3000}", 'signs' => '...']);
 
 // ── a website that is not paused ──────────────────────────────────────────────────────────────
 
@@ -497,6 +514,7 @@ it('says on the website\'s page since when and why it is paused, as its pause re
     rpSet(['last_admin_seen_at' => '2026-10-10 03:00:00+00']);
     rpSet(['last_admin_seen_at' => now()], 2);
     expect(app(PauseIdleTrialSites::class)->handle())->toBe(1);
+    rpSet(['last_admin_seen_at' => '2026-10-09 03:00:00+00'], 2);
     config(['trial.idle_pause_days' => 30]); // the rule changed since
 
     $page = Livewire::actingAs(rpStaff())->test(Detail::class, ['ulid' => rpSite('ulid')])
@@ -524,11 +542,15 @@ it('names no last visit when its idle days started again without one', function 
             rpSet(['status' => 'active', 'last_admin_seen_at' => now()]);
             TenantHistory::query()->create(['tenant_id' => rpSite('tenant_id', 2), 'kind' => TenantHistory::KIND_PLAN_CHANGED, 'reason' => 'x']);
         })(),
+        'the release that counts visits was its last' => rpSet(['status' => 'active', 'last_admin_seen_at' => now()]),
     };
     expect(rpSite('status'))->toBe('active');
+    $counted = rpSite('last_admin_seen_at');
     $this->travel(61)->days();
     rpSet(['last_admin_seen_at' => now()], 2);
     expect(app(PauseIdleTrialSites::class)->handle())->toBe(1);
+    // website B was visited before, or got its first value from the same release
+    rpSet(['last_admin_seen_at' => $case === 'the release that counts visits was its last' ? $counted : now()->subDays(90)], 2);
 
     $page = Livewire::actingAs($staff)->test(Detail::class, ['ulid' => rpSite('ulid')])->assertSee('vì 60 ngày không ai mở trang quản trị');
     $named ? $page->assertSee('(lần cuối ') : $page->assertDontSee('lần cuối');
@@ -537,6 +559,7 @@ it('names no last visit when its idle days started again without one', function 
     'its owner reopened it' => ['its owner reopened it', true],
     'it came onto the trial' => ['it came onto the trial', false],
     'another customer changed plan' => ['another customer changed plan', true],
+    'the release that counts visits was its last' => ['the release that counts visits was its last', false],
 ]);
 
 it('names no quiet days when the website was paused for another reason, and no day when none is on record', function (bool $recorded): void {

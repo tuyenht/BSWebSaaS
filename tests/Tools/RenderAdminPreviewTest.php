@@ -724,6 +724,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $pausedOn = AuditLog::query()->create(['action' => PauseIdleTrialSites::AUDIT, 'actor_label' => 'console', 'site_id' => 1, 'meta' => ['days' => 60]]);
     $trialKeys = config('billing.trial_claim_keys');
     $trialSibling = 0;
+    // a deleted website seen earlier, so the page names this one's last visit
+    $seenEarlier = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $siteWas->tenant_id, 'name' => 'Website đã xoá', 'status' => 'archived', 'last_admin_seen_at' => now()->subDays(90), 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
     try {
         foreach (['sites-paused' => '/sites?status=paused', 'site-detail-paused' => '/sites/'.$siteUlid] as $name => $path) {
             $this->flushSession();
@@ -744,7 +746,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         }
     } finally {
         config(['billing.trial_claim_keys' => $trialKeys]);
-        $admin->table('sites')->where('id', $trialSibling)->delete();
+        $admin->table('sites')->whereIn('id', [$trialSibling, $seenEarlier])->delete();
         $admin->table('tenants')->where('id', $siteWas->tenant_id)->update(['owner_user_id' => $ownerWas]);
         $admin->table('sites')->where('id', 1)->update(['status' => 'active', 'plan_id' => $siteWas->plan_id, 'last_admin_seen_at' => $siteWas->last_admin_seen_at]);
         $admin->table('plans')->where('id', $freePlan)->delete();

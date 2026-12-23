@@ -1,7 +1,7 @@
 @php
     use App\Modules\Billing\Actions\ResumeIdleSite;
 
-    $reasonMissing = $tried && trim($reason) === '';
+    $reasonMissing = $tried && ! ResumeIdleSite::saysSomething($reason);
     $retry = $failure !== '';
 @endphp
 {{-- One dialog for the website list and the website page. A page opens it with $dispatch('open-site-reopen', { ulid }).
@@ -29,8 +29,8 @@
                 <x-bs-admin::alert color="danger" icon="ri-close-circle">{{ __($failure === 'unchecked' ? 'admin.psites.reopen_unchecked' : 'admin.psites.reopen_failed') }}</x-bs-admin::alert>
             @endif
 
-            {{-- The error shows once the field is left empty, or after a try without a reason. --}}
-            <div x-data="{ left: false, get empty() { return (this.$wire.reason ?? '').trim() === ''; } }" x-effect="if (! isOpen) left = false"
+            {{-- The error shows once the field is left without a word in it, or after a try so (ResumeIdleSite::saysSomething). --}}
+            <div x-data="{ left: false, get empty() { return ! /[\p{L}\p{N}]/u.test(this.$wire.reason ?? ''); } }" x-effect="if (! isOpen) left = false"
                  wire:key="wn-reason-{{ $siteUlid }}">
                 <label for="wn-reason" class="mb-1.5 block text-body font-medium text-text-strong">
                     {{ __('admin.psites.reopen_reason') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.customers_dlg_required') }}</span>

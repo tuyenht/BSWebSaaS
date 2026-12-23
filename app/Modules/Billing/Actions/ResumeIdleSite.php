@@ -55,12 +55,18 @@ final readonly class ResumeIdleSite
         return $this->open($siteId, [], []);
     }
 
-    /** Opens it for a staff member, with their reason on record (trimmed, spaces of every kind; 1 to REASON_MAX characters). */
+    /** Whether a reason says something: a letter or a digit is in it. The dialog asks the browser the same. */
+    public static function saysSomething(string $reason): bool
+    {
+        return preg_match('/[\p{L}\p{N}]/u', $reason) === 1;
+    }
+
+    /** Opens it for a staff member, with their reason on record (trimmed; it says something, REASON_MAX characters at most). */
     public function reopenForStaff(int $siteId, User $staff, string $reason): ResumeOutcome
     {
         $reason = Str::trim($reason);
-        if ($reason === '' || mb_strlen($reason) > self::REASON_MAX) {
-            throw new InvalidArgumentException('A staff member reopens a website with a reason of 1 to '.self::REASON_MAX.' characters.');
+        if (! self::saysSomething($reason) || mb_strlen($reason) > self::REASON_MAX) {
+            throw new InvalidArgumentException('A staff member reopens a website with a reason in words, of at most '.self::REASON_MAX.' characters.');
         }
 
         return $this->open($siteId, ['actor_id' => $staff->getKey(), 'actor_label' => $staff->email], ['reason' => $reason]);

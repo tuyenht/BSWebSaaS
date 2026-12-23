@@ -45,6 +45,15 @@ final readonly class AdminVisits
             ->exists();
     }
 
+    /**
+     * Whether some website's column holds a moment earlier than $moment. The first moment it holds is the release
+     * that added it, given to every website then there, so a value with nothing before it may not be a visit.
+     */
+    public function anyBefore(CarbonInterface $moment): bool
+    {
+        return DB::table('sites')->where('last_admin_seen_at', '<', $moment->toImmutable()->utc()->format('Y-m-d H:i:s.uP'))->exists();
+    }
+
     public static function key(int $siteId): string
     {
         return 'tenancy:admin-seen:'.$siteId;
