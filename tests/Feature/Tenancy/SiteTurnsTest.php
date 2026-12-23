@@ -3,6 +3,7 @@
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -183,3 +184,16 @@ it('keeps the turn of a fill apart from the nightly pass', function (): void {
     expect(turnCursor('cms:reconcile-category-public-counts'))->toEqual(1)
         ->and(turnCursor('cms:reconcile-category-public-counts:fill'))->toBeNull();
 });
+
+it('gives each recount of every website an hour a night', function (string $command, string $options): void {
+    $events = collect(app(Schedule::class)->events())
+        ->filter(fn ($event): bool => str_contains((string) $event->command, " {$command} "));
+
+    expect($events)->toHaveCount(1)
+        ->and((string) $events->first()->command)->toEndWith("{$command} {$options}");
+})->with([
+    ['forms:placements', '--rolling=10000 --minutes=60'],
+    ['cms:reconcile-category-counts', '--minutes=60'],
+    ['cms:reconcile-category-public-counts', '--minutes=60'],
+    ['counters:reconcile', '--minutes=60'],
+]);

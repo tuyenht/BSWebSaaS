@@ -78,18 +78,19 @@ Schedule::command('roles:purge-trash')->daily()->withoutOverlapping(720);
 
 // Re-count every category's posts and products and correct a drifted total (logged per drift).
 // 20:15 UTC is 03:15 in Vietnam: the sites are quiet, and the purges (00:00 UTC) and the audit
-// month check (03:00 UTC) run hours apart from it.
-Schedule::command('cms:reconcile-category-counts')->dailyAt('20:15')->timezone('UTC')->withoutOverlapping(720);
+// month check (03:00 UTC) run hours apart from it. An hour a night, here and in the other recounts of
+// every website below: the next night goes on with the websites that were left (SiteTurns).
+Schedule::command('cms:reconcile-category-counts --minutes=60')->dailyAt('20:15')->timezone('UTC')->withoutOverlapping(720);
 
 // Re-count the items visitors see on each category page, per language (the search suggestion's
 // «· N mục»), and correct a drifted total (logged per drift). 20:30 UTC is 03:30 in Vietnam: after
 // the admin totals' re-count, before the product search words (20:45).
-Schedule::command('cms:reconcile-category-public-counts')->dailyAt('20:30')->timezone('UTC')->withoutOverlapping(720);
+Schedule::command('cms:reconcile-category-public-counts --minutes=60')->dailyAt('20:30')->timezone('UTC')->withoutOverlapping(720);
 
 // Recount every website's running totals (site_counters: the media library's stored and Trash
 // bytes) and correct a drifted one (logged per drift). 20:20 UTC is 03:20 in Vietnam: after the
 // purges (00:00 UTC), between the category re-counts.
-Schedule::command('counters:reconcile')->dailyAt('20:20')->timezone('UTC')->withoutOverlapping(720);
+Schedule::command('counters:reconcile --minutes=60')->dailyAt('20:20')->timezone('UTC')->withoutOverlapping(720);
 
 // Recount the customers on every plan of the sales catalog («Khách đang dùng», billing_item_counters)
 // and correct a drifted one (logged per drift). 20:25 UTC is 03:25 in Vietnam, beside the other
@@ -136,10 +137,11 @@ Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt(
 // site and kind that had any). 21:00 UTC is 04:00 in Vietnam, after the admin product words.
 Schedule::command('search:words --rolling=10000')->dailyAt('21:00')->timezone('UTC')->withoutOverlapping(720);
 
-// Check which pages show which form (form_placements, kept by every page save) against the page
-// bodies of every site, and write again the ones that differ (a form made after a page named its
-// key, a missed save). 21:15 UTC is 04:15 in Vietnam, after the storefront search words.
-Schedule::command('forms:placements')->dailyAt('21:15')->timezone('UTC')->withoutOverlapping(720);
+// Check which pages show which form (form_placements, kept by every page save) against the bodies of
+// the next 10,000 page languages of each site that has a form, after where the previous night stopped,
+// and write again the ones that differ (a form made after a page named its key, a missed save).
+// 21:15 UTC is 04:15 in Vietnam, after the storefront search words.
+Schedule::command('forms:placements --rolling=10000 --minutes=60')->dailyAt('21:15')->timezone('UTC')->withoutOverlapping(720);
 
 // Queue again the delete of a form left in `deleting` with no run queued for 30 minutes (a lost job,
 // or one stuck behind a long queue, which the new run takes over):
