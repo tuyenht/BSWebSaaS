@@ -11,8 +11,8 @@ use Carbon\CarbonImmutable;
 
 /**
  * What the mails about an unpaid renewal say (PlanPastDue, PlanEnding): the website by its name and address,
- * the order code and the amount, the transfer that pays it, and the moment the plan ends unless it is paid,
- * in the website's time zone. Text only, taken once in the transaction that wrote it, so the queued mail
+ * the order code and the amount, the transfer that pays it, and the moment the customer is told the plan
+ * ends unless it is paid, in the website's time zone. Text only, taken once in the transaction that wrote it, so the queued mail
  * says what was promised whatever changes before it is sent. No id and no reference of ours in it.
  */
 final readonly class RenewalNotice
@@ -32,7 +32,7 @@ final readonly class RenewalNotice
 
     /**
      * The moment $at (stored in UTC) on the clock of zone $zone, to the minute, never later than $at. The time
-     * is said with the day: the plan ends at that time, not at the day's end.
+     * is said with the day: the customer has until that time, not until the day's end.
      */
     public static function moment(CarbonImmutable $at, string $zone): string
     {

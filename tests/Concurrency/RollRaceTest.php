@@ -27,9 +27,10 @@ use Symfony\Component\Process\Process;
  *    applied to that period (it still fits), and the next roll renews the plan;
  *  - a change of the next period written in the last moments of the period: the roll, which read the plan
  *    before that change committed, leaves it to the next pass, which moves it past due with the change kept;
- *  - a payment and the end of a plan unpaid on its promised day: whichever commits first stands. The payment
- *    first: the roll that waited on it renews the plan. The end first: the money waits for staff;
- *  - two passes on one plan at once: its customer is told once, and a promise is taken back once.
+ *  - a payment and the end of an unpaid plan, the days staff have after its promised day over: whichever
+ *    commits first stands. The payment first: the roll that waited on it renews the plan. The end first: the
+ *    money waits for staff;
+ *  - two passes on one plan at once: its customer is told once, a promise is taken back once, and it ends once.
  *
  * The rival commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only once the
  * rival is about to commit (an advisory mark it takes then). Each side gives up after 20 s.
@@ -266,7 +267,7 @@ it('renews a plan paid just before the pass that would have ended it: the paymen
     $staff = rlrStaff();
     $sub = rlrRunning("now() + interval '5 days'");
     app(OpenRenewal::class)->handle($sub);
-    rlrOver($sub, '14 days', "now() - interval '1 second'");
+    rlrOver($sub, '21 days', "now() - interval '7 days 1 second'");
 
     $race = rlrRace(['pay', (string) $staff->getKey(), (string) $sub], fn () => app(RollPeriod::class)->handle($sub));
 
@@ -281,7 +282,7 @@ it('leaves to staff a transfer confirmed while the plan ends unpaid: the end com
     $staff = rlrStaff();
     $sub = rlrRunning("now() + interval '5 days'");
     app(OpenRenewal::class)->handle($sub);
-    rlrOver($sub, '14 days', "now() - interval '1 second'");
+    rlrOver($sub, '21 days', "now() - interval '7 days 1 second'");
     $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
 
     $race = rlrRace(['end', '0', (string) $sub],
@@ -320,4 +321,17 @@ it('takes a promise back once when two passes meet on its day while the customer
         ->and(DB::table('subscriptions')->where('id', $sub)->first(['status', 'ends_unpaid_at', 'ending_reminded_at']))
         ->toEqual((object) ['status' => 'past_due', 'ends_unpaid_at' => null, 'ending_reminded_at' => null])
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_withdrawn')->count())->toBe(1);
+});
+
+it('ends an unpaid plan once when two passes meet on it', function (): void {
+    $sub = rlrRunning("now() + interval '5 days'");
+    app(OpenRenewal::class)->handle($sub);
+    rlrOver($sub, '21 days', "now() - interval '7 days 1 second'");
+
+    $race = rlrRace(['end', '0', (string) $sub], fn () => app(RollPeriod::class)->handle($sub));
+
+    expect($race['rival'])->toBe(['rolled' => RollPeriod::EXPIRED, 'held' => true, 'mails' => 0])
+        ->and($race['ours'])->toBeNull()
+        ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('expired')
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.expired_unpaid')->count())->toBe(1);
 });

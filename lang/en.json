@@ -11528,7 +11528,7 @@
     "billing.mail.invoice_lookup_later": "We will send the lookup details as soon as the invoice provider gives them.",
     "billing.mail.ends_at": ":time on :date (:zone)",
     "billing.mail.past_due_subject": "Renewal order :code has not been paid",
-    "billing.mail.past_due_now": "The last period of the plan of website :site is over and renewal order :code (:amount) has not been paid. The website still runs as usual with everything the plan gives.",
+    "billing.mail.past_due_now": "The last period of the plan of website :site is over and renewal order :code (:amount) has not been paid. The plan is still kept, with all its features.",
     "billing.mail.past_due_until": "If the order is not paid before :ends, the website's plan will end.",
     "billing.mail.ending_subject": "A website plan is about to end: order :code has not been paid",
     "billing.mail.ending_until": "The plan of website :site will end at :ends because renewal order :code (:amount) has not been paid.",

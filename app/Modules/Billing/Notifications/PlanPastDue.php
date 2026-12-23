@@ -14,7 +14,7 @@ use Illuminate\Notifications\Notification;
 /**
  * «Đơn gia hạn chưa thanh toán»: the mail to the address the customer's invoices go to, once a website's plan
  * is past due and the day it ends unpaid is promised (RollPeriod, after the commit, once per day promised):
- * what to pay, how, until when, what happens then, and that nothing the website holds is deleted. Like
+ * what to pay, how, until when, what happens otherwise, and that nothing the website holds is deleted. Like
  * PaymentReceived: a platform mail, no website context, queued, in Vietnamese; the plain mail layout until
  * the owner designs the billing mails.
  */

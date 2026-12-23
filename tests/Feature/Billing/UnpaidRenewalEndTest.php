@@ -2,6 +2,7 @@
 
 use App\Modules\Billing\Actions\CancelSubscription;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Billing\Actions\RollPeriod;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
@@ -26,17 +27,18 @@ use Illuminate\Database\QueryException;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Support\Testing\Fakes\NotificationFake;
 
 /*
  * A plan whose renewal stays unpaid (billing:roll, RollPeriod): when it falls past due and its customer can
- * pay the renewal, a day is promised and told by mail, reminded once three days before, and on that day the
- * plan ends `expired`, the website back on its customer's plan with everything it holds. A payment before
- * the end wins. A plan whose customer cannot pay on that day, or has paid something staff must settle, is not
- * ended: the promise is taken back, the command names it, and a new day is promised once it can be paid. The clock is the database's, so time passes by moving the rows back (ureAge()).
+ * pay the renewal, a day is promised and told by mail and reminded once three days before. It ends `expired`
+ * the days staff have to confirm a transfer after that day (ExpireBilling::LATE_DAYS), the website back on its
+ * customer's plan with everything it holds, and never without a mail that named the day at least three days
+ * before it. A payment before the end wins. A plan whose customer cannot pay from that day on, or has paid
+ * something staff must settle, is not ended: the promise is taken back, the command names it, and a new day is
+ * promised once it can be paid. The clock is the database's, so time passes by moving the rows back (ureAge()).
  */
 
 const URE_SITE = 'SITEA000000000000000000001';
@@ -159,11 +161,12 @@ function ureOrder(int $sub): object
     return DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->orderByDesc('id')->first(['id', 'ulid', 'code', 'amount_vnd', 'status']);
 }
 
-function urePay(User $staff, int $sub): string
+/** Staff confirm the transfer for $sub's newest renewal order, which the bank received $daysAgo days ago. */
+function urePay(User $staff, int $sub, int $daysAgo = 0): string
 {
     $order = ureOrder($sub);
 
-    return app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTURE'.Str::upper(Str::random(8)), now())->result;
+    return app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTURE'.Str::upper(Str::random(8)), now()->subDays($daysAgo))->result;
 }
 
 function ureSub(int $sub): object
@@ -203,6 +206,44 @@ function ureMails(string $class): array
     return $sent;
 }
 
+/** The day subscription $sub was promised, as the mails write it on the clock of website 1. */
+function ureDay(int $sub): string
+{
+    return (string) DB::scalar("select to_char(ends_unpaid_at at time zone 'Asia/Ho_Chi_Minh', 'HH24:MI \"ngày\" DD/MM/YYYY') from subscriptions where id = ?", [$sub]);
+}
+
+/** A mailer whose queue is down; $levels: the open transactions at each send. */
+function ureQueueDown(): NotificationFake
+{
+    $down = new class extends NotificationFake
+    {
+        /** @var list<int> */
+        public array $levels = [];
+
+        #[Override]
+        public function send($notifiables, $notification): void
+        {
+            $this->levels[] = DB::transactionLevel();
+
+            throw new RuntimeException('the queue is down');
+        }
+    };
+    Notification::swap($down);
+
+    return $down;
+}
+
+/** A plan rolled past due and promised its day, never paid: reminded in time, and ended once the staff's days after its day are over. */
+function ureUnpaidToItsEnd(int $sub): void
+{
+    ureAge($sub, '11 days');
+    ureRoll();
+    expect(ureIs($sub, 'ending_reminded_at is not null'))->toBeTrue();
+    ureAge($sub, (RollPeriod::NOTICE_DAYS + ExpireBilling::LATE_DAYS).' days');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('expired');
+}
+
 function ureMeta(string $action): array
 {
     return json_decode((string) DB::table('audit_logs')->where('action', $action)->orderByDesc('id')->value('meta'), true) ?? [];
@@ -217,7 +258,7 @@ it('promises, when a plan falls past due, that it ends 14 days after its period,
     ureRoll();
     ureRoll();
 
-    $day = (string) DB::scalar("select to_char(ends_unpaid_at at time zone 'Asia/Ho_Chi_Minh', 'HH24:MI \"ngày\" DD/MM/YYYY') from subscriptions where id = ?", [$sub]);
+    $day = ureDay($sub);
     $mails = ureMails(PlanPastDue::class);
     expect($promised->status)->toBe('past_due')
         ->and($output)->toContain('1 past due')
@@ -231,6 +272,7 @@ it('promises, when a plan falls past due, that it ends 14 days after its period,
         ->and($mails[0][1])->toContain('0123456789')
         ->and($mails[0][1])->toContain('Công ty TNHH Bảo Sơn')
         ->and($mails[0][1])->toContain($day.' (GMT+7)')
+        ->and($mails[0][1])->toContain('Gói vẫn được giữ với đầy đủ tính năng.')
         ->and($mails[0][1])->toContain('không có nội dung hay dữ liệu nào bị xóa')
         ->and($mails[0][1])->not->toContain($promised->ulid)
         ->and($mails[0][1])->not->toContain('billing.mail')
@@ -249,7 +291,7 @@ it('writes the promised day in the website\'s own time zone', function (): void 
     expect(ureMails(PlanPastDue::class)[0][1])->toContain($day.' (GMT+9)');
 });
 
-it('keeps the plan on day 13, reminds once three days before the day, and ends the plan on day 14: the website back on its customer\'s plan with what it holds, its order cancelled', function (): void {
+it('keeps the plan on day 13, reminds once three days before the day, and ends the plan once the days staff have after it are over: the website back on its customer\'s plan with what it holds, its order cancelled', function (): void {
     $sub = ureLapsed();
     $order = ureOrder($sub);
     $entry = app(Tenancy::class)->enter(1, fn (): int => (int) Entry::query()->create(['type' => 'post', 'status' => 'draft'])->id);
@@ -275,7 +317,25 @@ it('keeps the plan on day 13, reminds once three days before the day, and ends t
     expect(ureSub($sub)->status)->toBe('past_due')
         ->and(ureOrder($sub)->status)->not->toBe('cancelled');
 
-    ureAge($sub, '1 day');                                                       // day 14
+    ureAge($sub, '1 day');                                                       // day 14, the day told: staff may still confirm
+    $locking = [];
+    DB::listen(function (QueryExecuted $query) use (&$locking): void {
+        if (preg_match('/\bfor\s+(no\s+key\s+)?update\b/i', $query->sql) === 1) {
+            $locking[] = $query->sql;
+        }
+    });
+    $told = ureSub($sub);
+    ureRoll();
+    expect(ureIs($sub, 'ends_unpaid_at <= now()'))->toBeTrue()
+        ->and(ureSub($sub))->toEqual($told)
+        ->and($locking)->toBe([]);
+
+    ureAge($sub, '6 days 23 hours');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('past_due')
+        ->and(ureOrder($sub)->status)->not->toBe('cancelled');
+
+    ureAge($sub, '1 hour');                                                      // day 21
     $promised = strtotime((string) ureSub($sub)->ends_unpaid_at);
     $output = ureRoll();
     $again = ureRoll();
@@ -316,18 +376,47 @@ it('renews a plan paid on its last day, its commitment kept, and carries no prom
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.expired_unpaid')->count())->toBe(0);
 });
 
+it('renews a plan whose transfer reached the bank before the day and is confirmed in the days staff have after it', function (): void {
+    $staff = ureStaff();
+    $sub = ureLapsed();
+    ureRoll();
+    ureAge($sub, '11 days');
+    ureRoll();
+    ureAge($sub, '9 days');                                                      // six days after the day told
+    ureRoll();
+
+    expect(urePay($staff, $sub, daysAgo: 7))->toBe(ConfirmedPayment::APPLIED);
+    ureAge($sub, '2 days');                                                      // staff's days are over before the next roll
+    ureRoll();
+
+    $renewed = ureSub($sub);
+    expect([$renewed->status, $renewed->ends_unpaid_at, $renewed->ending_reminded_at])->toBe(['active', null, null])
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(urePlan('plan.biz'))
+        ->and(DB::table('billing_attention_items')->count())->toBe(0);
+});
+
 it('leaves to staff a transfer that comes after the plan ended', function (): void {
     $staff = ureStaff();
     $sub = ureLapsed();
     ureRoll();
-    ureAge($sub, '14 days');
-    ureRoll();
+    ureUnpaidToItsEnd($sub);
 
-    expect(ureSub($sub)->status)->toBe('expired')
-        ->and(urePay($staff, $sub))->toBe(ConfirmedPayment::RECORDED)
+    expect(urePay($staff, $sub))->toBe(ConfirmedPayment::RECORDED)
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->whereNull('resolved_at')->count())->toBe(1)
         ->and(ureSub($sub)->status)->toBe('expired');
 });
+
+/** A newer price of nothing, for renewals in force before subscription $sub's period ended. */
+function ureRenewsForNothing(int $sub): void
+{
+    urePlanted(function ($admin) use ($sub): void {
+        $admin->update("update billing_item_prices set effective_from = now() - interval '1 year' where id = (select price_id from subscriptions where id = ?)", [$sub]);
+        $admin->insert(<<<'SQL'
+            insert into billing_item_prices (item_id, effective_from, price_vnd, apply_to, yearly_months)
+            select item_id, now() - interval '2 months', 0, 'renewal', null from subscriptions where id = ?
+            SQL, [$sub]);
+    });
+}
 
 /** What keeps the customer from paying, or staff from ending: planted on a plan already promised a day. */
 function ureBlocks(): array
@@ -350,6 +439,8 @@ function ureBlocks(): array
         OwedRenewal::TRANSFER_WAITING => fn (int $sub) => DB::table('billing_attention_items')->insert([
             'ulid' => (string) Str::ulid(), 'checkout_id' => ureOrder($sub)->id, 'kind' => 'transfer', 'gateway' => 'self', 'received_vnd' => 1_000, 'bank_ref' => 'FTUREWAIT',
         ]),
+        OwedRenewal::NO_ADDRESS => fn (int $sub) => DB::connection('pgsql_admin')->table('billing_accounts')->update(['invoice_email' => 'a..b@anvinh.test']),
+        OwedRenewal::ZERO_TOTAL => fn (int $sub) => ureRenewsForNothing($sub),
     ];
 }
 
@@ -381,22 +472,39 @@ it('takes the promise back, once, when its day comes and the customer cannot pay
         ->and(strtotime($meta['promised']))->toBe($day);
     Notification::assertSentOnDemandTimes(PlanEnding::class, 0);
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
-})->with([RenewalHeldBack::NO_YEARLY_FIGURE, OwedRenewal::CHECKOUT_OFF, OwedRenewal::ACCOUNT_MISSING, OwedRenewal::NO_ORDER, OwedRenewal::TRANSFER_WAITING]);
+})->with([RenewalHeldBack::NO_YEARLY_FIGURE, OwedRenewal::CHECKOUT_OFF, OwedRenewal::ACCOUNT_MISSING, OwedRenewal::NO_ORDER, OwedRenewal::TRANSFER_WAITING, OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
 
-/** After its promise was taken back and its renewal can be paid again: a new day, a new mail, and the end on that day. */
-function ureEndsOnItsNewDay(int $sub): void
+it('takes the promise back when the customer cannot pay any more in the days staff have after the day told', function (): void {
+    $sub = ureLapsed();
+    ureRoll();
+    ureAge($sub, '11 days');
+    ureRoll();
+    ureAge($sub, '5 days');                                                      // two days after the day told
+    ureRoll();
+    expect(ureIs($sub, 'ends_unpaid_at < now()'))->toBeTrue();
+
+    ureCheckout(false);
+    ureAge($sub, '6 days');                                                      // staff's days are over
+    $output = ureRoll();
+
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at is null"))->toBeTrue()
+        ->and($output)->toContain('1 kept past their day');
+});
+
+/** After its promise was taken back and its renewal can be paid again: a new day, a new mail, and the end after that day. */
+function ureEndsAfterItsNewDay(int $sub): void
 {
     ureRoll();
     ureRoll();
     expect(ureIs($sub, "ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days' and ending_reminded_at is not null"))->toBeTrue()
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_promised')->count())->toBe(2);
-    $day = (string) DB::scalar("select to_char(ends_unpaid_at at time zone 'Asia/Ho_Chi_Minh', 'HH24:MI \"ngày\" DD/MM/YYYY') from subscriptions where id = ?", [$sub]);
+    $day = ureDay($sub);
     $mails = ureMails(PlanPastDue::class);
     expect($mails)->toHaveCount(2)
         ->and($mails[1][1])->toContain($day)
         ->and($mails[1][1])->toContain(ureOrder($sub)->code);
 
-    ureAge($sub, '2 days 23 hours');
+    ureAge($sub, '9 days 23 hours');
     ureRoll();
     expect(ureSub($sub)->status)->toBe('past_due');
 
@@ -406,7 +514,7 @@ function ureEndsOnItsNewDay(int $sub): void
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_withdrawn')->count())->toBe(1);
 }
 
-it('promises a new day, at least three days ahead and told by a new mail, once checkout is on again, and ends the plan on it', function (): void {
+it('promises a new day, at least three days ahead and told by a new mail, once checkout is on again, and ends the plan after it', function (): void {
     $sub = ureLapsed();
     ureRoll();
     ureCheckout(false);
@@ -416,7 +524,7 @@ it('promises a new day, at least three days ahead and told by a new mail, once c
     expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at is null"))->toBeTrue();
 
     ureCheckout(true);
-    ureEndsOnItsNewDay($sub);
+    ureEndsAfterItsNewDay($sub);
 });
 
 it('takes the promise back, once, when a paid renewal no longer fits the plan, and promises a new day once staff settled it and an order waits again', function (): void {
@@ -436,9 +544,9 @@ it('takes the promise back, once, when a paid renewal no longer fits the plan, a
 
     expect([$written->status, $written->ends_unpaid_at, $written->ending_reminded_at])->toBe(['past_due', null, null])
         ->and($first)->toContain('a renewal was paid for this period but no longer fits the plan')
-        ->and($first)->toContain('not ended on the day promised')
+        ->and($first)->toContain('not ended, the day promised taken back')
         ->and($first)->toContain('0 ended unpaid')
-        ->and($second)->not->toContain('not ended on the day promised')
+        ->and($second)->not->toContain('not ended, the day promised taken back')
         ->and(DB::table('subscriptions')->where('id', $sub)->first())->toEqual($written)
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_withdrawn')->count())->toBe(1)
         ->and(ureMeta('billing.subscription.end_withdrawn'))->toMatchArray(['subscription' => $written->ulid, 'reason' => OwedRenewal::PAID_UNFIT]);
@@ -453,7 +561,7 @@ it('takes the promise back, once, when a paid renewal no longer fits the plan, a
             SQL, [$sub]);
     });
     expect(Artisan::call('billing:renew'))->toBe(0);
-    ureEndsOnItsNewDay($sub);
+    ureEndsAfterItsNewDay($sub);
 });
 
 it('promises nothing while no renewal order can be paid, and promises at least three days once one can, the mail standing for the reminder', function (): void {
@@ -474,7 +582,7 @@ it('promises nothing while no renewal order can be paid, and promises at least t
     expect(ureIs($sub, "ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days' and ending_reminded_at is not null"))->toBeTrue();
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
 
-    ureAge($sub, '2 days 23 hours');
+    ureAge($sub, '9 days 23 hours');
     ureRoll();
     expect(ureSub($sub)->status)->toBe('past_due');
     Notification::assertSentOnDemandTimes(PlanEnding::class, 0);
@@ -504,8 +612,7 @@ it('ends, on the free trial, only as the trial guard allows: paused while the cu
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $free->id]);
     $sub = ureLapsed();
     ureRoll();
-    ureAge($sub, '14 days');
-    ureRoll();
+    ureUnpaidToItsEnd($sub);
 
     expect(ureSub($sub)->status)->toBe('expired')
         ->and((int) DB::table('sites')->where('id', 1)->value('plan_id'))->toBe((int) $free->id)
@@ -531,16 +638,41 @@ it('takes the promised day back when staff set the plan to stop, which then ends
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.expired_unpaid')->count())->toBe(0);
 });
 
-it('still promises the day when the customer has no usable invoice address, and says so in the log', function (): void {
+it('promises no day to a customer with no usable invoice address, names it, and promises one once there is an address', function (?string $address): void {
     $sub = ureLapsed();
-    DB::connection('pgsql_admin')->table('billing_accounts')->delete();
-    Log::spy();
+    $accounts = DB::connection('pgsql_admin')->table('billing_accounts');
+    $address === null ? $accounts->delete() : $accounts->update(['invoice_email' => $address]);
 
+    $output = ureRoll();
     ureRoll();
 
-    expect(ureIs($sub, 'ends_unpaid_at is not null'))->toBeTrue();
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at is null"))->toBeTrue()
+        ->and($output)->toContain(ureSub($sub)->ulid)
+        ->and($output)->toContain('past due with no day promised (no_address)');
     Notification::assertNothingSent();
-    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []): bool => str_contains($message, 'no address') && ($context['subscription'] ?? null) === ureSub($sub)->ulid)->once();
+
+    DB::connection('pgsql_admin')->table('billing_accounts')->updateOrInsert(['tenant_id' => 1, 'gateway' => 'self'], [
+        'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'moi@anvinh.test',
+    ]);
+    ureRoll();
+
+    expect(ureIs($sub, 'ends_unpaid_at is not null'))->toBeTrue()
+        ->and(array_column(ureMails(PlanPastDue::class), 0))->toBe(['moi@anvinh.test']);
+})->with(['no billing account' => null, 'an address no mail reaches' => 'a..b@anvinh.test']);
+
+it('promises no day for a next period that costs nothing, and says that staff settle it', function (): void {
+    $sub = ureRunning();
+    ureAge($sub, '5 days 1 minute');
+    ureRenewsForNothing($sub);
+    expect(Artisan::call('billing:renew'))->toBe(0);
+
+    $output = ureRoll();
+
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at is null"))->toBeTrue()
+        ->and($output)->toContain('past due with no day promised (zero_total)')
+        ->and($output)->toContain('staff settle it by hand')
+        ->and($output)->not->toContain('billing:renew');
+    Notification::assertNothingSent();
 });
 
 it('tells nothing of a promise that did not commit, and promises and tells it on the next pass', function (): void {
@@ -562,26 +694,129 @@ it('tells nothing of a promise that did not commit, and promises and tells it on
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
 });
 
-it('keeps the promise it committed when the mail cannot be queued', function (): void {
+it('keeps the promise it committed when the mail cannot be queued, and reminds of it three days before', function (): void {
     $sub = ureLapsed();
-    $down = new class extends NotificationFake
+    $down = ureQueueDown();
+
+    expect(app(RollPeriod::class)->handle($sub)['outcome'] ?? null)->toBe(RollPeriod::PAST_DUE)
+        ->and($down->levels)->toBe([0])
+        ->and(ureIs($sub, "ends_unpaid_at = current_period_end + interval '14 days' and ending_reminded_at is null"))->toBeTrue();
+
+    Notification::fake();
+    ureAge($sub, '11 days');
+    ureRoll();
+    expect(ureMails(PlanEnding::class))->toHaveCount(1)
+        ->and(ureIs($sub, 'ending_reminded_at is not null'))->toBeTrue();
+});
+
+it('tells again on the next pass a promise three days ahead whose mail could not be queued, the day moved with it, and never ends the plan before a mail named its day', function (): void {
+    $sub = ureLapsed();
+    ureAge($sub, '20 days');
+    $down = ureQueueDown();
+    ureRoll();
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at > now() + interval '2 days' and ending_reminded_at is null"))->toBeTrue();
+
+    ureAge($sub, '30 days');                                                     // long after that day and staff's days
+    ureRoll();
+    expect($down->levels)->toBe([0, 0])
+        ->and(ureIs($sub, "status = 'past_due' and ends_unpaid_at > now() + interval '2 days' and ending_reminded_at is null"))->toBeTrue();
+
+    Notification::fake();
+    ureAge($sub, '15 minutes');
+    ureRoll();
+    ureRoll();
+    $mails = ureMails(PlanEnding::class);
+    expect($mails)->toHaveCount(1)
+        ->and($mails[0][1])->toContain(ureDay($sub))
+        ->and(ureIs($sub, "ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days' and ending_reminded_at is not null"))->toBeTrue();
+
+    ureAge($sub, '9 days 23 hours');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('past_due');
+    ureAge($sub, '1 hour');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('expired');
+});
+
+it('tells the customer, and does not end the plan, when a pass died after its promise committed', function (string $after): void {
+    $sub = ureLapsed();
+    urePlanted(fn ($admin) => $admin->update("update subscriptions set status = 'past_due', ends_unpaid_at = now() + interval '3 days' where id = ?", [$sub]));
+
+    ureAge($sub, $after);
+    ureRoll();
+    ureRoll();
+
+    $mails = ureMails(PlanEnding::class);
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days' and ending_reminded_at is not null"))->toBeTrue()
+        ->and($mails)->toHaveCount(1)
+        ->and($mails[0][1])->toContain(ureDay($sub));
+})->with(['the next pass' => '15 minutes', 'after the day' => '4 days', 'after the days staff have' => '20 days']);
+
+it('writes a reminder down only beside the day it named', function (): void {
+    $sub = ureLapsed();
+    ureRoll();
+    ureAge($sub, '11 days');
+    Notification::swap(new class($sub) extends NotificationFake
     {
-        /** @var list<int> the open transactions at each send */
-        public array $levels = [];
+        public function __construct(private readonly int $sub) {}
 
         #[Override]
         public function send($notifiables, $notification): void
         {
-            $this->levels[] = DB::transactionLevel();
-
-            throw new RuntimeException('the queue is down');
+            DB::update("update subscriptions set ends_unpaid_at = ends_unpaid_at + interval '1 day' where id = ?", [$this->sub]);
         }
-    };
-    Notification::swap($down);
+    });
 
-    expect(app(RollPeriod::class)->handle($sub)['outcome'] ?? null)->toBe(RollPeriod::PAST_DUE)
-        ->and($down->levels)->toBe([0])
-        ->and(ureIs($sub, 'ends_unpaid_at is not null'))->toBeTrue();
+    ureRoll();
+
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at is not null and ending_reminded_at is null"))->toBeTrue();
+});
+
+it('reminds first, and moves the day three days ahead, when no pass ran from day 11 to day 15', function (): void {
+    $sub = ureLapsed();
+    ureRoll();
+    ureAge($sub, '10 days');
+    ureRoll();
+    Notification::assertSentOnDemandTimes(PlanEnding::class, 0);
+
+    ureAge($sub, '5 days');
+    ureRoll();
+    ureRoll();
+
+    $mails = ureMails(PlanEnding::class);
+    expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days'"))->toBeTrue()
+        ->and($mails)->toHaveCount(1)
+        ->and($mails[0][1])->toContain(ureDay($sub));
+
+    ureAge($sub, '9 days 23 hours');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('past_due');
+    ureAge($sub, '1 hour');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('expired');
+});
+
+it('gives three days from the reminder to a customer who could not pay until one hour before the day', function (): void {
+    $sub = ureLapsed();
+    ureRoll();
+    ureCheckout(false);
+    ureAge($sub, '13 days 23 hours');
+    ureRoll();
+    Notification::assertSentOnDemandTimes(PlanEnding::class, 0);
+
+    ureCheckout(true);
+    ureRoll();
+
+    expect(ureIs($sub, "ends_unpaid_at between now() + interval '3 days' - interval '1 minute' and now() + interval '3 days' and ending_reminded_at is not null"))->toBeTrue()
+        ->and(ureMails(PlanEnding::class)[0][1])->toContain(ureDay($sub));
+
+    ureAge($sub, '1 hour');
+    ureRoll();
+    expect(ureSub($sub)->status)->toBe('past_due');
+});
+
+it('ends an unpaid plan, the days staff have included, before its next period could be over too', function (): void {
+    expect(config('billing.past_due_days') + ExpireBilling::LATE_DAYS)->toBeLessThan(28);
 });
 
 it('reads the plans due along the renewal index, a past due plan with nothing due left out', function (): void {

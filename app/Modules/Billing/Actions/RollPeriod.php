@@ -23,7 +23,6 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use LogicException;
 use stdClass;
@@ -59,23 +58,29 @@ use Throwable;
  *    waits), and once paid late the next pass rolls it from the old end, the day of the month kept: a
  *    plan paid more than a period late is over again at once, so the next pass moves it past due for the
  *    next period it owes, one period at a time.
- *  - Past due and still unpaid: it ends only on a day promised to its customer. The day is
- *    promised (ends_unpaid_at) once the customer can pay the renewal (OwedRenewal), at the move to past due
- *    or on a later pass: billing.past_due_days after the period's end, and NOTICE_DAYS after the promise at
- *    the least. It is told by mail (PlanPastDue), reminded once NOTICE_DAYS before (PlanEnding; not when
- *    the first mail is under NOTICE_DAYS old by then: ending_reminded_at is then written with the promise),
- *    and stands until it comes. On that day the plan ends as one set to stop does, but `expired`, its
- *    Audit line naming the day promised. When its customer cannot pay on that day (OwedRenewal), or paid a
- *    renewal that no longer fits, the plan is not ended: the promise is taken back (withdraw()) and the
- *    result says why, once (KEPT, or STUCK with $why). Once the renewal can be paid again a new day is
- *    promised by the same rule, with a new mail. A plan with no day promised never ends unpaid. Staff may
- *    set a past due plan to stop at any time (CancelSubscription): the next pass ends it.
+ *  - Past due and still unpaid: it ends only after a day its customer was told. The day is promised
+ *    (ends_unpaid_at) once the customer can pay the renewal and be told (OwedRenewal), at the move to past
+ *    due or on a later pass: billing.past_due_days after the period's end, and NOTICE_DAYS after the promise
+ *    at the least. It is told by mail (PlanPastDue) and reminded NOTICE_DAYS before (PlanEnding), or as soon
+ *    after that as a pass can: a late reminder moves the day to NOTICE_DAYS from then, and names the new one.
+ *    ending_reminded_at says that the mail giving that notice was put on the queue: the reminder, or the
+ *    first mail when it goes too close to the day for another. While it is NULL the plan is reminded, never
+ *    ended, so no plan ends unpaid without a mail that named its day NOTICE_DAYS ahead.
+ *    From the day told on, staff have STAFF_DAYS to confirm a transfer made in time (they do it by hand, and
+ *    the mails do not mention these days): the plan keeps running and a payment confirmed meanwhile renews
+ *    it. Then it ends as one set to stop does, but `expired`, its Audit line naming the day told. When, from
+ *    that day on, its customer cannot pay (OwedRenewal), or paid a renewal that no longer fits, the plan is
+ *    not ended: the promise is taken back (withdraw()) and the result says why, once (KEPT, or STUCK with
+ *    $why). Once the renewal can be paid again a new day is promised by the same rule, with a new mail. A
+ *    plan with no day promised never ends unpaid. Staff may set a past due plan to stop at any time
+ *    (CancelSubscription): the next pass ends it.
  *
  * A payment that commits before the end wins, whichever started first: the payment (ConfirmPayment) and the
  * roll both take the subscription FOR UPDATE, and the roll reads the paid renewal again once it holds it.
- * One that comes after finds the plan ended and waits for staff. The mails go out after the commit, only by
- * the pass whose UPDATE wrote ends_unpaid_at or ending_reminded_at, so overlapping passes tell once. A mail
- * that cannot be queued is reported; it takes nothing back.
+ * One that comes after finds the plan ended and waits for staff. The mails are queued after the commit, and
+ * ending_reminded_at written after that, naming the day that was told. A mail that cannot be queued is
+ * reported, and a pass that dies before it wrote that down leaves it NULL: a later pass reminds. A customer
+ * may so be told twice, never not at all.
  *
  * Re-run safe: everything is read again under the locks, and a row that changed meanwhile, or no longer
  * names the items locked, is left for the next pass.
@@ -100,19 +105,26 @@ final readonly class RollPeriod
     /** Reminded of the day it ends unpaid. */
     public const string REMINDED = 'reminded';
 
-    /** Ended on the day promised, its renewal unpaid. */
+    /** Ended, its renewal unpaid STAFF_DAYS after the day promised. */
     public const string EXPIRED = 'expired';
 
-    /** The day promised has come, but its customer cannot pay ($why): not ended, the promise taken back. */
+    /** The day promised has come, but its customer cannot pay or be told ($why): not ended, the promise taken back. */
     public const string KEPT = 'kept';
 
     /** The days a customer is told ahead at the least, and how long before the promised day it is reminded. */
     public const int NOTICE_DAYS = 3;
 
     /**
+     * How many days after the day promised an unpaid plan still runs: the time staff have to confirm a transfer
+     * the customer made in time, the same as for every other order.
+     */
+    public const int STAFF_DAYS = ExpireBilling::LATE_DAYS;
+
+    /**
      * The SQL condition that running plan `s`, its period over, has something for the roll to do: active, set
-     * to stop, its renewal paid, the day it was promised come or to be reminded of, or no day promised and a
-     * renewal order waiting (it may be promised one). A past due plan with nothing due is left out.
+     * to stop, its renewal paid, the day it was promised come (it ends STAFF_DAYS later, or the promise is taken
+     * back) or to be reminded of, or no day promised and a renewal order waiting (it may be promised one). A
+     * past due plan with nothing due is left out.
      */
     public const string DUE = "(s.status = 'active' or s.cancel_at_period_end or s.ends_unpaid_at <= now()"
         .' or (s.ending_reminded_at is null and s.ends_unpaid_at <= now() + make_interval(days => '.self::NOTICE_DAYS.')) or '.<<<'SQL'
@@ -150,18 +162,22 @@ final readonly class RollPeriod
     public function handle(int $subscriptionId): ?array
     {
         $seen = DB::selectOne(sprintf(<<<'SQL'
-            select s.site_id, s.item_id, s.next_item_id, s.status, s.cancel_at_period_end, coalesce(s.ends_unpaid_at <= now(), false) as day_come
+            select s.site_id, s.item_id, s.next_item_id, s.status, s.cancel_at_period_end, coalesce(s.ends_unpaid_at <= now(), false) as day_come,
+                (s.ending_reminded_at is not null and s.ends_unpaid_at + make_interval(days => ?) > now()) as staff_time
             from subscriptions s
             where s.id = ? and s.kind = 'plan' and s.status in ('active', 'past_due') and s.site_id is not null
                 and s.current_period_end <= now() and %s
-            SQL, self::DUE), [$subscriptionId]);
+            SQL, self::DUE), [self::STAFF_DAYS, $subscriptionId]);
         if (! $seen instanceof stdClass) {
             return null;
         }
-        // an unpaid plan that cannot be promised or reminded now, with no promise to take back: nothing locked
-        if ($seen->status === 'past_due' && ! Cast::bool($seen->cancel_at_period_end) && ! Cast::bool($seen->day_come)
-            && ! RenewalCheckouts::nextPaid($subscriptionId) && OwedRenewal::of($subscriptionId)->why !== null) {
-            return null;
+        // nothing locked for an unpaid plan that can be neither promised nor reminded now, with no promise to take
+        // back, nor for one told whose day has come while staff may still confirm its payment
+        if ($seen->status === 'past_due' && ! Cast::bool($seen->cancel_at_period_end) && ! RenewalCheckouts::nextPaid($subscriptionId)) {
+            $payable = OwedRenewal::of($subscriptionId)->why === null;
+            if (Cast::bool($seen->day_come) ? $payable && Cast::bool($seen->staff_time) : ! $payable) {
+                return null;
+            }
         }
         $siteId = Cast::int($seen->site_id);
         // what a renewal for this period could pay with, whatever its state: a payment between this read and the
@@ -174,7 +190,7 @@ final readonly class RollPeriod
         $items = array_values(array_unique([Cast::int($seen->item_id), ...($seen->next_item_id === null ? [] : [Cast::int($seen->next_item_id)]), ...$named]));
         sort($items);
 
-        /** @var array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null} $done */
+        /** @var array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null} $done */
         $done = BillingLocks::run(
             fn (BillingLocks $locks): array => $this->roll($locks, $subscriptionId, $items),
             open: function (Closure $body) use ($siteId): mixed {
@@ -190,7 +206,7 @@ final readonly class RollPeriod
             }
         }
         if ($done['told'] !== null) {
-            $this->tell(...$done['told']);
+            $this->tell($done['told']);
         }
 
         return $done['result'];
@@ -217,7 +233,7 @@ final readonly class RollPeriod
      * Inside the transaction.
      *
      * @param  list<int>  $items  ascending
-     * @return array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null}
+     * @return array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null}
      */
     private function roll(BillingLocks $locks, int $subscriptionId, array $items): array
     {
@@ -226,9 +242,10 @@ final readonly class RollPeriod
         // now() is this transaction's start: the period is over by the clock the database guards read
         $row = DB::selectOne(<<<'SQL'
             select item_id, next_item_id, next_cycle, cycle, status, cancel_at_period_end, current_period_start, current_period_end,
-                (current_period_end <= now()) as over, ends_unpaid_at, coalesce(ends_unpaid_at <= now(), false) as day_come
+                (current_period_end <= now()) as over, ends_unpaid_at, ending_reminded_at, coalesce(ends_unpaid_at <= now(), false) as day_come,
+                coalesce(ends_unpaid_at + make_interval(days => ?) <= now(), false) as staff_time_over
             from subscriptions where id = ? and kind = 'plan' and site_id is not null
-            SQL, [$subscriptionId]);
+            SQL, [self::STAFF_DAYS, $subscriptionId]);
         if ($subscription === null || ! $row instanceof stdClass || ! Cast::bool($row->over) || ! in_array($row->status, ['active', 'past_due'], true)
             || ! in_array(Cast::int($row->item_id), $items, true)
             || ($row->next_item_id !== null && ! in_array(Cast::int($row->next_item_id), $items, true))) {
@@ -282,20 +299,29 @@ final readonly class RollPeriod
 
             return self::done(self::KEPT, why: $owed->why);
         }
-        if ($dayCome) {
-            return self::done(self::EXPIRED, dropped: $this->end($locks, $subscription, Cast::string($row->ends_unpaid_at)));
-        }
-        $told = $row->ends_unpaid_at === null ? $this->promise($subscription, $owed) : $this->remind($subscription, $owed);
+        if ($row->ends_unpaid_at === null) {
+            $told = $this->promise($subscription, $owed);
 
-        return self::done($told === null ? null : ($told['mail'] instanceof PlanPastDue ? self::PROMISED : self::REMINDED), told: $told);
+            return self::done($told === null ? null : self::PROMISED, told: $told);
+        }
+        if ($row->ending_reminded_at === null) {
+            $told = $this->remind($subscription, $owed);
+
+            return self::done($told === null ? null : self::REMINDED, told: $told);
+        }
+
+        return Cast::bool($row->staff_time_over)
+            ? self::done(self::EXPIRED, dropped: $this->end($locks, $subscription, Cast::string($row->ends_unpaid_at)))
+            : self::done(null);
     }
 
     /**
-     * What roll() hands back; $told: the mail its customer is sent after the commit.
+     * What roll() hands back; $told: the mail its customer is sent after the commit, the day it names, and
+     * whether it gives the notice of that day (ending_reminded_at).
      *
      * @param  list<string>  $dropped
-     * @param  array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null  $told
-     * @return array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null}
+     * @param  array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null  $told
+     * @return array{result: array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null, dropped: list<string>, told: array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null}
      */
     private static function done(?string $outcome, ?string $hold = null, bool $unfit = false, ?string $why = null, array $dropped = [], ?array $told = null): array
     {
@@ -338,24 +364,24 @@ final readonly class RollPeriod
     }
 
     /**
-     * The day the past due plan ends unless its renewal is paid, written once; the mail that tells it. Null,
-     * nothing written, while the renewal cannot be paid.
+     * The day the past due plan is promised to end unless its renewal is paid, written once; the mail that tells
+     * it, which stands for the reminder ($notice) when it goes under NOTICE_DAYS before one would. Null, nothing
+     * written, while the renewal cannot be paid or its customer told.
      *
-     * @return array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null
+     * @return array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null
      */
     private function promise(stdClass $subscription, OwedRenewal $owed): ?array
     {
-        if ($owed->order === null || $owed->account === null) {
+        if ($owed->order === null || $owed->account === null || $owed->email === null) {
             return null;
         }
         $promised = DB::selectOne(<<<'SQL'
             update subscriptions s
-            set ends_unpaid_at = d.day, updated_at = now(),
-                ending_reminded_at = case when d.day - make_interval(days => ?) < now() + make_interval(days => ?) then now() end
+            set ends_unpaid_at = d.day, updated_at = now()
             from (select id, greatest(current_period_end + make_interval(days => ?), now() + make_interval(days => ?)) as day from subscriptions where id = ?) d
             where s.id = d.id and s.status = 'past_due' and s.ends_unpaid_at is null
-            returning s.ends_unpaid_at
-            SQL, [self::NOTICE_DAYS, self::NOTICE_DAYS, Cast::int(config('billing.past_due_days')), self::NOTICE_DAYS, Cast::int($subscription->id)]);
+            returning s.ends_unpaid_at, (s.ends_unpaid_at - make_interval(days => ?) < now() + make_interval(days => ?)) as stands
+            SQL, [Cast::int(config('billing.past_due_days')), self::NOTICE_DAYS, Cast::int($subscription->id), self::NOTICE_DAYS, self::NOTICE_DAYS]);
         if (! $promised instanceof stdClass) {
             return null;
         }
@@ -364,29 +390,34 @@ final readonly class RollPeriod
             'subscription' => Cast::string($subscription->ulid), 'site' => Cast::int($subscription->site_id), 'promised' => $day, 'code' => Cast::string($owed->order->code),
         ]);
 
-        return self::told($subscription, new PlanPastDue($this->notice($subscription, $owed->order, $owed->account, $day)));
+        return ['mail' => new PlanPastDue($this->notice($subscription, $owed->order, $owed->account, $day)), 'to' => $owed->email,
+            'id' => Cast::int($subscription->id), 'day' => $day, 'notice' => Cast::bool($promised->stands)];
     }
 
     /**
-     * The reminder of the promised day, once it is NOTICE_DAYS away or less; null when it is not, was given,
-     * or the renewal cannot be paid.
+     * The reminder of the promised day, once it is NOTICE_DAYS away or less, or past: the day is moved to
+     * NOTICE_DAYS from now when it is nearer, and the mail names it. Null when the day is further away, its
+     * reminder was given, or the renewal cannot be paid or its customer told.
      *
-     * @return array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}|null
+     * @return array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}|null
      */
     private function remind(stdClass $subscription, OwedRenewal $owed): ?array
     {
-        if ($owed->order === null || $owed->account === null) {
+        if ($owed->order === null || $owed->account === null || $owed->email === null) {
             return null;
         }
         $reminded = DB::selectOne(<<<'SQL'
-            update subscriptions set ending_reminded_at = now(), updated_at = now()
+            update subscriptions set ends_unpaid_at = greatest(ends_unpaid_at, now() + make_interval(days => ?)), updated_at = now()
             where id = ? and status = 'past_due' and ending_reminded_at is null and ends_unpaid_at <= now() + make_interval(days => ?)
             returning ends_unpaid_at
-            SQL, [Cast::int($subscription->id), self::NOTICE_DAYS]);
+            SQL, [self::NOTICE_DAYS, Cast::int($subscription->id), self::NOTICE_DAYS]);
+        if (! $reminded instanceof stdClass) {
+            return null;
+        }
+        $day = Cast::string($reminded->ends_unpaid_at);
 
-        return $reminded instanceof stdClass
-            ? self::told($subscription, new PlanEnding($this->notice($subscription, $owed->order, $owed->account, Cast::string($reminded->ends_unpaid_at))))
-            : null;
+        return ['mail' => new PlanEnding($this->notice($subscription, $owed->order, $owed->account, $day)), 'to' => $owed->email,
+            'id' => Cast::int($subscription->id), 'day' => $day, 'notice' => true];
     }
 
     /** In the website's tenancy: what the mail says, the day on the website's own clock. */
@@ -410,31 +441,22 @@ final readonly class RollPeriod
     }
 
     /**
-     * $mail for the address the customer's invoices go to; to: null when there is no usable one.
+     * After the commit: the mail queued, then, when it gives the notice of the day it names, that written down
+     * for that very day (a promise changed meanwhile is left alone). Either failing is reported and leaves
+     * ending_reminded_at NULL, so a later pass tells the customer again.
      *
-     * @return array{mail: PlanPastDue|PlanEnding, to: string|null, ulid: string}
+     * @param  array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}  $told
      */
-    private static function told(stdClass $subscription, PlanPastDue|PlanEnding $mail): array
+    private function tell(array $told): void
     {
-        $stored = DB::scalar(<<<'SQL'
-            select a.invoice_email from billing_accounts a join subscriptions s on s.tenant_id = a.tenant_id
-            where s.id = ? and a.gateway = 'self'
-            SQL, [Cast::int($subscription->id)]);
-        $email = is_string($stored) ? trim($stored) : '';
-
-        return ['mail' => $mail, 'to' => filter_var($email, FILTER_VALIDATE_EMAIL) === false ? null : $email, 'ulid' => Cast::string($subscription->ulid)];
-    }
-
-    /** After the commit. */
-    private function tell(PlanPastDue|PlanEnding $mail, ?string $to, string $ulid): void
-    {
-        if ($to === null) {
-            Log::warning('billing: a customer has no address to be told that its plan ends unpaid; staff tell it', ['subscription' => $ulid]);
-
-            return;
-        }
         try {
-            Notification::route('mail', $to)->notify($mail);
+            Notification::route('mail', $told['to'])->notify($told['mail']);
+            if ($told['notice']) {
+                DB::update(<<<'SQL'
+                    update subscriptions set ending_reminded_at = now(), updated_at = now()
+                    where id = ? and status = 'past_due' and ending_reminded_at is null and ends_unpaid_at = ?::timestamptz
+                    SQL, [$told['id'], $told['day']]);
+            }
         } catch (Throwable $e) {
             report($e);
         }
@@ -530,7 +552,7 @@ final readonly class RollPeriod
     }
 
     /**
-     * Stopped at its period end, or (with $promised, the day it was promised) ended unpaid on that day: the
+     * Stopped at its period end, or (with $promised, the day it was promised) ended unpaid after that day: the
      * subscription cancelled, or expired, with what still waits on it, the website back on its customer's
      * plan. The references of the checkouts cancelled, for the gateway after the commit.
      *

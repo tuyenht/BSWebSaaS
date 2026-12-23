@@ -259,22 +259,18 @@ final readonly class OpenRenewal
     }
 
     /**
-     * Why staff must price the next period of the running plan subscription $subscriptionId by hand (a
-     * RenewalHeldBack reason), or null when it can be priced: what the period roll names for a plan it
-     * moves past due unpaid. Reads only.
+     * What the next period of the running plan subscription $subscriptionId costs, as its renewal order would
+     * charge it: what the period roll reads of a plan unpaid (OwedRenewal). Reads only.
+     *
+     * @throws RenewalHeldBack staff must price it by hand
      */
-    public static function heldBack(int $subscriptionId): ?string
+    public static function nextPeriod(int $subscriptionId): HeldPeriod
     {
         $over = DB::scalar(<<<'SQL'
             select (commitment_ends_at is not null and commitment_ends_at <= current_period_end) from subscriptions where id = ?
             SQL, [$subscriptionId]);
-        try {
-            self::period($subscriptionId, ['commitment_over' => $over], 'vi');
-        } catch (RenewalHeldBack $e) {
-            return $e->reason;
-        }
 
-        return null;
+        return self::period($subscriptionId, ['commitment_over' => $over], 'vi');
     }
 
     /**

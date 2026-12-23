@@ -11528,7 +11528,7 @@
     "billing.mail.invoice_lookup_later": "发票服务商提供查询信息后，我们会立即发送给您。",
     "billing.mail.ends_at": ":date :time（:zone）",
     "billing.mail.past_due_subject": "续费订单 :code 尚未付款",
-    "billing.mail.past_due_now": "网站 :site 的套餐上一周期已结束，续费订单 :code（:amount）尚未付款。网站仍正常运行，套餐的所有功能照常可用。",
+    "billing.mail.past_due_now": "网站 :site 的套餐上一周期已结束，续费订单 :code（:amount）尚未付款。套餐仍为您保留，所有功能照常可用。",
     "billing.mail.past_due_until": "如果在 :ends 之前仍未付款，该网站的套餐将结束。",
     "billing.mail.ending_subject": "网站套餐即将结束：订单 :code 尚未付款",
     "billing.mail.ending_until": "由于续费订单 :code（:amount）尚未付款，网站 :site 的套餐将于 :ends 结束。",

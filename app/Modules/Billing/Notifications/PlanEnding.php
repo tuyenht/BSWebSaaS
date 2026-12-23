@@ -12,8 +12,9 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /**
- * «Gói sắp kết thúc»: the reminder RollPeriod sends once, REMIND_DAYS days before the day promised by
- * PlanPastDue, to the same address, while the renewal is still unpaid: the same facts, the day first. Like
+ * «Gói sắp kết thúc»: the reminder RollPeriod sends RollPeriod::NOTICE_DAYS days before the day promised by
+ * PlanPastDue (the day moved when it goes out later), to the same address, while the renewal is still unpaid:
+ * the same facts, the day first. It names the day the customer has until, not the days staff have after it. Like
  * PaymentReceived: a platform mail, no website context, queued, in Vietnamese; the plain mail layout until
  * the owner designs the billing mails.
  */

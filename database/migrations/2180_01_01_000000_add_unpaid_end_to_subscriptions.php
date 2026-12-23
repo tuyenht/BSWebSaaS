@@ -4,15 +4,19 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The day a past due plan ends unless its renewal is paid, kept on the subscription so that a plan ends
- * only on the day its customer was told (Billing\Actions\RollPeriod):
+ * The day the customer of a past due plan is told it ends unless its renewal is paid, kept on the
+ * subscription so that a plan never ends unpaid before a day its customer was told
+ * (Billing\Actions\RollPeriod):
  *
- *   ends_unpaid_at     — the day promised when the customer was told the plan is past due; it stands until
- *                        it comes, whatever config/billing.php says later. When the customer cannot pay on
- *                        that day it is taken back (NULL), and a new one is promised once they can; NULL on a
- *                        past due plan: no day is promised, and it does not end unpaid.
- *   ending_reminded_at — when the reminder before that day went out, or the promise itself when that mail
- *                        is close enough to the day to stand for it; NULL: a reminder is still to come.
+ *   ends_unpaid_at     — the day promised when the customer was told the plan is past due, whatever
+ *                        config/billing.php says later; a reminder that goes out late moves it later. The plan
+ *                        ends some days after it, once staff have had the time to confirm a transfer made
+ *                        before it. When the customer cannot pay from that day on it is taken back (NULL), and
+ *                        a new one is promised once they can; NULL on a past due plan: no day is promised, and
+ *                        it does not end unpaid.
+ *   ending_reminded_at — when the mail that gives the notice of that day was put on the queue: the reminder,
+ *                        or the first mail when that one is close enough to the day to stand for it. NULL: that
+ *                        mail is still to come, and the plan does not end before it.
  *
  * The CHECK holds both to a past due plan, the reminder only beside a promised day: a plan renewed, stopped
  * or ended carries neither, so a day promised for one period can never end a later one. Every write that

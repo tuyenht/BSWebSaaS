@@ -11528,7 +11528,7 @@
     "billing.mail.invoice_lookup_later": "Chúng tôi sẽ gửi thông tin tra cứu ngay khi nhà cung cấp hóa đơn cấp.",
     "billing.mail.ends_at": ":time ngày :date (:zone)",
     "billing.mail.past_due_subject": "Đơn gia hạn :code chưa được thanh toán",
-    "billing.mail.past_due_now": "Kỳ trước của gói website :site đã hết và đơn gia hạn :code (:amount) chưa được thanh toán. Website vẫn chạy bình thường với đầy đủ tính năng của gói.",
+    "billing.mail.past_due_now": "Kỳ trước của gói website :site đã hết và đơn gia hạn :code (:amount) chưa được thanh toán. Gói vẫn được giữ với đầy đủ tính năng.",
     "billing.mail.past_due_until": "Nếu đơn chưa được thanh toán trước :ends, gói của website sẽ kết thúc.",
     "billing.mail.ending_subject": "Gói website sắp kết thúc: đơn :code chưa được thanh toán",
     "billing.mail.ending_until": "Gói của website :site sẽ kết thúc lúc :ends vì đơn gia hạn :code (:amount) chưa được thanh toán.",

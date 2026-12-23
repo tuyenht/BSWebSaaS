@@ -17,7 +17,8 @@ use Throwable;
 /**
  * The period roll (scheduled): every running plan whose period has ended is rolled (RollPeriod decides,
  * under its locks): renewed when its next period is paid, cancelled when it was set to stop then, past due
- * otherwise; one past due is promised the day it ends unpaid, reminded of it, and ended on it. Only plan
+ * otherwise; one past due is promised the day it ends unpaid, reminded of it, and ended once the days staff
+ * have to confirm a payment after it (RollPeriod::STAFF_DAYS) are over. Only plan
  * subscriptions roll: they are the only kind written so far (OpenCheckout inserts kind 'plan' only), and
  * RollPeriod reads plans only. Read in pages along the renewal index (subscriptions: current_period_end, id,
  * running only); a plan past due already is read again only when something is due for it (RollPeriod::DUE).
@@ -25,10 +26,10 @@ use Throwable;
  * either way.
  *
  * A plan moved past due is named in the output, with a warning when its renewal is held back for staff
- * (they price it by hand), its customer cannot pay, or a paid renewal no longer fits it. A plan not
- * ended on the day it was promised is named with the reason once, on the pass that takes the promise back; a
- * paid renewal that does not fit is named every pass until staff settle it. One subscription failing never
- * stops the others: the failure is reported and the pass ends with a failure status. Safe to re-run.
+ * (they price it by hand), its customer cannot pay or be told, or a paid renewal no longer fits it. A plan
+ * whose promised day is taken back is named with the reason once, on the pass that does it; a paid renewal
+ * that does not fit is named every pass until staff settle it. One subscription failing never stops the
+ * others: the failure is reported and the pass ends with a failure status. Safe to re-run.
  */
 final class RollPeriods extends Command
 {
@@ -39,7 +40,7 @@ final class RollPeriods extends Command
     protected $signature = 'billing:roll {--page='.self::PAGE.' : How many subscriptions are read at a time}';
 
     #[\Override]
-    protected $description = 'Roll every running plan whose period has ended: renew it when paid, end it when set to stop, else past due, and ended unpaid on the day its customer was told (safe to re-run)';
+    protected $description = 'Roll every running plan whose period has ended: renew it when paid, end it when set to stop, else past due, and ended unpaid some days after the day its customer was told (safe to re-run)';
 
     public function handle(RollPeriod $roll): int
     {
@@ -100,9 +101,9 @@ final class RollPeriods extends Command
             RollPeriod::RENEWED => $this->line("Subscription {$ulid}: renewed for its next period."),
             RollPeriod::ENDED => $this->line("Subscription {$ulid}: ended at its period end, as asked; the website is back on its customer's plan."),
             RollPeriod::PAST_DUE => $this->line("Subscription {$ulid}: past due, its next period unpaid; the website keeps its plan."),
-            RollPeriod::PROMISED => $this->line("Subscription {$ulid}: its renewal can be paid now; its customer was told the day the plan ends unpaid."),
+            RollPeriod::PROMISED => $this->line("Subscription {$ulid}: its renewal can be paid now; its customer is told the day the plan ends unpaid."),
             RollPeriod::REMINDED => $this->line("Subscription {$ulid}: reminded that the plan ends unpaid soon."),
-            RollPeriod::EXPIRED => $this->line("Subscription {$ulid}: ended unpaid on the day its customer was told; the website is back on its customer's plan."),
+            RollPeriod::EXPIRED => $this->line("Subscription {$ulid}: ended unpaid, ".RollPeriod::STAFF_DAYS.' days after the day its customer was told; the website is back on its customer\'s plan.'),
             default => null,
         };
         if ($done['hold'] !== null) {
@@ -111,7 +112,7 @@ final class RollPeriods extends Command
             $this->warn("Subscription {$ulid}: past due with its renewal held back ({$done['hold']}): {$text}");
         }
         if ($done['why'] !== null) {
-            $state = in_array($done['outcome'], [RollPeriod::KEPT, RollPeriod::STUCK], true) ? 'not ended on the day promised, the promise taken back' : 'past due with no day promised';
+            $state = in_array($done['outcome'], [RollPeriod::KEPT, RollPeriod::STUCK], true) ? 'not ended, the day promised taken back' : 'past due with no day promised';
             Log::warning("billing: an unpaid plan is {$state}", ['subscription' => $ulid, 'reason' => $done['why']]);
             $this->warn("Subscription {$ulid}: {$state} ({$done['why']}): ".OwedRenewal::text($done['why']));
         }

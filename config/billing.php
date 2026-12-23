@@ -38,12 +38,16 @@ return [
     | Past due days
     |--------------------------------------------------------------------------
     |
-    | How many days after its period ended a website's plan is kept while its renewal stays unpaid; the
-    | billing:roll pass then ends it (Billing\Actions\RollPeriod). The day is promised to the customer when
-    | the plan falls past due and kept on the subscription: a new number here reaches only the promises made
-    | after it, never a day already told. A customer who cannot pay on that day is promised a new one, once
-    | they can. Always shorter than a month, so a plan payable from the start never owes two
-    | periods. Fixed here, changed by a reviewed change only: it is a rule of the platform, not a setting.
+    | How many days after its period ended the customer of a website's plan has to pay its renewal: the day
+    | they are told the plan ends (Billing\Actions\RollPeriod). It is promised when the plan falls past due
+    | and kept on the subscription: a new number here reaches only the promises made after it, never a day
+    | already told. The day moves later only when its reminder goes out late, and is taken back when the
+    | customer cannot pay from that day on; they are promised a new one once they can.
+    |
+    | An unpaid plan ends some days after the day told, once staff have had the time to confirm a transfer
+    | made before it (RollPeriod::STAFF_DAYS, 7); the mails do not mention these days. The two together stay
+    | under 28 days, the shortest month, so a plan payable from the start never owes two periods. Fixed here,
+    | changed by a reviewed change only: it is a rule of the platform, not a setting.
     |
     */
 
