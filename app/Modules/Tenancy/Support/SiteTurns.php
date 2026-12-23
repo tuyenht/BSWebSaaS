@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\Log;
  *   read nor written, so a hand run or a one-off always covers them all.
  * - With minutes: from the website after the stored cursor, round to the cursor again, each website
  *   at most once. The time is looked at before the next website is handed out, never during one, and
- *   at least one is handed out. The cursor moves when the caller comes back for more, so a website
- *   the caller gave up on (and logged) does not hold the turn, and a run that is killed goes on from
- *   its last finished website. After a walk of them all the cursor is removed.
+ *   at least one is handed out. The cursor moves as a website is handed out, so neither one the
+ *   caller gave up on nor one that ends the whole process holds the turn: the next run starts after
+ *   it and comes to it last. After a walk of them all the cursor is removed.
  */
 final class SiteTurns
 {
@@ -76,9 +76,8 @@ final class SiteTurns
                 return;
             }
 
-            yield $siteId;
-
             Cache::forever($key, $siteId);
+            yield $siteId;
             $this->done++;
         }
         Cache::forget($key);

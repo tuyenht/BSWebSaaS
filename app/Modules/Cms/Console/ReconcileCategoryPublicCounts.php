@@ -68,7 +68,8 @@ final class ReconcileCategoryPublicCounts extends Command
 
             return self::INVALID;
         }
-        $turns = new SiteTurns($tenancy, 'cms:reconcile-category-public-counts', $minutes);
+        // a fill keeps its own turn: a nightly pass between two fill runs never moves it past websites not yet filled
+        $turns = new SiteTurns($tenancy, 'cms:reconcile-category-public-counts'.($fill ? ':fill' : ''), $minutes);
         $started = microtime(true);
         $sites = 0;
         $checked = 0;

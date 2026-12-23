@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Log;
 
 /*
  * A nightly walk over every website may have to end in time: the next run goes on after the last
- * finished website, so each one gets its turn. Without a time budget the walk covers them all and
+ * website handed out, so each one gets its turn. Without a time budget the walk covers them all and
  * leaves the stored position alone.
  */
 
@@ -19,7 +19,7 @@ const TURN_COMMANDS = ['forms:placements', 'cms:reconcile-category-counts', 'cms
 
 beforeEach(function (): void {
     seedTenancy();
-    foreach ([TURN_JOB, ...TURN_COMMANDS] as $job) {
+    foreach ([TURN_JOB, ...TURN_COMMANDS, 'cms:reconcile-category-public-counts:fill'] as $job) {
         Cache::forget(SiteTurns::cursorKey($job));
     }
 });
@@ -71,7 +71,7 @@ it('walks every website without a time budget and leaves the stored position alo
         ->and(turnCursor())->toEqual(3);
 });
 
-it('stops on time and goes on after the last finished website, round to the start', function (): void {
+it('stops on time and goes on after the last website it took, round to the start', function (): void {
     turnSites();
     Log::spy();
 
@@ -103,7 +103,7 @@ it('removes the position once every website was visited, each only once', functi
         ->and(turnCursor())->toBeNull();
 });
 
-it('gives the turn on past a website whose work failed, and keeps it on one a run died in', function (): void {
+it('gives the turn on past a website whose work failed, and past one that ended the whole run', function (): void {
     turnSites();
     $failing = function (int $siteId): void {
         try {
@@ -116,7 +116,10 @@ it('gives the turn on past a website whose work failed, and keeps it on one a ru
 
     expect(fn () => turnRun(10, 0, fn (int $siteId) => $siteId === 4 ? throw new RuntimeException('killed') : null))
         ->toThrow(RuntimeException::class, 'killed')
-        ->and(turnCursor())->toEqual(3);
+        ->and(turnCursor())->toEqual(4);
+
+    // the next run starts after it and comes to it last
+    expect(turnRun(60)[0])->toBe([5, 1, 2, 3, 4]);
 });
 
 it('starts from the first website when the stored position is past the last one', function (): void {
@@ -166,5 +169,17 @@ it('fills the public category totals within a time budget too', function (): voi
     $this->artisan('cms:reconcile-category-public-counts', ['--fill' => true, '--minutes' => 5])
         ->expectsOutputToContain('on 2 site(s)')->assertSuccessful();
 
-    expect(turnCursor('cms:reconcile-category-public-counts'))->toBeNull();
+    expect(turnCursor('cms:reconcile-category-public-counts:fill'))->toBeNull();
+});
+
+it('keeps the turn of a fill apart from the nightly pass', function (): void {
+    Cache::forever(SiteTurns::cursorKey('cms:reconcile-category-public-counts:fill'), 1);
+
+    $this->artisan('cms:reconcile-category-public-counts', ['--minutes' => 5])->assertSuccessful();
+    expect(turnCursor('cms:reconcile-category-public-counts:fill'))->toEqual(1);
+
+    Cache::forever(SiteTurns::cursorKey('cms:reconcile-category-public-counts'), 1);
+    $this->artisan('cms:reconcile-category-public-counts', ['--fill' => true, '--minutes' => 5])->assertSuccessful();
+    expect(turnCursor('cms:reconcile-category-public-counts'))->toEqual(1)
+        ->and(turnCursor('cms:reconcile-category-public-counts:fill'))->toBeNull();
 });
