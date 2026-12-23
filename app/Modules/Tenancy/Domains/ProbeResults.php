@@ -13,7 +13,9 @@ use Illuminate\Support\Str;
  *
  *  - Addressed by site, name and a random token only the member's own screen holds: another site,
  *    another name or an unknown token finds nothing.
- *  - Taken once, and gone after SECONDS when nobody came for it.
+ *  - Taken once, and gone after SECONDS when nobody came for it. What they came to (settle) is kept
+ *    for SECONDS more under the same address, as bare status words: a screen whose reply was lost
+ *    asks again and hears the same outcome, with nothing left to write.
  *  - Kept as plain values and rebuilt with every field checked, the site and the names against the
  *    ones asked for: anything unexpected is "no result", never a verified name.
  */
@@ -22,7 +24,15 @@ final readonly class ProbeResults
     /** Seconds an answer waits to be taken: longer than the screen looks for it, short enough to be fresh. */
     public const int SECONDS = 120;
 
+    /**
+     * Seconds after the press for which the screen waits for the answers; then it says DNS could not
+     * be asked. A job whose turn comes later than that asks nothing (ProbeDomain).
+     */
+    public const int WAIT_SECONDS = 45;
+
     private const array POINTING = [null, 'not_pointing', 'points_elsewhere', 'dns_lame', 'dns_unknown'];
+
+    private const array STATUSES = ['verified', 'not_pointing', 'points_elsewhere', 'dns_lame', 'dns_unknown', 'needs_proof'];
 
     public static function token(): string
     {
@@ -50,6 +60,30 @@ final readonly class ProbeResults
         $probe = is_array($kept) ? $kept['probe'] ?? null : null;
 
         return $probe === false ? false : self::rebuild($probe, $siteId, $host);
+    }
+
+    /** What the answers came to, for a screen that asks again: the statuses only. */
+    public function settle(string $token, int $siteId, string $host, DomainCheck $check): void
+    {
+        Cache::put(self::key($token, $siteId, $host).':settled', ['status' => $check->status, 'twin' => $check->twin?->status], self::SECONDS);
+    }
+
+    /**
+     * The outcome settle() kept for this site's $host, or null.
+     *
+     * @return array{status: value-of<self::STATUSES>, twin: value-of<self::STATUSES>|null}|null
+     */
+    public function settled(string $token, int $siteId, string $host): ?array
+    {
+        $kept = Cache::get(self::key($token, $siteId, $host).':settled');
+        $status = is_array($kept) ? $kept['status'] ?? null : null;
+        $twin = is_array($kept) ? $kept['twin'] ?? null : null;
+
+        if (! in_array($status, self::STATUSES, true) || ($twin !== null && ! in_array($twin, self::STATUSES, true))) {
+            return null;
+        }
+
+        return ['status' => $status, 'twin' => $twin];
     }
 
     private static function key(string $token, int $siteId, string $host): string

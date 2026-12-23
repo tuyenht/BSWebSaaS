@@ -200,6 +200,16 @@ function dsTakeAway(string $what, User $member): void
 const DS_UNKNOWN = 'Chưa hỏi được máy chủ tên miền của tencongty.vn lúc này — hệ thống sẽ tự kiểm tra lại.';
 const DS_THROTTLE = 'Vừa kiểm tra — thử lại sau ít phút. Hệ thống vẫn tự kiểm tra.';
 
+/** What the one status line of $name reads out now. */
+function dsSaid(Testable $screen, string $name): string
+{
+    $lines = HTMLDocument::createFromString('<!doctype html>'.$screen->html(), LIBXML_NOERROR)
+        ->querySelectorAll('[wire\\:key="dg-'.$name.'"] [role="status"]');
+    expect($lines->length)->toBe(1);
+
+    return trim((string) $lines->item(0)?->textContent);
+}
+
 function dsHosts(int $site): array
 {
     return DB::connection('pgsql_admin')->table('domains')->where('site_id', $site)->orderBy('hostname')->pluck('hostname')->all();
@@ -1092,6 +1102,8 @@ it('returns from a check at once without asking DNS, and shows the name as being
             ->assertSet('toast', '')
             ->assertSeeHtml('wire:poll.2s.keep-alive="finishChecks"')
             ->assertSeeHtml('wire:key="tm-checking-tencongty.vn"');
+        // Which row it is stays on the server.
+        expect(array_keys($screen->get('checks')['tencongty.vn']))->toBe(['token', 'since', 'runs', 'alt', 'state', 'altClaim']);
         // Handed to the queue only once the request commits.
         Queue::assertNotPushed(ProbeDomain::class);
     });
@@ -1145,6 +1157,75 @@ it('checks two names at once and tells each outcome in turn', function (): void 
         ->assertSee('Chưa thấy tencongty.vn trỏ về hệ thống.')->assertSet('checks', []);
 
     expect(dsRow('cho.vn')?->verified_at)->not->toBeNull()->and(dsRow('tencongty.vn')?->verified_at)->toBeNull();
+});
+
+it('reads each name\'s check out from one line that is always there', function (): void {
+    dsPair(1, 'tencongty.vn');
+    dsPair(1, 'cho.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('')->and(dsSaid($screen, 'cho.vn'))->toBe('');
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('Đang kiểm tra…')->and(dsSaid($screen, 'cho.vn'))->toBe('');
+
+    dsAnswer();
+    dsIn(1, fn () => $screen->call('finishChecks'));
+    expect(dsSaid($screen, 'tencongty.vn'))->toBe('');
+});
+
+it('tells the same outcome when the screen asks again before the first reply reached it, and writes it once', function (string $case): void {
+    $case === 'the other spelling of a live name'
+        ? dsPair(1, 'tencongty.vn', ['verified_at' => now(), 'ssl_status' => 'active'])
+        : dsPair(1, 'tencongty.vn');
+    if ($case !== 'not pointed') {
+        $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    }
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer();
+    $unanswered = clone $screen;
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('checks', []);
+    $said = [$screen->get('toast'), $screen->get('toastTone')];
+    $written = [dsRow('tencongty.vn'), dsRow('www.tencongty.vn'), dsTrail()];
+    $this->travel(5)->seconds();
+
+    expect($said[0])->not->toBe('')->and($said[1])->toBe($case === 'not pointed' ? 'error' : 'success')
+        ->and($unanswered->get('checks'))->toHaveKey('tencongty.vn');
+    dsIn(1, fn () => $unanswered->call('finishChecks'))
+        ->assertSet('toast', $said[0])->assertSet('toastTone', $said[1])->assertSet('checks', []);
+    expect([dsRow('tencongty.vn'), dsRow('www.tencongty.vn'), dsTrail()])->toEqual($written);
+})->with(['not pointed', 'verified', 'the other spelling of a live name']);
+
+it('keeps saying which names DNS could not be asked about when the next outcome comes in', function (): void {
+    foreach (['tencongty.vn', 'hai.vn', 'cho.vn'] as $name) {
+        dsPair(1, $name);
+    }
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn', 'hai.vn', 'www.hai.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    foreach (['tencongty.vn', 'hai.vn', 'cho.vn'] as $name) {
+        dsIn(1, fn () => $screen->call('check', $name));
+        dsAnswer($name);
+    }
+
+    dsIn(1, fn () => $screen->call('finishChecks'))->assertSet('toast', DS_UNKNOWN);
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', str_replace('tencongty.vn', 'tencongty.vn, hai.vn', DS_UNKNOWN));
+    $both = str_replace('tencongty.vn', 'tencongty.vn, hai.vn', DS_UNKNOWN).' Chưa thấy cho.vn trỏ về hệ thống.';
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, $both))->assertSet('toastTone', 'error')->assertSet('checks', []);
+
+    // Asked about again, a name leaves that sentence.
+    $this->dns->unknown = ['hai.vn', 'www.hai.vn'];
+    $this->dns->pointHere('tencongty.vn', 'www.tencongty.vn');
+    RateLimiter::clear('domain-check:1:tencongty.vn');
+    dsCheck($screen, 'tencongty.vn')
+        ->assertSet('toast', str_replace('tencongty.vn', 'hai.vn', DS_UNKNOWN).' tencongty.vn đã trỏ đúng. Kết nối bảo mật sẽ tự bật, bạn không cần làm gì thêm.');
+
+    // Read and closed: the next outcome stands alone.
+    dsIn(1, fn () => $screen->call('dismissToast', $screen->get('toastSeq')));
+    RateLimiter::clear('domain-check:1:cho.vn');
+    dsCheck($screen, 'cho.vn')->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy cho.vn trỏ về hệ thống.'));
 });
 
 it('says DNS could not be asked when no answer came in 45 seconds, and stops looking', function (): void {

@@ -318,7 +318,7 @@ it('starts no check of a name the site does not have, its platform subdomain inc
     Queue::assertNotPushed(ProbeDomain::class);
 })->with(['shop.example', 'a.test']);
 
-it('gives a check\'s answers to the site, name and token they were asked for, once', function (): void {
+it('gives a check\'s answers only to the site, name and token they were asked for', function (): void {
     $ownerA = sdMember(1, 'owner');
     $ownerB = sdMember(2, 'owner');
     $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => '2'])->assertSuccessful();
@@ -334,5 +334,82 @@ it('gives a check\'s answers to the site, name and token they were asked for, on
         ->and($take($ownerA, 1, 'other.example', $token))->toBeNull()
         ->and($take($ownerA, 1, 'shop.example', 'unknown'))->toBeNull()
         ->and($take($ownerA, 1, 'shop.example', $token)?->status)->toBe('needs_proof')
-        ->and($take($ownerA, 1, 'shop.example', $token))->toBeNull();
+        // Nor does the outcome kept for a second look reach anyone else.
+        ->and($take($ownerB, 2, 'shop.example', $token))->toBeNull()
+        ->and($take($ownerA, 1, 'other.example', $token))->toBeNull()
+        ->and($take($ownerA, 1, 'shop.example', 'unknown'))->toBeNull();
+});
+
+it('answers a second look with the same outcome and writes nothing for it, until the token is too old', function (array $pointed, string $status, ?string $twin): void {
+    $member = sdMember(1, 'owner');
+    $this->dns->pointHere(...$pointed);
+    sdOnSite($member, fn () => app(SiteDomains::class)->attach($member, 'shop.example'));
+    $token = sdOnSite($member, fn () => app(SiteDomains::class)->startCheck($member, 'shop.example'));
+    sdAnswer();
+    $finish = fn (): ?DomainCheck => sdOnSite($member, fn () => app(SiteDomains::class)->finishCheck($member, 'shop.example', $token));
+    $rows = fn (): array => DB::connection('pgsql_admin')->table('domains')->where('kind', 'custom')->orderBy('id')->get()->all();
+
+    $first = $finish();
+    [$written, $trail] = [$rows(), sdTrail()];
+    expect($first?->status)->toBe($status)->and($first?->twin?->status)->toBe($twin);
+
+    $this->travel(5)->seconds();
+    $second = $finish();
+    expect($second?->status)->toBe($status)->and($second?->twin?->status)->toBe($twin)
+        ->and($second?->txtValue)->toBe($first?->txtValue)
+        ->and($rows())->toEqual($written)->and(sdTrail())->toBe($trail);
+
+    // A job that breaks after its answers were used changes nothing either.
+    Queue::pushed(ProbeDomain::class)->last()->failed(null);
+    expect($finish()?->status)->toBe($status);
+
+    $this->travel(121)->seconds();
+    expect($finish())->toBeNull();
+})->with([
+    'pointed here' => [['shop.example', 'www.shop.example'], 'verified', 'verified'],
+    'not pointed' => [[], 'not_pointing', 'not_pointing'],
+]);
+
+it('keeps no outcome for a second look when what the first one wrote was rolled back', function (): void {
+    $member = sdMember(1, 'owner');
+    $this->dns->pointHere('shop.example');
+    sdOnSite($member, fn () => app(SiteDomains::class)->attach($member, 'shop.example'));
+    $token = sdOnSite($member, fn () => app(SiteDomains::class)->startCheck($member, 'shop.example'));
+    sdAnswer();
+
+    expect(fn () => sdOnSite($member, function () use ($member, $token): never {
+        expect(app(SiteDomains::class)->finishCheck($member, 'shop.example', $token)?->status)->toBe('verified');
+        throw new RuntimeException('the request broke');
+    }))->toThrow(RuntimeException::class, 'the request broke');
+
+    expect(sdOnSite($member, fn () => app(SiteDomains::class)->finishCheck($member, 'shop.example', $token)))->toBeNull()
+        ->and(DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example')->value('verified_at'))->toBeNull();
+});
+
+it('never takes a name back on answers about a row that was removed and added again', function (): void {
+    $ownerA = sdMember(1, 'owner');
+    $ownerB = sdMember(2, 'owner');
+    $this->dns->pointHere('shop.example', 'www.shop.example');
+    $prove = function (int $site): void {
+        foreach (['shop.example', 'www.shop.example'] as $host) {
+            $this->dns->txt['_site-verification.'.$host] = [app(OwnershipProof::class)->recordValue($site, $host)];
+        }
+    };
+    $prove(1);
+    sdOnSite($ownerA, fn () => app(SiteDomains::class)->attach($ownerA, 'shop.example'));
+    $token = sdOnSite($ownerA, fn () => app(SiteDomains::class)->startCheck($ownerA, 'shop.example'));
+    sdAnswer();
+
+    $prove(2);
+    sdOnSite($ownerB, fn () => app(SiteDomains::class)->attach($ownerB, 'shop.example'), site: 2);
+    expect(sdCheck($ownerB, 'shop.example', site: 2)?->evictedSiteIds)->toBe([1]);
+    sdOnSite($ownerA, fn () => app(SiteDomains::class)->attach($ownerA, 'shop.example'));
+    $trail = sdTrail();
+
+    $late = sdOnSite($ownerA, fn () => app(SiteDomains::class)->finishCheck($ownerA, 'shop.example', $token));
+
+    $verified = fn (int $site): mixed => DB::connection('pgsql_admin')->table('domains')->where('site_id', $site)->where('hostname', 'shop.example')->value('verified_at');
+    expect($verified(2))->not->toBeNull()->and($verified(1))->toBeNull()
+        ->and(sdTrail())->toBe($trail)
+        ->and($late?->status)->toBe('dns_unknown')->and($late?->evictedSiteIds)->toBe([]);
 });

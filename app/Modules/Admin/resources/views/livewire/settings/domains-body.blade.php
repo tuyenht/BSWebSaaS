@@ -148,8 +148,11 @@
                                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_enable') }}
                             </span>
                         @endif
+                        {{-- Read out: one line that is always here, its words set by the server, so a check is
+                             announced once (the line below comes and goes, and is only looked at). --}}
+                        <span role="status" wire:key="tm-check-said-{{ $g->name }}" class="sr-only">{{ $checking ? __('admin.domains_busy_check') : '' }}</span>
                         {{-- The press shows at once (wire:loading), then until the outcome is in. --}}
-                        <span role="status" wire:key="{{ $checking ? 'tm-checking-' : 'tm-check-press-' }}{{ $g->name }}" class="{{ $checking ? 'inline-flex ' : '' }}min-h-control items-center gap-1.5 text-small text-info-text"
+                        <span aria-hidden="true" wire:key="{{ $checking ? 'tm-checking-' : 'tm-check-press-' }}{{ $g->name }}" class="{{ $checking ? 'inline-flex ' : '' }}min-h-control items-center gap-1.5 text-small text-info-text"
                             @if (! $checking) wire:loading.inline-flex wire:target="check({{ Js::from($g->name) }})" @endif>
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_check') }}
                         </span>

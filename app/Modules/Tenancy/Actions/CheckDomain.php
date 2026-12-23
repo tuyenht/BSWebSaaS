@@ -100,7 +100,7 @@ final readonly class CheckDomain
         $twin = DomainName::sibling($host);
         $rows = Domain::query()
             ->where('site_id', $siteId)->where('kind', 'custom')->whereIn('hostname', [$host, $twin])
-            ->get(['hostname', 'verified_at', 'failing_since', 'checked_at']);
+            ->get(['id', 'hostname', 'verified_at', 'failing_since', 'checked_at']);
         $mine = $rows->firstWhere('hostname', $host);
 
         if ($mine === null) {
@@ -138,11 +138,12 @@ final readonly class CheckDomain
      * name that just went live never starts a failing streak from an older lookup.
      *
      * $waited says the answers waited between two requests (a check by hand, up to two minutes)
-     * instead of being written at once. The same comparison — how the row stood when it was looked
-     * up, against the row as it stands now, under its lock — then guards the good answers as well:
-     * a spelling changed since the look and still not live (or failing) is neither verified nor
-     * brought back by the older look; it answers `dns_unknown` and the next look settles it. A row
-     * removed since is `not_found`, and another site's claim made since is read under the lock.
+     * instead of being written at once. The same comparison — which row it was and how it stood when
+     * it was looked up, against the row as it is now, under its lock — then guards the good answers
+     * as well: on a spelling changed since the look, or removed and added again, they write nothing.
+     * One that is live and well by now answers `verified`; any other is neither verified nor brought
+     * back by the older look, it answers `dns_unknown` and the next look settles it. A row removed
+     * since is `not_found`, and another site's claim made since is read under the lock.
      *
      * @throws DomainChangeRejectedException not_found
      */
@@ -233,13 +234,17 @@ final readonly class CheckDomain
         );
     }
 
-    /** How a row stands for a check: verified, failing, last checked (every check writes the last). */
+    /**
+     * How a row stands for a check: which row it is, verified, failing, last checked (every check
+     * writes the last). The row's own id is part of it: a name removed and added again looks as
+     * untouched as before, yet the answers were about a row that no longer exists.
+     */
     private static function stateOf(Domain $row): string
     {
-        return implode('|', array_map(
+        return implode('|', [$row->id, ...array_map(
             static fn (?DateTimeInterface $at): string => $at?->format('Y-m-d H:i:s.uP') ?? '-',
             [$row->verified_at, $row->failing_since, $row->checked_at],
-        ));
+        )]);
     }
 
     /**
@@ -276,7 +281,8 @@ final readonly class CheckDomain
                 return null;
             }
 
-            // Checked by someone else since the probe read it: their answer stands over a negative one.
+            // Checked by someone else since the probe read it (their answer stands over a negative
+            // one), or another row than the one the probe read (added again since).
             $changed = self::stateOf($mine) !== $seen;
 
             // DNS gave no answer: never verified on it, and the row's state stays as it was (no
@@ -307,10 +313,15 @@ final readonly class CheckDomain
                 return new DomainCheck($pointing, $txtName, $txtValue, streak: $starts ? 'started' : null);
             }
 
-            // Points here, says a look older than the row: a later one may have found otherwise, so
-            // it verifies nothing and ends no streak (a row that is live and well has nothing to gain).
-            if ($waited && $changed && ($mine->verified_at === null || $mine->failing_since !== null)) {
-                return new DomainCheck('dns_unknown', $txtName, $txtValue);
+            // Points here, says an answer that waited while the row changed: nothing is written. The
+            // row does not tell which look began first, so the one that changed it may be the older
+            // one; and a look without an answer counts as a change too (it writes `checked_at` on a
+            // waiting name). A right answer is therefore refused at times. That is the safe side:
+            // the next automatic look, or the next press, settles the name.
+            if ($waited && $changed) {
+                $well = $mine->verified_at !== null && $mine->failing_since === null;
+
+                return new DomainCheck($well ? 'verified' : 'dns_unknown', $txtName, $txtValue);
             }
 
             $others = $rows->where('site_id', '!==', $siteId);

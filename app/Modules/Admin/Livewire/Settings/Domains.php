@@ -24,6 +24,7 @@ use App\Modules\Tenancy\Domains\DomainOverview;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Domains\PointingRecords;
+use App\Modules\Tenancy\Domains\ProbeResults;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
@@ -64,12 +65,14 @@ final class Domains extends Component
     /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
     public const string CHANGED = 'site-domains-changed';
 
-    /** Seconds a check may stay without an answer before the screen says DNS could not be asked. */
-    private const int CHECK_SECONDS = 45;
-
     /**
-     * Checks a website may start in a minute, all names together: five of the slowest (20 s of DNS
-     * each) fit in one minute of the queue's two workers, so one website never keeps them all.
+     * Checks a website may start in a minute (counted from its first press), all names together. It
+     * bounds one website's share of the `tracking` queue: at most 5 × 20 s of DNS
+     * (CheckDomain::DNS_BUDGET_SECONDS) = 100 of the 120 seconds production's two workers have in
+     * that minute. It keeps no worker free: five of the slowest names pressed together hold both
+     * workers for 40 s and one of them for 20 s more, and websites that check at the same time add
+     * up. Leads and page announcements on that queue wait meanwhile; a check whose turn comes too
+     * late asks nothing (ProbeDomain).
      */
     private const int CHECKS_A_MINUTE = 5;
 
@@ -145,6 +148,14 @@ final class Domains extends Component
 
     #[Locked]
     public bool $toastUndo = false;
+
+    /**
+     * @var list<string> the names the open message says DNS could not be asked about. No name's row
+     *                   shows that, so the next outcome is added to it (finishChecks) instead of
+     *                   taking its place; any other outcome is how the name stands, which its row says
+     */
+    #[Locked]
+    public array $unasked = [];
 
     /** The spelling to run again when the owner undoes a switch. */
     #[Locked]
@@ -332,9 +343,9 @@ final class Domains extends Component
 
     /**
      * The screen's poll while a check of this tab runs: writes the first outcome that is in and says
-     * it — one a look, so each sentence is seen. Who may check is asked again first. Someone who no
-     * longer may gets nothing written and the screen as they may see it now: refusing the request
-     * instead would leave the old screen polling.
+     * it — one a look, after the names DNS could not be asked about when that message is still open.
+     * Who may check is asked again first. Someone who no longer may gets nothing written and the
+     * screen as they may see it now: refusing the request instead would leave the old screen polling.
      */
     public function finishChecks(): void
     {
@@ -349,8 +360,11 @@ final class Domains extends Component
             return;
         }
 
+        $unasked = $this->unasked;
+
         foreach ($this->checks as $name => $check) {
             if ($this->finishCheck($name, $check)) {
+                $this->addToUnasked(array_values(array_diff($unasked, [DomainName::display($name), DomainName::display((string) $check['alt'])])));
                 break;
             }
         }
@@ -770,7 +784,7 @@ final class Domains extends Component
             return true;
         }
 
-        if (now()->getTimestamp() - $check['since'] < self::CHECK_SECONDS) {
+        if (now()->getTimestamp() - $check['since'] < ProbeResults::WAIT_SECONDS) {
             return false;
         }
 
@@ -782,7 +796,7 @@ final class Domains extends Component
             return false;
         }
 
-        $this->flash(__('admin.domains_toast_dns_unknown', ['name' => DomainName::display($name)]), 'error');
+        $this->flashUnasked([DomainName::display($name)]);
 
         return true;
     }
@@ -800,13 +814,20 @@ final class Domains extends Component
 
         // DNS gave no answer: nothing is known about the name, so it is not called "not pointed".
         if ($result->status === 'dns_unknown') {
-            $this->flash(__('admin.domains_toast_dns_unknown', ['name' => $name]), 'error');
+            $this->flashUnasked([$name]);
 
             return;
         }
 
         if (! $result->verified()) {
             $this->flash(__('admin.domains_toast_not_pointed', ['name' => $name]), 'error');
+
+            return;
+        }
+
+        // A live name is fine; its other spelling could not be asked about.
+        if ($before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown') {
+            $this->flashUnasked([DomainName::display($before->alt)]);
 
             return;
         }
@@ -826,7 +847,6 @@ final class Domains extends Component
             $before->state === 'claim' => __('admin.domains_toast_claim_ok', ['name' => $name]),
             in_array($before->state, ['failing', 'expiring', 'lost'], true) => __('admin.domains_toast_recovered', ['name' => $name]),
             $live && $twinVerified => __('admin.domains_toast_alt_pointed', ['alt' => DomainName::display((string) $before->alt), 'run' => DomainName::display($before->runs)]),
-            $before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown' => __('admin.domains_toast_dns_unknown', ['name' => DomainName::display($before->alt)]),
             $before->state === 'active' && $before->alt !== null => __('admin.domains_toast_not_pointed', ['name' => DomainName::display($before->alt)]),
             // HTTPS already on, or failed (its retry is the owner's «Thử lại»): nothing turns on by itself.
             in_array($before->state, ['active', 'https_err'], true) => __('admin.domains_toast_pointed', ['name' => $name]),
@@ -1150,12 +1170,35 @@ final class Domains extends Component
 
     private function flash(string $message, string $tone = 'success', bool $undo = false): void
     {
-        $this->fill(['toast' => $message, 'toastTone' => $tone, 'toastUndo' => $undo, 'undoHost' => null, 'toastSeq' => $this->toastSeq + 1]);
+        $this->fill(['toast' => $message, 'toastTone' => $tone, 'toastUndo' => $undo, 'undoHost' => null, 'unasked' => [], 'toastSeq' => $this->toastSeq + 1]);
+    }
+
+    /**
+     * DNS could not be asked about these names (as shown), then $also.
+     *
+     * @param  list<string>  $names
+     */
+    private function flashUnasked(array $names, string $also = ''): void
+    {
+        $this->flash(trim(Cast::string(__('admin.domains_toast_dns_unknown', ['name' => implode(', ', $names)])).' '.$also), 'error');
+        $this->unasked = $names;
+    }
+
+    /**
+     * The outcome just told, said after the names of the message it replaced.
+     *
+     * @param  list<string>  $names
+     */
+    private function addToUnasked(array $names): void
+    {
+        if ($names !== []) {
+            $this->flashUnasked([...$names, ...$this->unasked], $this->unasked === [] ? $this->toast : '');
+        }
     }
 
     private function clearToast(): void
     {
-        $this->fill(['toast' => '', 'toastTone' => 'success', 'toastUndo' => false, 'undoHost' => null]);
+        $this->fill(['toast' => '', 'toastTone' => 'success', 'toastUndo' => false, 'undoHost' => null, 'unasked' => []]);
     }
 
     private function notFound(): void

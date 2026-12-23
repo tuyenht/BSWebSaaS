@@ -18,7 +18,8 @@ use Throwable;
  *
  * On `tracking`, whose workers already wait on nameservers a website chose, so a slow one never holds
  * the mail. One try: a look that broke is told to the screen as "could not be asked" (failed()), and
- * the exception reaches the log like any failed job's.
+ * the exception reaches the log like any failed job's. A job whose turn comes after the screen gave
+ * up (ProbeResults::WAIT_SECONDS from the press) asks nothing and leaves the same.
  */
 final class ProbeDomain implements ShouldQueue
 {
@@ -33,13 +34,21 @@ final class ProbeDomain implements ShouldQueue
 
     public bool $failOnTimeout = true;
 
-    public function __construct(public int $siteId, public string $host, public string $token)
+    /** @param  int  $pressedAt  when the member pressed (unix time) */
+    public function __construct(public int $siteId, public string $host, public string $token, public int $pressedAt)
     {
         $this->onQueue(self::QUEUE);
     }
 
     public function handle(CheckDomain $check, ProbeResults $results): void
     {
+        // Nobody waits for the answers any more: the worker goes to the next job instead.
+        if (now()->getTimestamp() - $this->pressedAt >= ProbeResults::WAIT_SECONDS) {
+            $results->keepFailure($this->token, $this->siteId, $this->host);
+
+            return;
+        }
+
         try {
             $probe = $check->probe($this->host, $this->siteId);
         } catch (DomainChangeRejectedException) {
