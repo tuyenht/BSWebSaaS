@@ -866,7 +866,7 @@ it('sends and charges nothing for a language switched off since the screen opene
         app(ConsentNoticeDraft::class)->forget('vi');
         $c->call('translate')
             ->assertSet('aiNote', '')
-            ->assertSee('Chưa dịch được: English vừa bị tắt trên website — không trừ từ AI nào. Bật lại English cho website rồi tải lại trang này để dịch.')
+            ->assertSee('English vừa bị tắt trên website nên chưa xem trước, chưa dịch được bản English. Bật lại English cho website rồi tải lại trang này.')
             ->assertSee('Tải lại trang')
             // the drafts are kept first; the page reloads also when keeping fails
             ->assertSeeHtml('x-on:click="$wire.keepDrafts().catch(() => {}).finally(() => window.location.reload())"')
@@ -1478,7 +1478,8 @@ it('says a language was switched off, not that its Home page is missing, as soon
         $c->call('selectTab', 'en')->assertDontSee('vừa bị tắt');
         cnsetLanguage('en', false);
         $c->call('selectTab', 'en')
-            ->assertSee('English vừa bị tắt trên website')
+            ->assertSee('English vừa bị tắt trên website nên chưa xem trước, chưa dịch được bản English. Bật lại English cho website rồi tải lại trang này.')
+            ->assertDontSee('Chưa dịch được:')
             ->assertSee('Tải lại trang')
             ->assertDontSee('website chưa có Trang chủ')
             ->assertDontSeeHtml('cn-preview-why');
