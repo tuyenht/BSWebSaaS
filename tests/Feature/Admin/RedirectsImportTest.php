@@ -586,7 +586,7 @@ function rimpWhileAnotherListRuns(Closure $step): void
 }
 
 it('gives up on a preview, an import and a saved row while another list is being written, and says so', function (): void {
-    $user = blockLibraryUser(1, 'super_admin');
+    $user = blockLibraryUser(1, 'admin');
 
     rimpWhileAnotherListRuns(function () use ($user): void {
         Livewire::actingAs($user)->test(Redirects::class)

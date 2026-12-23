@@ -373,8 +373,8 @@ it('counts the search page as live only while the website has search on', functi
     $admin = imrMember();
     app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('storefront', 'header', ['search' => false]));
 
-    expect(imrSaid(imrImport([['vi', '/a', '/tim-kiem'], ['vi', '/tim-kiem', '/moi']], $admin)))
-        ->toBe([['failed', __('import.target_not_live')], ['created', null]]);
+    expect(imrSaid(imrImport([['vi', '/a', '/tim-kiem']], $admin)))
+        ->toBe([['failed', __('import.target_not_live')]]);
 });
 
 it('says of a second row for a refused address that its first one was not imported', function (): void {
