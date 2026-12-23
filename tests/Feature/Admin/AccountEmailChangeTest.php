@@ -1127,12 +1127,12 @@ it('refuses «Gửi lại mã» past a cap with the code already mailed still wo
     expect($user->fresh()->email)->toBe($step === 2 ? $user->email : $new);
 })->with([2, 3])->with(['account', 'ip', 'address']);
 
-it('stops saying the mailed code still works once wrong tries burned it', function (bool $cappedFirst): void {
+it('stops saying the mailed code still works once wrong tries used it up', function (int $tries, bool $cappedFirst): void {
     $user = emMember();
     $new = emNewAddress();
     $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
 
-    app(Tenancy::class)->enter(1, function () use ($user, $new, $cappedFirst): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $new, $tries, $cappedFirst): void {
         $page = emToLastStep($user, $new);
         $wrong = emCode($new) === '111111' ? '222222' : '111111';
         $this->travel(61)->seconds();
@@ -1140,14 +1140,70 @@ it('stops saying the mailed code still works once wrong tries burned it', functi
         if ($cappedFirst) {
             $page->call('resendEmailCode')->assertSet('emailCap', 'resend');
         }
-        foreach (range(1, 6) as $_) {
+        foreach (range(1, $tries) as $_) {
             $page->set('emailCode', $wrong)->call('confirmEmailChange')->assertHasErrors('emailCode');
         }
-        $page->assertSet('emailCap', $cappedFirst ? 'entry' : '');
-        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')
+        if ($tries > EmailChange::MAX_TRIES) {
+            // never told to press «Gửi lại mã» while the dialog knows that press is refused
+            expect($page->instance()->getErrorBag()->first('emailCode'))->toBe($cappedFirst
+                ? emCapEntry('mới', '15:11', 38)
+                : 'Bạn đã nhập sai nhiều lần. Bấm Gửi lại mã để nhận mã mới.');
+        }
+
+        // the refused press clears the older error, so the hour stands under the field
+        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')->assertHasNoErrors()
             ->assertSet('toast', emCapEntry('mới', '15:11', 38));
+        expect(emHint($page, 'ac-em-code-h'))->toBe(['text' => emCapEntry('mới', '15:11', 38), 'icon' => true]);
+
+        // and the right code is indeed refused
+        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasErrors('emailCode')->assertSet('emailStep', 3);
     });
-})->with(['the cap told before the burn' => true, 'the cap told after it' => false]);
+})->with(['the last try allowed' => 5, 'one more' => 6])->with(['the cap told first' => true, 'the cap told after' => false]);
+
+it('keeps the mailed code\'s sentence while a wrong try is left, in place of the older error', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emToLastStep($user, $new);
+        $wrong = emCode($new) === '111111' ? '222222' : '111111';
+        $this->travel(61)->seconds();
+        emFillCap('account', $user, 2280, $new);
+        foreach (range(1, 4) as $_) {
+            $page->set('emailCode', $wrong)->call('confirmEmailChange')->assertHasErrors('emailCode');
+        }
+        $page->call('resendEmailCode')->assertHasNoErrors()->assertSet('emailCap', 'resend');
+        expect(emHint($page, 'ac-em-code-h')['text'])->toBe(emCapResend('15:11', 38));
+
+        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
+    });
+});
+
+it('drops the notice once the hour it named has come, unless no code was mailed in this step', function (): void {
+    $user = emMember();
+    $new = emNewAddress();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emToLastStep($user, $new);
+        $this->travel(61)->seconds();
+        emFillCap('account', $user, 100, $new);
+        $page->call('resendEmailCode')->assertSet('emailCap', 'resend')
+            ->assertSet('emailCapUntil', CarbonImmutable::parse('2026-12-20 07:35:00', 'UTC')->getTimestamp()) // no exact second in the page
+            ->assertSee('Tạm chưa gửi được mã mới');
+        $this->travel(3)->minutes();
+        $page->call('$refresh')->assertDontSee('Tạm chưa gửi được mã mới')->assertSee('Đã gửi mã 6 số');
+    });
+
+    $other = emMember();
+    emFillCap('account', $other, 100);
+    app(Tenancy::class)->enter(1, function () use ($other): void {
+        $page = emStart($other, emNewAddress())->assertSet('emailCap', 'entry');
+        $this->travel(3)->minutes();
+        $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số');
+    });
+});
 
 it('does not make the code already mailed last longer when a resend is refused', function (): void {
     $user = emMember();

@@ -1358,8 +1358,12 @@ final class Account extends Component
             EmailChange::WAIT, EmailChange::CAPPED => $this->notify($this->emailSendRefused(), 'info'),
             default => $this->emailChangeGone(),
         };
-        if ($result !== EmailChange::CAPPED) {
-            $this->reset($toNew ? 'emailCode' : 'emailFactorCode');
+        $field = $toNew ? 'emailCode' : 'emailFactorCode';
+        if ($result === EmailChange::CAPPED) {
+            // an older error would hide the hour, or still ask for the press that was just refused
+            $this->resetErrorBag($field);
+        } else {
+            $this->reset($field);
         }
     }
 
@@ -2099,7 +2103,8 @@ final class Account extends Component
         $this->reset('emailCap', 'emailCapUntil');
         if ($send->result === EmailChange::CAPPED) {
             $this->emailCap = $send->codeStands ? 'resend' : 'entry';
-            $this->emailCapUntil = now()->getTimestamp() + $send->retryIn;
+            // The full minute the member is told, never the exact second: the page's snapshot carries it.
+            $this->emailCapUntil = (int) ceil((now()->getTimestamp() + $send->retryIn) / 60) * 60;
         }
 
         return $send->result;
@@ -2112,17 +2117,19 @@ final class Account extends Component
     }
 
     /**
-     * The sentence of the used-up hourly number, or null when mails can go out: from what time on
-     * the website's clock (the full minute after the caps lift, so never too early) and how many
-     * minutes that is from now, rounded up. The same words whichever cap is full.
+     * The sentence of the used-up hourly number: from what time on the website's clock (the full
+     * minute after the caps lift, so never too early) and how many minutes that is from now, at
+     * least one. The same words whichever cap is full. Null when no cap refused the last mail, or
+     * once that time has come and a code was mailed in this step; with none mailed the sentence
+     * stays, or the dialog would say a code went out.
      */
     private function emailCapText(): ?string
     {
-        if ($this->emailCap === '') {
+        if ($this->emailCap === '' || ($this->emailCap === 'resend' && ! $this->emailCapHolds())) {
             return null;
         }
 
-        $opens = CarbonImmutable::createFromTimestampUTC((int) ceil($this->emailCapUntil / 60) * 60);
+        $opens = CarbonImmutable::createFromTimestampUTC($this->emailCapUntil);
         $key = match (true) {
             $this->emailCap === 'resend' => 'em_cap_resend',
             $this->emailStep === 3 => 'em_cap_entry_new',
@@ -2131,14 +2138,26 @@ final class Account extends Component
 
         return __('admin.account.'.$key, [
             'time' => (string) app(SiteTime::class)->forDisplay($opens)?->format('H:i'),
-            'minutes' => max(1, (int) ceil(($this->emailCapUntil - now()->getTimestamp()) / 60)),
+            'minutes' => max(1, (int) round(($this->emailCapUntil - now()->getTimestamp()) / 60)),
         ]);
+    }
+
+    /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
+    private function emailCapHolds(): bool
+    {
+        return $this->emailCap !== '' && now()->getTimestamp() < $this->emailCapUntil;
     }
 
     /** A code of the change was refused: say why, on $field (a gone change starts again). */
     private function emailCodeRefused(string $field, string $result, User $user, bool $recovery): void
     {
         $app = $field === 'emailFactorCode' && $this->emailFactor === EmailChange::FACTOR_APP;
+        // The code mailed last is dead. While no other can be mailed, say from when, not «Gửi lại mã».
+        $capped = null;
+        if (! $app && in_array($result, [EmailChange::LOCKED, EmailChange::EXPIRED], true) && $this->emailCapHolds()) {
+            $this->emailCap = 'entry';
+            $capped = $this->emailCapText();
+        }
         match ($result) {
             EmailChange::WRONG => $this->addError($field, match (true) {
                 $app && $recovery => __('admin.account.em_recovery_wrong'),
@@ -2147,13 +2166,10 @@ final class Account extends Component
             }),
             EmailChange::LOCKED => $this->addError($field, $app
                 ? __('admin.account.throttled', ['seconds' => app(EmailChange::class)->retryIn($user)])
-                : __('admin.account.em_locked')),
-            EmailChange::EXPIRED => $this->addError($field, __('admin.account.em_code_expired')),
+                : $capped ?? __('admin.account.em_locked')),
+            EmailChange::EXPIRED => $this->addError($field, $capped ?? __('admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
-        if ($result === EmailChange::LOCKED && $this->emailCap === 'resend') {
-            $this->emailCap = 'entry'; // the code mailed last is burned: the dialog must stop saying it still works
-        }
         if ($this->emailStep !== 1) {
             $this->focus($field === 'emailFactorCode' ? 'ac-em-f' : 'ac-em-code');
         }
