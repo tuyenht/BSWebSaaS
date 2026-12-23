@@ -125,10 +125,10 @@ final readonly class AuditEntryView
             }
         }
 
-        // one action on several names at once (HTTPS asked for a domain and its www twin)
-        $names = $row->meta['hostnames'] ?? null;
+        // one action on a domain and its www twin; or the spelling chosen to run
+        $names = $row->meta['hostnames'] ?? $row->meta['runs'] ?? [];
 
-        return is_array($names) ? implode(', ', array_filter($names, is_string(...))) : '';
+        return implode(', ', array_filter(is_array($names) ? $names : [$names], is_string(...)));
     }
 
     /**
