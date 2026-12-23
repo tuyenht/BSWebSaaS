@@ -965,6 +965,8 @@
     "auth.step2_send_hint": "仅在您按下时才发送邮件，代码 10 分钟内有效。",
     "auth.step2_sent_toast": "已发送代码到 :email。",
     "auth.step2_resent_toast": "已重新发送代码到 :email。",
+    "auth.step2_cap_none": "过去一小时内已发送多个代码，因此未能发送新代码。请在约 :time 之后（还有 :minutes 分钟）重新发送。",
+    "auth.step2_cap_stands": "过去一小时内已发送多个代码，暂时无法继续发送。最新邮件中的代码若未超过 10 分钟仍可使用；否则请在约 :time 之后（还有 :minutes 分钟）重新发送。",
     "auth.step2_label_app": "身份验证应用中的 6 位代码",
     "auth.step2_label_email": "邮件中的 6 位代码",
     "auth.step2_hint_app": "代码每 30 秒变化一次——请输入当前显示的代码。",

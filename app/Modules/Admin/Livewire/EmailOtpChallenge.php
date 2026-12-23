@@ -14,6 +14,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
@@ -42,12 +44,16 @@ final class EmailOtpChallenge extends Component
 
     public string $code = '';
 
-    /** What the last "Gửi lại mã" did: 'sent' (said in a toast), 'wait' or '' (none). The view words the wait, so it follows a language switch. */
+    /** What the last send did: 'sent' (said in a toast), 'wait' (a code went out moments ago), 'cap' (an hourly cap is full) or '' (none). The view words it, so it follows a language switch. */
     public string $resent = '';
 
     /** Whether a code went out for this sign-in: step one sends none to a member with a passkey for this host. */
     #[Locked]
     public bool $codeSent = true;
+
+    /** Unix time from which a code can be mailed again after an hourly cap refused one; 0 when the last one went out. */
+    #[Locked]
+    public int $capUntil = 0;
 
     public function mount(): mixed
     {
@@ -61,6 +67,9 @@ final class EmailOtpChallenge extends Component
 
         $this->preparePasskey();
         $this->codeSent = ! $this->hasPasskey();
+        // step one asked for a code and an hourly cap stopped it: say so, not «vừa gửi»
+        $this->capUntil = PassedFirstStep::codeHeldUntil();
+        $this->resent = $this->capUntil > 0 ? 'cap' : '';
 
         return null;
     }
@@ -92,7 +101,7 @@ final class EmailOtpChallenge extends Component
 
     /**
      * Sends the first code of this sign-in. A code still outstanding (sent within the cooldown) is
-     * the one to type; an hourly cap says wait. $quiet: sent because the passkey way closed, which
+     * the one to type; an hourly cap says from when. $quiet: sent because the passkey way closed, which
      * the screen's line already says, so no toast.
      */
     private function sendFirstCode(bool $quiet): mixed
@@ -116,12 +125,12 @@ final class EmailOtpChallenge extends Component
             return null;
         }
         if (! $otp->send($user)) {
-            $this->resent = 'wait';
+            $this->notSent($user);
 
             return null;
         }
 
-        $this->codeSent = true;
+        $this->noteSent();
         $this->resent = '';
         if (! $quiet) {
             $this->dispatch('bs-toast', text: __('auth.step2_sent_toast', ['email' => EmailChange::mask($user->email, '•••')]));
@@ -255,15 +264,14 @@ final class EmailOtpChallenge extends Component
             return;
         }
 
-        // canResend = the cooldown gate; send() returns false when an hourly abuse cap is hit. Either
-        // way the user sees the same "wait" message (no signal about which limit stopped them).
+        // canResend = the cooldown gate; send() returns false when an hourly abuse cap is hit, and the
+        // screen then says from when a code can go out again (never which cap stopped it).
         if (app(EmailOtp::class)->canResend($user) && app(EmailOtp::class)->send($user)) {
             // The old code no longer counts: empty the field and drop its error so only the new
             // code's notice shows, then put the cursor there for the code from the new email.
             $this->reset('code');
             $this->resetErrorBag();
-            $this->resent = 'sent';
-            $this->codeSent = true;
+            $this->noteSent();
             $this->dispatch('bs-toast', text: __('auth.step2_resent_toast', ['email' => EmailChange::mask($user->email, '•••')]));
             $this->focusField('code');
 
@@ -272,8 +280,50 @@ final class EmailOtpChallenge extends Component
 
         // One message at a time: the wait replaces the last wrong-code line (the code stays, selected).
         $this->resetErrorBag();
-        $this->resent = 'wait';
+        $this->notSent($user);
         $this->focusField('code');
+    }
+
+    /** A code went out: nothing holds the next one back but the short wait. */
+    private function noteSent(): void
+    {
+        $this->codeSent = true;
+        $this->capUntil = 0;
+        $this->resent = 'sent';
+        PassedFirstStep::holdCode(0);
+    }
+
+    /** No code went out: a full hourly cap says from when one can, else one went out moments ago. */
+    private function notSent(User $user): void
+    {
+        $this->capUntil = app(EmailOtp::class)->opensAt($user);
+        $this->resent = $this->capUntil > 0 ? 'cap' : 'wait';
+        PassedFirstStep::holdCode($this->capUntil);
+    }
+
+    /**
+     * The sentence of a full hourly cap while it holds, and whether no code is there to type. Shown
+     * only to someone whose first step passed, so it tells a stranger nothing about an account.
+     *
+     * @return array{capText: ?string, noCode: bool}
+     */
+    private function capView(?User $user): array
+    {
+        if ($user === null || $this->capUntil === 0) {
+            return ['capText' => null, 'noCode' => false];
+        }
+
+        $noCode = ! app(EmailOtp::class)->outstanding($user);
+        $left = $this->capUntil - now()->getTimestamp();
+        $opens = app(SiteTime::class)->forDisplay(CarbonImmutable::createFromTimestampUTC($this->capUntil));
+
+        return [
+            'capText' => $left <= 0 || (! $noCode && $this->resent !== 'cap') ? null : Cast::string(__($noCode ? 'auth.step2_cap_none' : 'auth.step2_cap_stands', [
+                'time' => (string) $opens?->format('H:i'),
+                'minutes' => (int) ceil($left / 60),
+            ])),
+            'noCode' => $noCode,
+        ];
     }
 
     private static function verifyKey(User $user): string
@@ -284,7 +334,7 @@ final class EmailOtpChallenge extends Component
     public function render(): View
     {
         $user = $this->phase === 'code' ? PassedFirstStep::member() : null;
-        $view = view('admin::livewire.email-otp-challenge', $this->stepTwoView($user));
+        $view = view('admin::livewire.email-otp-challenge', [...$this->stepTwoView($user), ...$this->capView($user)]);
         $view->title(__('auth.step2_title'));
 
         return $view;

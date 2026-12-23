@@ -965,6 +965,8 @@
     "auth.step2_send_hint": "Thư chỉ gửi khi bạn bấm, mã dùng trong 10 phút.",
     "auth.step2_sent_toast": "Đã gửi mã tới :email.",
     "auth.step2_resent_toast": "Đã gửi lại mã tới :email.",
+    "auth.step2_cap_none": "Đã gửi nhiều mã trong một giờ qua nên chưa gửi được mã mới. Bấm gửi lại từ khoảng :time (còn :minutes phút).",
+    "auth.step2_cap_stands": "Đã gửi nhiều mã trong một giờ qua nên tạm chưa gửi thêm được. Mã trong thư mới nhất vẫn dùng được nếu chưa quá 10 phút; nếu không, bấm gửi lại từ khoảng :time (còn :minutes phút).",
     "auth.step2_label_app": "Mã 6 số trên ứng dụng xác thực",
     "auth.step2_label_email": "Mã 6 số trong email",
     "auth.step2_hint_app": "Mã đổi sau mỗi 30 giây — nhập mã đang hiện.",

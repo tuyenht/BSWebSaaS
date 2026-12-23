@@ -965,6 +965,8 @@
     "auth.step2_send_hint": "メールは押したときだけ送信され、コードは10分間有効です。",
     "auth.step2_sent_toast": ":email にコードを送信しました。",
     "auth.step2_resent_toast": ":email にコードを再送信しました。",
+    "auth.step2_cap_none": "この1時間に多くのコードを送信したため、新しいコードを送信できませんでした。:time ごろ（あと :minutes 分）以降にもう一度送信してください。",
+    "auth.step2_cap_stands": "この1時間に多くのコードを送信したため、今は追加で送信できません。最新のメールのコードは10分以内であればまだ使えます。使えない場合は、:time ごろ（あと :minutes 分）以降にもう一度送信してください。",
     "auth.step2_label_app": "認証アプリの6桁のコード",
     "auth.step2_label_email": "メールの6桁のコード",
     "auth.step2_hint_app": "コードは30秒ごとに変わります。表示中のコードを入力してください。",

@@ -290,7 +290,8 @@ final readonly class OAuthController
             // Same flood guard as the password path: never a new code while one is outstanding, and
             // none yet for a member with a passkey for this host (the next screen offers it first).
             if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
-                app(EmailOtp::class)->send($user);
+                $otp = app(EmailOtp::class);
+                PassedFirstStep::holdCode($otp->send($user) ? 0 : $otp->opensAt($user));
             }
 
             return redirect()->route('admin.otp.challenge')->withCookie($cookie);

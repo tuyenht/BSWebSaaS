@@ -965,6 +965,8 @@
     "auth.step2_send_hint": "The email goes out only when you press this; the code works for 10 minutes.",
     "auth.step2_sent_toast": "Code sent to :email.",
     "auth.step2_resent_toast": "Code sent again to :email.",
+    "auth.step2_cap_none": "Many codes were sent in the past hour, so a new code could not be sent. Ask for it again from about :time (:minutes min left).",
+    "auth.step2_cap_stands": "Many codes were sent in the past hour, so no more can be sent for now. The code in the newest email still works if it is less than 10 minutes old; if not, ask for a new one from about :time (:minutes min left).",
     "auth.step2_label_app": "6-digit code in the authenticator app",
     "auth.step2_label_email": "6-digit code in the email",
     "auth.step2_hint_app": "The code changes every 30 seconds — enter the one showing now.",
