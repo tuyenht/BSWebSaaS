@@ -61,10 +61,10 @@ final readonly class AuditLogFilter
     private const string SUPPORT_ROWS = "(impersonator_id IS NOT NULL OR action LIKE 'support.%')";
 
     /** The details searched: those the screen shows as written text (AuditEntryView). */
-    private const string SEARCHED_DETAILS = "concat_ws(' ', meta->>'reason', meta->>'hostname', meta->>'role', meta->>'name', meta->>'member', meta->>'was', meta->>'value')";
+    private const string SEARCHED_DETAILS = "concat_ws(' ', meta->>'reason', meta->>'hostname', meta->>'hostnames', meta->>'role', meta->>'name', meta->>'member', meta->>'was', meta->>'value')";
 
     /** The details searched on a website's own log, each only on the rows that show it. */
-    private const array SITE_SEARCHED = ['reason', 'hostname', 'role', 'name', 'was'];
+    private const array SITE_SEARCHED = ['reason', 'hostname', 'hostnames', 'role', 'name', 'was'];
 
     /**
      * @param  list<string>  $groups  group keys of AuditCatalog::GROUPS

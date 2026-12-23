@@ -569,6 +569,17 @@ it('ties a lost domain to no support session, whoever was signed in where it wen
     });
 });
 
+it('names every domain HTTPS was asked for', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $row = actRow('tenancy.domain.https_requested', 1, ['actor_label' => 'system', 'meta' => ['hostnames' => ['shop.example', 'www.shop.example']]]);
+
+    actScreen($reader, function (Testable $page) use ($row): void {
+        $page->assertSee('shop.example, www.shop.example')->call('openDetail', $row->ulid)->assertSee('shop.example, www.shop.example');
+        expect($page->set('q', 'www.shop')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid]);
+    });
+    expect(actText(actCsv($reader)))->toContain('"shop.example, www.shop.example"');
+});
+
 it('names the platform, not the person, for what its staff did on the website from the console', function (): void {
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test'], 'admin.brand.name' => 'Nền Tảng Thử']);
     FakeDns::install();

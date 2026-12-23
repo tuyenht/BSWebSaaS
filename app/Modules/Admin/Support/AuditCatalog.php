@@ -175,7 +175,7 @@ final class AuditCatalog
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
         'tenancy.domain.spelling_changed' => ['hostname'],
-        'tenancy.domain.https_requested' => ['hostname'],
+        'tenancy.domain.https_requested' => ['hostnames'],
         'tenancy.domain.taken_over' => ['hostname'],
         'tenancy.domain.removed' => ['hostname'],
         'tenancy.domain.failing' => ['hostname'],
