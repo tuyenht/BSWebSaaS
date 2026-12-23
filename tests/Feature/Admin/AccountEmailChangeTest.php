@@ -1127,6 +1127,28 @@ it('refuses «Gửi lại mã» past a cap with the code already mailed still wo
     expect($user->fresh()->email)->toBe($step === 2 ? $user->email : $new);
 })->with([2, 3])->with(['account', 'ip', 'address']);
 
+it('stops saying the mailed code still works once wrong tries burned it', function (bool $cappedFirst): void {
+    $user = emMember();
+    $new = emNewAddress();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new, $cappedFirst): void {
+        $page = emToLastStep($user, $new);
+        $wrong = emCode($new) === '111111' ? '222222' : '111111';
+        $this->travel(61)->seconds();
+        emFillCap('account', $user, 2280, $new);
+        if ($cappedFirst) {
+            $page->call('resendEmailCode')->assertSet('emailCap', 'resend');
+        }
+        foreach (range(1, 6) as $_) {
+            $page->set('emailCode', $wrong)->call('confirmEmailChange')->assertHasErrors('emailCode');
+        }
+        $page->assertSet('emailCap', $cappedFirst ? 'entry' : '');
+        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')
+            ->assertSet('toast', emCapEntry('mới', '15:11', 38));
+    });
+})->with(['the cap told before the burn' => true, 'the cap told after it' => false]);
+
 it('does not make the code already mailed last longer when a resend is refused', function (): void {
     $user = emMember();
     $new = emNewAddress();

@@ -2098,7 +2098,7 @@ final class Account extends Component
         $send = app(EmailChange::class)->sendCode($user, session()->getId(), toNew: $this->emailStep === 3);
         $this->reset('emailCap', 'emailCapUntil');
         if ($send->result === EmailChange::CAPPED) {
-            $this->emailCap = $send->mailedBefore ? 'resend' : 'entry';
+            $this->emailCap = $send->codeStands ? 'resend' : 'entry';
             $this->emailCapUntil = now()->getTimestamp() + $send->retryIn;
         }
 
@@ -2151,6 +2151,9 @@ final class Account extends Component
             EmailChange::EXPIRED => $this->addError($field, __('admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
+        if ($result === EmailChange::LOCKED && $this->emailCap === 'resend') {
+            $this->emailCap = 'entry'; // the code mailed last is burned: the dialog must stop saying it still works
+        }
         if ($this->emailStep !== 1) {
             $this->focus($field === 'emailFactorCode' ? 'ac-em-f' : 'ac-em-code');
         }

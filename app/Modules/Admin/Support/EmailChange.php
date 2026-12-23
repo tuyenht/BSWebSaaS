@@ -141,7 +141,7 @@ final class EmailChange
             $retryIn = max($retryIn, $lifts);
         }
         if ($retryIn > 0) {
-            return new EmailCodeSend(self::CAPPED, $retryIn, mailedBefore: $record['sent_at'] > 0);
+            return new EmailCodeSend(self::CAPPED, $retryIn, codeStands: $record['hash'] !== null);
         }
         foreach ($caps as [$key]) {
             RateLimiter::hit($key, 3600);
