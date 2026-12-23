@@ -73,6 +73,182 @@ final class AuditCatalog
             'cms.redirect.external_added', 'cms.redirect.external_changed', 'cms.redirect.external_trashed', 'cms.redirect.external_restored', 'cms.redirect.external_purged'],
     ];
 
+    /**
+     * What a website sees of its own log («Nhật ký hoạt động»): every code shown there, with the
+     * details (`meta` keys) that may be read or searched beside it. An allow-list both ways: a code
+     * that is not here is never shown to a website, and a detail that is not named is taken off the
+     * row before anything reads it. Left out on purpose: the website address a passkey was made for
+     * (it may be another website's), and raw reasons that are codes rather than words.
+     *
+     * @var array<string, list<string>>
+     */
+    public const array SITE_VISIBLE = [
+        'auth.login.succeeded' => ['factor', 'provider'],
+        'auth.password.reset' => [],
+        'auth.password.changed' => [],
+        'auth.session.signed_out' => [],
+        'auth.2fa.enabled' => [],
+        'auth.2fa.disabled' => [],
+        'auth.2fa.recovery_regenerated' => [],
+        'auth.2fa.moved' => ['factor'],
+        'auth.passkey.added' => ['context'],
+        'auth.passkey.renamed' => [],
+        'auth.passkey.removed' => [],
+        'auth.social.linked' => ['provider'],
+        'auth.social.unlinked' => ['provider'],
+        'identity.email.changed' => [],
+        'rbac.role.assigned' => ['role'],
+        'rbac.role.revoked' => ['role'],
+        'rbac.role.created' => ['name'],
+        'rbac.role.updated' => ['name'],
+        'rbac.role.deleted' => ['name'],
+        'rbac.role.restored' => ['name'],
+        'rbac.role.purged' => ['name'],
+        'rbac.invitation.sent' => [],
+        'rbac.invitation.accepted' => [],
+        'rbac.invitation.revoked' => [],
+        'cms.category_scopes.changed' => [],
+        'cms.category_scopes.cleared' => [],
+        'cms.category_scopes.invited' => [],
+        'identity.profile.updated' => [],
+        'entries.status.changed' => [],
+        'entries.change.applied' => [],
+        'entries.change.discarded' => [],
+        'entries.change.folded' => [],
+        'entries.revision.restored' => [],
+        'entries.entry.purged' => [],
+        'catalog.product.purged' => [],
+        'cms.entry.dates_changed' => [],
+        'cms.entry.section_moved' => [],
+        'catalog.product.dates_changed' => [],
+        'catalog.product.status_changed' => [],
+        'cms.content_block.created' => ['name'],
+        'cms.content_block.updated' => ['name'],
+        'cms.content_block.body_saved' => [],
+        'cms.content_block.published' => [],
+        'cms.content_block.unpublished' => [],
+        'cms.content_block.duplicated' => [],
+        'cms.content_block.deleted' => ['name'],
+        'forms.lead.erased' => [],
+        'forms.leads.exported' => [],
+        'forms.leads.export_finished' => ['rows', 'complete'],
+        'forms.lead.trashed' => [],
+        'forms.lead.restored' => [],
+        'forms.leads.trash_purged' => [],
+        'forms.leads.retention_changed' => [],
+        'forms.leads.retention_purged' => [],
+        'forms.leads.spam_purged' => [],
+        'forms.lead.file_downloaded' => [],
+        'media.file.replaced' => ['name'],
+        'cms.menu.saved' => ['name'],
+        'cms.menu.assigned' => [],
+        'cms.menu.followed' => [],
+        'cms.menu.deleted' => ['name'],
+        'cms.menu_item.saved' => [],
+        'cms.menu_item.moved' => [],
+        'cms.menu_item.deleted' => [],
+        'cms.menu_item.restored' => [],
+        'cms.taxonomy.created' => [],
+        'cms.taxonomy.updated' => [],
+        'cms.taxonomy.moved' => [],
+        'cms.taxonomy.deleted' => [],
+        'tenancy.domain.attached' => ['hostname'],
+        'tenancy.domain.verified' => ['hostname'],
+        'tenancy.domain.primary_changed' => ['hostname'],
+        'tenancy.domain.spelling_changed' => ['hostname'],
+        'tenancy.domain.https_requested' => ['hostname'],
+        'tenancy.domain.taken_over' => ['hostname'],
+        'tenancy.domain.removed' => ['hostname'],
+        'tenancy.domain.failing' => ['hostname'],
+        'tenancy.domain.expiring' => ['hostname'],
+        'tenancy.domain.recovered' => ['hostname'],
+        'tenancy.domain.lost' => ['hostname'],
+        'tenancy.domain.wait_expired' => ['hostname'],
+        'tenancy.domain.help_requested' => ['hostname'],
+        'tenancy.domain.pointing_changed' => ['hostname'],
+        'provisioning.site.provisioned' => ['hostname'],
+        'support.session.issued' => ['reason', 'minutes', 'member'],
+        'support.session.entered' => ['reason', 'minutes'],
+        'support.session.ended' => ['why'],
+        'settings.support_access.changed' => [],
+        'settings.locales.changed' => [],
+        'settings.locales.default_changed' => [],
+        'settings.maintenance.on' => [],
+        'settings.maintenance.off' => [],
+        'settings.embed_code.on' => [],
+        'settings.embed_code.off' => [],
+        'settings.embed_code.changed' => [],
+        'settings.admin_ip.on' => [],
+        'settings.admin_ip.off' => [],
+        'settings.admin_ip.changed' => [],
+        'settings.integrations.changed' => [],
+        'settings.integrations.help_requested' => [],
+        'audit.exported' => [],
+        'audit.export_finished' => ['rows', 'complete'],
+        'cms.redirect.external_added' => ['name', 'was'],
+        'cms.redirect.external_changed' => ['name', 'was'],
+        'cms.redirect.external_trashed' => ['name', 'was'],
+        'cms.redirect.external_restored' => ['name', 'was'],
+        'cms.redirect.external_purged' => ['name', 'was'],
+    ];
+
+    /**
+     * The catalogued codes a website never sees, beside the whole group of PLANS (prices, plan notes
+     * and the platform's own decisions): what happened inside the platform (mail not sent, limits hit,
+     * clean-ups, the platform's own settings) and refused sign-ins, whose only name is whatever
+     * a stranger typed into the box. Every catalogued code is in exactly one of the two lists.
+     *
+     * @var list<string>
+     */
+    public const array SITE_HIDDEN = [
+        'auth.login.failed',
+        'auth.login.throttled',
+        'auth.login.captcha_failed',
+        'auth.login.platform_denied',
+        'auth.otp.locked',
+        'auth.otp.send_failed',
+        'auth.otp.throttled',
+        'auth.password.forgot_throttled',
+        'auth.password.reset_send_failed',
+        'auth.social.facebook_deletion',
+        'identity.email.change_locked',
+        'identity.email.code_throttled',
+        'identity.email.code_send_failed',
+        'identity.email.notice_failed',
+        'signup.code.send_failed',
+        'rbac.invitation.send_failed',
+        'forms.lead_files.swept',
+        'forms.lead_files.reconciled',
+        'tenancy.domain.notice_failed',
+        'provisioning.site.limit_overridden',
+        'provisioning.site.owner_invite_failed',
+        'support.session.notice_failed',
+        'platform.security.turnstile_login',
+        'platform.oauth_social.status',
+        'platform.oauth_social.keys',
+        'platform.oauth_social.switch',
+        'platform.oauth_social.disconnected',
+        'audit.month_deleted',
+        'audit.months_pruned',
+    ];
+
+    /** The group no website sees at all. */
+    public const string PLANS = 'plans';
+
+    /**
+     * Visible codes about a person's own account rather than the website: shown only for someone who
+     * has a role on the website. Anyone may sign in at a website's address, a member of
+     * another customer's website included, and that person must not be named here.
+     *
+     * @var list<string>
+     */
+    public const array SITE_MEMBERS_ONLY = [
+        'auth.login.succeeded', 'auth.password.reset', 'auth.password.changed', 'auth.session.signed_out',
+        'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved',
+        'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.unlinked',
+        'identity.email.changed', 'identity.profile.updated',
+    ];
+
     /** @var array<string, string>|null code => group key */
     private ?array $groupOf = null;
 
@@ -93,6 +269,26 @@ final class AuditCatalog
         }
 
         return $this->groupOf[$code] ?? null;
+    }
+
+    /**
+     * The groups a website can filter by: those with at least one code it sees.
+     *
+     * @return list<string>
+     */
+    public static function siteGroups(): array
+    {
+        return array_keys(array_filter(self::GROUPS, fn (array $codes): bool => array_intersect($codes, array_keys(self::SITE_VISIBLE)) !== []));
+    }
+
+    /**
+     * The codes whose rows show a website the detail $key.
+     *
+     * @return list<string>
+     */
+    public static function siteCodesShowing(string $key): array
+    {
+        return array_keys(array_filter(self::SITE_VISIBLE, fn (array $keys): bool => in_array($key, $keys, true)));
     }
 
     public function groupLabel(string $group): string

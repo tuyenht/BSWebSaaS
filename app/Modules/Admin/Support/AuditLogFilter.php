@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Audit\Models\SiteActivity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -14,8 +15,10 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 /**
@@ -26,6 +29,11 @@ use Illuminate\Support\Str;
  *
  * Search ignores diacritics and case, and looks at the action's sentence, the people's names and
  * emails, the website's name, the IP address and the row's details.
+ *
+ * forSite() turns it into the filter of one website's own log («Nhật ký hoạt động»): the website is set by
+ * the server and no value from the browser can change or widen it, the rows come from the
+ * `site_activity` view, only the codes and details of AuditCatalog::SITE_VISIBLE are in them, and the
+ * search looks at nothing that screen does not show (so never at a member's or staff's email).
  */
 final readonly class AuditLogFilter
 {
@@ -50,6 +58,9 @@ final readonly class AuditLogFilter
     /** The details searched: those the screen shows as written text (AuditEntryView). */
     private const string SEARCHED_DETAILS = "concat_ws(' ', meta->>'reason', meta->>'hostname', meta->>'role', meta->>'name', meta->>'member', meta->>'was', meta->>'value')";
 
+    /** The details searched on a website's own log, each only on the rows that show it. */
+    private const array SITE_SEARCHED = ['reason', 'hostname', 'role', 'name', 'member', 'was'];
+
     /**
      * @param  list<string>  $groups  group keys of AuditCatalog::GROUPS
      * @param  list<string>  $sites  site ulids, or NO_SITE
@@ -66,6 +77,7 @@ final readonly class AuditLogFilter
         public bool $support,
         public string $session,
         public string $sort,
+        public ?int $siteId = null,
     ) {}
 
     /**
@@ -97,6 +109,13 @@ final readonly class AuditLogFilter
             session: self::ulidOr($session),
             sort: $sort === self::SORT_OLD ? self::SORT_OLD : self::SORT_NEW,
         );
+    }
+
+    /** The same filter on one website's own log: any website or platform-only group chosen is dropped. */
+    public function forSite(int $siteId): self
+    {
+        return new self($this->q, array_values(array_intersect($this->groups, AuditCatalog::siteGroups())), [], $this->people,
+            $this->when, $this->from, $this->to, $this->support, $this->session, $this->sort, $siteId);
     }
 
     /** The filter of a download link (toQuery()); a value of the wrong type counts as not given. */
@@ -131,10 +150,47 @@ final readonly class AuditLogFilter
         return $user instanceof User && ($platform->isSuperAdmin($user) || $platform->can($user, 'platform.audit.view'));
     }
 
+    /** Who may read a website's own log, and take its file: a member with activity.view on it. */
+    public static function mayReadSite(mixed $user): bool
+    {
+        return $user instanceof User && Gate::forUser($user)->allows('activity.view');
+    }
+
     /** Oldest first, the order the list and the file follow (each with created_at, then id). */
     public function ascending(): bool
     {
         return $this->sort === self::SORT_OLD;
+    }
+
+    /**
+     * Every row this log holds for its reader, before any filter: the whole log on the console; for a
+     * website, its own rows with a code it sees, their details cut to the ones it sees. Whatever
+     * reads a row (the list, one row opened, a page's anchor, a support session, the file) starts here.
+     *
+     * @return Builder<AuditLog>
+     */
+    public function rows(): Builder
+    {
+        if ($this->siteId === null) {
+            return AuditLog::query();
+        }
+
+        /** @var Builder<AuditLog> $rows */
+        $rows = SiteActivity::query();
+        $siteId = $this->siteId;
+        $members = DB::table('model_has_roles')->select('model_id')->where('site_id', $siteId)->where('model_type', (new User)->getMorphClass());
+
+        return $rows->where('site_id', $siteId)
+            ->where(fn (Builder $w) => $w
+                ->whereIn('action', array_values(array_diff(array_keys(AuditCatalog::SITE_VISIBLE), AuditCatalog::SITE_MEMBERS_ONLY)))
+                ->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::SITE_MEMBERS_ONLY)->whereIn('actor_id', $members)))
+            ->afterQuery(function (mixed $found): void {
+                foreach ($found instanceof Collection ? $found : [] as $row) {
+                    if ($row instanceof SiteActivity && array_key_exists('meta', $row->getAttributes())) {
+                        $row->meta = array_intersect_key($row->meta, array_flip(AuditCatalog::SITE_VISIBLE[Cast::string($row->getAttribute('action'))] ?? []));
+                    }
+                }
+            });
     }
 
     /**
@@ -144,7 +200,7 @@ final readonly class AuditLogFilter
      */
     public function query(AuditCatalog $catalog, bool $skipPeople = false): Builder
     {
-        $query = AuditLog::query();
+        $query = $this->rows();
 
         if ($this->groups !== []) {
             $query->whereIn('action', $catalog->codesIn($this->groups));
@@ -175,7 +231,9 @@ final readonly class AuditLogFilter
         }
 
         $needle = VietnameseFold::text(trim($this->q));
-        if ($needle !== '') {
+        if ($needle !== '' && $this->siteId !== null) {
+            $this->searchSite($query, $catalog, $needle);
+        } elseif ($needle !== '') {
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
             // plan features are stored by key and shown by name: search the name (of those staff may see)
@@ -206,6 +264,36 @@ final readonly class AuditLogFilter
         }
 
         return $query;
+    }
+
+    /**
+     * The search of a website's own log: only what its screen shows. A person is found by the name
+     * shown; by the label written with the row only where that label is what is shown (the account
+     * is gone). A detail is searched on the rows that show it, and nowhere else.
+     *
+     * @param  Builder<AuditLog>  $query
+     */
+    private function searchSite(Builder $query, AuditCatalog $catalog, string $needle): void
+    {
+        $like = VietnameseFold::like($needle);
+        $named = fn () => User::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
+        $address = addcslashes(trim($this->q), '\\%_').'%';
+        $codes = array_values(array_intersect($catalog->codesMatching($needle), array_keys(AuditCatalog::SITE_VISIBLE)));
+
+        $query->where(function (Builder $w) use ($like, $named, $address, $codes): void {
+            $w->whereIn('actor_id', $named())->orWhereIn('impersonator_id', $named())
+                ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [$address])
+                ->orWhereIn('action', $codes);
+            foreach (['actor', 'impersonator'] as $who) {
+                $w->orWhere(fn (Builder $o) => $o->where($who.'_label', '<>', 'console')
+                    ->whereRaw(VietnameseFold::sql($who.'_label').' LIKE ?', [$like])
+                    ->whereNotExists(User::query()->select('id')->whereColumn('users.id', 'site_activity.'.$who.'_id')->where('name', '<>', '')));
+            }
+            foreach (self::SITE_SEARCHED as $key) {
+                $w->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::siteCodesShowing($key))
+                    ->whereRaw(VietnameseFold::sql("coalesce(meta->>'".$key."', '')").' LIKE ?', [$like]));
+            }
+        });
     }
 
     /**
