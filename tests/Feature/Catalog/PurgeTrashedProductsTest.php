@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Catalog\Index;
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductBytes;
 use App\Modules\Catalog\Support\ProductTrash;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -11,6 +12,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -153,6 +155,32 @@ it('deletes every qualifying product of a site, more than one chunk of them', fu
     app(Tenancy::class)->enter(1, function (): void {
         expect(Product::withTrashed()->count())->toBe(1);
     });
+});
+
+it('keeps the chunks already deleted when a later one fails, goes on with the next website and ends as failed', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $old = now()->subDays(40)->utc()->toDateTimeString().'+00';
+    $admin = DB::connection('pgsql_admin');
+    foreach ([1 => 205, 2 => 3] as $site => $count) {
+        $admin->table('products')->insert(array_map(fn (int $i): array => [
+            'ulid' => (string) Str::ulid(), 'site_id' => $site, 'status' => 'draft', 'sku' => "SKU-{$i}", 'meta' => '{"card": "Thẻ"}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old,
+        ], range(1, $count)));
+    }
+    $last = (int) $admin->table('products')->where('site_id', 1)->max('id');
+    Product::deleting(function (Product $product) use ($last): void {
+        throw_if($product->id === $last, RuntimeException::class, 'the last product of the first website cannot go');
+    });
+
+    $this->artisan('counters:reconcile')->assertSuccessful();   // the rows above were written past the models
+    $stored = fn (int $site): int => app(Tenancy::class)->enter($site, fn (): int => app(SiteCounters::class)->read([ProductBytes::METRIC])['values'][ProductBytes::METRIC]);
+    $each = strlen('{"card": "Thẻ"}');
+    expect([$stored(1), $stored(2)])->toBe([205 * $each, 3 * $each]);
+
+    $this->artisan('products:purge-trash')->expectsOutputToContain('Purged 203 product(s)')->assertFailed();
+
+    expect($admin->table('products')->where('site_id', 1)->count())->toBe(5)
+        ->and($admin->table('products')->where('site_id', 2)->count())->toBe(0)
+        ->and([$stored(1), $stored(2)])->toBe([5 * $each, 0]);   // the failed chunk took nothing off, here or on the next website
 });
 
 it('locks the rows it picks, so a product restored first is never deleted', function (): void {

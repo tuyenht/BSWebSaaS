@@ -887,3 +887,8 @@ jobs:
 
       - name: Admin a11y (axe · structural WCAG 2A/2AA)
         run: node scripts/admin-preview/axe.mjs
+
+      # The page-opening layer against the real Livewire (vendor/livewire), in jsdom: the frontend job, which
+      # has no Composer packages, skips this file. --test-timeout as there (the file waits on real timers).
+      - name: Page-opening layer with the real Livewire
+        run: node --test --test-timeout=120000 tests/js/admin-nav-loading-livewire.test.mjs

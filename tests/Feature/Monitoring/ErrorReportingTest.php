@@ -264,7 +264,7 @@ it('runs no SQL in the report hook of a real request, and never loads a signed-i
     });
 
     // The session holds the sign-in; the guard starts empty and only the request may load the user.
-    $session = [Auth::guard('web')->getName() => $user->getKey()];
+    $session = [Auth::guard('web')->getName() => $user->getKey(), 'signed_in_host' => parse_url(url('/'), PHP_URL_HOST)];
     Auth::forgetGuards();
 
     $sessionOnly = $this->withSession($session)->get('/__monitoring-session-only');

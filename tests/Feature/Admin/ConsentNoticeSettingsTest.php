@@ -263,6 +263,40 @@ it('reads a published language with blank fields as unchanged, right after publi
     });
 });
 
+it('opens the parts a website left blank as blank when its notice holds the default words of an earlier day, and leaves the notice as published', function (string $locale, string $body, string $accept): void {
+    app(Tenancy::class)->enter(1, function () use ($locale): void {
+        SiteLocale::query()->updateOrCreate(['locale' => $locale], ['is_default' => $locale === 'vi', 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+    });
+    $admin = cnsetAdmin();
+    // as published while $body and $accept were the defaults: the snapshot holds them beside the website's own title
+    app(Tenancy::class)->enter(1, function () use ($admin, $locale, $body, $accept): void {
+        test()->actingAs($admin);
+        app(ConsentNotices::class)->publishAll([$locale => ['title' => 'Tên riêng', 'body' => $body, 'accept' => $accept]]);
+    });
+    $shown = fn (): array => app(Tenancy::class)->enter(1, fn (): array => app(ConsentNotices::class)->shown($locale, []));
+    $before = $shown();
+    expect($before['version'])->toBe('2')->and($before['text']['body'])->toBe($body)->and($before['text']['accept'])->toBe($accept);
+
+    cnsetOpen($admin, fn (Testable $c): Testable => $c
+        ->assertSet('text.'.$locale, ['title' => 'Tên riêng', 'body' => '', 'options' => '', 'reject' => '', 'accept' => ''])
+        ->assertSeeHtml('data-cn-dirty="0"'));
+    expect($shown())->toBe($before);
+
+    // the website's next publish takes today's words for them
+    cnsetOpen($admin, fn (Testable $c): Testable => $c->set('text.'.$locale.'.title', 'Tên mới')->call('publish')->assertHasNoErrors());
+    expect($shown()['text'])->toMatchArray([
+        'title' => 'Tên mới',
+        'body' => __('storefront.cookie.body', [], $locale),
+        'accept' => __('storefront.cookie.accept', [], $locale),
+    ]);
+})->with([
+    'vi' => ['vi', 'Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie để đếm lượt xem và hiện quảng cáo phù hợp. Đổi lựa chọn bất cứ lúc nào ở «Cài đặt cookie» cuối trang.', 'Đồng ý tất cả'],
+    'en' => ['en', 'Essential cookies keep the site working. With your consent we also use cookies to count visits and show relevant ads. Change your choice any time under “Cookie settings” at the bottom of the page.', 'Accept all'],
+    'ja' => ['ja', '必須の Cookie はサイトの動作に必要です。同意いただいた場合は、閲覧数の計測と関連する広告の表示のために追加の Cookie を使用します。ページ下部の「Cookie 設定」からいつでも選択を変更できます。', 'すべて同意'],
+    'zh' => ['zh', '必要的 Cookie 用于保证网站正常运行。如您同意，我们还会使用 Cookie 统计访问量并展示相关广告。您可随时在页面底部的“Cookie 设置”中更改选择。', '全部同意'],
+]);
+
 it('counts the platform\'s own words typed into a field as no change', function (): void {
     cnsetEnglish();
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {
@@ -844,6 +878,13 @@ it('sends and charges nothing for a language switched off since the screen opene
         $c->call('selectTab', 'vi')->assertDontSee('vừa bị tắt');
     });
     expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
+});
+
+it('lists the button words in the bar’s order, each with the platform’s word as its placeholder', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        preg_match_all('/<input id="cn-(options|reject|accept)"[^>]*placeholder="([^"]*)"/', $c->html(), $fields, PREG_SET_ORDER);
+        expect(array_map(fn (array $f): array => [$f[1], $f[2]], $fields))->toBe([['options', 'Tùy chọn'], ['reject', 'Từ chối'], ['accept', 'Đồng ý']]);
+    });
 });
 
 it('does not send a part again whose translation is the platform\'s own words', function (): void {
