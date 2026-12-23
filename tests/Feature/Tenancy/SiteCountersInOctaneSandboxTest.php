@@ -107,3 +107,22 @@ it('moves what the content takes of the storage from the request sandbox', funct
     }));
     expect($bytes())->toBe([ContentBytes::ENTRIES => 12, ContentBytes::PRODUCTS => 0, ContentBytes::LEADS => strlen('Bình') + 2]);
 });
+
+it('follows a page\'s languages from the request sandbox: shown while one is published, gone with the last', function (): void {
+    $work = static fn (Closure $do): mixed => sbRequest(static fn (Application $sandbox): mixed => $sandbox->make(Tenancy::class)->enter(1, $do));
+    $id = $work(function (): int {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft']);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $entry->forceFill(['status' => 'published', 'published_at' => now()->subMinute()])->save();
+
+        return $entry->id;
+    });
+    $work(fn () => Entry::query()->findOrFail($id)->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about', 'status' => 'published', 'body' => ['blocks' => []]]));
+    expect(array_slice(sbTotals(), 0, 2))->toBe([1, 1]);
+
+    $work(fn () => Entry::query()->findOrFail($id)->translations()->where('locale', 'vi')->firstOrFail()->delete());
+    expect(array_slice(sbTotals(), 0, 2))->toBe([1, 1]);
+
+    $work(fn () => Entry::query()->findOrFail($id)->translations()->where('locale', 'en')->firstOrFail()->delete());
+    expect(array_slice(sbTotals(), 0, 2))->toBe([1, 0]);
+});

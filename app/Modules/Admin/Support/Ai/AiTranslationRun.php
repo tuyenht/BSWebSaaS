@@ -298,7 +298,7 @@ final readonly class AiTranslationRun
         $fields = $saved['fields'];
 
         // held before the call, beside every running part of the subscription's websites: past the
-        // month's words nothing is sent
+        // month's words and the paid ones nothing is sent
         $state = $this->quota->state($this->ai->period());
         if ($words > $state['left']) {
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
@@ -432,7 +432,7 @@ final readonly class AiTranslationRun
         $key = $item->markKey(app(CurrentSite::class)->id(), $to);
         DB::afterCommit(static fn () => self::putMark($key, $from, $lines));
 
-        $remaining = max(0, $state['limit'] - $charged);
+        $remaining = AiWordQuota::charged($state, $charged)['left'];
 
         return [
             'ok' => true,
