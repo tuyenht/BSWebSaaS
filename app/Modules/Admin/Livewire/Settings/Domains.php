@@ -150,9 +150,12 @@ final class Domains extends Component
     public bool $toastUndo = false;
 
     /**
-     * @var list<string> the names the open message says DNS could not be asked about. No name's row
-     *                   shows that, so the next outcome is added to it (finishChecks) instead of
-     *                   taking its place; any other outcome is how the name stands, which its row says
+     * The names the open message says DNS could not be asked about, as shown, each with the name it
+     * belongs to and how that stood then. No name's row shows that DNS was silent, so the next
+     * message is added to these (keepUnasked) instead of taking their place; any other outcome is
+     * how the name stands, which its row says.
+     *
+     * @var array<string, array{name: string, stood: string|null}>
      */
     #[Locked]
     public array $unasked = [];
@@ -169,6 +172,9 @@ final class Domains extends Component
 
     /** This request's read of the site's names; every change goes through change(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
+
+    /** Something was said in this request: it is not replaced before it has been seen. */
+    private bool $told = false;
 
     /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
     private bool $touched = false;
@@ -325,7 +331,9 @@ final class Domains extends Component
     {
         $this->withGroup($name, function (DomainGroup $group): void {
             if (! $this->takeCheckTurn($group->name)) {
+                $unasked = $this->unasked;
                 $this->flash(__('admin.domains_toast_throttle'), 'error');
+                $this->keepUnasked($unasked);
 
                 return;
             }
@@ -364,7 +372,7 @@ final class Domains extends Component
 
         foreach ($this->checks as $name => $check) {
             if ($this->finishCheck($name, $check)) {
-                $this->addToUnasked(array_values(array_diff($unasked, [DomainName::display($name), DomainName::display((string) $check['alt'])])));
+                $this->keepUnasked(array_diff_key($unasked, [DomainName::display($name) => true, DomainName::display((string) $check['alt']) => true]));
                 break;
             }
         }
@@ -796,7 +804,7 @@ final class Domains extends Component
             return false;
         }
 
-        $this->flashUnasked([DomainName::display($name)]);
+        $this->flashUnasked([DomainName::display($name) => $name]);
 
         return true;
     }
@@ -814,7 +822,7 @@ final class Domains extends Component
 
         // DNS gave no answer: nothing is known about the name, so it is not called "not pointed".
         if ($result->status === 'dns_unknown') {
-            $this->flashUnasked([$name]);
+            $this->flashUnasked([$name => $before->name]);
 
             return;
         }
@@ -827,7 +835,7 @@ final class Domains extends Component
 
         // A live name is fine; its other spelling could not be asked about.
         if ($before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown') {
-            $this->flashUnasked([DomainName::display($before->alt)]);
+            $this->flashUnasked([DomainName::display($before->alt) => $before->name]);
 
             return;
         }
@@ -857,12 +865,19 @@ final class Domains extends Component
         $this->flash($message, $twinProof !== null || ($before->state === 'active' && ! $twinVerified) ? 'error' : 'success');
     }
 
-    /** A certificate that was on its way is on now: say so once. */
+    /**
+     * A certificate that was on its way is on now: say so once. An outcome told in this same request
+     * goes first, and the name's own row shows the padlock.
+     */
     private function noticeChanges(DomainOverview $overview): void
     {
+        $told = $this->told;
+        $unasked = $this->unasked;
+
         foreach ($overview->groups as $group) {
-            if (($this->seen[$group->name] ?? null) === 'issuing' && $group->state === 'active') {
+            if (($this->seen[$group->name] ?? null) === 'issuing' && $group->state === 'active' && ! $told) {
                 $this->flash(__('admin.domains_toast_https_on', ['name' => DomainName::display($group->name)]));
+                $this->keepUnasked($unasked);
             }
 
             $this->seen[$group->name] = $group->state;
@@ -1171,29 +1186,44 @@ final class Domains extends Component
     private function flash(string $message, string $tone = 'success', bool $undo = false): void
     {
         $this->fill(['toast' => $message, 'toastTone' => $tone, 'toastUndo' => $undo, 'undoHost' => null, 'unasked' => [], 'toastSeq' => $this->toastSeq + 1]);
+        $this->told = true;
     }
 
     /**
-     * DNS could not be asked about these names (as shown), then $also.
+     * DNS could not be asked about these names, then $also.
      *
-     * @param  list<string>  $names
+     * @param  array<string, string>  $names  as shown => the name it belongs to
      */
     private function flashUnasked(array $names, string $also = ''): void
     {
-        $this->flash(trim(Cast::string(__('admin.domains_toast_dns_unknown', ['name' => implode(', ', $names)])).' '.$also), 'error');
-        $this->unasked = $names;
+        $this->flash(trim(Cast::string(__('admin.domains_toast_dns_unknown', ['name' => implode(', ', array_keys($names))])).' '.$also), 'error');
+        $this->unasked = array_map(fn (string $name): array => ['name' => $name, 'stood' => $this->stands($name)], $names);
     }
 
     /**
-     * The outcome just told, said after the names of the message it replaced.
+     * Says the message just told after the names of the one it replaced: those that still stand as
+     * they did then. One checked by another look since, or removed, is no longer "not asked".
      *
-     * @param  list<string>  $names
+     * @param  array<string, array{name: string, stood: string|null}>  $unasked
      */
-    private function addToUnasked(array $names): void
+    private function keepUnasked(array $unasked): void
     {
-        if ($names !== []) {
-            $this->flashUnasked([...$names, ...$this->unasked], $this->unasked === [] ? $this->toast : '');
+        $still = array_filter($unasked, fn (array $was): bool => $was['stood'] !== null && $this->stands($was['name']) === $was['stood']);
+
+        if ($still !== []) {
+            $this->flashUnasked(
+                array_map(static fn (array $was): string => $was['name'], [...$still, ...$this->unasked]),
+                $this->unasked === [] ? $this->toast : '',
+            );
         }
+    }
+
+    /** How a name stands, both spellings; null when it is not on the screen. */
+    private function stands(string $name): ?string
+    {
+        $group = $this->find($name);
+
+        return $group === null ? null : implode('|', [$group->state, (int) $group->altVerified, (int) $group->altClaim]);
     }
 
     private function clearToast(): void

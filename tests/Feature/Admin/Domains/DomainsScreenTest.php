@@ -1228,6 +1228,38 @@ it('keeps saying which names DNS could not be asked about when the next outcome 
     dsCheck($screen, 'cho.vn')->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy cho.vn trỏ về hệ thống.'));
 });
 
+it('stops saying DNS could not be asked about a name another look settled, or that was removed', function (string $since): void {
+    dsPair(1, 'tencongty.vn');
+    dsPair(1, 'cho.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsCheck($screen, 'tencongty.vn')->assertSet('toast', DS_UNKNOWN);
+
+    $since === 'verified'
+        ? DB::connection('pgsql_admin')->table('domains')->where('hostname', 'tencongty.vn')->update(['verified_at' => now()])
+        : DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['tencongty.vn', 'www.tencongty.vn'])->delete();
+
+    dsCheck($screen, 'cho.vn')
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy cho.vn trỏ về hệ thống.'))
+        ->assertSet('unasked', []);
+})->with(['verified', 'removed']);
+
+it('keeps the names DNS could not be asked about when a certificate comes in or a check has to wait', function (): void {
+    dsPair(1, 'cho.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    dsPair(1, 'tencongty.vn');
+    $this->dns->unknown = ['tencongty.vn', 'www.tencongty.vn'];
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'cho.vn'));
+    dsCheck($screen, 'tencongty.vn')->assertSet('toast', DS_UNKNOWN);
+
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'))->assertSet('toast', DS_UNKNOWN.' '.DS_THROTTLE);
+
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['cho.vn', 'www.cho.vn'])->update(['ssl_status' => 'active']);
+    dsIn(1, fn () => $screen->call('$refresh'))
+        ->assertSet('toast', DS_UNKNOWN.' Đã bật kết nối bảo mật cho cho.vn — địa chỉ bắt đầu bằng https:// và có ổ khóa.')
+        ->assertSet('toastTone', 'error');
+});
+
 it('says DNS could not be asked when no answer came in 45 seconds, and stops looking', function (): void {
     $this->freezeSecond();
     dsPair(1, 'tencongty.vn');
