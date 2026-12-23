@@ -651,7 +651,8 @@ it('asks the database a fixed number of things per item', function (): void {
     $full = countQueries(fn () => iedImport($batch('a'), $writer));
     $again = countQueries(fn () => iedImport($batch('a'), $writer));
 
-    // measured: 707 for 25 new pages under one parent (28 each), 186 when all are already here (7 each)
-    expect($full)->toBeLessThanOrEqual(740)
+    // measured: 757 for 25 new pages under one parent (30 each, three of them for the website's page and
+    // storage totals), 186 when all are already here (7 each)
+    expect($full)->toBeLessThanOrEqual(790)
         ->and($again)->toBeLessThanOrEqual(200);
 });
