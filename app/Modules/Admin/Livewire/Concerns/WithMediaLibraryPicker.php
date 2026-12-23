@@ -83,7 +83,7 @@ trait WithMediaLibraryPicker
         $this->reset('pickerTab', 'pickerType', 'pickerFormat', 'pickerSearch', 'pickerFolderId',
             'pickerTrash', 'pickerSelected', 'pickerPage', 'pickerNewFolderOpen', 'pickerNewFolderName',
             'pickerNewFolderSlug', 'pickerNewFolderSlugEdited', 'pickerNewFolderSlugFallback',
-            'pickerSource', 'pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy',
+            'pickerSource', 'pickerUrlInput', 'pickerUrlPreview',
             'pickerDetailUlid', 'pickerDetailAlt');
         if ($this->imagePickerMode === 'single') {
             $this->pickerType = 'image';   // a slot takes a picture, nothing else
@@ -248,15 +248,6 @@ trait WithMediaLibraryPicker
     {
         // Wide enough for article bodies; the CDN resizes on demand anyway.
         return app(MediaUrlResolver::class)->url($media->storage_key, 1200);
-    }
-
-    /**
-     * Whether the rich editor may show a picture from another website by its link (no copy kept). A
-     * host whose stored HTML names only library pictures says no: a link is then always copied in.
-     */
-    protected function editorHotlinks(): bool
-    {
-        return true;
     }
 
     /*
@@ -534,7 +525,11 @@ trait WithMediaLibraryPicker
     #[Locked]
     public ?array $pickerUrlPreview = null;
 
-    /** "Lưu bản sao vào Thư viện ảnh" — default ON (hotlinks die when the origin deletes them). */
+    /**
+     * Read by nothing: the copy is always kept. A page opened before its switch went away still sends
+     * it, and a field Livewire does not know would refuse that page's every later save. To be removed
+     * a release later.
+     */
     public bool $pickerUrlSaveCopy = true;
 
     public function openPickerSource(string $source): void
@@ -599,7 +594,7 @@ trait WithMediaLibraryPicker
         $url = trim($this->pickerUrlInput);
 
         // Fast client-shape check before any network: public http(s) URL with an image extension.
-        if (preg_match('#^https?://\S+\.(jpe?g|png|webp|gif|avif)([?\#]\S*)?$#i', $url) !== 1) {
+        if (preg_match('#^https?://\S+\.(jpe?g|png|webp|gif)([?\#]\S*)?$#i', $url) !== 1) {
             $this->addError('pickerUrlInput', __('media.picker_url_invalid'));
 
             return;
@@ -639,57 +634,47 @@ trait WithMediaLibraryPicker
         return $this->pickerTab === 'upload' && $this->pickerSource === 'url' && $this->pickerUrlPreview !== null;
     }
 
-    /** Insert the previewed URL image: import a copy through register, or hotlink (editor only). */
+    /**
+     * Insert the previewed URL image: always a copy in the library. By default a page shows library
+     * pictures only (the storefront's CSP), and a picture on another server can go away.
+     */
     private function insertUrlPreview(): void
     {
         $preview = $this->pickerUrlPreview;
         if ($preview === null) {
             return;
         }
+        abort_unless(Gate::allows('media.upload'), 403);
 
-        // A gallery row or a slot must reference a library master — hotlinking is an editor-only choice.
-        $saveCopy = $this->imagePickerMode !== 'editor' || ! $this->editorHotlinks() || $this->pickerUrlSaveCopy;
-
-        if ($saveCopy) {
-            abort_unless(Gate::allows('media.upload'), 403);
-
-            try {
-                $media = app(RegisterMediaUpload::class)->handle(
-                    $preview['tempKey'],
-                    $preview['filename'],
-                    mayRestore: Gate::allows('media.delete.any'),
-                );
-            } catch (MediaRejectedException $e) {
-                // Register may already have deleted the staged bytes: drop the preview so a second
-                // "Chèn" asks for a fresh preview instead of failing on a missing upload.
-                $this->discardStagedUrlPreview();
-                $this->addError('pickerUrlInput', $e->userMessage());
-
-                return;
-            } catch (RuntimeException $e) {
-                report($e);
-                $this->discardStagedUrlPreview();
-                $this->addError('pickerUrlInput', __('media.err_unexpected'));
-
-                return;
-            }
-
-            $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
-            $this->showImagePicker = false;
-            match ($this->imagePickerMode) {
-                'editor' => $this->dispatch('admin-editor-insert-image', url: $this->editorImageUrl($media)),
-                'single' => $this->pickedSingleImage($media),
-                default => $this->addGalleryImage($media->id),
-            };
+        try {
+            $media = app(RegisterMediaUpload::class)->handle(
+                $preview['tempKey'],
+                $preview['filename'],
+                is_int(Auth::id()) ? Auth::id() : null,
+                mayRestore: Gate::allows('media.delete.any'),
+            );
+        } catch (MediaRejectedException $e) {
+            // Register may already have deleted the staged bytes: drop the preview so a second
+            // "Chèn" asks for a fresh preview instead of failing on a missing upload.
+            $this->discardStagedUrlPreview();
+            $this->addError('pickerUrlInput', $e->userMessage());
 
             return;
-        } else {
-            $this->dispatch('admin-editor-insert-image', url: $preview['url']);
-            Storage::disk(MediaKey::disk())->delete($preview['tempKey']); // fetched only to validate
+        } catch (RuntimeException $e) {
+            report($e);
+            $this->discardStagedUrlPreview();
+            $this->addError('pickerUrlInput', __('media.err_unexpected'));
+
+            return;
         }
 
-        $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
+        $this->reset('pickerUrlInput', 'pickerUrlPreview');
         $this->showImagePicker = false;
+        match ($this->imagePickerMode) {
+            'editor' => $this->dispatch('admin-editor-insert-image', url: $this->editorImageUrl($media)),
+            'single' => $this->pickedSingleImage($media),
+            default => $this->addGalleryImage($media->id),
+        };
     }
 
     /** Footer "Chèn ảnh": editor → caret insert (first pick); gallery → host hook, picked order. */

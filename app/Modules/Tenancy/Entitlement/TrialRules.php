@@ -105,6 +105,23 @@ final readonly class TrialRules
     }
 
     /**
+     * The limit $key (ENTRIES, PRODUCTS) as SQL, for a screen that reads it inside a statement it runs anyway;
+     * limitFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function limitExpression(string $key): array
+    {
+        return $this->entitlement->featureValueExpression($key);
+    }
+
+    /** The limit $key from what limitExpression() yielded. */
+    public function limitFrom(mixed $stored, string $key): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, $key));
+    }
+
+    /**
      * isTrial() as SQL, for a screen that reads it inside a statement it runs anyway: true on the free trial, false
      * or NULL otherwise (no plan, a website in the trash). Without a site context, false.
      *
