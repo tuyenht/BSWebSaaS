@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
@@ -249,6 +250,22 @@ it('says so to a member whose app was turned off while they waited', function ()
 
     Livewire::test(Login::class)->assertSet('status', __('auth.step2_ended'));
 });
+
+it('forgets that a step was stopped once a new one starts or the member signs in', function (Closure $next): void {
+    [$user] = pfMember(false);
+    pfPassPassword($user);
+    $this->travel(15)->minutes();
+    Livewire::test(EmailOtpChallenge::class)->assertRedirectContains('/admin/login');
+    expect(session()->has('second_step_stopped'))->toBeTrue();
+
+    $next($user);
+
+    expect(PassedFirstStep::stopped())->toBeFalse();
+})->with([
+    'a new first step' => [fn (User $user) => PassedFirstStep::begin($user)],
+    'the second step passed' => [fn () => PassedFirstStep::finish()],
+    'a sign-in that asks for no second step' => [fn () => PassedFirstStep::end()],
+]);
 
 it('starts the time again when the password is typed again', function (): void {
     [$user] = pfMember(true);

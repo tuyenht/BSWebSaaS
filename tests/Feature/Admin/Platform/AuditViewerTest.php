@@ -324,7 +324,7 @@ it('says why a support session ended, whatever the reason', function (string $wh
         ->call('openDetail', $row->ulid)
         ->assertSee(__('admin.audit.meta.why_'.$why))
         ->assertDontSee('admin.audit.meta.why_');
-})->with(['left', 'expired', 'replaced', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'switched_off', 'site_inactive', 'member_removed']);
+})->with(['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'switched_off', 'site_inactive', 'member_removed']);
 
 it('reads one page with a fixed number of queries, however many rows it shows', function (): void {
     $budget = function (int $rows): int {
