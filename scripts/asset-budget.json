@@ -199,7 +199,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 39720,
+      "js": 41333,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -231,7 +231,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 64404,
+      "js": 67010,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -263,7 +263,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 41684,
+      "js": 43073,
       "css": 0
     },
     "resources/js/admin-bell.js": {

@@ -1,0 +1,411 @@
+// The page-opening layer with the real Livewire (its wire:navigate code, run in jsdom on a whole page):
+// `node --test tests/js/admin-nav-loading-livewire.test.mjs`. What a page that cannot be opened leaves behind
+// depends on Livewire's own order of events (the press's prefetch, the second request it makes when that
+// fails, the copy it keeps of a page for Back, its note of the history entry on screen), so it is checked
+// against Livewire itself here and against a stand-in in admin-nav-loading.test.mjs.
+// Needs the Composer packages (vendor/livewire): without them, as in the CI job for the front end, every test
+// here is skipped. Run it after upgrading Livewire.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { JSDOM, VirtualConsole } from 'jsdom';
+
+const livewire = new URL('../../vendor/livewire/livewire/dist/livewire.js', import.meta.url);
+const options = existsSync(livewire) ? {} : { skip: 'vendor/livewire is not installed' };
+
+// one of our modules as a classic script: its imports are run before it, `names` stay on the window
+const script = (file, names = []) => '(function () {'
+    + readFileSync(new URL('../../resources/js/' + file, import.meta.url), 'utf8').replace(/^import .*$/gm, '').replace(/^export (?=const|function|let)/gm, '')
+    + names.map((name) => `;window.${name} = ${name};`).join('') + '})();';
+
+const html = (name) => `<!doctype html><html><head><title>${name}</title></head><body>
+<nav><a id="a" href="/a" wire:navigate>A</a><a id="b" href="/b" wire:navigate>B</a><a id="old" href="/old" wire:navigate>Old</a></nav>
+<p data-nvb-live></p>
+<main data-nav-area>
+  <div class="nvb-veil" aria-hidden="true"><div role="alert" data-nvb-failed data-text="Chưa mở được trang"></div><button data-nvb-retry>Thử lại</button><button data-nvb-stay>Ở lại</button></div>
+  <div id="content"><h1>${name}</h1><input id="words"></div>
+</main></body></html>`;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function open(path = '/home', { livewireFirst = false } = {}) {
+    const problems = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on('jsdomError', (e) => problems.push(e.message)); // e.g. a full page load
+    const dom = new JSDOM(html(path), { url: 'https://a.test' + path, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole });
+    const { window } = dom;
+    const { document } = window;
+    let connected = true;
+    Object.defineProperty(window.navigator, 'onLine', { get: () => connected });
+    window.Headers = Headers;
+    window.scrollTo = () => {};
+    window.Element.prototype.scrollTo = () => {};
+    window.matchMedia = () => ({ matches: false, addEventListener() {} });
+    window.CSS ??= { escape: (x) => x };
+    window.livewireScriptConfig = { csrf: 'x', uri: '/livewire/update', progressBar: 'data-no-progress-bar', nonce: '' };
+    const calls = [];
+    window.fetch = (uri) => new Promise((resolve, reject) => {
+        calls.push({
+            uri,
+            fail: () => reject(new TypeError('Failed to fetch')),
+            answer: (status = 200) => resolve({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) }),
+        });
+    });
+    const ours = () => {
+        window.eval(script('admin-nav-warm.js'));
+        window.eval(script('admin-nav-loading.js'));
+        window.eval(script('admin-leave.js', ['guardLeave']));
+    };
+    if (! livewireFirst) {
+        ours();
+    }
+    window.eval(readFileSync(livewire, 'utf8'));
+    window.Livewire.start();
+    await sleep(20);
+    if (livewireFirst) {
+        ours();
+    }
+    const $ = (s) => document.querySelector(s);
+    const page = {
+        window,
+        $,
+        calls,
+        problems,
+        asked: () => calls.map((c) => c.uri),
+        connect(on) {
+            connected = on;
+            window.dispatchEvent(new window.Event(on ? 'online' : 'offline'));
+        },
+        // what is on the screen: the state of the layer, the address, the page, and whether it can be used
+        now: () => [document.documentElement.getAttribute('data-nav-load'), window.location.pathname, $('h1').textContent, $('#content').hasAttribute('inert') ? 'covered' : 'usable'].join(' '),
+        async press(id) {
+            $(id).click();
+            await sleep(5);
+        },
+        async settle(i, how = 'answer', status) {
+            calls.at(i)[how](status);
+            await sleep(20);
+        },
+        async step(n) {
+            const moved = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+            window.history.go(n);
+            await moved;
+            await sleep(5);
+        },
+        // wait for it (a busy machine), then say what is there instead
+        async shows(expected, message) {
+            for (let i = 0; i < 1000 && page.now() !== expected; i++) {
+                await sleep(5);
+            }
+            assert.equal(page.now(), expected, message);
+        },
+        // open a page the usual way
+        async visit(id) {
+            await page.press(id);
+            await page.settle(-1);
+            const path = $(id).getAttribute('href');
+            await page.shows(` ${path} ${path} usable`);
+        },
+        // as after a reload: the entries stay in the browser's history, Livewire has forgotten its copies
+        // (their keys and page ids mean nothing to it any more)
+        forget() {
+            const { alpine } = window.history.state;
+            window.history.replaceState({ alpine: { ...alpine, snapshotIdx: 'gone-' + alpine.snapshotIdx, documentId: 'gone-' + alpine.documentId } }, '');
+        },
+        close: () => window.close(),
+    };
+    return page;
+}
+
+const FAILED_ON_HOME = 'failed /home /home covered';
+
+test('offline for a moment: no late answer and no second request opens the page, on the card or after it', options, async () => {
+    for (const stay of [false, true]) {
+        const page = await open();
+        await page.press('#a');
+        page.connect(false);
+        await sleep(10);
+        await page.shows(FAILED_ON_HOME);
+        page.connect(true);
+        if (stay) {
+            await page.press('[data-nvb-stay]');
+        }
+        page.$('#words').value = 'chữ chưa lưu';
+        for (const call of page.calls) {
+            call.answer();
+        }
+        await sleep(20);
+        await page.shows(stay ? ' /home /home usable' : FAILED_ON_HOME);
+        assert.equal(page.$('#words').value, 'chữ chưa lưu');
+        assert.deepEqual(page.asked(), ['/a'], 'Livewire\'s second request is refused');
+
+        // the page still opens when the visitor asks for it
+        await page.press(stay ? '#a' : '[data-nvb-retry]');
+        await page.settle(-1);
+        await page.shows(' /a /a usable');
+        assert.deepEqual(page.problems, []);
+        page.close();
+    }
+});
+
+test('the browser goes offline at every other point of a page request', options, async () => {
+    // on the press, before the navigation; on Livewire's second request; with the connection reset first
+    const page = await open();
+    page.connect(false);
+    await page.press('#a');
+    await page.settle(0, 'fail');
+    await page.settle(1, 'fail');
+    await page.shows(FAILED_ON_HOME);
+    page.connect(true);
+    await page.press('[data-nvb-stay]');
+
+    await page.press('#a');
+    await page.settle(-1, 'fail');
+    await page.shows('busy /home /home usable', 'asked again');
+    page.connect(false);
+    await sleep(10);
+    page.connect(true);
+    const asked = page.calls.length;
+    await page.settle(-1);
+    await page.shows(FAILED_ON_HOME);
+    assert.equal(page.calls.length, asked);
+    assert.deepEqual(page.problems, [], 'never a full page load');
+    page.close();
+});
+
+test('a slow page a newer link replaced cannot open under the card of the newer one', options, async () => {
+    const page = await open();
+    await page.press('#a');
+    await page.press('#b');
+    await page.settle(1, 'fail');
+    await page.settle(2, 'fail');
+    await page.shows(FAILED_ON_HOME);
+    await page.settle(0);
+    await page.shows(FAILED_ON_HOME);
+    await page.press('[data-nvb-stay]');
+    await sleep(20);
+    await page.shows(' /home /home usable');
+    assert.deepEqual(page.asked(), ['/a', '/b', '/b']);
+    page.close();
+});
+
+test('Back and Forward after the card show pages as they were before it', options, async () => {
+    const page = await open();
+    await page.press('#a');
+    page.connect(false);
+    await sleep(10);
+    page.connect(true);
+    await page.press('#b'); // another link, straight from the card
+    await page.settle(-1);
+    await page.shows(' /b /b usable');
+    await page.step(-1);
+    await page.shows(' /home /home usable');
+    assert.equal(page.$('.nvb-veil').getAttribute('aria-hidden'), 'true');
+    assert.equal(page.$('[data-nvb-failed]').textContent, '');
+    assert.equal(page.$('main').outerHTML.includes('inert'), false);
+    assert.equal(page.$('main').hasAttribute('tabindex'), false);
+    await page.step(1);
+    await page.shows(' /b /b usable');
+    page.close();
+});
+
+test('the page Livewire keeps for Back carries nothing of the layer or the card', options, async () => {
+    const page = await open();
+    await page.press('#a');
+    page.connect(false);
+    await sleep(10);
+    page.connect(true);
+    await page.press('[data-nvb-stay]'); // the focus is on <main> now
+    assert.equal(page.$('main').getAttribute('tabindex'), '-1');
+    // the copy is taken right after livewire:navigating
+    let kept = null;
+    page.window.document.addEventListener('livewire:navigating', () => {
+        kept = page.window.document.documentElement.outerHTML;
+    });
+    await page.visit('#b');
+    await page.shows(' /b /b usable');
+    for (const mark of ['data-nav-load', 'aria-busy', 'inert', 'tabindex', '>Chưa mở được trang']) {
+        assert.equal(kept.includes(mark), false, mark);
+    }
+    page.close();
+});
+
+// /home · /old · /a, on /a, and a step back to /old, which Livewire no longer keeps, that fails
+async function failedStepBack(settings) {
+    const page = await open('/home', settings);
+    await page.visit('#old');
+    await page.visit('#a');
+    // Livewire writes the entry it leaves when it opens the next page, so /old is forgotten from there
+    await page.step(-1);
+    page.forget();
+    await page.step(1);
+    await page.shows(' /a /a usable');
+    page.$('#words').value = 'chữ chưa lưu';
+    await page.step(-1);
+    await page.shows('busy /old /a usable', 'Livewire has changed the address already');
+    await page.settle(-1, 'fail');
+    return page;
+}
+
+test('a step back that fails: the address is that of the page on screen again', options, async () => {
+    for (const livewireFirst of [false, true]) {
+        const page = await failedStepBack({ livewireFirst });
+        await page.shows('failed /a /a covered');
+        await page.press('[data-nvb-stay]');
+        await page.shows(' /a /a usable');
+        // the entry after this one is the same page: going there and back changes nothing on screen
+        await page.step(1);
+        await page.shows(' /a /a usable');
+        assert.equal(page.$('#words').value, 'chữ chưa lưu');
+        await page.step(-1);
+        assert.equal(page.$('#words').value, 'chữ chưa lưu');
+        // the page before the one that failed
+        await page.step(-1);
+        await page.shows(' /home /home usable');
+        await page.step(1);
+        await page.shows(' /a /a usable');
+        assert.deepEqual(page.problems, []);
+        page.close();
+    }
+});
+
+test('«Thử lại» after a step back that failed is an ordinary visit: every page keeps its own address', options, async () => {
+    const page = await failedStepBack();
+    await page.press('[data-nvb-retry]');
+    await page.shows('busy /a /a usable');
+    await page.settle(-1);
+    await page.shows(' /old /old usable');
+    await page.step(-1);
+    await page.shows(' /a /a usable');
+    await page.step(-1);
+    await page.shows(' /home /home usable');
+    await page.step(1);
+    await page.shows(' /a /a usable');
+    await page.step(1);
+    await page.shows(' /old /old usable');
+    page.close();
+});
+
+test('«Thử lại» after a step back that failed is held by the leave guard, which sees another page', options, async () => {
+    const page = await failedStepBack();
+    const questions = [];
+    page.window.guardLeave({
+        dirty: () => true,
+        // as the unsaved-changes dialog: a link to the page already open asks nothing
+        ask: (go, url) => new URL(url).pathname !== page.window.location.pathname && questions.push(go),
+    });
+    const before = page.calls.length;
+    await page.press('[data-nvb-retry]');
+    assert.equal(questions.length, 1);
+    await page.shows(' /a /a usable', 'the page stays while the question is open');
+    assert.equal(page.window.document.activeElement === page.$('main'), true, 'the focus is not left on the hidden button');
+    assert.equal(page.calls.length, before);
+    questions[0]();
+    await sleep(5);
+    await page.settle(-1);
+    await page.shows(' /old /old usable');
+    await page.step(-1);
+    await page.shows(' /a /a usable');
+    page.close();
+});
+
+test('a link pressed while a step back is still on its way starts from the page on screen', options, async () => {
+    const page = await failedStepBack();
+    await page.press('[data-nvb-retry]');
+    await page.settle(-1); // /home · /a · /old, on /old
+    await page.step(-1);
+    page.forget();
+    await page.step(1);
+    await page.step(-1); // /a has to be asked for
+    await page.shows('busy /a /old usable');
+    const late = page.calls.at(-1);
+    await page.press('#b');
+    late.answer();
+    await sleep(20);
+    await page.shows('busy /old /old usable', 'the step was given up');
+    await page.settle(-1);
+    await page.shows(' /b /b usable');
+    await page.step(-1);
+    await page.shows(' /old /old usable');
+    page.close();
+});
+
+// /home · /old · /old#x (two places on one page) · /a, on /a, with nothing kept of any but /home, as after a reload
+async function twoPlaces() {
+    const page = await open();
+    await page.visit('#old');
+    page.window.Livewire.navigate('/old#x');
+    await sleep(20);
+    await page.visit('#a');
+    page.forget();
+    await page.step(-1);
+    page.forget();
+    await page.step(-1);
+    page.forget();
+    await page.step(2);
+    if (page.calls.length > 2) {
+        await page.settle(-1);
+    }
+    await page.shows(' /a /a usable');
+    return page;
+}
+
+test('a step back that failed leaves no other entry of that page under a wrong page', options, async () => {
+    const page = await twoPlaces();
+    await page.step(-1);
+    await page.settle(-1, 'fail');
+    await page.shows('failed /a /a covered');
+    await page.press('[data-nvb-stay]');
+    const asked = page.calls.length;
+    await page.step(-1);
+    await page.shows('busy /old /a usable');
+    assert.equal(page.calls.length, asked + 1, 'the page of that address is asked for');
+    await page.settle(-1);
+    await page.shows(' /old /old usable');
+    page.close();
+});
+
+test('two quick steps back, the second to a place on the page of the first: address and page still agree', options, async () => {
+    const page = await twoPlaces();
+    await page.step(-1);
+    await page.shows('busy /old /a usable');
+    await page.step(-1);
+    await page.shows(' /a /a usable');
+    await page.settle(-1);
+    await page.shows(' /a /a usable', 'the late answer opens nothing');
+    page.close();
+});
+
+test('a step back that fails after an error page answered a prefetch reloads nothing', options, async () => {
+    const page = await open();
+    await page.visit('#old');
+    await page.visit('#a');
+    await page.step(-1);
+    page.forget();
+    await page.step(1);
+    await page.step(-1);
+    const step = page.calls.at(-1);
+    page.$('#b').dispatchEvent(new page.window.MouseEvent('mousedown', { bubbles: true, button: 0 })); // pressed, not let go
+    await page.settle(-1, 'answer', 500);
+    // now Livewire answers any step it hears of with a full page load
+    let steps = 0;
+    page.window.addEventListener('popstate', () => (steps += 1));
+    step.fail();
+    await sleep(20);
+    await page.shows('failed /a /a covered');
+    assert.equal(steps, 0);
+    assert.deepEqual(page.problems, []);
+    page.close();
+});
+
+test('a redraw of the page under the card leaves it covered', options, async () => {
+    const page = await open();
+    await page.press('#a');
+    page.connect(false);
+    await sleep(10);
+    page.window.Alpine.morph(page.$('#content'), '<div id="content"><h1>/home</h1><p>mới</p></div>');
+    await sleep(5);
+    assert.equal(page.$('p:not([data-nvb-live])').textContent, 'mới');
+    await page.shows(FAILED_ON_HOME);
+    page.close();
+});

@@ -1,5 +1,6 @@
 // «Đang mở trang…» while a wire:navigate page is on its way (resources/js/admin-nav-loading.js):
-// `node --test tests/js/admin-nav-loading.test.mjs`.
+// `node --test tests/js/admin-nav-loading.test.mjs`. Livewire is a stand-in here; the same rules are checked
+// with the real one in admin-nav-loading-livewire.test.mjs.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -419,10 +420,11 @@ test('Escape does what «Ở lại trang này» does, but leaves menus and dialo
     dialog.setAttribute('role', 'dialog');
     $('session').append(dialog);
     escape(dialog);
+    escape(doc.body); // a drawer closes on Escape wherever the focus is: one key, one thing
     assert.equal(state(), 'failed');
+    dialog.remove();
     escape($('retry'));
     assert.equal(state(), null);
-    dialog.remove();
 });
 
 test('another link, a finished visit and a page back from the browser cache clear the failed state', async () => {
@@ -572,7 +574,7 @@ test('another page\'s request still on its way does not hold back the failure of
 
 test('a failed prefetch with nothing on its way changes nothing', async () => {
     const { win, calls } = fakeWindow();
-    livewireRequest(win, '/admin/help');
+    livewireRequest(win, '/admin/profile');
     calls[0].reject(networkError());
     await settle();
     assert.equal(root.hasAttribute('data-nav-load'), false);
@@ -595,4 +597,170 @@ test('only requests carrying X-Livewire-Navigate are page requests; fetch is wat
 test('the module watches the window\'s own fetch as it loads', () => {
     assert.notEqual(window.fetch, pageFetch);
     assert.equal(window.fetch.bsNavWatched, true);
+});
+
+// Livewire's press: a prefetch, and the navigation's own request as soon as that one fails
+function livewirePress(win, uri, opened) {
+    const get = async (onError) => {
+        try {
+            const response = await win.fetch(uri, NAV);
+            await response.text();
+            opened.push(uri);
+        } catch (error) {
+            onError(error);
+        }
+    };
+    return get(() => get(() => {}));
+}
+const words = { status: 200, text: () => Promise.resolve('<html></html>') };
+
+test('once the card shows no request opens a page any more, until the visitor asks for one', async () => {
+    const { win, calls } = fakeWindow();
+    const opened = [];
+    navigate('/admin/media');
+    livewirePress(win, '/admin/media', opened);
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    livewirePress(win, '/admin/content?section=posts', opened);
+    offline();
+    online();
+    await settle();
+    assert.equal(state(), 'failed');
+    assert.equal(calls.length, 2, 'neither page is asked for again');
+    $('stay').click();
+    calls.forEach((call) => call.resolve(words));
+    await settle();
+    assert.deepEqual(opened, []);
+
+    // a press on the link asks again, before the navigation starts
+    press($('posts'));
+    livewirePress(win, '/admin/content?section=posts', opened);
+    assert.equal(calls.length, 3);
+    calls[2].resolve(words);
+    await settle();
+    assert.deepEqual(opened, ['/admin/content?section=posts']);
+    // the other page is still refused, and comes back with a navigation to it
+    livewirePress(win, '/admin/media', opened);
+    assert.equal(calls.length, 3);
+    navigate('/admin/media');
+    livewirePress(win, '/admin/media', opened);
+    assert.equal(calls.length, 4);
+    navigated();
+});
+
+test('the page is as it was before the card when Livewire keeps it for Back', async () => {
+    await failOn('/admin/settings');
+    doc.dispatchEvent(new window.CustomEvent('livewire:navigating', { bubbles: true }));
+    assert.equal(state(), null);
+    assert.equal($('row').hasAttribute('inert'), false);
+    assert.equal(veil().getAttribute('aria-hidden'), 'true');
+    assert.equal(alertText(), '');
+
+    await failOn('/admin/settings');
+    $('stay').click();
+    assert.equal(area().getAttribute('tabindex'), '-1');
+    doc.dispatchEvent(new window.CustomEvent('livewire:navigating', { bubbles: true }));
+    assert.equal(area().hasAttribute('tabindex'), false);
+    navigated();
+});
+
+const turn = () => new Promise((r) => setImmediate(r)); // the page's own watching runs
+
+test('an open drawer stays usable and keeps the focus; the card has it once the drawer closes', async () => {
+    const page = doc.createElement('div');
+    page.innerHTML = `<h1 id="head">Chuyên mục</h1>
+      <div id="drawer"><div id="dim"></div><div id="panel" role="dialog" aria-modal="true"><button id="close">Đóng</button><a id="open">Sửa</a></div></div>
+      <div id="closed" style="display: none"><div role="dialog" aria-modal="true"><button>Đóng</button></div></div>`;
+    area().append(page);
+    $('open').tabIndex = 0;
+    $('open').focus();
+    await failOn('/admin/settings');
+    const inert = (id) => $(id).closest('[inert]') !== null;
+    assert.equal(inert('panel'), false);
+    assert.equal(inert('dim'), false, 'a tap on the dimmed page still closes the drawer');
+    assert.deepEqual([inert('head'), inert('row'), inert('closed')], [true, true, true]);
+    assert.ok(doc.activeElement === $('open'), 'the focus stays in the drawer');
+
+    $('drawer').remove();
+    await turn();
+    assert.equal(state(), 'failed');
+    assert.equal(inert('head'), true);
+    assert.ok(focused() === 'data-nvb-retry');
+
+    // a dialog that opens under the card (a session about to end, an answer to a request sent before)
+    $('closed').style.display = '';
+    await turn();
+    assert.equal(inert('closed'), false);
+    $('closed').style.display = 'none';
+    await turn();
+    assert.equal(inert('closed'), true);
+
+    $('stay').click();
+    await turn();
+    assert.equal(doc.querySelectorAll('[inert]').length, 1, 'only what was inert before');
+    page.remove();
+});
+
+test('a redraw under the card does not free the content', async () => {
+    await failOn('/admin/settings');
+    $('row').removeAttribute('inert'); // Livewire's redraw takes off what the server did not send
+    const added = doc.createElement('button');
+    area().append(added);
+    await turn();
+    assert.equal($('row').hasAttribute('inert'), true);
+    assert.equal(added.hasAttribute('inert'), true);
+    $('stay').click();
+    assert.equal(added.hasAttribute('inert'), false);
+    $('row').setAttribute('inert', '');
+    await turn();
+    assert.equal($('row').hasAttribute('inert'), true, 'nothing is watched after the card');
+    $('row').removeAttribute('inert');
+    added.remove();
+});
+
+test('a step back that fails gives the address back to the page on screen, and Livewire its note of it', async () => {
+    const heard = [];
+    const lw = (e) => {
+        const go = new window.CustomEvent('alpine:navigate', { cancelable: true, bubbles: true });
+        doc.dispatchEvent(go);
+        heard.push([e.state?.alpine?.snapshotIdx, e.state?.alpine?.documentId, go.defaultPrevented]);
+    };
+    const on = { alpine: { snapshotIdx: 'key', documentId: 7 } };
+    window.history.replaceState({}, '', '/admin/media');
+    window.history.pushState(on, '', '/admin/content');
+    window.history.back();
+    await new Promise((r) => window.addEventListener('popstate', r, { once: true }));
+    assert.equal(window.location.pathname, '/admin/media');
+    doc.dispatchEvent(new window.CustomEvent('livewire:navigate', { cancelable: true, bubbles: true, detail: { url: new window.URL(window.location.href), history: true, cached: false } }));
+    const { win, calls } = fakeWindow();
+    livewireRequest(win, '/admin/media');
+    calls[0].reject(networkError());
+    window.addEventListener('popstate', lw);
+    await settle();
+    window.removeEventListener('popstate', lw);
+    assert.equal(state(), 'failed');
+    assert.equal(window.location.pathname, '/admin/content');
+    assert.deepEqual(window.history.state, on);
+    assert.deepEqual(heard, [['none', 7, true], ['key', 7, true]], 'no navigation starts on them');
+
+    visits.length = 0;
+    $('retry').click();
+    assert.deepEqual(visits, ['https://a.test/admin/media']);
+    assert.equal(window.location.pathname, '/admin/content', 'Livewire changes it when the page is in');
+    navigated();
+});
+
+test('a page back from the browser cache puts the leave guard on again', async () => {
+    let asked = 0;
+    let go = null;
+    const off = guardLeave({ dirty: () => true, ask: (goOn) => { asked += 1; go = goOn; }, win: window, doc, navigate: (url) => window.Livewire.navigate(url) });
+    navigate('/admin/settings');
+    go();
+    const e = new window.Event('pageshow');
+    Object.defineProperty(e, 'persisted', { value: true });
+    window.dispatchEvent(e);
+    assert.equal(navigate('/admin/settings').defaultPrevented, true);
+    assert.equal(asked, 2);
+    off();
+    end();
 });

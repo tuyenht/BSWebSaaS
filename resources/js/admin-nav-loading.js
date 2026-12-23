@@ -15,11 +15,18 @@
 //
 // The page could not be fetched (connection reset, server out of reach, answer cut off, the browser went
 // offline): the layer shows «Chưa mở được trang» instead (failed), at once, also before its 0.4 s. «Thử lại»
-// opens the same page again as an ordinary visit; «Ở lại trang này» and Escape clear it. Coming back online
-// never navigates by itself. While offline Livewire would answer a failed request with a full page load,
-// which loses the page on screen for the browser's own error page: watchFetch() hands it a cancelled
-// request instead, and drops the requests still on their way when the browser goes offline.
-// `node --test tests/js/admin-nav-loading.test.mjs`.
+// opens the same page again as an ordinary visit; «Ở lại trang này» and Escape clear it. From then on nothing
+// opens a page by itself, whatever answers late:
+// - watchFetch() drops every page request still on its way when the card shows. Livewire answers a dropped
+//   prefetch by asking for that page again at once, so a page dropped is refused until the visitor opens it
+//   again (a press on its link, or a new navigation to it);
+// - Livewire is always told «cancelled», never the network's own error: while offline it would answer that
+//   with a full page load, which loses the page on screen for the browser's own error page.
+// A step back or forward to a page Livewire no longer keeps changes the address before the page is asked for.
+// When that page does not come, the address on screen is put back (goHome): the entry of the page that failed
+// becomes one of the page on screen, and «Thử lại» adds the failed page after it like any link.
+// Everything the card changed is undone before Livewire keeps the page for Back (livewire:navigating).
+// `node --test tests/js/admin-nav-loading.test.mjs`; with the real Livewire: admin-nav-loading-livewire.test.mjs.
 
 // The side menu's hover warm-up wraps the window's fetch first (it is imported, so it runs before this
 // module), so a page it serves passes through watchFetch() below like any Livewire page request.
@@ -35,15 +42,29 @@ let slowTimer = null;
 let pressed = null;
 // the page on its way (path + query, from livewire:navigate), or null when unknown
 let target = null;
-// Livewire page requests (X-Livewire-Navigate) still waiting for their answer, by page (path + query)
-const inFlight = new Map();
-// one function per page request (or its words) still waiting: calling it cancels that request for Livewire
-const pending = new Set();
+// Livewire page requests (X-Livewire-Navigate) still waiting for their whole answer: { key, drop }
+const requests = new Set();
+// the pages (path + query) whose request was dropped: not asked for again until the visitor opens them again
+const refused = new Set();
+// Livewire keeps the status of the last page answer; with an error page it answers a step through the
+// history with a full page load
+let errorPage = false;
 // the address of the page on its way, for «Thử lại», and the link that was pressed to open it (or null)
 let destination = null;
 let opener = null;
 // the parts of the content area made inert under the failed card
-let covered = [];
+const covered = new Set();
+// puts them back when the page is redrawn, or a dialog closes, under the card
+let watcher = null;
+// an open dialog keeps the focus: «Thử lại» gets it once the dialog has closed
+let focusLater = false;
+// the content area while it carries our tabindex
+let focusable = null;
+// where the page on screen lives ({ href, state }): the address now, the one before the last step through the
+// history, and, while the page of such a step is on its way, the one to go back to if it does not come
+let here = null;
+let left = null;
+let home = null;
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
 export function navLinkOf(target) {
@@ -123,23 +144,97 @@ function state() {
     return document.documentElement.getAttribute('data-nav-load');
 }
 
-// Tab must not reach what the card covers. The session notices stay usable.
-function cover() {
-    document.querySelectorAll('[data-nav-area] > *').forEach((el) => {
-        if (! el.matches('.nvb-veil, [x-data^="bsSession("]') && ! el.hasAttribute('inert')) {
-            el.setAttribute('inert', '');
-            covered.push(el);
+const DIALOG = '[role="dialog"], [role="alertdialog"]';
+
+function drawn(el) {
+    for (let x = el; x; x = x.parentElement) {
+        if (window.getComputedStyle(x).display === 'none') {
+            return false;
         }
+    }
+    return true;
+}
+
+// the dialogs and drawers open inside the content area: they stand above the layer and stay usable
+function openDialogs() {
+    return [...document.querySelectorAll('[data-nav-area] :is(' + DIALOG + ')')].filter(drawn);
+}
+
+// Neither Tab nor the pointer may reach what the card covers. The card itself, the session notices and the
+// open dialogs are all inside <main>, so no one element can be inert for the rest: the parts beside the way
+// down to them are. A redraw takes the attribute off the elements it draws, so watch() calls this again
+// after one; it only changes what is not already so. An open dialog's dimmed page (an empty box beside it)
+// still closes it.
+function cover() {
+    const keep = [...document.querySelectorAll('.nvb-veil, [data-nav-area] > [x-data^="bsSession("]'), ...openDialogs()];
+    const wanted = new Set();
+    const walk = (parent) => {
+        for (const el of parent.children) {
+            if (keep.includes(el) || el.matches('template, script, style')) {
+                continue;
+            }
+            if (keep.some((k) => el.contains(k))) {
+                walk(el);
+            } else if (! el.matches('div:empty:not([tabindex], [contenteditable])')) {
+                wanted.add(el);
+            }
+        }
+    };
+    document.querySelectorAll('[data-nav-area]').forEach(walk);
+    covered.forEach((el) => {
+        if (! wanted.has(el)) {
+            el.removeAttribute('inert');
+            covered.delete(el);
+        }
+    });
+    wanted.forEach((el) => {
+        if (! el.hasAttribute('inert')) {
+            el.setAttribute('inert', '');
+            covered.add(el);
+        }
+    });
+}
+
+// «Thử lại» gets the focus, unless a dialog is open: then once it has closed.
+function focusCard() {
+    const at = document.activeElement?.closest?.(DIALOG);
+    focusLater = Boolean(at && drawn(at)) || openDialogs().some((el) => el.getAttribute('aria-modal') === 'true');
+    if (! focusLater) {
+        document.querySelector('[data-nvb-retry]')?.focus();
+    }
+}
+
+function watch() {
+    watcher = new window.MutationObserver(() => {
+        cover();
+        if (focusLater && (document.activeElement === document.body || document.activeElement?.closest('[data-nav-area]'))) {
+            focusCard();
+        }
+        watcher.takeRecords(); // our own changes
+    });
+    document.querySelectorAll('[data-nav-area]').forEach((el) => {
+        watcher.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert', 'class', 'style', 'hidden', 'role'] });
     });
 }
 
 // Undo what the failed card changed besides the state itself.
 function unfail() {
+    watcher?.disconnect();
+    watcher = null;
+    focusLater = false;
     covered.forEach((el) => el.removeAttribute('inert'));
-    covered = [];
+    covered.clear();
     document.querySelectorAll('.nvb-veil').forEach((el) => el.setAttribute('aria-hidden', 'true'));
     document.querySelectorAll('[data-nvb-failed]').forEach((el) => {
         el.textContent = '';
+    });
+}
+
+// Nothing asked for so far may open a page any more.
+function dropRequests() {
+    [...requests].forEach((request) => {
+        refused.add(request.key);
+        request.drop();
     });
 }
 
@@ -147,6 +242,7 @@ function unfail() {
 function fail() {
     stopTimers();
     document.documentElement.setAttribute('data-nav-load', 'failed');
+    dropRequests();
     document.querySelectorAll('[data-nav-area][aria-busy]').forEach((el) => el.removeAttribute('aria-busy'));
     document.querySelectorAll('.nvb-veil').forEach((el) => el.removeAttribute('aria-hidden'));
     say('');
@@ -155,17 +251,64 @@ function fail() {
         el.textContent = el.dataset.text ?? '';
     });
     cover();
-    document.querySelector('[data-nvb-retry]')?.focus();
+    focusCard();
+    watch();
+    goHome();
 }
 
-// «Ở lại trang này»: the layer goes, the focus returns to the link that was pressed, else to the content area.
-export function stay() {
-    if (state() !== 'failed') {
+const address = () => ({ href: window.location.href, state: window.history.state });
+
+// Put the address of the page on screen back after a step through the history whose page did not come.
+// Which way that step went cannot be read in every browser, so there is no going back over it: the entry
+// the browser stands on becomes one of the page on screen.
+function goHome() {
+    if (home === null) {
         return;
     }
-    const link = opener;
-    end();
-    window.dispatchEvent(new CustomEvent('bs-nav-stay')); // the leave guards ask again (admin-leave.js)
+    const { href, state: entry } = home;
+    home = null;
+    window.history.replaceState(entry, '', href);
+    if (errorPage) {
+        return;
+    }
+    // Livewire has already noted the page of the failed step as the one on screen, and would keep this page
+    // under its name, or take another entry of that page for this one and leave it on screen under a wrong
+    // address. The note changes only when Livewire hears a step through the history, so it hears this
+    // entry's: one to a page it does not keep (sets the page's id), one to this page (sets its copy). The
+    // navigation it would start on each is stopped before anyone sees it.
+    const { documentId = Math.random(), snapshotIdx } = entry?.alpine ?? {};
+    const stop = (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    };
+    window.addEventListener('alpine:navigate', stop, true);
+    for (const idx of snapshotIdx ? ['none', snapshotIdx] : ['none']) {
+        window.dispatchEvent(new window.PopStateEvent('popstate', { state: { alpine: { snapshotIdx: idx, documentId, url: href } } }));
+    }
+    window.removeEventListener('alpine:navigate', stop, true);
+}
+
+// The address changes with the page on screen: every change is noted, since a step through the history has
+// already moved on when Livewire says that it starts.
+export function watchHistory(win) {
+    here = address();
+    for (const method of ['pushState', 'replaceState']) {
+        const original = win.history[method];
+        win.history[method] = function () {
+            const result = original.apply(this, arguments);
+            here = address();
+            return result;
+        };
+    }
+    // before Livewire's own listener
+    win.addEventListener('popstate', () => {
+        left = here;
+        here = address();
+    }, true);
+}
+
+// The focus goes to the link that was pressed when it can be seen, else to the content area.
+function giveFocus(link) {
     if (link?.isConnected && ! link.closest('[inert]') && link.getClientRects().length > 0) {
         link.focus();
         if (document.activeElement === link) {
@@ -176,16 +319,37 @@ export function stay() {
     if (area) {
         if (! area.hasAttribute('tabindex')) {
             area.setAttribute('tabindex', '-1');
-            area.addEventListener('blur', () => area.removeAttribute('tabindex'), { once: true });
+            focusable = area;
         }
         area.focus({ preventScroll: true });
     }
 }
 
-// «Thử lại»: the same page again, as an ordinary wire:navigate visit (its start clears the card).
+function unfocusable() {
+    focusable?.removeAttribute('tabindex');
+    focusable = null;
+}
+
+// «Ở lại trang này»: the layer goes, the focus returns to the link that was pressed, else to the content area.
+export function stay() {
+    if (state() !== 'failed') {
+        return;
+    }
+    const link = opener;
+    end();
+    window.dispatchEvent(new CustomEvent('bs-nav-stay')); // the leave guards ask again (admin-leave.js)
+    giveFocus(link);
+    focusable?.addEventListener('blur', unfocusable, { once: true });
+}
+
+// «Thử lại»: the same page again, as an ordinary wire:navigate visit (its start clears the card). The focus
+// leaves the button first: it is hidden next, and a leave guard gives the focus back to where it was.
 export function retry() {
     if (state() === 'failed' && destination !== null) {
-        window.Livewire?.navigate(destination);
+        const url = destination;
+        unfail();
+        giveFocus(opener);
+        window.Livewire?.navigate(url);
     }
 }
 
@@ -197,14 +361,14 @@ export function onClick(e) {
     }
 }
 
-// Escape does what «Ở lại trang này» does, unless it belongs to a menu or dialog outside the card.
+// Escape does what «Ở lại trang này» does, unless it belongs to an open dialog or a menu outside the card.
 export function onEscape(e) {
     if (e.key !== 'Escape' || e.defaultPrevented || state() !== 'failed') {
         return;
     }
     const at = e.target;
     const inContent = at === document.body || at === document.documentElement || at?.closest?.('[data-nav-area]');
-    if (inContent && ! at.closest('[role="dialog"], [role="alertdialog"]')) {
+    if (inContent && openDialogs().length === 0) {
         stay();
     }
 }
@@ -253,9 +417,38 @@ export function end() {
     say('');
 }
 
+// Livewire is about to keep the page on screen for Back and to put the new one in: it is kept as it was
+// before the layer or the card touched it.
+export function onNavigating() {
+    end();
+    unfocusable();
+    home = null;
+}
+
+// The new page is in. After a step to a place on the page of an earlier step that never came, none is: the page
+// on screen gets its address back.
+export function onNavigated() {
+    goHome();
+    end();
+}
+
 // livewire:navigate, seen on window: after every listener on the document (a leave guard) has had its say.
 export function onNavigate(e) {
     const detail = e?.detail ?? {};
+    if (! e?.defaultPrevented) {
+        // the page of an earlier step through the history is still on its way: it is given up, and a link
+        // starts from the address of the page on screen
+        if (home !== null) {
+            dropRequests();
+            if (! detail.history) {
+                goHome();
+            }
+        }
+        if (detail.history && ! detail.cached) {
+            home ??= left;
+        }
+        refused.delete(pageKey(detail.url));
+    }
     if (e?.defaultPrevented || detail.cached === true) {
         // another page is about to show, or a guard is asking in the content area: the failed card goes
         if (state() === 'failed') {
@@ -282,85 +475,33 @@ export function isNavigateRequest(input, init) {
     }
 }
 
-function count(key, step) {
-    const n = (inFlight.get(key) ?? 0) + step;
-    if (n > 0) {
-        inFlight.set(key, n);
-    } else {
-        inFlight.delete(key);
-    }
-}
-
 // Page requests still on their way for the page being opened (every page's when that page is unknown):
 // another page's prefetch never holds back a failure of this one.
 function waiting() {
-    if (target !== null) {
-        return inFlight.get(target) ?? 0;
-    }
-    let n = 0;
-    inFlight.forEach((v) => {
-        n += v;
-    });
-    return n;
+    return [...requests].some((request) => target === null || request.key === target);
 }
 
 // A page request failed. A cancelled one (a new link replaced it) says nothing. A failed prefetch makes
 // Livewire ask again at once, so wait a turn and show the card only when no request for the page being opened
 // is still on its way and the failed one was for that page.
-function failed(error, uri) {
+function failed(error, key) {
     if (error?.name === 'AbortError') {
         return;
     }
     setTimeout(() => {
-        if (state() === null || state() === 'failed' || waiting() > 0) {
-            return;
-        }
-        if (target === null || target === pageKey(uri)) {
+        if (state() !== null && state() !== 'failed' && ! waiting() && (target === null || target === key)) {
             fail();
         }
     }, 0);
 }
 
-const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 const cancelled = () => new DOMException('The page request was cancelled.', 'AbortError');
 
-// `promise`, which can also be cancelled from outside (pending); a cancelled one says nothing later.
-function cancellable(promise, uri, settled = () => {}) {
-    return new Promise((resolve, reject) => {
-        let done = false;
-        const close = () => {
-            done = true;
-            pending.delete(cancel);
-            settled();
-        };
-        const cancel = () => {
-            close();
-            reject(cancelled());
-        };
-        pending.add(cancel);
-        promise.then((value) => {
-            if (! done) {
-                close();
-                resolve(value);
-            }
-        }, (error) => {
-            if (! done) {
-                close();
-                failed(error, uri);
-                reject(offline() ? cancelled() : error);
-            }
-        });
-    });
-}
-
-// The browser went offline while a page was on its way: the card, and its requests are dropped, so that
-// none of them opens a page later on its own.
+// The browser went offline while a page was on its way: the card.
 export function onOffline() {
-    if (state() === null || state() === 'failed') {
-        return;
+    if (state() !== null && state() !== 'failed') {
+        fail();
     }
-    fail();
-    [...pending].forEach((cancel) => cancel());
 }
 
 // Watch the window's fetch for Livewire's page requests; every other request passes untouched.
@@ -370,21 +511,33 @@ export function watchFetch(win) {
         return;
     }
     const watched = function (input, init) {
-        const request = original.apply(this, arguments);
         if (! isNavigateRequest(input, init)) {
-            return request;
+            return original.apply(this, arguments);
         }
-        const uri = typeof input === 'string' || input instanceof URL ? input : input?.url;
-        const key = pageKey(uri);
-        count(key, 1);
-        return cancellable(request, uri, () => count(key, -1)).then((response) => {
-            // the page's words can still be cut off on their way
-            const text = response?.text;
-            if (typeof text === 'function') {
-                response.text = function () {
-                    return cancellable(text.call(this), uri);
-                };
-            }
+        const key = pageKey(typeof input === 'string' || input instanceof URL ? input : input?.url);
+        if (refused.has(key)) {
+            return Promise.reject(cancelled());
+        }
+        // on its way until the last of its words is in, or it fails, or it is dropped
+        const request = { key };
+        const dropped = new Promise((resolve, reject) => {
+            request.drop = () => reject(cancelled());
+        });
+        const step = (promise) => Promise.race([dropped, promise]).catch((error) => {
+            requests.delete(request);
+            failed(error, key);
+            throw cancelled();
+        });
+        requests.add(request);
+        return step(original.apply(this, arguments)).then((response) => {
+            const text = response.text;
+            response.text = function () {
+                return step(text.call(this)).then((words) => {
+                    requests.delete(request);
+                    errorPage = response.status < 200 || response.status > 299;
+                    return words;
+                });
+            };
             return response;
         });
     };
@@ -397,7 +550,22 @@ export function onPress(e) {
     const link = navLinkOf(e?.target);
     if (link) {
         pressed = link;
+        refused.delete(pageKey(link.href));
     }
+}
+
+// The browser brought the page back from its own cache: nothing is on its way, and a leave guard that had let
+// the visitor go is on again.
+export function onPageShow(e) {
+    if (! e.persisted) {
+        return;
+    }
+    if (state() !== null) {
+        dropRequests();
+        goHome();
+    }
+    end();
+    window.dispatchEvent(new CustomEvent('bs-nav-stay'));
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -409,14 +577,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
     }, true);
     watchFetch(window);
+    watchHistory(window);
     window.addEventListener('livewire:navigate', onNavigate);
-    document.addEventListener('livewire:navigated', end);
+    document.addEventListener('livewire:navigating', onNavigating);
+    document.addEventListener('livewire:navigated', onNavigated);
     window.addEventListener('offline', onOffline);
     document.addEventListener('click', onClick);
     document.addEventListener('keydown', onEscape);
-    window.addEventListener('pageshow', (e) => {
-        if (e.persisted) {
-            end();
-        }
-    });
+    window.addEventListener('pageshow', onPageShow);
 }
