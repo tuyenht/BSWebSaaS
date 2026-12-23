@@ -42,6 +42,7 @@
         "Tests\\Feature\\Admin\\AccessRequestTest": 14.62,
         "Tests\\Feature\\Admin\\AccountDevicesTest": 15.43,
         "Tests\\Feature\\Admin\\AccountEmailChangeTest": 19.1,
+        "Tests\\Feature\\Admin\\AccountLinkSameBrowserTest": 15.0,
         "Tests\\Feature\\Admin\\AccountMailPlatformOutboxTest": 32.67,
         "Tests\\Feature\\Admin\\AccountMovePhoneTest": 16.51,
         "Tests\\Feature\\Admin\\AccountPasskeysTest": 14.62,
