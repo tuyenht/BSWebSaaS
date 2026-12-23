@@ -574,7 +574,7 @@ it('names every domain an action was done on', function (string $action, array $
     $row = actRow($action, 1, ['actor_label' => 'system', 'meta' => $meta]);
 
     actScreen($reader, function (Testable $page) use ($row, $shown): void {
-        $page->assertSee($shown)->call('openDetail', $row->ulid)->assertSee($shown);
+        $page->assertSee($shown)->call('openDetail', $row->ulid)->assertSeeHtml('>'.$shown.'</dd>');
         expect($page->set('q', $shown)->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid])
             ->and($page->set('q', '["')->viewData('rows')->count())->toBe(0);
     });
@@ -582,7 +582,7 @@ it('names every domain an action was done on', function (string $action, array $
 
     // the console names them too
     $this->actingAs(actStaff('Phan Nền Tảng'));
-    Livewire::test(ConsoleIndex::class)->set('q', $shown)->assertSee($shown);
+    expect(Livewire::test(ConsoleIndex::class)->set('q', $shown)->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid]);
 })->with([
     'added' => ['tenancy.domain.attached', ['hostnames' => ['shop.example', 'www.shop.example'], 'runs' => 'shop.example', 'pointing' => 'alias'], 'shop.example, www.shop.example'],
     'removed' => ['tenancy.domain.removed', ['hostnames' => ['shop.example', 'www.shop.example']], 'shop.example, www.shop.example'],
