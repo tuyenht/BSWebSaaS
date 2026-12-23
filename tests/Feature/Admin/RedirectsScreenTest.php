@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Settings\Redirects;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -163,6 +164,20 @@ it('keeps both addresses without the default language’s code, as the storefron
 
     expect(rdStored(1, '/gioi-thieu.html'))->toMatchArray(['from' => '/gioi-thieu.html', 'to' => '/ve-chung-toi?a=1']);
 });
+
+it('takes a language’s code off as often as the storefront does', function (string $path, string $code, bool $every, string $left): void {
+    expect(RedirectRules::withoutCode($path, $code, $every))->toBe($left);
+})->with([
+    'none' => ['/cu.html', 'vi', true, '/cu.html'],
+    'a word that starts with the code' => ['/video/cu', 'vi', true, '/video/cu'],
+    'the code alone' => ['/vi', 'vi', true, '/'],
+    'with a query' => ['/vi?a=1', 'vi', true, '/?a=1'],
+    'with an anchor' => ['/VI#x', 'vi', true, '/#x'],
+    'several' => ['/vi/vi//vi/cu', 'vi', true, '/cu'],
+    'only the first one' => ['/en/en/old', 'en', false, '/en/old'],
+    'never another host' => ['/vi//evil.example/x', 'vi', true, '/evil.example/x'],
+    'nothing at all' => ['', 'vi', true, ''],
+]);
 
 it('says what is wrong with each field, as it is left and on save', function (string $from, string $to, string $field, string $message): void {
     $admin = blockLibraryUser(1, 'admin');

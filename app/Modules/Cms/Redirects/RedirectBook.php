@@ -543,13 +543,7 @@ final class RedirectBook
             return $this->sitePath('//'.$value, $locale, $hosts);
         }
 
-        $value = '/'.ltrim($value, '/');
-        $prefix = '/'.$locale;
-        if (strcasecmp($value, $prefix) === 0) {
-            $value = '/';
-        } elseif (str_starts_with(strtolower($value), $prefix.'/')) {
-            $value = substr($value, strlen($prefix));
-        }
+        $value = RedirectRules::withoutCode('/'.ltrim($value, '/'), $locale, every: $locale === $this->locales->default());
 
         return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
     }

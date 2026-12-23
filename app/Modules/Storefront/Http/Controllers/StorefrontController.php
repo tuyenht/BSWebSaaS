@@ -114,8 +114,8 @@ final readonly class StorefrontController
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
         // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
-        while ($redirectTo !== null) {
-            [$locale, $path, $redirectTo] = $this->localeContext($redirectTo, $default);
+        if ($redirectTo !== null) {
+            [$locale, $path] = $this->localeContext(RedirectRules::withoutCode($requestPath, $default, every: true), $default);
         }
 
         // Render the page chrome (form block submit button, validation hints, 404) in the resolved
@@ -311,12 +311,9 @@ final readonly class StorefrontController
         }
         if (SafeLink::isSitePath($redirect->to_path)) {
             if ($locale === $this->locale->default()) {
-                $next = strtolower((string) preg_replace('/[?#].*\z/s', '', $redirect->to_path));
-                while ($next !== null) {
-                    if (rtrim($next, '/') === rtrim($redirect->from_path, '/')) {
-                        return null;
-                    }
-                    $next = $this->localeContext($next, $locale)[2];
+                $target = strtolower((string) preg_replace('/[?#].*\z/s', '', $redirect->to_path));
+                if (rtrim(RedirectRules::withoutCode($target, $locale, every: true), '/') === rtrim($redirect->from_path, '/')) {
+                    return null;
                 }
             }
 

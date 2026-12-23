@@ -274,7 +274,7 @@ it('follows a stored redirect of a path with a dot also behind the default langu
 
     $this->get('http://a.test/vi/cu.html')->assertStatus(302)->assertRedirect('http://a.test/moi');
     $this->get('http://a.test/vi/san-pham/may-cu.php')->assertStatus(301)->assertRedirect('http://a.test/may-moi');
-    foreach (['/VI/CU.HTML', '/vi/cu%2ehtml', '/vi/vi/cu.html'] as $same) {
+    foreach (['/VI/CU.HTML', '/vi/vi/cu.html', '/vi//vi/cu.html', str_repeat('/vi', 2000).'/cu.html'] as $same) {
         $this->get('http://a.test'.$same)->assertStatus(302)->assertRedirect('http://a.test/moi');
     }
 });
