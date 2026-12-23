@@ -42,7 +42,7 @@ use Throwable;
  * (301), which browsers remember, must lead to a page that is live now; a temporary one (302) may wait
  * for its page. An old address that is told apart by its query is refused, since a redirect knows the
  * path only, one that is a live page here is left out as not needed (the page would answer first), and
- * one that starts with a language the storefront takes off before it looks is refused.
+ * one the storefront opens as another language's («/en/about» in the default language) is refused.
  *
  * Two lists for one website run one after the other (RedirectImport::takeTurn, before anything is read).
  *
