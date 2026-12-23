@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
@@ -127,15 +128,17 @@ final class EmailChange
         $full = array_filter($caps, static fn (array $cap): bool => RateLimiter::tooManyAttempts(...$cap));
         if ($full === []) {
             // Counted BEFORE the mail, and the count itself decides: of two presses at the same moment
-            // only the one within the number mails. A refused press gives back what it counted.
+            // only the one within the number mails. The first number that is used up refuses the press, which
+            // gives back what it counted and counts nowhere else: two presses never refuse each other.
+            $counted = [];
             foreach ($caps as $cap => [$key, $max]) {
+                $counted[] = $key;
                 if (RateLimiter::hit($key, 3600) > $max) {
                     $full[$cap] = [$key, $max];
-                }
-            }
-            if ($full !== []) {
-                foreach ($caps as [$key]) {
-                    RateLimiter::decrement($key, 3600);
+                    foreach ($counted as $taken) {
+                        LimiterGiveBack::apply($taken, 1);
+                    }
+                    break;
                 }
             }
         }
