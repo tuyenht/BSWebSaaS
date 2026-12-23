@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
@@ -640,6 +641,7 @@ it('makes no first version of a page above a scheduled one the member may not pu
     $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
 
     app(Tenancy::class)->enter(1, function () use ($writer, $when): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
         artEnglish();
         SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
         $page = artPage($writer);
@@ -660,7 +662,10 @@ it('makes no first version of a page above a scheduled one the member may not pu
         $c = artOpen($writer, $page);
         if ($when === 'before the AI is called') {
             $schedule();
-            expect(artReturned($c->call('aiTranslatePlan', ['en'], false))['message'])->toBe($why);
+            expect(artReturned($c->call('aiTranslatePlan', ['en'], false))['message'])->toBe($why)
+                ->and(artReturned($c->call('aiTranslatePlan', ['ja', 'en'], false))['message'])->toBe(LangBar::name('en').': '.$why)
+                // the page under it is not in Japanese: that version may be made
+                ->and(artReturned($c->call('aiTranslatePlan', ['ja'], false))['ok'])->toBeTrue();
         }
         $c->call('aiTranslate', 'en');
         expect(artReturned($c)['ok'])->toBeFalse()

@@ -135,9 +135,15 @@ final readonly class EntryAiItem implements AiTranslatable
             return Cast::string(__('entries.err_'.$lock));
         }
         // a first version makes the page's link in that language, part of the address of the pages under it
-        $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, array_fill_keys($codes, null));
+        foreach ($codes as $code) {
+            $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
+            if ($below !== null) {
+                // of several languages asked for at once, the one that is held is named: the others can be made alone
+                return (count($codes) > 1 ? LangBar::name($code).': ' : '').ScheduledSubPages::sentence($below);
+            }
+        }
 
-        return $below === null ? null : ScheduledSubPages::sentence($below);
+        return null;
     }
 
     public function replaceRefusal(string $to): ?string
