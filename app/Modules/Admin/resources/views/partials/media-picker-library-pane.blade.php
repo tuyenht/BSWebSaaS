@@ -302,9 +302,9 @@
                     <div class="flex items-center gap-3 px-2.5 py-[7px] text-[11px] font-semibold uppercase tracking-[.03em] text-body-muted">
                         <span class="w-[22px]"></span><span class="w-[42px]"></span>
                         <span class="flex-1">{{ __('media.picker_col_name') }}</span>
-                        <span class="w-[100px]">{{ __('media.picker_col_dims') }}</span>
-                        <span class="w-[70px]">{{ __('media.picker_col_size') }}</span>
-                        <span class="w-[52px]">{{ __('media.picker_col_type') }}</span>
+                        <span class="w-[100px] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_dims') }}</span>
+                        <span class="w-[70px] shrink-0">{{ __('media.picker_col_size') }}</span>
+                        <span class="w-[52px] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_type') }}</span>
                     </div>
                     <div wire:key="mp-list" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
                     <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_list_label') }}" class="flex flex-col gap-0.5">
@@ -336,15 +336,16 @@
                                 @endif
                             </span>
                             <span class="min-w-0 flex-1 truncate text-[13px] text-body-text">{{ $m->original_filename }}</span>
-                            <span class="w-[100px] text-[12.5px] text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
-                            <span class="w-[70px] text-[12.5px] text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
-                            <span class="w-[52px]"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-[10px] font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
+                            <span class="w-[100px] shrink-0 whitespace-nowrap text-[12.5px] max-[599.98px]:hidden text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
+                            <span class="w-[70px] shrink-0 whitespace-nowrap text-[12.5px] text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
+                            <span class="w-[52px] shrink-0 whitespace-nowrap max-[599.98px]:hidden"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-[10px] font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
                             {{-- the ⓘ's place (none in the Trash): the button itself is in the layer beside the listbox --}}
                             <span class="size-control-row shrink-0"></span>
                         </div>
                     @endforeach
                     </div>
-                        {{-- As the grid's: beside the listbox, one equal share per row. --}}
+                        {{-- As the grid's: beside the listbox, one equal share per row. Every cell of a row stays on one
+                             line, so all rows are as high as the thumbnail and each button is on its own row. --}}
                         @unless ($pickerTrash)
                             <div class="pointer-events-none absolute inset-0 flex flex-col gap-0.5">
                                 @foreach ($mp['page'] as $m)

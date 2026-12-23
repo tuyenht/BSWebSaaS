@@ -130,15 +130,26 @@ final readonly class MediaStorage
 
     /**
      * The refusal of a file of $size bytes for want of room (storage_full): while the website still
-     * has some space, its sentence names the file's size and the space left; with none left it says
-     * the storage is used up.
+     * has some space, its sentence names the file's size and the space left, the size rounded up and
+     * the space down, so two close numbers never read the same. Less than one kilobyte left counts as
+     * used up; so does room freed since the refusal, which two numbers would contradict.
      */
     public function refusal(int $size): MediaRejectedException
     {
         $usage = $this->usage();
         $left = $usage['limit'] - $usage['used'];
 
-        return new MediaRejectedException('storage_full', $left > 0 ? ['size' => Bytes::size($size), 'left' => Bytes::size($left)] : []);
+        return new MediaRejectedException('storage_full', $left >= 1024 && $left < $size
+            ? ['size' => Bytes::size(self::shown($size, up: true)), 'left' => Bytes::size(self::shown($left, up: false))]
+            : []);
+    }
+
+    /** $bytes moved to a step Bytes::size() writes: a tenth of a megabyte, or a kilobyte below one. */
+    private static function shown(int $bytes, bool $up): int
+    {
+        $step = $bytes >= 1048576 ? 104857.6 : 1024.0;
+
+        return (int) round(($up ? ceil($bytes / $step) : floor($bytes / $step)) * $step);
     }
 
     /** $bytes went into the Trash. */

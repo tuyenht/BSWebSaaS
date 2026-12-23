@@ -787,15 +787,15 @@ describe('the storage ceiling', function (): void {
     it('refuses a larger file that does not fit, and changes nothing', function (): void {
         $old = rplPng(1, 1);
         $media = rplFile('may.png', $old);
-        rplCap(1048576 - strlen($old) - 10);
+        rplCap(1048576 - strlen($old) - 2048);
         $before = rplRow($media);
         $total = rplTotal();
 
         // some room is left, only not enough: the sentence names the file and the room
         rplReplace(rplUser(), $media, rplStage(rplPng(2, 2, str_repeat('x', 5000))))->assertSet('toastTone', 'error')
-            ->assertSet('toast', __('media.err_quota_left', ['size' => Bytes::size(strlen(rplPng(2, 2, str_repeat('x', 5000)))), 'left' => Bytes::size(10)]));
+            ->assertSet('toast', __('media.err_quota_left', ['size' => Bytes::size(strlen(rplPng(2, 2, str_repeat('x', 5000)))), 'left' => Bytes::size(2048)]));
 
-        expect($total)->toBe(1048576 - 10);
+        expect($total)->toBe(1048576 - 2048);
         rplExpectUntouched($media, $before, $total, $old);
     });
 
@@ -1174,7 +1174,7 @@ describe('the drawer', function (): void {
         config(['media.storage_enforce' => true]);
         app(Tenancy::class)->enter(1, function () use ($user, $media): void {
             SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 1]);
-            app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - 4096);
+            app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - 4096 - strlen(rplPng(1, 1)));
 
             rplOpen($user, $media)->call('replaceFailed', 'storage_full', 2 * 1048576)
                 ->assertSet('toast', __('media.err_quota_left', ['size' => Bytes::size(2 * 1048576), 'left' => Bytes::size(4096)]));

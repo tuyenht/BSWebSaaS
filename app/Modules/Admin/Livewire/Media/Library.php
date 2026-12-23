@@ -956,9 +956,10 @@ final class Library extends Component
         $this->trashGo = 0;
         $this->trashGoUsed = false;
         $this->trashPlaces = 0;
+        $num = static fn (int $n): string => number_format($n, 0, ',', '.'); // as the question wrote them
         $this->say($places > 0
-            ? trans_choice('media.lib.trashed_places', $places, ['n' => $rows->count(), 'places' => $places])
-            : __('media.lib.trashed', ['n' => $rows->count()]));
+            ? trans_choice('media.lib.trashed_places', $places, ['n' => $num($rows->count()), 'places' => $num($places)])
+            : __('media.lib.trashed', ['n' => $num($rows->count())]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
     }
 
