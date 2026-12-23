@@ -101,7 +101,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         Event::listen(PublicSiteChanged::class, [PurgeOnPublicChange::class, 'site']);
         Event::listen(PlanGrantsChanged::class, [PurgeOnPublicChange::class, 'plan']);
         Event::listen(DomainNeedsAttention::class, [PurgeOnPublicChange::class, 'domain']);
-        Event::listen(PublicSiteChanged::class, [IndexNowNotices::class, 'site']);
-        Event::listen(DomainNeedsAttention::class, [IndexNowNotices::class, 'domain']);
+        // Per-request service: taken from the request's own application when the event fires.
+        Event::listen(static fn (PublicSiteChanged $event) => app(IndexNowNotices::class)->site($event));
+        Event::listen(static fn (DomainNeedsAttention $event) => app(IndexNowNotices::class)->domain($event));
     }
 }
