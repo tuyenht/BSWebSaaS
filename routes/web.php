@@ -93,6 +93,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
+use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
@@ -106,9 +107,11 @@ use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
+use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\IndexNow\IndexNowKey;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
@@ -684,7 +687,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -707,6 +710,15 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
     return response($seo->robotsTxt($sitemap), 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+
+// The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
+// public language under its prefix, like the search page's addresses. Before the IndexNow key's route,
+// whose pattern is any name ending in .txt.
+Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -742,7 +754,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
@@ -770,5 +782,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

@@ -25,6 +25,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Storefront\Search\SearchHit;
@@ -108,6 +109,10 @@ final readonly class StorefrontController
         [$locale, $path, $redirectTo] = $this->localeContext($requestPath, $default);
 
         if ($redirectTo !== null) {
+            $markdown = $dotted ? $this->markdownAddress($request, $redirectTo, $locale) : null;
+            if ($markdown !== null) {
+                return redirect()->to($markdown, 301);
+            }
             // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
             if ($dotted) {
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
@@ -128,6 +133,11 @@ final readonly class StorefrontController
             }
 
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, routes: false) : null;
+            // …and `/page.md`, the address many AI tools try for a page's Markdown, leads to that reading.
+            $markdown = $moved === null ? $this->markdownAddress($request, $path, $locale) : null;
+            if ($markdown !== null) {
+                return redirect()->to($markdown, 301);
+            }
             if ($moved === null) {
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
             }
@@ -245,6 +255,22 @@ final readonly class StorefrontController
         $request->attributes->set(self::NOT_FOUND_LOCALE, $locale);
 
         abort(404);
+    }
+
+    /**
+     * Where `/page.md` leads: the page's own address on this website with `?format=markdown` (`/index.md`
+     * is the home page), its list position kept; null for any path that is not plain page words ending in
+     * `.md`. $path is the content path of $locale, unprefixed.
+     */
+    private function markdownAddress(Request $request, string $path, string $locale): ?string
+    {
+        if (preg_match('#\A((?:/[\pL\pN]+(?:-+[\pL\pN]+)*)+)\.md\z#u', rawurldecode($path), $match) !== 1) {
+            return null;
+        }
+        $page = $match[1] === '/index' ? '/' : implode('/', array_map(rawurlencode(...), explode('/', $match[1])));
+        $position = array_filter($request->only(['page', 'sau']), is_string(...));
+
+        return PageFormat::url($this->paths->publicUrl($page, $locale).($position === [] ? '' : '?'.http_build_query($position)), PageFormat::MARKDOWN);
     }
 
     /**

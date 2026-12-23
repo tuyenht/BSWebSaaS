@@ -17,6 +17,8 @@ use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -159,6 +161,92 @@ final readonly class SitemapRoutes
             ->toBase()
             ->get(['routes.path', 'routes.locale', 'routes.id'])
             ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'locale' => Cast::string($row->locale), 'id' => Cast::int($row->id)])
+            ->all());
+    }
+
+    /**
+     * The website's information pages in $locale with their titles: the home page, then the shortest
+     * addresses first. At most $limit; the same rules as the sitemap's, and none past its end time.
+     *
+     * @return list<array{path: string, title: string}>
+     */
+    public function pages(string $locale, int $limit): array
+    {
+        return $this->titled($this->visibleEntries('page', $locale)->orderByRaw('length(routes.path), routes.path')->limit($limit), 'words.title');
+    }
+
+    /**
+     * The newest posts in $locale with their titles, read along the index of the news lists.
+     *
+     * @return list<array{path: string, title: string}>
+     */
+    public function newestPosts(string $locale, int $limit): array
+    {
+        return $this->titled($this->visibleEntries('post', $locale)->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit($limit), 'words.title');
+    }
+
+    /**
+     * The newest products in $locale with their names, read along the index of the product lists.
+     *
+     * @return list<array{path: string, title: string}>
+     */
+    public function newestProducts(string $locale, int $limit): array
+    {
+        $products = Product::query()
+            ->where('products.status', 'published')
+            ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
+            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'products.site_id')->on('routes.product_id', '=', 'products.id')->where('routes.locale', $locale))
+            ->join('product_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'products.site_id')->on('words.product_id', '=', 'products.id')->where('words.locale', $locale))
+            ->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')
+            ->limit($limit);
+
+        return $this->titled($products, 'words.name');
+    }
+
+    /**
+     * The website's categories in $locale with their names, the top ones first; tags are left out.
+     *
+     * @return list<array{path: string, title: string}>
+     */
+    public function categories(string $locale, int $limit): array
+    {
+        $categories = Taxonomy::query()
+            ->where('taxonomies.vocabulary', '!=', Taxonomy::TAG)
+            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'taxonomies.site_id')->on('routes.taxonomy_id', '=', 'taxonomies.id')->where('routes.locale', $locale))
+            ->join('taxonomy_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'taxonomies.site_id')->on('words.taxonomy_id', '=', 'taxonomies.id')->where('words.locale', $locale))
+            ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')
+            ->limit($limit);
+
+        return $this->titled($categories, 'words.name');
+    }
+
+    /**
+     * Entries of $type a visitor can open in $locale, joined to their address and their words there.
+     *
+     * @return Builder<Entry>
+     */
+    private function visibleEntries(string $type, string $locale): Builder
+    {
+        return Entry::query()
+            ->where('entries.type', $type)
+            ->where('entries.status', 'published')
+            ->whereNotIn('entries.ulid', $this->thankYou->all())
+            ->where(fn (Builder $query) => $query->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()))
+            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'entries.site_id')->on('routes.entry_id', '=', 'entries.id')->where('routes.locale', $locale))
+            ->join('entry_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'entries.site_id')->on('words.entry_id', '=', 'entries.id')->where('words.locale', $locale)->where('words.status', 'published'));
+    }
+
+    /**
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  literal-string  $title
+     * @return list<array{path: string, title: string}>
+     */
+    private function titled(Builder $query, string $title): array
+    {
+        return array_values($query->toBase()->select(['routes.path', $title.' as title'])->get()
+            ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'title' => Cast::string($row->title)])
             ->all());
     }
 

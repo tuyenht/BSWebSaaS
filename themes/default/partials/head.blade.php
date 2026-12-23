@@ -19,6 +19,8 @@
     or alternates either), and opens every link outside the preview frame (<base target="_blank">). The page
     builder's preview frame (BuilderPreview) also names its nonce (<meta name="bs-pb">), which the frame's
     script repeats in every message to the editor; nothing else prints it.
+    A page that AI tools may read names its Markdown reading and the website's llms.txt (PageReadings);
+    every other page prints neither line.
 --}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -94,6 +96,10 @@
 @endif
 @if (! empty($canonical))
     <link rel="canonical" href="{{ $canonical }}">
+@endif
+@if (($sfReadings = \App\Modules\Storefront\Markdown\PageReadings::of($canonical ?? null, $robots ?? null, $lang ?? null, ! empty($preview) || ! empty($notFound))) !== null)
+    <link rel="alternate" type="text/markdown" title="Markdown" href="{{ $sfReadings['markdown'] }}">
+    <link rel="describedby" type="text/plain" title="llms.txt" href="{{ $sfReadings['index'] }}">
 @endif
 
 {{-- Open Graph — title/description/type/url/locale/image. A 404 page and a preview have nothing to share or describe. --}}
