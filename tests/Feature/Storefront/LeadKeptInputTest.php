@@ -58,6 +58,10 @@ it('keeps an answer that is too long up to twice its field\'s length, by letters
     expect($old['name'])->toBe(str_repeat('ễ', 60))
         ->and(mb_strlen($old['note']))->toBe(10_000)
         ->and(mb_strlen($old['qty']))->toBe(510);
+
+    // bytes that are no text are cut the same way
+    keptSend(['name' => str_repeat("\xff", 30_000)])->assertSessionHasErrors('name');
+    expect(strlen(session('_old_input')['name']))->toBeLessThanOrEqual(80);
 });
 
 it('keeps the original contact fields of a form with no field of its own', function (): void {
@@ -119,6 +123,19 @@ it('stops keeping what was typed past thirty sends a minute from one address, ov
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'note' => 'Nơi khác']);
 });
 
+it('counts senders whose address is unknown together, website by website', function (): void {
+    config(['tenancy.base_domains' => ['platform.test'], 'tenancy.primary_base' => 'platform.test', 'services.cloudflare.edge_ranges' => ['198.51.100.0/24']]);
+    foreach (range(1, 30) as $i) {
+        keptSend(['name' => '', 'note' => 'Lần '.$i], ip: '198.51.100.'.$i);
+    }
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'note' => 'Lần 30']);
+
+    keptSend(['name' => '', 'note' => 'Lần 31'], ip: '198.51.100.99')->assertSessionHasErrors('name');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia']);
+    keptSend(['name' => '', 'note' => 'Địa chỉ rõ'])->assertSessionHasErrors('name');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'note' => 'Địa chỉ rõ']);
+});
+
 it('keeps the same answers when the form took too many sends', function (): void {
     foreach (range(1, 20) as $i) {
         keptSend(['name' => 'Khách '.$i]);
@@ -135,6 +152,9 @@ it('reads a JSON body whole and keeps only the form\'s own answers of it', funct
     $json(['name' => 'Khách A', 'need' => ['lạ'], 'x' => 'thừa', '_error_bag' => 'khac'])->assertRedirect('http://a.test/bao-gia')->assertSessionHasErrors('need.0');
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'name' => 'Khách A', 'need' => []])
         ->and(session('errors')->getBags())->toHaveKeys(['default'])->not->toHaveKey('khac');
+
+    $json(['name' => 12, 'note' => true])->assertSessionHasErrors(['name', 'note']);
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'name' => '12', 'note' => '1']);
 
     // the honeypot of the body is still read
     $json(['name' => 'Máy', 'company_website' => 'https://spam.test'])->assertSessionHasNoErrors();

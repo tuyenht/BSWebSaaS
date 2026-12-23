@@ -8,6 +8,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
@@ -345,12 +346,17 @@ final class StoreLeadRequest extends FormRequest
     }
 
     /**
-     * Whether this send is within MAX_KEPT for its address; every send counts, before it is read. Visitors behind
-     * a customer's own Cloudflare share its address here: past the bound they lose only the refill.
+     * Whether this send is within MAX_KEPT for its address; every send counts, before it is read. Visitors whose
+     * address is unknown (a customer domain behind the customer's own Cloudflare) share one count per website, as
+     * in the controller: past the bound they lose only the refill.
      */
     private function mayKeep(): bool
     {
-        return RateLimiter::hit('lead-kept:'.ClientAddress::bucket((string) $this->ip()), 60) <= self::MAX_KEPT;
+        $address = (string) $this->ip();
+        $unknown = ! TurnstileHosts::covers($this->getHost()) && ClientAddress::isCloudflareEdge($address);
+        $sender = $unknown ? 'site-'.Cast::int($this->leadForm()?->site_id) : ClientAddress::bucket($address);
+
+        return RateLimiter::hit('lead-kept:'.$sender, 60) <= self::MAX_KEPT;
     }
 
     /** Whether the form has no input field rows (at most its consent box), so it takes the original contact fields. */
