@@ -405,6 +405,68 @@ test('only the page asked for last may open: the late answer of an older one say
     page.close();
 });
 
+test('Back to the kept copy of a page whose link is on its way: no late answer opens it again', options, async () => {
+    const page = await open();
+    await page.visit('#old');
+    await page.visit('#a');
+    await page.press('#old');
+    const { asked, window } = page;
+    const before = asked().length;
+    await page.step(-1);
+    await page.shows(' /old /old usable');
+    page.$('#words').value = 'chữ chưa lưu';
+    const entry = window.history.state.bsNav;
+    assert.equal(asked().length, before, 'Livewire\'s second request is refused');
+    page.calls.forEach((call) => call.answer());
+    await sleep(20);
+    await page.shows(' /old /old usable');
+    assert.equal(page.$('#words').value, 'chữ chưa lưu');
+    assert.equal(window.history.state.bsNav, entry);
+    assert.deepEqual(page.problems, []);
+    page.close();
+});
+
+test('Back pressed just as a step back fails: no entry loses its address', options, async () => {
+    const page = await open();
+    await page.visit('#old');
+    await page.visit('#a');
+    await page.step(-1);
+    page.forget();
+    await page.step(1);
+    await page.step(-1);
+    await page.shows('busy /old /a usable');
+    const { history } = page.window;
+    history.go = (steps) => {
+        delete history.go;
+        history.go(-1); // the visitor's, on its way when ours starts
+        history.go(steps);
+    };
+    await page.settle(-1, 'fail');
+    await sleep(50);
+    await page.shows('failed /a /a covered');
+    await page.press('[data-nvb-stay]');
+    assert.deepEqual(page.problems, []);
+    const seen = [];
+    for (let i = 0; i < 2; i++) {
+        const moved = new Promise((resolve) => page.window.addEventListener('popstate', resolve, { once: true, capture: true }));
+        page.window.history.go(-1);
+        await moved;
+        seen.push(page.window.location.pathname);
+    }
+    assert.deepEqual(seen, ['/old', '/home']);
+    page.close();
+});
+
+test('entries of two series are never taken for neighbours', options, async () => {
+    const [one, two] = [await open(), await open()];
+    await one.visit('#a');
+    await two.visit('#a');
+    const distance = Math.abs(one.window.history.state.bsNav - two.window.history.state.bsNav);
+    assert.ok(distance >= 1000, String(distance));
+    one.close();
+    two.close();
+});
+
 test('a step out of the page builder that fails: the address does not name a builder that has closed', options, async () => {
     for (const closes of [true, false]) {
         const page = await open();

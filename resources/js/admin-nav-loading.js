@@ -73,6 +73,8 @@ let home = null;
 // the timer of a way back that has started and not arrived yet, and the address of a link pressed meanwhile
 let returning = null;
 let held = null;
+// that way back: how many entries it goes, and the number of the entry it ends on
+let way = null;
 const RETURN_MS = 1000;
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
@@ -265,9 +267,28 @@ function goHome() {
     const steps = home.state?.bsNav - window.history.state?.bsNav;
     if (steps !== 0 && Math.abs(steps) < 1000) {
         returning = setTimeout(arrive, RETURN_MS); // should the browser never say that it is there
-        window.history.go(steps);
+        goBy(steps);
     } else {
         settleHome();
+    }
+}
+
+function goBy(steps) {
+    way = { steps, to: window.history.state.bsNav + steps };
+    window.history.go(steps);
+}
+
+// A step seen while our way back is on its way. The visitor's own, pressed just before it, comes first and
+// moves its end by as much: the way back is then finished from there, so that no other entry is taken for ours.
+function onTheWay() {
+    const at = window.history.state?.bsNav;
+    const rest = home?.state?.bsNav - at;
+    if (at !== way.to && Math.abs(at - way.to) < 1000) {
+        way.to = at + way.steps;
+    } else if (rest !== 0 && Math.abs(rest) < 1000) {
+        goBy(rest);
+    } else {
+        arrive();
     }
 }
 
@@ -333,7 +354,7 @@ export function watchHistory(win) {
     win.addEventListener('popstate', (e) => {
         if (returning !== null) {
             e.stopImmediatePropagation(); // our own way back: Livewire would open its copy of the page
-            arrive();
+            onTheWay();
             return;
         }
         left = here;
@@ -493,7 +514,9 @@ export function onNavigate(e) {
         } else if (! detail.cached) {
             home ??= left;
         }
-        refused.delete(key);
+        if (detail.cached !== true) {
+            refused.delete(key); // a kept copy needs no request: one still coming for this page would replace it
+        }
     }
     if (e?.defaultPrevented || detail.cached === true) {
         // another page is about to show, or a guard is asking in the content area: the failed card goes
