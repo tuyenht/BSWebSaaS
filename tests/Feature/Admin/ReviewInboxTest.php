@@ -263,7 +263,7 @@ it('says plainly when there is nothing to review', function (): void {
             ->assertSee(__('admin.inbox.see_queue'))
             ->assertSeeHtml("wire:click=\"setTab('queue')\"")
             ->set('search', 'không có bài này')
-            ->assertSee(__('admin.inbox.no_match'))
+            ->assertSee([__('admin.inbox.no_match'), __('admin.inbox.empty_pick_title')])
             ->assertDontSee(__('admin.inbox.see_queue'));
     });
 });
@@ -1094,7 +1094,7 @@ it('opens the first post by itself, covers the screen below the two-pane width o
 
         // A tab change starts again from the top of the new list, with the list showing.
         $inbox->call('open', $a->ulid)->call('setTab', 'mine')->assertSet('detail', false)->assertSet('current', null)
-            ->assertSee(__('admin.inbox.empty_pick_title'));
+            ->assertSeeHtml('data-inbox-empty')->assertDontSee(__('admin.inbox.empty_pick_title'));
     });
 });
 

@@ -160,7 +160,18 @@
          neither a tab, a filter nor a failed queue read narrows or hides it --}}
     <livewire:admin.entries.review-changes wire:key="inbox-changes" />
 
-    @unless ($loadFailed)
+    @if (! $loadFailed && $rows === [] && $search === '' && $sectionFilter === '')
+        {{-- «Trống» (board 17): one card in place of the list and the reader --}}
+        <x-bs-admin::card wire:loading.delay.remove wire:target="{{ $reloads }}" data-inbox-empty>
+            <div class="flex flex-col items-center gap-3 px-2 py-4 text-center">
+                <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
+                <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
+                <p class="max-w-[520px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
+                {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
+                <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
+            </div>
+        </x-bs-admin::card>
+    @elseif (! $loadFailed)
     <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.remove wire:target="{{ $reloads }}">
         {{-- LEFT: the queue --}}
         <x-bs-admin::card class="{{ $reader !== null && $detail ? 'hidden lg:block' : '' }}">
@@ -211,17 +222,9 @@
 
             @if ($rows === [])
                 <div class="flex flex-col items-center gap-3 px-4 py-7 text-center">
-                    @if ($search !== '' || $sectionFilter !== '')
-                        <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
-                        <p class="max-w-[280px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.no_match') }}</p>
-                        <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
-                    @else
-                        <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
-                        <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
-                        <p class="max-w-[520px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
-                        {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
-                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
-                    @endif
+                    <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
+                    <p class="max-w-[280px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.no_match') }}</p>
+                    <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
                 </div>
             @else
                 <ul class="-mx-4 divide-y divide-border-soft" data-guide="rows">
@@ -627,7 +630,7 @@
             </div>
         @endif
     </div>
-    @endunless
+    @endif
 
     {{-- The reason dialog (board 17 .sp-modal): the post, what the move does, «Lý do *», «Giao cho».
          Focus starts on «Hủy» and goes back to the button that opened it; Esc and the backdrop close it.

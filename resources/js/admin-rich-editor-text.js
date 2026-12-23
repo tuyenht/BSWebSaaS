@@ -90,8 +90,29 @@ export function quoteOf(node, body) {
     return at && at !== body && body.contains(at) ? at : null;
 }
 
-// Whether a quote holds paragraphs of its own, which stay as they are once the quote around them goes;
-// a quote of bare text has to become a paragraph instead.
-export function unquotes(quote) {
-    return [...quote.childNodes].every((n) => (n.nodeType === 3 ? n.textContent.trim() === '' : /^(P|H[1-6]|UL|OL|TABLE|FIGURE|PRE|DIV)$/.test(n.nodeName))) && quote.children.length > 0;
+const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|IFRAME|OL|P|PRE|SECTION|TABLE|UL|VIDEO)$/;
+
+// Take the quote away and keep what it held: its paragraphs, lists and tables stay as they are, text that
+// stood in it bare becomes a paragraph. The text nodes are moved, never copied, so a caret in them holds.
+export function unquote(quote) {
+    const doc = quote.ownerDocument;
+    const out = [];
+    let run = null;
+    for (const n of [...quote.childNodes]) {
+        if (BLOCK.test(n.nodeName)) {
+            run = null;
+            out.push(n);
+        } else if (run || n.nodeType !== 3 || n.textContent.trim() !== '') {
+            if (!run) {
+                run = doc.createElement('p');
+                out.push(run);
+            }
+            run.append(n);
+        }
+    }
+    if (out.length === 0) {
+        out.push(doc.createElement('p'));
+        out[0].append(doc.createElement('br'));
+    }
+    quote.replaceWith(...out);
 }

@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquotes } from '../../resources/js/admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -78,10 +78,25 @@ test('a quote is found from the text inside it, and only inside the writing area
     assert.equal(quoteOf(null, body), null);
 });
 
-test('a quote of paragraphs is unwrapped, a quote of bare text becomes a paragraph', async () => {
+test('a quote goes and all it held stays, bare text as a paragraph', async () => {
     const { JSDOM } = await import('jsdom');
-    const quote = (html) => new JSDOM(`<blockquote>${html}</blockquote>`).window.document.querySelector('blockquote');
-    assert.equal(unquotes(quote('<p>a</p>\n<p>b</p>')), true);
-    assert.equal(unquotes(quote('a <b>b</b>')), false);
-    assert.equal(unquotes(quote('')), false);
+    const after = (html) => {
+        const { body } = new JSDOM(`<body><blockquote>${html}</blockquote></body>`).window.document;
+        unquote(body.firstChild);
+
+        return body.innerHTML;
+    };
+    assert.equal(after('<p>a</p><p>b</p>'), '<p>a</p><p>b</p>');
+    assert.equal(after('a <b>b</b>'), '<p>a <b>b</b></p>');
+    assert.equal(after('a<p>b</p> c<hr>'), '<p>a</p><p>b</p><p> c</p><hr>');
+    assert.equal(after('<p>a</p><blockquote><p>b</p></blockquote>'), '<p>a</p><blockquote><p>b</p></blockquote>');
+    assert.equal(after(''), '<p><br></p>');
+});
+
+test('the text of a quote is moved out of it, not copied', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { body } = new JSDOM('<body><blockquote>a <b>b</b></blockquote></body>').window.document;
+    const text = body.querySelector('b').firstChild;
+    unquote(body.firstChild);
+    assert.equal(body.querySelector('p b').firstChild, text);
 });

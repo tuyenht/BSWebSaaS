@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquotes } from './admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -202,6 +202,10 @@ function editorOptions(placeholder) {
         // sanitizer is the actual gate, this only keeps the UX quiet.
         askBeforePasteHTML: false,
         defaultActionOnPaste: 'insert_clear_html',
+        // Text from Word or Excel is cleaned the same way, with no question («insert_as_text» is Jodit's
+        // name for its "Clean" choice: headings, lists, tables and bold stay, Word's own styles go).
+        askBeforePasteFromWord: false,
+        defaultActionOnPasteFromWord: 'insert_as_text',
         disablePlugins: ['add-new-line'],
         // Source view stays a plain textarea: 'ace' (the default) AND beautifyHTML both load
         // libraries from cdnjs at runtime — a white-label/CSP violation.
@@ -648,7 +652,7 @@ function mountFrame(wrap) {
     };
     // The quote choice turns a paragraph into a quote, and a quote back into plain text.
     const quote = () => {
-        if (!placed(words.quoteNone)) {
+        if (editor.getMode() !== Jodit.constants.MODE_WYSIWYG || !placed(words.quoteNone)) {
             return;
         }
         frame.restore();
@@ -659,12 +663,17 @@ function mountFrame(wrap) {
 
             return;
         }
-        if (unquotes(at)) {
-            at.replaceWith(...at.childNodes);
-            editor.synchronizeValues();
-        } else {
-            run('formatblock', 'p');
+        // the caret stays where it was in the text while the quote around it goes
+        const { startContainer, startOffset, endContainer, endOffset } = liveRange();
+        unquote(at);
+        if (body.contains(startContainer) && body.contains(endContainer)) {
+            const back = document.createRange();
+            back.setStart(startContainer, startOffset);
+            back.setEnd(endContainer, endOffset);
+            editor.s.selectRange(back);
         }
+        frame.save();
+        editor.synchronizeValues();
         toast(words.quoteOff);
     };
 
@@ -824,9 +833,9 @@ function mountFrame(wrap) {
         indent: () => shift('indent'),
         eraser: () => {
             frame.restore();
-            const r = liveRange();
+            const marked = liveRange()?.collapsed === false;
             run('removeFormat');
-            if (r && !r.collapsed) {
+            if (marked) {
                 toast(words.cleared);
             }
         },
