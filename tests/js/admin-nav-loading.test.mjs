@@ -377,7 +377,10 @@ test('«Ở lại trang này» clears it and gives the focus back to the link th
     const link = $('row');
     link.getClientRects = () => [{}];
     await failOn('/admin/content/01ABC/edit', link);
+    let stayed = 0;
+    window.addEventListener('bs-nav-stay', () => (stayed += 1), { once: true });
     $('stay').click();
+    assert.equal(stayed, 1, 'the leave guards are told');
     assert.equal(state(), null);
     assert.equal(veil().getAttribute('aria-hidden'), 'true');
     assert.ok(doc.activeElement === link);

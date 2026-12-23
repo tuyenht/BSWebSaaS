@@ -165,6 +165,7 @@ export function stay() {
     }
     const link = opener;
     end();
+    window.dispatchEvent(new CustomEvent('bs-nav-stay')); // the leave guards ask again (admin-leave.js)
     if (link?.isConnected && ! link.closest('[inert]') && link.getClientRects().length > 0) {
         link.focus();
         if (document.activeElement === link) {

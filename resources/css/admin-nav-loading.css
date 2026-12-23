@@ -169,7 +169,7 @@
 }
 
 :root[data-nav-load='failed'] .nvb-ring::before {
-    border-color: color-mix(in srgb, var(--color-admin-danger) 55%, transparent);
+    border-color: color-mix(in srgb, var(--color-danger-base) 55%, transparent);
 }
 
 :root[data-nav-load='failed'] .nvb-fail {

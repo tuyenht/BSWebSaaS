@@ -5,8 +5,9 @@
     content area only (the menu and the top bar stay usable) with the platform's mark in a turning ring,
     «Đang mở trang…» and the name of the page being opened; after 8 s a line says the connection is slow.
     No time limit. When the page cannot be fetched the same layer says «Chưa mở được trang», with «Thử lại»
-    and «Ở lại trang này»; its title is an alert whose words the script writes in. resources/js/admin-nav-loading.js switches it through data-nav-load on <html>; the
-    styles are in resources/css/admin-nav-loading.css. Two parts, both in each admin frame:
+    and «Ở lại trang này»; its title is an alert whose words the script writes in.
+    resources/js/admin-nav-loading.js switches it through data-nav-load on <html>; the styles are in
+    resources/css/admin-nav-loading.css. Two parts, both in each admin frame:
     - part="bar" (above <main>): the status line read out to screen readers, kept outside the content area
       because that area is aria-busy while it loads, and the bar;
     - part="veil" (first inside <main data-nav-area>): the layer and its ring.
