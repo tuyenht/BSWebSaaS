@@ -287,7 +287,7 @@ final readonly class SignupWebsiteController
     /** @return array<string> what was typed, to fill the form again */
     private static function typed(Request $request): array
     {
-        return array_filter($request->only(['name', 'slug', 'type', 'template']), is_string(...));
+        return SignupController::kept($request, ['name', 'slug', 'type', 'template']);
     }
 
     /** Step 3's checks; $own: the address the customer's run already holds, which is not "taken" from it. */
