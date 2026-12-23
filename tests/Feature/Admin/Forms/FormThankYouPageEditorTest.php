@@ -522,7 +522,12 @@ it('never reads every post that holds the words typed', function (string $typed,
         $result = app(ThanksPageSearch::class)->find(SearchQuery::from($typed), 20) ?? ['pages' => new Collection];
         $search = $asked;   // the plans read below are asked too
         expect($search)->not->toBeEmpty();
-        DB::statement('set local enable_seqscan = off');   // a table this small is read whole otherwise; a real one is not
+        // The planner reads a table this small whole, whatever the query; on a big one it may too when a LIMIT has no
+        // order, so the address count must ask for the slug index's.
+        DB::statement('set local enable_seqscan = off');
+        $counted = implode(' ', array_column($search, 0));
+        expect(substr_count($counted, 'from entry_translations t where t.site_id = ? and t.locale = ? and'))->toBeGreaterThan(0)
+            ->toBe(substr_count($counted, 'order by t.slug::text using ~<~ limit ?'));
         foreach ($search as [$sql, $bindings]) {
             $row = (array) DB::selectOne('explain (analyze, format json) '.$sql, $bindings);
             $plan = json_decode((string) $row['QUERY PLAN'], true)[0]['Plan'];

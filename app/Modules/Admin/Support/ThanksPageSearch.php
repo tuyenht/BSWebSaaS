@@ -128,7 +128,8 @@ final readonly class ThanksPageSearch
 
     /**
      * How many word rows start with each needle, and how many addresses start with $address, each counted
-     * up to GATHER + 1 in each language, in one statement.
+     * up to GATHER + 1 in each language, in one statement. The addresses are counted in the slug index's own
+     * order: with a bare LIMIT the planner may read the whole table instead, other websites' rows first.
      *
      * @param  list<string>  $needles
      * @return array{0: non-empty-list<int>, 1: int}
@@ -147,7 +148,7 @@ final readonly class ThanksPageSearch
         $slugs = ['0'];
         [$range, $values] = self::slugRange($address);
         foreach ($address === '' ? [] : $locales as $locale) {
-            $slugs[] = "(select count(*) from (select 1 from entry_translations t where t.site_id = ? and t.locale = ? and {$range} limit ?) as bounded)";
+            $slugs[] = "(select count(*) from (select 1 from entry_translations t where t.site_id = ? and t.locale = ? and {$range} order by t.slug::text using ~<~ limit ?) as bounded)";
             $b = [...$b, $site, $locale, ...$values, SearchContext::GATHER + 1];
         }
         $select[] = implode(' + ', $slugs).' as slugs';
