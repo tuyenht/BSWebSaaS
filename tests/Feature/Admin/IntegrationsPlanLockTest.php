@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
@@ -19,6 +20,7 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Database\Seeders\BillingCatalogSeeder;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +37,9 @@ use Livewire\Livewire;
  */
 
 const IPL_GA4 = 'G-8XY2AVML7Q';
+
+/** The statements opening the screen ran before it said anything about the plan, website 2's tools saved. */
+const IPL_PAGE_QUERIES = 21;
 
 beforeEach(function (): void {
     truncateRbac();
@@ -445,4 +450,133 @@ it('refuses to lower a key when the plan would lose a second one, and leaves the
     expect(Artisan::output())->toContain("plan.free: left as it is, its customers would lose {$other}.");
     Cache::flush();
     expect(PlanComposition::stored((int) $free->plan_id))->toBe($before);
+});
+
+/*
+ * What the screen says on a website whose plan lacks the tools: the strip above them, each saved tool
+ * as paused, none of them in the summary. With the plan it says nothing of the kind.
+ */
+
+/** Website $siteId with Google Analytics, a server-side Meta pixel, the webhook and a Google ownership code saved. */
+function iplSavedForPage(int $siteId): void
+{
+    iplStored($siteId);
+    app(Tenancy::class)->enter($siteId, function (): void {
+        SiteIntegration::query()->updateOrCreate(['provider' => 'meta'], [
+            'enabled' => true, 'public_id' => '123456789012345',
+            'load_strategy' => TrackingProviders::recommendedStrategy('meta'), 'tag_scope' => TrackingProviders::recommendedScope('meta'),
+            'secret_enc' => app(SecretBox::class)->encrypt('EAAG-meta-secret-token-ipl-0001'), 'secret_last4' => '0001',
+        ]);
+        SiteIntegration::query()->updateOrCreate(['provider' => TrackingProviders::WEBHOOK], [
+            'enabled' => true, 'public_id' => null,
+            'secret_enc' => app(SecretBox::class)->encrypt(json_encode(['url' => 'https://hooks.example.com/lead', 'key' => bin2hex(random_bytes(32))], JSON_THROW_ON_ERROR)),
+            'secret_last4' => '.com',
+        ]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'off', 'server_side' => true, 'consent_off_at' => '2026-12-01T00:00:00+00:00']]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'verification'], ['value' => ['google' => ['on' => true, 'token' => 'abcDEF123_ghiJKL456-mnoPQR789stuVWX0yz1234']]]);
+    });
+    app()->forgetScopedInstances();
+    Cache::flush();
+}
+
+/** The HTML of one tool's row. */
+function iplRow(string $html, string $tool): string
+{
+    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $row = $document->querySelector("[data-int-tool=\"{$tool}\"]");
+    expect($row)->not->toBeNull();
+
+    return (string) $document->saveHtml($row);
+}
+
+it('marks every saved tool as paused on a plan without the tools and leaves them out of the summary', function (): void {
+    iplTrialAndPaid();
+    iplSavedForPage(1);
+    $owner = blockLibraryUser(1, 'owner');
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-state="plan-paused"')
+            ->assertSee(__('admin.int.cwv_note_paused'));
+        foreach (['ga4', 'meta', TrackingProviders::WEBHOOK] as $tool) {
+            expect(iplRow($page->html(), $tool))->toContain('data-held')->toContain('data-paused-chip')->toContain('data-paused-status')
+                ->toContain(e(__('admin.int.paused_status')))
+                ->not->toContain('sendTest')
+                ->not->toContain(e(__('admin.int.server_badge_title')))
+                ->not->toContain(e(__('admin.int.conn_server')))
+                ->not->toContain(e(__('admin.int.conn_browser')))
+                ->not->toContain(e(__('admin.int.valid')));
+        }
+        expect(iplRow($page->html(), 'server'))->toContain('data-paused-chip')->not->toContain(e(__('admin.int.server_badge_title')));
+
+        $board = $page->viewData('board');
+        expect([$board['kb'], $board['cats'], $board['origins'], $board['marketingOn'], $board['hint']])->toBe([0, [], [], false, null]);
+
+        // the ownership code is not tied to the plan
+        $page->assertSee(__('admin.int.status_added'));
+
+        // a later request of the same page says the same
+        $page->call('replaceSecret', 'meta')->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-paused-chip');
+    });
+});
+
+it('lets a paused tool be switched off and saved, and refuses to switch it on again', function (): void {
+    iplTrialAndPaid();
+    iplSavedForPage(1);
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-paused-chip')
+            ->call('toggle', 'ga4')->assertSet('on.ga4', false)
+            ->call('save')->assertHasNoErrors()->assertReturned(true)
+            ->call('toggle', 'ga4')->assertSet('on.ga4', false)->assertSet('toast', __('admin.int.tools_locked'));
+    });
+
+    expect(iplRows(1)['ga4']->enabled)->toBeFalse()
+        ->and(iplRows(1)['meta']->enabled)->toBeTrue();
+});
+
+it('offers the higher plan to the owner while the platform invites upgrades, and tells anyone else to ask', function (bool $invites): void {
+    iplTrialAndPaid();
+    config(['support.mailbox' => 'support@example.test']);
+    app(UpgradeInvitation::class)->set($invites);
+    $owner = blockLibraryUser(1, 'owner');
+    $admin = iplAdmin(1);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $admin, $invites): void {
+        $page = Livewire::actingAs($owner)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-plan-ask');
+        $invites ? $page->assertSeeHtml('data-plan-lock-cta') : $page->assertDontSeeHtml('data-plan-lock-cta');
+
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-plan-ask')->assertDontSeeHtml('data-plan-lock-cta');
+    });
+    app(UpgradeInvitation::class)->set(false);
+})->with([true, false]);
+
+it('changes nothing on the page of a plan with the tools, and reads the plan with the settings it opens with', function (): void {
+    iplTrialAndPaid();
+    iplSavedForPage(2);
+    $admin = iplAdmin(2);
+
+    app(Tenancy::class)->enter(2, function () use ($admin): void {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        $page->assertDontSeeHtml('data-state="plan-paused"')->assertDontSeeHtml('data-held')->assertDontSeeHtml('data-paused-chip');
+        foreach (['ga4', 'meta'] as $tool) {
+            expect(iplRow($page->html(), $tool))->toContain('sendTest')->toContain(e(__('admin.int.valid')));
+        }
+        expect(iplRow($page->html(), 'meta'))->toContain(e(__('admin.int.server_badge_title')));
+        expect($page->viewData('board')['cats'])->toBe(['analytics', 'marketing'])
+            ->and($page->viewData('board')['kb'])->toBeGreaterThan(0);
+
+        // the plan's answer rides the one statement that reads the two settings the page opens with
+        expect(array_values(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'from "site_settings"') && str_contains($sql, 'integrations_allowed'))))->not->toBe([])
+            ->and(count($queries))->toBeLessThanOrEqual(IPL_PAGE_QUERIES);
+    });
 });

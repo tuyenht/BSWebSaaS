@@ -75,6 +75,24 @@
         <div class="flex flex-col gap-5 @min-[51.25rem]/int:flex-row @min-[51.25rem]/int:items-start">
             {{-- main column --}}
             <div class="flex min-w-0 flex-1 flex-col gap-4">
+                @if ($paused)
+                    {{-- board c-integrations-panel: the plan lacks the tools. Who is offered «Xem gói nâng cấp» is the rule of the other plan locks. --}}
+                    <x-bs-admin::alert color="warning" role="status" data-state="plan-paused">
+                        <div class="flex flex-wrap items-start gap-x-3 gap-y-2">
+                            <x-bs-admin::icon name="ri-lock-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
+                            <span class="min-w-0 flex-[1_1_260px] leading-normal [overflow-wrap:anywhere]">
+                                <b>{{ __('admin.int.paused_title') }}</b> {{ __('admin.int.paused_text') }}
+                                @if (! $planOwner)
+                                    <span data-plan-ask>{{ __('admin.int.paused_ask') }}</span>
+                                @endif
+                            </span>
+                            @if ($planOffer)
+                                <x-bs-admin::plan-lock tone="primary" icon="ri-vip-crown" />
+                            @endif
+                        </div>
+                    </x-bs-admin::alert>
+                @endif
+
                 {{-- remarketing explainer --}}
                 <div class="rounded-md bg-primary px-5 py-4.5 text-on-primary shadow-card">
                     <div class="mb-3 flex items-center gap-2.5">
@@ -339,7 +357,7 @@
                         <div class="h-full rounded-full transition-[width] {{ $barTone }}" style="width: {{ min(100, (int) round($kb / 30 * 100)) }}%"></div>
                     </div>
                     <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
-                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ $serverSide ? __('admin.int.cwv_note_server') : __('admin.int.cwv_note_browser') }}</p>
+                    <p class="mt-2 text-caption leading-normal text-text-muted">{{ __('admin.int.'.($paused ? 'cwv_note_paused' : ($serverSide ? 'cwv_note_server' : 'cwv_note_browser'))) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
