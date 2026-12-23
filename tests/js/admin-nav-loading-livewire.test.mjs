@@ -230,43 +230,70 @@ test('the page Livewire keeps for Back carries nothing of the layer or the card'
     page.close();
 });
 
-// /home · /old · /a, on /a, and a step back to /old, which Livewire no longer keeps, that fails
-async function failedStepBack(settings) {
+// /home · /old · /a, on /a, and a step back to /old, which Livewire no longer keeps, that fails (with fail:
+// false it is still on its way; with numbered: false the entry of /old carries no number)
+async function failedStepBack({ numbered = true, fail = true, ...settings } = {}) {
     const page = await open('/home', settings);
     await page.visit('#old');
     await page.visit('#a');
     // Livewire writes the entry it leaves when it opens the next page, so /old is forgotten from there
     await page.step(-1);
     page.forget();
+    if (! numbered) {
+        const { alpine } = page.window.history.state;
+        page.window.History.prototype.replaceState.call(page.window.history, { alpine }, '');
+    }
     await page.step(1);
     await page.shows(' /a /a usable');
     page.$('#words').value = 'chữ chưa lưu';
     await page.step(-1);
     await page.shows('busy /old /a usable', 'Livewire has changed the address already');
-    await page.settle(-1, 'fail');
+    if (fail) {
+        await page.settle(-1, 'fail');
+    }
     return page;
 }
 
-test('a step back that fails: the address is that of the page on screen again', options, async () => {
+test('steps back that fail: the address is that of the page on screen again, and no entry is lost', options, async () => {
     for (const livewireFirst of [false, true]) {
         const page = await failedStepBack({ livewireFirst });
-        await page.shows('failed /a /a covered');
-        await page.press('[data-nvb-stay]');
-        await page.shows(' /a /a usable');
-        // the entry after this one is the same page: going there and back changes nothing on screen
-        await page.step(1);
-        await page.shows(' /a /a usable');
-        assert.equal(page.$('#words').value, 'chữ chưa lưu');
-        await page.step(-1);
-        assert.equal(page.$('#words').value, 'chữ chưa lưu');
-        // the page before the one that failed
+        for (let i = 0; i < 3; i++) {
+            await page.shows('failed /a /a covered');
+            await page.press('[data-nvb-stay]');
+            await page.shows(' /a /a usable');
+            assert.equal(page.$('#words').value, 'chữ chưa lưu');
+            await page.step(-1);
+            await page.shows('busy /old /a usable', 'the page before is asked for again');
+            await page.settle(-1, i < 2 ? 'fail' : 'answer');
+        }
+        await page.shows(' /old /old usable');
         await page.step(-1);
         await page.shows(' /home /home usable');
-        await page.step(1);
+        await page.step(2);
         await page.shows(' /a /a usable');
+        assert.equal(page.window.history.length, 3);
         assert.deepEqual(page.problems, []);
         page.close();
     }
+});
+
+test('a step back that fails on an entry without a number: that entry becomes one of the page on screen', options, async () => {
+    const page = await failedStepBack({ numbered: false });
+    await page.shows('failed /a /a covered');
+    await page.press('[data-nvb-stay]');
+    // the entry after this one is the same page: going there and back changes nothing on screen
+    await page.step(1);
+    await page.shows(' /a /a usable');
+    assert.equal(page.$('#words').value, 'chữ chưa lưu');
+    await page.step(-1);
+    assert.equal(page.$('#words').value, 'chữ chưa lưu');
+    // the page before the one that failed
+    await page.step(-1);
+    await page.shows(' /home /home usable');
+    await page.step(1);
+    await page.shows(' /a /a usable');
+    assert.deepEqual(page.problems, []);
+    page.close();
 });
 
 test('«Thử lại» after a step back that failed is an ordinary visit: every page keeps its own address', options, async () => {
@@ -277,12 +304,34 @@ test('«Thử lại» after a step back that failed is an ordinary visit: every 
     await page.shows(' /old /old usable');
     await page.step(-1);
     await page.shows(' /a /a usable');
-    await page.step(-1);
+    await page.step(-2);
     await page.shows(' /home /home usable');
-    await page.step(1);
+    await page.step(2);
     await page.shows(' /a /a usable');
     await page.step(1);
     await page.shows(' /old /old usable');
+    page.close();
+});
+
+test('a link pressed before the address is back waits for it', options, async () => {
+    const page = await failedStepBack({ fail: false });
+    const { documentElement } = page.window.document;
+    let at = null;
+    new page.window.MutationObserver(() => {
+        if (at === null && documentElement.getAttribute('data-nav-load') === 'failed') {
+            at = page.window.location.pathname;
+            page.$('#b').click();
+        }
+    }).observe(documentElement, { attributes: true });
+    await page.settle(-1, 'fail');
+    assert.equal(at, '/old', 'pressed while the browser is on its way back');
+    await page.shows('busy /a /a usable');
+    await page.settle(-1);
+    await page.shows(' /b /b usable');
+    await page.step(-1);
+    await page.shows(' /a /a usable', 'the page the link was on');
+    await page.step(-2);
+    await page.shows(' /home /home usable');
     page.close();
 });
 
@@ -309,24 +358,89 @@ test('«Thử lại» after a step back that failed is held by the leave guard, 
     page.close();
 });
 
-test('a link pressed while a step back is still on its way starts from the page on screen', options, async () => {
-    const page = await failedStepBack();
-    await page.press('[data-nvb-retry]');
-    await page.settle(-1); // /home · /a · /old, on /old
+test('a leave guard asks again after a step to another place on the page under the card', options, async () => {
+    const page = await open();
+    await page.visit('#a');
+    page.window.Livewire.navigate('/a#x');
+    await sleep(20);
+    const questions = [];
+    page.window.guardLeave({ dirty: () => true, ask: (go) => questions.push(go) });
+    await page.press('#b');
+    questions[0]();
+    await sleep(5);
+    page.connect(false);
+    await page.shows('failed /a /a covered');
+    page.connect(true);
     await page.step(-1);
-    page.forget();
-    await page.step(1);
-    await page.step(-1); // /a has to be asked for
-    await page.shows('busy /a /old usable');
+    await page.shows(' /a /a usable');
+    const closing = new page.window.Event('beforeunload', { cancelable: true });
+    page.window.dispatchEvent(closing);
+    assert.equal(closing.defaultPrevented, true, 'closing the tab asks');
+    await page.press('#old');
+    assert.equal(questions.length, 2, 'a link asks');
+    await page.shows(' /a /a usable');
+    page.close();
+});
+
+test('only the page asked for last may open: the late answer of an older one says and does nothing', options, async () => {
+    const page = await open();
+    await page.press('#a');
+    await page.press('#b');
+    await page.settle(0);
+    await page.shows('busy /home /home usable');
+    page.connect(false);
+    await page.shows(FAILED_ON_HOME, 'the failure of the newer page is told');
+    page.connect(true);
+    await page.press('[data-nvb-stay]');
+
+    // a step back shows the page Livewire keeps: the link pressed before it opens nothing any more
+    await page.visit('#old');
+    await page.press('#a');
+    const late = page.calls.at(-1);
+    await page.step(-1);
+    await page.shows(' /home /home usable');
+    late.answer();
+    await sleep(20);
+    await page.shows(' /home /home usable');
+    page.close();
+});
+
+test('a step out of the page builder that fails: the address does not name a builder that has closed', options, async () => {
+    for (const closes of [true, false]) {
+        const page = await open();
+        const { window } = page;
+        await page.visit('#a');
+        // as after a reload with the builder open: its entry after the page's own, both of an older document
+        page.forget();
+        window.history.pushState({ ...window.history.state, bsBuilder: 1 }, '', '/a?builder=1');
+        const lock = window.document.documentElement.classList;
+        lock.add('pb-lock');
+        window.addEventListener('popstate', () => closes && ! window.location.search.includes('builder') && lock.remove('pb-lock'));
+        await page.step(-1);
+        await page.settle(-1, 'fail');
+        await page.shows('failed /a /a covered');
+        assert.equal(window.location.search, closes ? '' : '?builder=1');
+        await page.press('[data-nvb-stay]');
+        await page.step(-1);
+        await page.shows(' /a /a usable');
+        assert.equal(window.history.length, 3);
+        page.close();
+    }
+});
+
+test('a link pressed while a step back is still on its way starts from the page on screen', options, async () => {
+    const page = await failedStepBack({ fail: false });
     const late = page.calls.at(-1);
     await page.press('#b');
     late.answer();
     await sleep(20);
-    await page.shows('busy /old /old usable', 'the step was given up');
+    await page.shows('busy /a /a usable', 'the step was given up');
     await page.settle(-1);
     await page.shows(' /b /b usable');
     await page.step(-1);
-    await page.shows(' /old /old usable');
+    await page.shows(' /a /a usable');
+    await page.step(-2);
+    await page.shows(' /home /home usable');
     page.close();
 });
 
@@ -361,7 +475,7 @@ test('a step back that failed leaves no other entry of that page under a wrong p
     await page.shows('busy /old /a usable');
     assert.equal(page.calls.length, asked + 1, 'the page of that address is asked for');
     await page.settle(-1);
-    await page.shows(' /old /old usable');
+    await page.shows(' /old /old#x usable');
     page.close();
 });
 

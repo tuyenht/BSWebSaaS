@@ -8,8 +8,10 @@
 // everything. The state is data-nav-load on <html> (busy · veil · slow · failed).
 // The start sends bs-nav-start on window, as board 01's _navTo closes what is open: the frame's drawer, the
 // top bar's menus and search list, and the lists' and editors' menus and popovers close on it (focus inside
-// one goes back to its button). The save bars and the phone's bulk bar stay above the layer: a page with
-// unsaved changes is held by its leave guard before any navigation starts.
+// one goes back to its button). The save bars and the phone's bulk bar stay above the layer (the bulk bar is
+// hidden under the failed card, whose buttons it could cover): a page with unsaved changes is held by its
+// leave guard before any navigation starts.
+// Only the page asked for last may open: when a newer navigation starts, the older page's request is dropped.
 // Left alone: a navigation a leave guard stopped (preventDefault on livewire:navigate), a step back to a
 // page Livewire keeps in its cache (it shows at once), and an answer that is an error page.
 //
@@ -23,8 +25,11 @@
 // - Livewire is always told «cancelled», never the network's own error: while offline it would answer that
 //   with a full page load, which loses the page on screen for the browser's own error page.
 // A step back or forward to a page Livewire no longer keeps changes the address before the page is asked for.
-// When that page does not come, the address on screen is put back (goHome): the entry of the page that failed
-// becomes one of the page on screen, and «Thử lại» adds the failed page after it like any link.
+// When that page does not come, the browser goes back to the entry of the page on screen (goHome), so no entry
+// is lost however often a step fails; «Thử lại» then opens the failed page like any link. The way back is known
+// because every entry is numbered in history.state (watchHistory). Without a number (a place reached by a
+// plain #link, an entry older than this module) the address is written over the entry the browser stands on:
+// that entry is lost.
 // Everything the card changed is undone before Livewire keeps the page for Back (livewire:navigating).
 // `node --test tests/js/admin-nav-loading.test.mjs`; with the real Livewire: admin-nav-loading-livewire.test.mjs.
 
@@ -65,6 +70,10 @@ let focusable = null;
 let here = null;
 let left = null;
 let home = null;
+// the timer of a way back that has started and not arrived yet, and the address of a link pressed meanwhile
+let returning = null;
+let held = null;
+const RETURN_MS = 1000;
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
 export function navLinkOf(target) {
@@ -106,19 +115,6 @@ function pageKey(url) {
         return u.origin + u.pathname + u.search;
     } catch {
         return null;
-    }
-}
-
-function sameTarget(link, url) {
-    if (! link || ! url) {
-        return false;
-    }
-    try {
-        const a = new URL(link.href, document.baseURI);
-        const b = new URL(url.href ?? String(url), document.baseURI);
-        return a.origin === b.origin && a.pathname === b.pathname && a.search === b.search;
-    } catch {
-        return false;
     }
 }
 
@@ -230,11 +226,13 @@ function unfail() {
     });
 }
 
-// Nothing asked for so far may open a page any more.
-function dropRequests() {
+// Nothing asked for so far may open a page any more; with `key`, only that page may not.
+function dropRequests(key = null) {
     [...requests].forEach((request) => {
-        refused.add(request.key);
-        request.drop();
+        if (key === null || request.key === key) {
+            refused.add(request.key);
+            request.drop();
+        }
     });
 }
 
@@ -258,16 +256,45 @@ function fail() {
 
 const address = () => ({ href: window.location.href, state: window.history.state });
 
-// Put the address of the page on screen back after a step through the history whose page did not come.
-// Which way that step went cannot be read in every browser, so there is no going back over it: the entry
-// the browser stands on becomes one of the page on screen.
+// Back to the entry of the page on screen, after a step through the history whose page did not come. The
+// browser goes there a moment later (popstate, see watchHistory); a link pressed until then waits for it.
 function goHome() {
+    if (home === null || returning !== null) {
+        return;
+    }
+    const steps = home.state?.bsNav - window.history.state?.bsNav;
+    if (steps !== 0 && Math.abs(steps) < 1000) {
+        returning = setTimeout(arrive, RETURN_MS); // should the browser never say that it is there
+        window.history.go(steps);
+    } else {
+        settleHome();
+    }
+}
+
+function arrive() {
+    clearTimeout(returning);
+    returning = null;
+    const url = held;
+    held = null;
+    settleHome();
+    if (url !== null) {
+        window.Livewire?.navigate(url);
+    }
+}
+
+// The entry the browser stands on is that of the page on screen: its address, and Livewire's note of it.
+function settleHome() {
     if (home === null) {
         return;
     }
     const { href, state: entry } = home;
     home = null;
-    window.history.replaceState(entry, '', href);
+    const url = new URL(href);
+    // the step closed the page builder (admin-builder.js), so the address does not name it any more
+    if (url.searchParams.has('builder') && ! document.documentElement.classList.contains('pb-lock')) {
+        url.searchParams.delete('builder');
+    }
+    window.history.replaceState(entry, '', url.href);
     if (errorPage) {
         return;
     }
@@ -283,25 +310,32 @@ function goHome() {
     };
     window.addEventListener('alpine:navigate', stop, true);
     for (const idx of snapshotIdx ? ['none', snapshotIdx] : ['none']) {
-        window.dispatchEvent(new window.PopStateEvent('popstate', { state: { alpine: { snapshotIdx: idx, documentId, url: href } } }));
+        window.dispatchEvent(new window.PopStateEvent('popstate', { state: { alpine: { snapshotIdx: idx, documentId, url: url.href } } }));
     }
     window.removeEventListener('alpine:navigate', stop, true);
 }
 
 // The address changes with the page on screen: every change is noted, since a step through the history has
-// already moved on when Livewire says that it starts.
+// already moved on when Livewire says that it starts. Every entry written gets its number beside what its
+// writer keeps in it: one more than the entry it is added after. Next to an entry without one the numbers start
+// afresh at a random one, so that two entries whose distance is not known are never close.
 export function watchHistory(win) {
     here = address();
-    for (const method of ['pushState', 'replaceState']) {
+    for (const [method, more] of [['pushState', 1], ['replaceState', 0]]) {
         const original = win.history[method];
-        win.history[method] = function () {
-            const result = original.apply(this, arguments);
+        win.history[method] = function (entry, title, url) {
+            const bsNav = (win.history.state?.bsNav ?? Math.floor(Math.random() * 1e12)) + more;
+            original.call(this, { ...entry, bsNav }, title, url);
             here = address();
-            return result;
         };
     }
     // before Livewire's own listener
-    win.addEventListener('popstate', () => {
+    win.addEventListener('popstate', (e) => {
+        if (returning !== null) {
+            e.stopImmediatePropagation(); // our own way back: Livewire would open its copy of the page
+            arrive();
+            return;
+        }
         left = here;
         here = address();
     }, true);
@@ -330,6 +364,11 @@ function unfocusable() {
     focusable = null;
 }
 
+// The page on screen stays: a leave guard that had let the visitor go asks again (admin-leave.js).
+function guardAgain() {
+    window.dispatchEvent(new CustomEvent('bs-nav-stay'));
+}
+
 // «Ở lại trang này»: the layer goes, the focus returns to the link that was pressed, else to the content area.
 export function stay() {
     if (state() !== 'failed') {
@@ -337,7 +376,7 @@ export function stay() {
     }
     const link = opener;
     end();
-    window.dispatchEvent(new CustomEvent('bs-nav-stay')); // the leave guards ask again (admin-leave.js)
+    guardAgain();
     giveFocus(link);
     focusable?.addEventListener('blur', unfocusable, { once: true });
 }
@@ -425,43 +464,51 @@ export function onNavigating() {
     home = null;
 }
 
-// The new page is in. After a step to a place on the page of an earlier step that never came, none is: the page
-// on screen gets its address back.
+// The new page is in, or only another place on the page on screen, whose leave guards then ask again. After a
+// step to a place on the page of an earlier step that never came, neither is: the page on screen gets its
+// address back.
 export function onNavigated() {
     goHome();
     end();
+    guardAgain();
 }
 
 // livewire:navigate, seen on window: after every listener on the document (a leave guard) has had its say.
 export function onNavigate(e) {
     const detail = e?.detail ?? {};
+    const key = pageKey(detail.url);
+    const url = detail.url ? (detail.url.href ?? String(detail.url)) : null;
     if (! e?.defaultPrevented) {
-        // the page of an earlier step through the history is still on its way: it is given up, and a link
-        // starts from the address of the page on screen
-        if (home !== null) {
-            dropRequests();
-            if (! detail.history) {
-                goHome();
-            }
+        // the page still on its way is given up; the same link pressed twice keeps its request
+        if (target !== null && (detail.history || home !== null || target !== key)) {
+            dropRequests(target);
         }
-        if (detail.history && ! detail.cached) {
+        if (! detail.history) {
+            goHome(); // a link starts from the entry of the page on screen
+            if (returning !== null) {
+                e.preventDefault();
+                held = url;
+                return;
+            }
+        } else if (! detail.cached) {
             home ??= left;
         }
-        refused.delete(pageKey(detail.url));
+        refused.delete(key);
     }
     if (e?.defaultPrevented || detail.cached === true) {
         // another page is about to show, or a guard is asking in the content area: the failed card goes
         if (state() === 'failed') {
             const link = pressed;
             end();
+            guardAgain();
             pressed = link; // a guard may still send this link again
         }
         return;
     }
-    const link = sameTarget(pressed, detail.url) ? pressed : null;
+    const link = key !== null && pageKey(pressed?.href) === key ? pressed : null;
     begin(link ? labelOf(link) : '');
-    target = pageKey(detail.url);
-    destination = detail.url ? (detail.url.href ?? String(detail.url)) : null;
+    target = key;
+    destination = url;
     opener = link;
 }
 
@@ -565,7 +612,7 @@ export function onPageShow(e) {
         goHome();
     }
     end();
-    window.dispatchEvent(new CustomEvent('bs-nav-stay'));
+    guardAgain();
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

@@ -195,7 +195,7 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 52211,
+      "js": 53869,
       "css": 0
     },
     "resources/js/admin-categories.js": {

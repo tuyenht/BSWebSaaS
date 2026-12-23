@@ -6,7 +6,9 @@
  |           top bar stay usable) with the platform's mark in a turning ring, «Đang mở trang…» and the name;
  |   slow  — after 8 s the line «Mạng chậm, vẫn đang mở…» under them;
  |   failed — the page could not be fetched: the same layer with the ring still in the danger colour,
- |           «Chưa mở được trang», what happened, «Thử lại» and «Ở lại trang này»; no bar.
+ |           «Chưa mở được trang», what happened, «Thử lại» and «Ở lại trang này»; no bar. A list's bulk bar
+ |           (<x-bs-admin::list.bulk>) stands above the layer and could cover the two buttons on a low
+ |           screen, so it is hidden, its room kept.
  | The board's content area scrolls on its own under the top bar; here the window scrolls, so the bar and the
  | ring stay under the top bar (as .ped-bar does) instead of at the top of a scroll box.
  | Motion only when the reader has not asked for less (the device setting; «Luôn giảm» stops it anywhere).
@@ -162,6 +164,10 @@
 :root[data-nav-load='failed'] .nvb-bar,
 :root[data-nav-load='failed'] .nvb-ok {
     display: none;
+}
+
+:root[data-nav-load='failed'] [data-bulk-bar] {
+    visibility: hidden;
 }
 
 :root[data-nav-load='failed'] .nvb-veil {

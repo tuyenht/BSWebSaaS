@@ -2,6 +2,7 @@
 // `node --test tests/js/admin-nav-loading.test.mjs`. Livewire is a stand-in here; the same rules are checked
 // with the real one in admin-nav-loading-livewire.test.mjs.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 
@@ -718,14 +719,8 @@ test('a redraw under the card does not free the content', async () => {
     added.remove();
 });
 
-test('a step back that fails gives the address back to the page on screen, and Livewire its note of it', async () => {
-    const heard = [];
-    const lw = (e) => {
-        const go = new window.CustomEvent('alpine:navigate', { cancelable: true, bubbles: true });
-        doc.dispatchEvent(go);
-        heard.push([e.state?.alpine?.snapshotIdx, e.state?.alpine?.documentId, go.defaultPrevented]);
-    };
-    const on = { alpine: { snapshotIdx: 'key', documentId: 7 } };
+// /admin/media · /admin/content on screen, and a step back to the first that fails
+async function failedStep(on) {
     window.history.replaceState({}, '', '/admin/media');
     window.history.pushState(on, '', '/admin/content');
     window.history.back();
@@ -735,12 +730,28 @@ test('a step back that fails gives the address back to the page on screen, and L
     const { win, calls } = fakeWindow();
     livewireRequest(win, '/admin/media');
     calls[0].reject(networkError());
+}
+
+test('a step back that fails goes back to the entry of the page on screen, and Livewire has its note of it', async () => {
+    const heard = [];
+    const lw = (e) => {
+        const go = new window.CustomEvent('alpine:navigate', { cancelable: true, bubbles: true });
+        doc.dispatchEvent(go);
+        heard.push([e.state?.alpine?.snapshotIdx, e.state?.alpine?.documentId, go.defaultPrevented]);
+    };
+    const on = { alpine: { snapshotIdx: 'key', documentId: 7 } };
+    await failedStep(on);
     window.addEventListener('popstate', lw);
     await settle();
+    for (let i = 0; i < 1000 && heard.length < 2; i++) {
+        await turn();
+    }
     window.removeEventListener('popstate', lw);
     assert.equal(state(), 'failed');
     assert.equal(window.location.pathname, '/admin/content');
-    assert.deepEqual(window.history.state, on);
+    const { bsNav, ...rest } = window.history.state;
+    assert.ok(Number.isInteger(bsNav), 'the entry is numbered');
+    assert.deepEqual(rest, on);
     assert.deepEqual(heard, [['none', 7, true], ['key', 7, true]], 'no navigation starts on them');
 
     visits.length = 0;
@@ -748,6 +759,81 @@ test('a step back that fails gives the address back to the page on screen, and L
     assert.deepEqual(visits, ['https://a.test/admin/media']);
     assert.equal(window.location.pathname, '/admin/content', 'Livewire changes it when the page is in');
     navigated();
+});
+
+test('a browser that never says it is back: the address is written, and the link that waited is sent', async () => {
+    const go = mock.method(window.history, 'go', () => {});
+    await failedStep({ alpine: { snapshotIdx: 'key', documentId: 7 } });
+    await settle();
+    assert.equal(state(), 'failed');
+    assert.deepEqual(go.mock.calls.map((call) => call.arguments), [[1]]);
+    go.mock.restore();
+    visits.length = 0;
+    $('retry').click();
+    assert.equal(window.location.pathname, '/admin/media');
+    mock.timers.tick(1000);
+    assert.equal(window.location.pathname, '/admin/content');
+    assert.deepEqual(visits, ['https://a.test/admin/media', 'https://a.test/admin/media']);
+    assert.equal(state(), 'busy');
+    navigated();
+});
+
+test('a newer navigation drops the request of the page before it, and keeps that of the same page', async () => {
+    const { win, calls } = fakeWindow();
+    const opened = [];
+    navigate('/admin/media');
+    livewirePress(win, '/admin/media', opened);
+    press($('icon'));
+    livewirePress(win, '/admin/help', opened); // another link's prefetch
+    navigate('/admin/media'); // pressed twice
+    navigate('/admin/profile');
+    livewirePress(win, '/admin/profile', opened);
+    calls.slice(0, 2).forEach((call) => call.resolve(words));
+    await settle();
+    assert.deepEqual(opened, ['/admin/help']);
+    assert.equal(state(), 'busy');
+
+    navigate('/admin/profile');
+    calls[2].resolve(words);
+    await settle();
+    assert.deepEqual(opened, ['/admin/help', '/admin/profile']);
+    navigated();
+});
+
+test('the bulk bar of a list is hidden while the failed card shows, and only then', () => {
+    const file = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+    assert.match(file('app/Modules/Admin/resources/views/components/list/bulk.blade.php'), /<div role="region" data-bulk-bar /);
+    const style = doc.createElement('style');
+    style.textContent = file('resources/css/admin-nav-loading.css');
+    const bar = doc.createElement('div');
+    bar.setAttribute('data-bulk-bar', '');
+    doc.head.append(style);
+    area().append(bar);
+    for (const [on, seen] of [['busy', 'visible'], ['veil', 'visible'], ['slow', 'visible'], ['failed', 'hidden']]) {
+        root.setAttribute('data-nav-load', on);
+        assert.equal(window.getComputedStyle(bar).visibility, seen, on);
+    }
+    root.removeAttribute('data-nav-load');
+    assert.equal(window.getComputedStyle(bar).visibility, 'visible');
+    bar.remove();
+    style.remove();
+});
+
+test('a step to another place on the page under the card puts the leave guard on again', async () => {
+    let asked = 0;
+    let go = null;
+    const off = guardLeave({ dirty: () => true, ask: (goOn) => { asked += 1; go = goOn; }, win: window, doc, navigate: (url) => window.Livewire.navigate(url) });
+    navigate('/admin/settings');
+    go();
+    offline();
+    online();
+    assert.equal(state(), 'failed');
+    navigate('/admin/content', { cached: true });
+    navigated();
+    assert.equal(navigate('/admin/settings').defaultPrevented, true);
+    assert.equal(asked, 2);
+    off();
+    end();
 });
 
 test('a page back from the browser cache puts the leave guard on again', async () => {
