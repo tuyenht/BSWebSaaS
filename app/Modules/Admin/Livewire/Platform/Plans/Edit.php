@@ -8,7 +8,9 @@ use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
+use App\Modules\Admin\Support\Plans\PlanImpact;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -39,6 +41,10 @@ use Livewire\Component;
  * name, sale or feature table changed elsewhere since): the plan row is locked while it is compared
  * and written, so a change made meanwhile is never silently undone. The customers on the plan are
  * counted when the page opens and after a save, never on each keystroke.
+ *
+ * A row lowered under what customers on the plan already use says whom it touches (PlanImpact): read only
+ * then, and only ever printed on the page, never kept in a property the browser holds. The price is shown,
+ * not edited: it changes on «Giá & bán hàng» alone, by its dated price changes.
  */
 #[Layout('admin::layouts.platform')]
 final class Edit extends Component
@@ -69,9 +75,12 @@ final class Edit extends Component
     #[Locked]
     public string $error = '';
 
-    /** How many customers are on the plan (counted on mount and after a save). */
+    /** How many customers are on the plan, one of their websites carrying it included (counted on mount and after a save). */
     #[Locked]
     public int $customers = 0;
+
+    /** The plan as mount() read it, for the same request's render(). */
+    private ?Plan $opened = null;
 
     public function boot(): void
     {
@@ -82,8 +91,9 @@ final class Edit extends Component
     {
         $this->features = array_fill_keys(array_map(self::field(...), array_keys(FeatureRegistry::onPlans())), '');
         if ($key !== null && app(PlanAccess::class)->plans(auth()->user())) {
-            $plan = strlen($key) <= 64 ? Plan::query()->where('key', $key)->first() : null;
+            $plan = strlen($key) <= 64 ? self::read($key) : null;
             abort_if($plan === null, 404);
+            $this->opened = $plan;
             $this->planKey = $plan->key;
             $this->name = $plan->name;
             $this->sold = $plan->is_active;
@@ -150,14 +160,18 @@ final class Edit extends Component
         $canPlans = app(PlanAccess::class)->plans($user);
         $this->clean();
 
-        $plan = $this->planKey !== null ? Plan::query()->where('key', $this->planKey)->first() : null;
+        $plan = $this->opened ?? ($this->planKey !== null ? self::read($this->planKey) : null);
+        $numErrors = $this->numberErrors();
         $view = view('admin::livewire.platform.plans.edit', [
             'canPlans' => $canPlans,
             'group' => $canPlans ? '' : app(PlanAccess::class)->groupName($user),
             'customers' => $plan !== null && $canPlans ? $this->customers : 0,
             'status' => $this->status($plan),
             'changes' => $this->changes(),
-            'numErrors' => $this->numberErrors(),
+            'numErrors' => $numErrors,
+            'impact' => $plan !== null && $canPlans ? app(PlanImpact::class)->lines($plan->id, $this->lowered($numErrors)) : [],
+            'price' => $canPlans ? self::priceCard($plan) : null,
+            'canPricing' => $canPlans && app(PricingBoard::class)->canView($user),
             'nameError' => ($this->nameTouched || $this->tried) && trim($this->name) === '',
             'effective' => PlanCatalog::effective($this->grants()),
             'invitation' => $canPlans && app(UpgradeInvitation::class)->isOn(),
@@ -165,6 +179,63 @@ final class Edit extends Component
         $view->title($this->planKey === null ? __('admin.plans_add') : __('admin.plans_edit_title', ['name' => $this->base['name']]));
 
         return $view;
+    }
+
+    /** The plan of that key and, in the same statement, whether it is the custom plan (`is_composition`). */
+    private static function read(string $key): ?Plan
+    {
+        return Plan::query()->select('plans.*')
+            ->selectSub(DB::table('billing_items')->select('is_composition')->whereColumn('billing_items.plan_id', 'plans.id'), 'is_composition')
+            ->where('plans.key', $key)->first();
+    }
+
+    /**
+     * What «Giá bán» says: the price in force now, or why there is none (`free`, `none`: no price yet,
+     * `new`: the plan is not saved yet, `composed`: the custom plan, priced by the features each customer
+     * chooses, so it never has a price of its own nor a place to set one).
+     *
+     * @return array{state: 'priced'|'free'|'none'|'new'|'composed', price: int, yearly: ?int}
+     */
+    private static function priceCard(?Plan $plan): array
+    {
+        $price = null;
+        $state = match (true) {
+            $plan === null => 'new',
+            $plan->getAttribute('is_composition') === true => 'composed',
+            default => 'free',
+        };
+        if ($plan !== null && $state === 'free' && $plan->getAttribute('is_free') !== true) {
+            $price = PricingBoard::planPrice($plan->id);
+            $state = $price === null ? 'none' : 'priced';
+        }
+
+        return ['state' => $state, 'price' => $price['price'] ?? 0, 'yearly' => $price['yearly'] ?? null];
+    }
+
+    /**
+     * The rows whose value now gives customers less than the saved plan does (an empty row counting as
+     * its default), leaving out a row whose number is wrong.
+     *
+     * @param  array<string, string>  $numErrors
+     * @return array<string, bool|int> feature key → the new value
+     */
+    private function lowered(array $numErrors): array
+    {
+        $lowered = [];
+        foreach ($this->draft() as $key => $value) {
+            $saved = $this->base['features'][self::field($key)] ?? '';
+            if ($value === $saved || isset($numErrors[$key])) {
+                continue;
+            }
+            $default = FeatureRegistry::default($key);
+            $now = self::granted($key, $value) ?? $default;
+            // off is the lower of a switch's two values, as 0 is
+            if ((int) $now < (int) (self::granted($key, $saved) ?? $default)) {
+                $lowered[$key] = $now;
+            }
+        }
+
+        return $lowered;
     }
 
     private function store(): bool
@@ -268,19 +339,26 @@ final class Edit extends Component
     {
         $grants = [];
         foreach ($this->draft() as $key => $value) {
-            if ($value === '') {
-                continue;
-            }
-            if (PlanFeatureText::isLimit($key)) {
-                if (preg_match('/^\d{1,9}$/', $value) === 1) {
-                    $grants[$key] = (int) $value;
-                }
-            } else {
-                $grants[$key] = $value === 'on';
+            $grant = self::granted($key, $value);
+            if ($grant !== null) {
+                $grants[$key] = $grant;
             }
         }
 
         return $grants;
+    }
+
+    /** What a form value grants; null when it is empty (the default applies) or not a number a limit takes. */
+    private static function granted(string $key, string $value): bool|int|null
+    {
+        if ($value === '') {
+            return null;
+        }
+        if (! PlanFeatureText::isLimit($key)) {
+            return $value === 'on';
+        }
+
+        return preg_match('/^\d{1,9}$/', $value) === 1 ? (int) $value : null;
     }
 
     /** @return array<string, string> feature key → what is wrong with its number */
@@ -313,14 +391,14 @@ final class Edit extends Component
         return $n;
     }
 
-    /** @return 'ok'|'off'|'new' */
+    /** @return 'ok'|'off'|'new' as the list tells them (PlanCatalog::plans()): a plan with customers was given out */
     private function status(?Plan $plan): string
     {
         if ($this->sold) {
             return 'ok';
         }
 
-        return $plan !== null && ((Cast::arr($plan->meta)['sold_once'] ?? false) === true) ? 'off' : 'new';
+        return $plan !== null && ($this->customers > 0 || (Cast::arr($plan->meta)['sold_once'] ?? false) === true) ? 'off' : 'new';
     }
 
     private function operator(): User

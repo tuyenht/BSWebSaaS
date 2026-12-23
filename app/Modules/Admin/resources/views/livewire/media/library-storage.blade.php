@@ -1,4 +1,5 @@
-{{-- «Dung lượng đã dùng» (design board 12): how much the library stores against the plan, from the
+{{-- «Dung lượng đã dùng» (design board 12): how much the website stores, its library and
+     its content together, against the plan, from the
      running totals (Library::storageMeter()). $part: 'card' the card under the upload panel, 'side' the
      compact meter at the foot of the folder column (level ok, wide screen), 'box' the upload panel's
      «Đã hết dung lượng» box. `full` renders only while the storage switch refuses uploads. The Trash

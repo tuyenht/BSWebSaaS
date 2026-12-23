@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Console;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\LeadBytes;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -24,7 +25,8 @@ use Throwable;
  * one short transaction in the website's context (Tenancy::enter: SET LOCAL + RLS), its objects are
  * deleted outside any transaction (no database connection is held while the bucket answers), and
  * the rows whose objects are gone are deleted in a second short transaction, still only where the
- * lead is gone (nothing ever sets it back). Re-running deletes nothing twice: deleting an object
+ * lead is gone (nothing ever sets it back); there they leave what the website's leads take of its
+ * storage (LeadBytes). Re-running deletes nothing twice: deleting an object
  * that is already gone succeeds. A website with no orphan costs one indexed read.
  *
  * One audit row per website that lost anything, with the count and no file name or visitor data. A
@@ -118,12 +120,16 @@ final class SweepLeadFiles extends Command
             }
 
             if ($gone !== []) {
-                $site['swept'] += Cast::int($tenancy->enter($siteId, fn (): int => FormSubmissionFile::query()
-                    ->where('site_id', $siteId)
-                    ->whereNull('form_submission_id')
-                    ->whereIn('id', $gone)
-                    ->toBase()
-                    ->delete()));
+                $site['swept'] += Cast::int($tenancy->enter($siteId, function () use ($siteId, $gone): int {
+                    app(LeadBytes::class)->removingFiles($gone);
+
+                    return FormSubmissionFile::query()
+                        ->where('site_id', $siteId)
+                        ->whereNull('form_submission_id')
+                        ->whereIn('id', $gone)
+                        ->toBase()
+                        ->delete();
+                }));
             }
         } while (count($rows) === self::CHUNK);
     }
