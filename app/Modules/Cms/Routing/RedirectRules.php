@@ -95,6 +95,23 @@ final class RedirectRules
         };
     }
 
+    /**
+     * A path of this site as the storefront looks it up and an old address is stored: no query, no anchor, letters
+     * outside ASCII percent-encoded, lower case, no "/" at the end.
+     */
+    public static function lookupPath(string $path): string
+    {
+        $path = strtolower(self::encoded((string) preg_replace('/[?#].*\z/s', '', $path)));
+
+        return $path === '/' ? '/' : rtrim($path, '/');
+    }
+
+    /** $value with every character outside printable ASCII percent-encoded, as a browser sends it. */
+    public static function encoded(string $value): string
+    {
+        return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
+    }
+
     /** Whether the storefront follows $row. */
     public function follows(Redirect $row): bool
     {

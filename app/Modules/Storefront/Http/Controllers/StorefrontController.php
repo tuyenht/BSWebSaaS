@@ -310,9 +310,8 @@ final readonly class StorefrontController
             return null;
         }
         if (SafeLink::isSitePath($redirect->to_path)) {
-            $target = strtolower((string) preg_replace('/[?#].*\z/s', '', $redirect->to_path));
-            $target = $locale === $this->locale->default() ? RedirectRules::withoutCode($target, $locale, every: true) : $target;
-            if (rtrim($target, '/') === rtrim($redirect->from_path, '/')) {
+            $target = $locale === $this->locale->default() ? RedirectRules::withoutCode($redirect->to_path, $locale, every: true) : $redirect->to_path;
+            if (RedirectRules::lookupPath($target) === RedirectRules::lookupPath($redirect->from_path)) {
                 return null;
             }
 

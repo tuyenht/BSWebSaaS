@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectLookup;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -189,6 +190,30 @@ it('finds a loop of another language’s addresses that repeat its code', functi
 })->with([
     'the same address' => ['/en/en/old', '/en/en/old', 'admin.rd.err_same'],
     'two addresses that differ by one code' => ['/en/old', '/en/en/old', null],
+]);
+
+it('follows stored addresses as the storefront does when it looks for a loop, one row at a time or in a batch', function (string $locale, array $stored, string $from, string $to, bool $loop): void {
+    foreach ($stored as $old => $new) {
+        rdRow(1, $old, $new, ['locale' => $locale]);
+    }
+    $check = fn (bool $batch): array => rdIn(function () use ($locale, $from, $to, $batch): array {
+        $book = app(RedirectBook::class);
+        $lookup = $batch ? new RedirectLookup : null;
+        if ($lookup !== null) {
+            $book->preload($lookup, [[$locale, $from, $to]], ['a.test']);
+        }
+
+        return $book->problems(null, $locale, $from, $to, ['a.test'], lookup: $lookup);
+    });
+
+    foreach ([false, true] as $batch) {
+        expect(array_keys($check($batch)))->toBe($loop ? ['to'] : []);
+    }
+})->with([
+    'a letter outside ASCII, stored as it is' => ['vi', ['/x' => '/cũ'], '/cũ', '/x', true],
+    'the default language’s code in a stored address' => ['vi', ['/x' => '/vi/vi/cu'], '/cu', '/x', true],
+    'another language’s code repeated, a loop' => ['en', ['/x' => '/en/old'], '/en/en/old', '/x', true],
+    'another language’s code repeated, another address' => ['en', ['/x' => '/en/old'], '/en/old', '/x', false],
 ]);
 
 it('says what is wrong with each field, as it is left and on save', function (string $from, string $to, string $field, string $message): void {

@@ -74,7 +74,7 @@ final class RedirectBook
             return null;
         }
 
-        return self::lookupPath($path);
+        return RedirectRules::lookupPath($path);
     }
 
     /**
@@ -90,15 +90,7 @@ final class RedirectBook
             return $this->oldPath($to, $locale, $hosts);
         }
 
-        return self::lookupPath($locale === $this->locales->default() ? RedirectRules::withoutCode($to, $locale, every: true) : $to);
-    }
-
-    /** A path of this site as its old address is stored: no query, no anchor, lower case, no "/" at the end. */
-    private static function lookupPath(string $path): string
-    {
-        $path = mb_strtolower((string) preg_replace('/[?#].*\z/s', '', $path));
-
-        return $path === '/' ? '/' : rtrim($path, '/');
+        return RedirectRules::lookupPath($locale === $this->locales->default() ? RedirectRules::withoutCode($to, $locale, every: true) : $to);
     }
 
     /**
@@ -571,7 +563,7 @@ final class RedirectBook
             return null;
         }
 
-        return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
+        return RedirectRules::encoded($value);
     }
 
     /** @param  list<string>  $hosts */

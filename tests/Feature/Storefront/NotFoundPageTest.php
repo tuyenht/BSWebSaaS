@@ -292,6 +292,20 @@ it('reads a second language’s code behind the default language’s in a path w
     $this->get('http://a.test/vi/old.html')->assertNotFound();
 });
 
+it('does not follow a stored redirect of another language to its own old address, and follows one that repeats the code', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $entry = Entry::query()->firstOrFail();
+        foreach (['/old.html' => '/OLD.html?a=1', '/c%c5%a9.html' => '/cũ.html', '/past.html' => '/en/past.html'] as $from => $to) {
+            Redirect::query()->create(['locale' => 'en', 'from_path' => $from, 'to_path' => $to, 'entry_id' => $entry->id, 'status_code' => 301]);
+        }
+    });
+
+    $this->get('http://a.test/en/old.html')->assertNotFound();
+    $this->get('http://a.test/en/c%C5%A9.html')->assertNotFound();
+    $this->get('http://a.test/en/past.html')->assertStatus(301)->assertRedirect('http://a.test/en/en/past.html');
+});
+
 it('does not follow a stored redirect to its own old address behind the default language’s code', function (string $from, string $to): void {
     app(Tenancy::class)->enter(1, function () use ($from, $to): void {
         $entry = Entry::query()->firstOrFail();
