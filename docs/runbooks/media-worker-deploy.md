@@ -64,10 +64,17 @@ never the object's stored metadata; every other extension and every key whose fi
 with `_` (uploads in flight) is a 404. Responses carry `X-Content-Type-Options: nosniff` and a
 sandbox CSP; a PDF is `Content-Disposition: attachment`.
 
-**A new width** goes live here before the app asks for it: add it to `ALLOWED_WIDTHS`, deploy, check that
-an existing image answers 200 `image/avif` at that width, and only then add it to `config/media.php`
-(`widths`) and release the app. The other way round every image asked at that width is a 400. Taking one
-out goes in the opposite order, and old pages in browser and search caches may still ask for it.
+**A new width** goes live here before the app asks for it, else every image asked at it is a 400:
+1. Add it to `ALLOWED_WIDTHS`, deploy, and check it on an image whose master is wider than it and is not an
+   AVIF: `curl -sI -H 'Accept: image/avif' "<image>?w=<width>"` must say 200 and `image/avif`.
+2. Only then add it to `config/media.php` (`widths`), and release the app.
+
+Each image then asked at the new width is one more unique transformation of the month's shared quota
+(step 4); past the quota that width answers the full master.
+
+**Taking a width out** goes the other way: out of the app first, released, and it stays in the Worker as
+long as a page kept by a browser, a search engine or Cloudflare may still ask for it. When in doubt leave
+it in: a width nobody asks for costs nothing.
 
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
@@ -139,6 +146,10 @@ working.
 ```bash
 cd deploy/media-worker && wrangler rollback   # back to the previous Worker version; the host keeps answering
 ```
+Before going back past the deploy that added a width, take that width out of `config/media.php` and release
+the app: the older Worker answers it with a 400, so every image asked at it breaks. If the Worker must go
+back at once, deploy the older code with the width added to its list instead.
+
 Do not `wrangler delete`: the host is a placeholder record (step 2), so without the Worker it answers
 nothing. To give up the Worker altogether, first delete the `AAAA 100::` record, then re-attach the
 public custom domain (step 2 reversed), knowing that this makes every key of the bucket public,
