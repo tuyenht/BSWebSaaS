@@ -9,6 +9,7 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\RateLimiter;
@@ -27,7 +28,8 @@ use Illuminate\Validation\ValidationException;
  * it (PHP drops the whole body): the visitor gets their form back with one plain message.
  *
  * A refused send, here or in the controller, goes back to the form with what was typed. Only the form's
- * own answers are ever kept for that, each within its field's length (keptInput()); past MAX_KEPT sends
+ * own answers are ever kept for that, each within its field's length and all within KEPT_TOTAL letters
+ * (keptInput()); past MAX_KEPT sends
  * a minute from one address, over every form, the send goes on but nothing typed is kept for its refusal.
  */
 final class StoreLeadRequest extends FormRequest
@@ -37,6 +39,9 @@ final class StoreLeadRequest extends FormRequest
      * they are refused: above what one form accepts from an address (the controller's MAX_SENDS).
      */
     private const int MAX_KEPT = 30;
+
+    /** Letters one refused send keeps over all its answers: four of the longest answers a form takes. */
+    private const int KEPT_TOTAL = 20_000;
 
     /** The rules of a form with no input field rows (at most its consent box): the original contact form. */
     private const array LEGACY_RULES = [
@@ -129,6 +134,23 @@ final class StoreLeadRequest extends FormRequest
         }
 
         return $data;
+    }
+
+    /**
+     * One message for the picks of a «Chọn nhiều» field: the page shows the first only, so no other is kept.
+     */
+    #[\Override]
+    protected function failedValidation(Validator $validator): void
+    {
+        $errors = $validator->errors();
+        foreach ($this->collectableFields() as $field) {
+            if ($field->type === 'checkboxes') {
+                $picks = array_filter($errors->keys(), fn (string $key): bool => str_starts_with($key, $field->key.'.'));
+                array_map($errors->forget(...), array_slice($picks, 1));
+            }
+        }
+
+        parent::failedValidation($validator);
     }
 
     /**
@@ -290,7 +312,8 @@ final class StoreLeadRequest extends FormRequest
     }
 
     /**
-     * The answers a refused send puts back in the form: its own fields only, each within its length.
+     * The answers a refused send puts back in the form: its own fields only, each within its length. An answer
+     * that would take the whole past KEPT_TOTAL is left out.
      *
      * @return array<string, string|list<string>>
      */
@@ -306,7 +329,17 @@ final class StoreLeadRequest extends FormRequest
             $kept[$field->key] = FormFieldTypes::keptAnswer($field, $this->input($field->key));
         }
 
-        return array_filter($kept, fn (string|array|null $value): bool => $value !== null);
+        $left = self::KEPT_TOTAL;
+        $fitting = [];
+        foreach ($kept as $key => $value) {
+            $letters = mb_strlen(is_array($value) ? implode('', $value) : (string) $value);
+            if ($value !== null && $letters <= $left) {
+                $fitting[$key] = $value;
+                $left -= $letters;
+            }
+        }
+
+        return $fitting;
     }
 
     /**

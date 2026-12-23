@@ -72,14 +72,27 @@ it('keeps the same answers when the controller refuses the send', function (): v
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'name' => 'Khách A'])->and(keptLeads())->toBe(0);
 });
 
-it('gives no more messages than the choices of a field, however many picks came', function (): void {
+it('gives one message for the picks of a field, however many came', function (): void {
     $many = array_map(static fn (int $i): string => 'pick'.$i, range(1, 500));
     keptSend(['name' => 'Khách A', 'need' => $many])->assertSessionHasErrors('need');
-    expect(count(session('errors')->getMessages()))->toBeLessThanOrEqual(4);
+    expect(array_keys(session('errors')->getMessages()))->toBe(['need', 'need.0']);
+
+    keptSend(['name' => 'Khách A', 'need' => ['cnc', 'lạ', 'khác']])->assertSessionHasErrors('need.1');
+    expect(array_keys(session('errors')->getMessages()))->toBe(['need.1']);
 
     keptSend(['name' => 'Khách A', 'need' => [str_repeat('k', 50_000) => 'cnc']])->assertSessionHasErrors('need');
     expect(strlen(serialize(session('errors')->getMessages())))->toBeLessThan(2_000);
     expect(keptLeads())->toBe(0);
+});
+
+it('leaves out an answer that would take the whole past twenty thousand letters', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $long = array_map(static fn (int $i): array => ['key' => 'p'.$i, 'type' => 'textarea', 'label' => ['vi' => 'Đoạn '.$i], 'is_required' => false, 'sort_order' => $i], range(1, 3));
+        Form::query()->create(['key' => 'dai', 'name' => ['vi' => 'Dài'], 'status' => 'active'])->fields()->createMany([...$long, ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => false, 'sort_order' => 4]]);
+    });
+    keptSend(['p1' => str_repeat('ộ', 9000), 'p2' => str_repeat('ộ', 9000), 'p3' => str_repeat('ộ', 9000), 'name' => 'Khách A'], 'dai')->assertSessionHasErrors(['p1', 'p2', 'p3']);
+
+    expect(array_keys(session('_old_input')))->toBe(['lead_form', 'p1', 'p2', 'name']);
 });
 
 it('still keeps a whole lead, with every answer as it was sent', function (): void {
