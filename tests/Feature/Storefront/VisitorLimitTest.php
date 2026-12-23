@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
@@ -85,17 +86,20 @@ it('stores a bounded number of consent choices an hour for a website, and always
     limitedConsent(['visitor_key' => 'khach-hang-so-ba-01234567'] + $none, '203.0.113.9')->assertStatus(429);
     expect($rows())->toBe(2);
 
-    // a part taken back, then the rest: one row each
-    limitedConsent(['choices' => ['analytics' => true, 'ads' => false, 'functional' => false]])->assertNoContent();
-    limitedConsent(['choices' => ['analytics' => false, 'ads' => true, 'functional' => false]])->assertStatus(429);
+    // a part taken back, then the rest: one row each. What a choice adds is refused, what it takes back is kept
+    limitedConsent(['choices' => ['analytics' => true, 'ads' => true, 'functional' => false]])->assertStatus(429);
+    expect(json_decode((string) DB::connection('pgsql_admin')->table('consent_records')->orderByDesc('id')->value('choices'), true))
+        ->toEqual(['analytics' => true, 'ads' => false, 'functional' => false]);
+    limitedConsent(['choices' => ['analytics' => true, 'ads' => true, 'functional' => false]])->assertStatus(429);
+    expect($rows())->toBe(3);
     limitedConsent($none)->assertNoContent();
     limitedConsent($none)->assertNoContent();
     expect($rows())->toBe(4);
     // nothing is left to take back: no more rows for this visitor, whatever else differs
     limitedConsent(['gpc' => true] + $none)->assertStatus(429);
     limitedConsent()->assertStatus(429);
-    $this->travel(11)->minutes();
-    limitedConsent(['gpc' => true] + $none)->assertStatus(429);
+    DB::connection('pgsql_admin')->table('consent_records')->update(['created_at' => DB::raw("created_at - interval '11 minutes'")]);
+    limitedConsent($none)->assertStatus(429);
     expect($rows())->toBe(4);
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $context === ['site_id' => 1, 'ceiling' => 2]);
 
@@ -164,4 +168,20 @@ it('keeps a long sitemap a few minutes for its own website, and builds a short o
 
     $this->travel(301)->seconds();
     expect(test()->get('http://a.test/sitemap.xml')->headers->get('Cache-Control'))->toContain('s-maxage=');
+});
+
+it('keeps each numbered sitemap file apart', function (): void {
+    seedHomepage(1, 'Trang A');
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = Entry::query()->firstOrFail();
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/trang-hai', 'entry_id' => $entry->id]);
+    });
+    config(['cms.sitemap.max_urls' => 1, 'cms.sitemap.keep_from' => 1]);
+    $file = fn (int $n): string => (string) $this->get('http://a.test/sitemap-'.$n.'.xml')->assertOk()->getContent();
+    [$one, $two] = [$file(1), $file(2)];
+
+    expect($one)->not->toBe($two)
+        ->and($file(1))->toBe($one)
+        ->and($file(2))->toBe($two)
+        ->and($this->get('http://a.test/sitemap.xml')->assertOk()->getContent())->toContain('<sitemapindex')->toContain('/sitemap-2.xml');
 });

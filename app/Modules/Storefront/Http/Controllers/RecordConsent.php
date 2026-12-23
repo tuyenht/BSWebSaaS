@@ -41,8 +41,8 @@ use Symfony\Component\HttpFoundation\Response;
  *    still take consent back. The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
  *    within DEDUPE_SECONDS stores nothing; any other is one new row (at most
- *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429, except a choice that
- *    only takes back what the visitor's latest record grants), counted in the website's daily
+ *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429; what the choice
+ *    takes back from the visitor's latest record is stored all the same), counted in the website's daily
  *    tally (ConsentChoiceTally) in the same transaction.
  * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
  * resolves to no website and answers 404 (SetCurrentSite) before this runs.
@@ -95,18 +95,22 @@ final readonly class RecordConsent
         // one visitor's choices are taken one at a time, so two equal requests sent together store once
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
-            if (! $this->mayStore($site->id(), $choice)) {
+            $choices = $this->storable($site->id(), $choice);
+            if ($choices === null) {
                 return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
             }
             $record = ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],
                 'notice_id' => $notice->id,
-                'choices' => $choice['choices'],
+                'choices' => $choices,
                 'gpc' => $choice['gpc'],
                 'source' => $choice['source'],
             ]);
             // counted in the same transaction, so the record and its count commit or roll back together
             $tally->record($record->id);
+            if ($choices !== $choice['choices']) {
+                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);   // the group it adds is not granted
+            }
         }
 
         return response()->noContent();
@@ -169,18 +173,20 @@ final readonly class RecordConsent
     }
 
     /**
-     * Whether the website takes one more record this hour. Past the ceiling only a choice that takes back a group
-     * the visitor's latest record grants, and grants none it does not, is stored: at most one row a group for each
-     * visitor. The first refusal of the hour is written to the log.
+     * The groups to record for $choice, null for no record. Past the website's hourly ceiling only what the choice
+     * takes back from the visitor's latest record is taken, as the website's script does at once whatever the
+     * answer; a group it adds stays off: at most one row a group for each visitor. The first time the ceiling is
+     * passed in an hour is written to the log.
      *
      * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
+     * @return array{analytics: bool, ads: bool, functional: bool}|null
      */
-    private function mayStore(int $siteId, array $choice): bool
+    private function storable(int $siteId, array $choice): ?array
     {
         $ceiling = Cast::int(config('storefront.consent_rows_per_site_per_hour'));
         $count = RateLimiter::hit('consent-rows:'.$siteId, 3600);
         if ($count <= $ceiling) {
-            return true;
+            return $choice['choices'];
         }
         if ($count === $ceiling + 1) {
             Log::warning('A website reached its hourly ceiling of consent records; new grants wait for the next hour.', ['site_id' => $siteId, 'ceiling' => $ceiling]);
@@ -193,16 +199,15 @@ final readonly class RecordConsent
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();
+        $choices = $choice['choices'];
         $takesBack = false;
         foreach (ConsentRecord::GROUPS as $group) {
             $granted = ($latest->choices[$group] ?? false) === true;
-            if ($choice['choices'][$group] && ! $granted) {
-                return false;
-            }
-            $takesBack = $takesBack || ($granted && ! $choice['choices'][$group]);
+            $takesBack = $takesBack || ($granted && ! $choices[$group]);
+            $choices[$group] = $granted && $choices[$group];
         }
 
-        return $takesBack;
+        return $takesBack ? $choices : null;
     }
 
     /**
