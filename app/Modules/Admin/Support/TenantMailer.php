@@ -283,12 +283,13 @@ final readonly class TenantMailer implements TenantMailConfigurator
         // A site's own server never leads to a private address or a non-mail port, even one saved
         // before that was checked or whose name now resolves elsewhere: send nothing (log mailer).
         // The platform's sender is the operator's and may be a relay on the private network.
+        $address = null;
         if ($siteOwn) {
             $guard = app(MailHostGuard::class);
             $host = Cast::string($smtp['host'] ?? null);
-            $refusal = $guard->allowsPort($port) ? $guard->refusal($host) : 'port';
-            // A name that does not resolve right now (a passing DNS fault) is left to the connection:
-            // it fails there and the queued mail is tried again, instead of going to the log for good.
+            ['refusal' => $refusal, 'address' => $address] = $guard->allowsPort($port) ? $guard->check($host) : ['refusal' => 'port', 'address' => null];
+            // A name that does not resolve right now (a passing DNS fault) is left to the send: it
+            // fails there and the queued mail is tried again, instead of going to the log for good.
             if ($refusal !== null && $refusal !== MailHostGuard::UNRESOLVABLE) {
                 config(['mail.default' => 'log']);
                 app(MailSendContext::class)->hostRefused = true;
@@ -307,7 +308,10 @@ final readonly class TenantMailer implements TenantMailConfigurator
 
         config([
             'mail.default' => 'smtp',
-            'mail.mailers.smtp.transport' => 'smtp',
+            // A site's own server is reached at the address just checked, never looked up again.
+            'mail.mailers.smtp.transport' => $siteOwn ? 'site_smtp' : 'smtp',
+            'mail.mailers.smtp.address' => $address,
+            'mail.mailers.smtp.url' => null,    // a server given as one URL would win over the lines below
             'mail.mailers.smtp.host' => $smtp['host'] ?? null,
             'mail.mailers.smtp.port' => $port,
             // Pin the Symfony DSN scheme from the tenant's OWN encryption/port so the send never
