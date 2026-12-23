@@ -22,7 +22,7 @@
     $steps = array_values(array_filter([1, 2, 3, 4], fn (int $n): bool => \Illuminate\Support\Facades\Lang::has('admin.int.t.'.$key.'.step'.$n)));
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $isOn, 'border-border bg-surface' => ! $isOn])
-     x-data="{ me: 't-{{ $key }}' }" wire:key="int-tool-{{ $key }}">
+     x-data="{ me: 't-{{ $key }}' }" wire:key="int-tool-{{ $key }}" data-int-tool="{{ $key }}" @if ($t['held']) data-held @endif>
     <div class="flex items-start gap-3">
         <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg" style="color: {{ $markColor }}; background: color-mix(in srgb, {{ $markColor }} 8%, transparent)">
             <x-bs-admin::icon :name="$mark" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -37,7 +37,7 @@
                 @if ($t['needsInput'])
                     <span class="{{ $badge }} bg-danger-soft text-danger-text" title="{{ __('admin.int.need_badge_title') }}"><x-bs-admin::icon name="ri-error-warning" class="{{ $small }}" />{{ __('admin.int.need_badge') }}</span>
                 @endif
-                @if ($t['serverRun'])
+                @if ($t['serverRun'] && ! $t['held'])
                     <span class="{{ $badge }} bg-info-soft text-primary-text" title="{{ __('admin.int.server_badge_title') }}"><x-bs-admin::icon name="ri-server" class="{{ $small }}" />{{ __('admin.int.server_badge') }}</span>
                 @endif
                 @if ($def['consent'] === 'marketing')
@@ -145,6 +145,9 @@
                 @if ($t['connected'])
                     <span class="{{ $badge }} bg-success-soft font-semibold text-success-text"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ __('admin.int.valid') }}</span>
                 @endif
+                @if ($t['held'])
+                    @include('admin::livewire.integrations.paused-chip')
+                @endif
                 <button type="button" class="{{ $guideLink }}" x-on:click="guide = guide === me ? null : me" x-bind:aria-expanded="(guide === me).toString()">
                     <x-bs-admin::icon name="ri-questionnaire-line" class="{{ $small }}" />{{ __('admin.int.how_field', ['field' => mb_strtolower($fieldLabel)]) }}
                 </button>
@@ -169,10 +172,14 @@
                 </div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2.5">
-                <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
-                    <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
-                    {{ $t['connected'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
-                </p>
+                @if ($t['held'])
+                    @include('admin::livewire.integrations.paused-status')
+                @else
+                    <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
+                        <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
+                        {{ $t['connected'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
+                    </p>
+                @endif
                 @if ($t['canTest'])
                     {{-- «Gửi sự kiện thử»: checks the saved tool on the server (IntegrationsSettings::sendTest) --}}
                     <button type="button" class="{{ $testBtn }}" wire:click="sendTest('{{ $key }}')" wire:loading.attr="disabled" wire:target="sendTest('{{ $key }}')"
