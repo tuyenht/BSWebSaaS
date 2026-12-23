@@ -96,11 +96,12 @@ final class SearchContext
     public static function entryWordCount(string $needle, int $siteId, array $locales): array
     {
         [$range, $values] = WordRange::of('word', $needle);
-        // one branch per language: each stays a range of the primary key (site_id, locale, word, entry_id)
+        // one branch per language, in the order of the primary key (site_id, locale, word, entry_id): each stays a
+        // range of it, where a bare LIMIT lets the planner read the whole table for a website that fills most of it
         $parts = [];
         $bindings = [];
         foreach ($locales as $locale) {
-            $parts[] = "(select count(*) from (select 1 from entry_search_words where site_id = ? and locale = ? and {$range} limit ?) as bounded)";
+            $parts[] = "(select count(*) from (select 1 from entry_search_words where site_id = ? and locale = ? and {$range} order by word limit ?) as bounded)";
             $bindings = [...$bindings, $siteId, $locale, ...$values, self::GATHER + 1];
         }
 
