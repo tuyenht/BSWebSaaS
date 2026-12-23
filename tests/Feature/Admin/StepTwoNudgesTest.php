@@ -57,7 +57,7 @@ function ndStage(User $user): void
 {
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 }
 
 /** Passes the app's step with the code $step steps away (each one passes once), in a browser without passkeys unless $pk. */

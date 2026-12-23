@@ -82,7 +82,7 @@ function pkStage(User $user): void
 {
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register']);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 }
 
 it('adds a passkey on this host and signs in with it at the second step', function (): void {
@@ -141,8 +141,10 @@ it('neither offers nor accepts a passkey on a host other than the one it was mad
 
     // the browser on site-b answering with the site-a passkey, against a challenge site-a gave
     pkOnHost('site-a.test');
+    stageSecondStep($user);
     $options = (string) app(PasskeySignIn::class)->options();
     pkOnHost('site-b.test');
+    stageSecondStep($user);
     expect(app(PasskeySignIn::class)->attempt($key->get($options, 'https://site-b.test')))->toBe(PasskeySignInResult::Refused);
     $this->assertGuest();
 });
@@ -329,7 +331,7 @@ it('refuses a sign-in challenge made while another member waited at step two', f
     pkStage($first);
     $options = (string) app(PasskeySignIn::class)->options();
 
-    session(['2fa.user_id' => $second->id]);
+    stageSecondStep($second);
     expect(app(PasskeySignIn::class)->attempt($firstKey->get($options)))->toBe(PasskeySignInResult::Refused);
     $this->assertGuest();
 });
@@ -698,7 +700,7 @@ it('offers a passkey without the password right after an app code, and drops the
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 
     // a browser without passkeys gets no offer, and no grant is left behind
     Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
@@ -711,7 +713,7 @@ it('offers a passkey without the password right after an app code, and drops the
     $user = User::factory()->create();
     $secret = $service->generateSecret();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
     $page = Livewire::test(TwoFactorChallenge::class)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertSet('phase', 'offer');
     $host = request()->getHost();
     $page->call('offerBegin')->call('offerCreated', (new SoftPasskey($host))->create($page->get('offerOptions')));
@@ -723,7 +725,7 @@ it('offers a passkey after an emailed code too, but not after a passkey sign-in'
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
         app(EmailOtp::class)->send($user);
