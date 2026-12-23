@@ -10,10 +10,9 @@
  * Cực lớn) scales them. The bar is fixed over the page, so showing it moves nothing of the page; while it
  * shows, --sf-consent-h (set by sf-consent.js) lifts the floating contact buttons above it and
  * .sf-cookie-room keeps the end of the page scrollable clear of it. On a phone whose page has the bottom
- * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The bar
- * itself moves once when the script's measured heights differ from the first guesses below. Layout shift
- * measured with and without a strip of three channels: 0 at the normal text size from 320x640 up, at most
- * 0.04 in a 320x256 window and 0.15 with the text at 200% on a phone.
+ * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The
+ * bar's early script (StorefrontChrome) measures the height it needs before the first paint, so large text
+ * does not make it grow once it is seen; only the strip's height is a guess until sf-consent.js measures it.
  */
 
 .sf-cookie,
@@ -168,9 +167,9 @@
 @media (max-width: 767.98px) {
     /* At most 60% of the screen, the contact strip included. Only where that would show less than two lines of
        the words or cut a button (large text, a short window) the sheet takes the height those need
-       (--sf-cookie-min: the title, two lines and the buttons, measured by sf-consent.js, with a first guess
-       until then; the 2.625rem and 1px are its padding, gap and border), up to the whole height above the
-       strip. A window with less room than that scrolls the sheet itself. */
+       (--sf-cookie-min: the title, two lines and the buttons, measured by the early script and by
+       sf-consent.js, else a guess; the 2.625rem and 1px are its padding, gap and border), up to the whole
+       height above the strip. A window with less room than that scrolls the sheet itself. */
     .sf-cookie {
         --sf-dock: 0px;
         --sf-need: calc(var(--sf-cookie-min, 8rem) + 2.625rem + 1px + env(safe-area-inset-bottom, 0px));

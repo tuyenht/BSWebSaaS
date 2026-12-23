@@ -71,9 +71,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
- * it), $observer is the page's ResizeObserver, $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
+ * it), $observer is the page's ResizeObserver, $sizes gives elements a place and a height by class name, $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, boot = true, run = true } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true } = {}) {
     const say = WORDS[lang] ?? WORDS.vi;
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
@@ -107,6 +107,10 @@ ${strip === undefined ? '' : '<div class="sf-fc-bar sf-fc-bar--ghost"></div><nav
             url,
             runScripts: 'dangerously',
             beforeParse(win) {
+                // jsdom lays nothing out: $sizes gives offsetTop and offsetHeight by class name, in place before the early script runs
+                for (const name of sizes === undefined ? [] : ['offsetTop', 'offsetHeight']) {
+                    Object.defineProperty(win.HTMLElement.prototype, name, { configurable: true, get() { return sizes[this.className]?.[name] ?? 0; } });
+                }
                 if (gpc !== undefined) Object.defineProperty(win.navigator, 'globalPrivacyControl', { configurable: true, get: () => gpc });
                 if (cookie !== undefined) win.document.cookie = `${ownName(url)}=${cookie}; Path=/${url.startsWith('http:') ? '' : '; Secure'}`;
                 for (const other of others) win.document.cookie = other;
@@ -886,7 +890,9 @@ const BOOT_CASES = [
     { name: 'platform subdomain over plain HTTP: the `__Host-` name answered', url: 'http://b.baoson.net/', platform: true, view: `__Host-bs_consent=${V('110')}`, shown: false },
 ];
 
-for (const { name, shown, ...setup } of BOOT_CASES) {
+const SIZES = { 'sf-cookie__title': { offsetTop: 14 }, 'sf-cookie__body': { offsetTop: 42 }, 'sf-cookie__actions': { offsetHeight: 90 }, 'sf-cookie': { offsetHeight: 203 } };
+for (const { name, shown, ...rest } of BOOT_CASES) {
+    const setup = { ...rest, sizes: SIZES };
     test(`the early script and the island agree on the bar: ${name}`, () => {
         const early = page({ ...setup, run: false });
         const island = page({ ...setup, boot: false });
@@ -896,7 +902,9 @@ for (const { name, shown, ...setup } of BOOT_CASES) {
         assert.equal(island.bar.hidden, !shown, 'the island alone');
         assert.equal(both.bar.hidden, !shown, 'both');
         // the early script measures the bar it shows (the floating buttons move above it in the same frame)
-        assert.equal(/^\d+px$/.test(early.d.documentElement.style.getPropertyValue('--sf-consent-h')), shown);
+        assert.equal(early.d.documentElement.style.getPropertyValue('--sf-consent-h'), shown ? '203px' : '');
+        assert.equal(early.bar.style.getPropertyValue('--sf-cookie-min'), shown ? '160px' : '', '28 for the title, 2 × 21, 90 for the buttons');
+        assert.equal(early.bar.style.getPropertyValue('--sf-cookie-min'), island.bar.style.getPropertyValue('--sf-cookie-min'), 'the same sum');
         assert.equal(early.bar.hasAttribute('data-sf-consent-wait'), shown, 'it keeps taps only on a bar it shows');
         assert.equal(both.bar.hasAttribute('data-sf-consent-wait'), false, 'the island takes over');
     });
