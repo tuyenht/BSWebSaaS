@@ -411,6 +411,11 @@ final class Account extends Component
      * out at once (a support session too, on record) and counted for the message; rotating the
      * hash signs out any session the device index does not know (AuthenticateSession). This one is
      * re-seeded so the member stays in.
+     *
+     * The current password is checked, and the new one hashed, before the member's row is locked (both
+     * are slow on purpose). Under the lock the account must still have the password that was checked:
+     * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
+     * here is no longer the account's, and it is refused as any wrong one.
      */
     public function changePassword(): void
     {
@@ -439,9 +444,24 @@ final class Account extends Component
             return;
         }
 
-        // Counted while the index still knows the old password; then the new one is saved.
-        $others = $this->signOutOthersQuietly($user);
-        $user->forceFill(['password' => Hash::make($this->password)])->save();
+        $checked = $user->getAuthPassword();
+        $hash = Hash::make($this->password);
+        $others = DB::transaction(function () use ($user, $checked, $hash): ?int {
+            $stored = User::query()->whereKey($user->getKey())->lockForUpdate()->value('password');
+            if (! is_string($stored) || ! hash_equals($checked, $stored)) {
+                return null;
+            }
+            // Counted while the index still knows the old password; then the new one is saved.
+            $others = $this->signOutOthersQuietly($user);
+            $user->forceFill(['password' => $hash])->save();
+
+            return $others;
+        });
+        if ($others === null) {
+            $this->addError('current_password', __('admin.account.pw_current_wrong'));
+
+            return;
+        }
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
@@ -941,6 +961,7 @@ final class Account extends Component
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
             'two_factor_confirmed_at' => null,
+            'two_factor_secret_set_at' => null,
         ])->save();
 
         // Weakening sign-in is a security event: on record, and the member is told in the bell
@@ -1743,13 +1764,14 @@ final class Account extends Component
     }
 
     /**
-     * Sign the other devices out after a password change. The password is already changed, so a
-     * failure here only loses the count: rotating the hash still signs those sessions out.
+     * Sign the other devices out for a password change, in the transaction that makes it. A failure
+     * here only loses the count: rotating the hash still signs those sessions out.
      */
     private function signOutOthersQuietly(User $user): int
     {
         try {
-            return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
+            // in its own savepoint, so a failed statement there does not abort the password change
+            return DB::transaction(static fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
         } catch (Throwable $e) {
             if (ConcurrencyError::is($e)) {
                 throw $e;

@@ -47,7 +47,7 @@ use Livewire\Livewire;
  * change takes the account back to its earlier address, once. Everything whoever changed it could
  * still sign in with stops working at that moment (password, sessions, sign-in codes, reset links,
  * recovery codes, an authenticator app that is not the one of the change, passkeys and Google or
- * Facebook links added since). When the earlier address cannot be given back because another account
+ * Facebook links added since), and so does what was added in the 72 hours before the change. When the earlier address cannot be given back because another account
  * holds it now, the account is left with an address no mail can reach. The token is stored as a hash
  * only, and a token that opens nothing never says why.
  */
@@ -109,15 +109,38 @@ function erLink(User $user, string $provider, CarbonImmutable $at): SocialIdenti
     ]);
 }
 
-/** Turns the authenticator app on for $user; its secret. */
-function erEnableApp(User $user): string
+/** Turns the authenticator app on for $user, $secondsAgo before now; its secret. */
+function erEnableApp(User $user, int $secondsAgo = 0): string
 {
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
-    expect($service->enable($user, $secret, totpCode($secret, -1)))->toBeTrue();
+    erAgo($secondsAgo, fn () => expect($service->enable($user, $secret, totpCode($secret, -1)))->toBeTrue());
 
     return $secret;
 }
+
+/** Moves $user's app to another phone, $secondsAgo before now; the new secret. */
+function erMoveApp(User $user, int $secondsAgo = 0): string
+{
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    erAgo($secondsAgo, fn () => expect($service->moveTo($user, $service->fingerprint($user), $secret, totpCode($secret, -1), null))->toBe(TwoFactorService::MOVED));
+
+    return $secret;
+}
+
+function erAgo(int $seconds, Closure $work): void
+{
+    $now = CarbonImmutable::now();
+    test()->travelTo($now->subSeconds($seconds));
+    $work();
+    test()->travelTo($now);
+}
+
+/** Seconds before the change that are before the line (kept), on it and after it (doubtful). */
+const ER_OLD = 73 * 3600;
+const ER_LINE = 72 * 3600;
+const ER_RECENT = 3600;
 
 /**
  * Another browser of $user: its session is in the store and in the device index.
@@ -297,11 +320,14 @@ it('makes the new password from random characters, other ones every time', funct
         ->and($hasher->made[1])->not->toBe($hasher->made[0]);
 });
 
-it('removes the passkeys added since the change, on every host, and keeps the older ones', function (): void {
+it('removes the passkeys added since 72 hours before the change, on every host, and keeps the older ones', function (): void {
     $user = erMember();
     $other = erMember();
     $now = CarbonImmutable::now();
-    $older = erPasskey($user, $now->subSecond());
+    $older = erPasskey($user, $now->subSeconds(ER_OLD));
+    $justOlder = erPasskey($user, $now->subSeconds(ER_LINE + 1));
+    $onTheLine = erPasskey($user, $now->subSeconds(ER_LINE));
+    $shortlyBefore = erPasskey($user, $now->subSeconds(ER_RECENT), 'shop.example.test');
     $token = erChange($user, erAddress());
     $sameSecond = erPasskey($user, $now);
     $newer = erPasskey($user, $now->addMinute());
@@ -311,15 +337,16 @@ it('removes the passkeys added since the change, on every host, and keeps the ol
 
     erReversals()->use($token);
 
-    expect(Passkey::query()->whereKey([$older->id, $sameSecond->id, $newer->id, $elsewhere->id, $others->id])->orderBy('id')->pluck('id')->all())
-        ->toBe([$older->id, $others->id]);
+    expect(Passkey::query()->whereKey([$older->id, $justOlder->id, $onTheLine->id, $shortlyBefore->id, $sameSecond->id, $newer->id, $elsewhere->id, $others->id])->orderBy('id')->pluck('id')->all())
+        ->toBe([$older->id, $justOlder->id, $others->id])
+        ->and(erAuditMeta($user)['passkeys_removed'])->toBe(5);
 });
 
 it('keeps the authenticator app the account had at the change, without its recovery codes', function (): void {
     $user = erMember();
-    $secret = erEnableApp($user);
+    $secret = erEnableApp($user, ER_OLD);
     $codes = $user->recoveryCodes();
-    $confirmed = erStored($user)['two_factor_confirmed_at'];
+    ['two_factor_confirmed_at' => $confirmed, 'two_factor_secret_set_at' => $setAt] = erStored($user);
     $token = erChange($user, erAddress());
     $row = DB::connection('pgsql_admin')->table('email_change_reversals')->where('user_id', $user->id)->sole();
     expect($row->authenticator_hash)->toBe(hash('sha256', 'email-change-authenticator|'.$secret))
@@ -332,6 +359,7 @@ it('keeps the authenticator app the account had at the change, without its recov
     $fresh = $user->fresh();
     expect($fresh->two_factor_secret)->toBe($secret)
         ->and(erStored($user)['two_factor_confirmed_at'])->toBe($confirmed)
+        ->and(erStored($user)['two_factor_secret_set_at'])->toBe($setAt)->not->toBeNull()
         ->and(erStored($user)['two_factor_recovery_codes'])->toBeNull()
         ->and($fresh->recoveryCodes())->toBe([])
         ->and(erAuditMeta($user)['authenticator_removed'])->toBeFalse();
@@ -358,15 +386,11 @@ it('keeps the authenticator app the account had at the change, without its recov
 
 it('removes an authenticator app that is not the one of the change, and its recovery codes', function (string $case): void {
     $user = erMember();
-    $service = app(TwoFactorService::class);
-    $case === 'added since' || erEnableApp($user);
+    $case === 'added since' || erEnableApp($user, ER_OLD);
     $token = erChange($user, erAddress());
     match ($case) {
         'added since' => erEnableApp($user),
-        'moved to another phone since' => (function () use ($user, $service): void {
-            $other = $service->generateSecret();
-            expect($service->moveTo($user, $service->fingerprint($user), $other, totpCode($other, -1), null))->toBe(TwoFactorService::MOVED);
-        })(),
+        'moved to another phone since' => erMoveApp($user),
         'switched off and set up again since' => (function () use ($user): void {
             $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
             erEnableApp($user);
@@ -383,12 +407,44 @@ it('removes an authenticator app that is not the one of the change, and its reco
     expect($row['two_factor_secret'])->toBeNull()
         ->and($row['two_factor_recovery_codes'])->toBeNull()
         ->and($row['two_factor_confirmed_at'])->toBeNull()
+        ->and($row['two_factor_secret_set_at'])->toBeNull()
         ->and(erAuditMeta($user)['authenticator_removed'])->toBeTrue();
 })->with(['added since', 'moved to another phone since', 'switched off and set up again since', 'unreadable now']);
 
+it('keeps the app only when it was put in place more than 72 hours before the change', function (?int $moved, int $enabled, bool $known, bool $stays): void {
+    $user = erMember();
+    $secret = erEnableApp($user, $enabled);
+    if ($moved !== null) {
+        $secret = erMoveApp($user, $moved);
+    }
+    if (! $known) {
+        // an app from before the time its secret was put in place was kept
+        DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['two_factor_secret_set_at' => null]);
+        $user->refresh();
+    }
+    $confirmed = erStored($user)['two_factor_confirmed_at'];
+    expect(CarbonImmutable::parse($confirmed)->equalTo(now()->subSeconds($enabled)))->toBeTrue();
+
+    erReversals()->use(erChange($user, erAddress()));
+
+    expect($user->fresh()->two_factor_secret)->toBe($stays ? $secret : null)
+        ->and(erStored($user)['two_factor_confirmed_at'])->toBe($stays ? $confirmed : null)
+        ->and(erStored($user)['two_factor_recovery_codes'])->toBeNull()
+        ->and(erAuditMeta($user)['authenticator_removed'])->toBe(! $stays);
+})->with([
+    'turned on an hour before' => [null, ER_RECENT, true, false],
+    'turned on 73 hours before' => [null, ER_OLD, true, true],
+    'turned on exactly 72 hours before' => [null, ER_LINE, true, false],
+    'turned on a second earlier than that' => [null, ER_LINE + 1, true, true],
+    'moved to another phone an hour before' => [ER_RECENT, 100 * 86400, true, false],
+    'moved to another phone 73 hours before' => [ER_OLD, 100 * 86400, true, true],
+    'time not known, turned on an hour before' => [null, ER_RECENT, false, false],
+    'time not known, turned on 73 hours before' => [null, ER_OLD, false, true],
+]);
+
 it('keeps no hash of an app that is not confirmed or cannot be read', function (array $columns): void {
     $user = erMember();
-    erEnableApp($user);
+    erEnableApp($user, ER_OLD);
     DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update($columns);
     erChange($user->refresh(), erAddress());
 
@@ -399,13 +455,17 @@ it('keeps no hash of an app that is not confirmed or cannot be read', function (
     'unreadable' => [['two_factor_secret' => 'not-encrypted']],
 ]);
 
-it('removes the Google and Facebook links made since the change, and keeps the older ones', function (): void {
+it('removes the Google and Facebook links made since 72 hours before the change, and keeps the older ones', function (): void {
     $user = erMember();
     $other = erMember();
     $now = CarbonImmutable::now();
-    $older = erLink($user, 'google', $now->subSecond());
-    // made before the change, then pointed at another profile: linking again rewrites the same row
-    $repointed = erLink($user, 'facebook', $now->subDay());
+    $older = erLink($user, 'google', $now->subSeconds(ER_OLD));
+    $onTheLine = erLink($user, 'on-the-line', $now->subSeconds(ER_LINE));
+    $shortlyBefore = erLink($user, 'shortly-before', $now->subSeconds(ER_RECENT));
+    // made long before the change, then pointed at another profile: linking again rewrites the same row
+    $repointed = erLink($user, 'facebook', $now->subDays(100));
+    $repointedBefore = erLink($user, 'repointed-before', $now->subDays(100));
+    erAgo(ER_RECENT, fn () => SocialIdentity::query()->updateOrCreate(['user_id' => $user->id, 'provider' => 'repointed-before'], ['sub' => Str::random(20)]));
     $token = erChange($user, erAddress());
     $sameSecond = erLink($user, 'microsoft', $now);
     $newer = erLink($user, 'yahoo', $now->addMinute());
@@ -415,9 +475,9 @@ it('removes the Google and Facebook links made since the change, and keeps the o
 
     erReversals()->use($token);
 
-    expect(SocialIdentity::query()->whereKey([$older->id, $repointed->id, $sameSecond->id, $newer->id, $others->id])->orderBy('id')->pluck('id')->all())
+    expect(SocialIdentity::query()->whereIn('user_id', [$user->id, $other->id])->orderBy('id')->pluck('id')->all())
         ->toBe([$older->id, $others->id])
-        ->and(erAuditMeta($user)['social_links_removed'])->toBe(3);
+        ->and(erAuditMeta($user)['social_links_removed'])->toBe(6);
 });
 
 it('ends every session of the account, the asking browser\'s and a support session included', function (): void {

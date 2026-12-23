@@ -31,6 +31,11 @@ use Throwable;
  * reads) and use() for the press of its button (never for opening a link: mail scanners open links).
  * `email-reversals:prune` calls purge().
  *
+ * What was added to the account in the LOOKBACK_HOURS before the change is as doubtful as what came
+ * after it: whoever changes the email of an account that is not theirs may well have added a way in
+ * first. One line, LOOKBACK_HOURS before the change, decides for passkeys, Google/Facebook links and
+ * the authenticator app alike: at or after it they go.
+ *
  * The token is 256 random bits, given out once by issue() and stored only as its SHA-256, by which it
  * is looked up in one indexed read. A wrong, used or expired token and one whose account is gone are
  * the same null.
@@ -45,6 +50,9 @@ final readonly class EmailChangeReversals
 {
     /** How long after the change the previous address may take the account back. */
     public const int TTL_HOURS = 72;
+
+    /** How long before the change a way to sign in must have been there already to outlive the undo. */
+    public const int LOOKBACK_HOURS = 72;
 
     /** Days an expired request is kept before the daily purge removes it. */
     public const int KEEP_DAYS = 7;
@@ -63,7 +71,9 @@ final readonly class EmailChangeReversals
      * A request for the change of $user from $oldEmail to $newEmail, made in the transaction that
      * makes the change (which holds the member's row lock), so neither is ever stored without the
      * other. $user carries the authenticator app as that locked row has it: a hash of its secret is
-     * kept, to tell later whether the app is still this one. Returns the plain token, this once.
+     * kept, to tell later whether the app is still this one, and only when the app was put in place
+     * before the line (LOOKBACK_HOURS). With no hash no app outlives the undo. Returns the plain
+     * token, this once.
      */
     public function issue(User $user, string $oldEmail, string $newEmail): string
     {
@@ -78,7 +88,7 @@ final readonly class EmailChangeReversals
             'old_email' => $oldEmail,
             'new_email' => $newEmail,
             'token_hash' => self::hash($token),
-            'authenticator_hash' => self::authenticatorHash($user),
+            'authenticator_hash' => self::trustedAuthenticatorHash($user, $changedAt),
             'changed_at' => $changedAt,
             'expires_at' => $changedAt->copy()->addHours(self::TTL_HOURS),
         ]);
@@ -101,14 +111,15 @@ final readonly class EmailChangeReversals
      *  - every session of the account ends, a support session included (on record), and the remember
      *    token changes. The new password hash alone signs every one of them out at its next request,
      *    so trouble in the device index never holds the rest back;
-     *  - passkeys added since the change go, older ones stay. One added in the very second of the
-     *    change counts as added since (times are kept to the second);
-     *  - Google/Facebook links made or pointed at another profile since the change go, older ones
+     *  - passkeys added from LOOKBACK_HOURS before the change on go, older ones stay. One added in the
+     *    very second of that line goes too (times are kept to the second);
+     *  - Google/Facebook links made or pointed at another profile from that line on go, older ones
      *    stay (counted to the second, as passkeys are);
-     *  - the authenticator app stays when its secret is the one the account had at the change, and is
-     *    asked for at the next sign-in as before. Any other app (added since, moved to another phone
-     *    since, or with a secret that can no longer be read) goes completely, and sign-in then asks
-     *    for a code mailed to the account's address;
+     *  - the authenticator app stays when its secret is the one the account had at the change and was
+     *    put in place before that line (issue() keeps no hash of a later one), and is asked for at the
+     *    next sign-in as before. Any other app (added or moved to another phone from the line on, or
+     *    with a secret that can no longer be read) goes completely, and sign-in then asks for a code
+     *    mailed to the account's address;
      *  - the recovery codes always go: nothing tells who has seen them. A member whose app stayed signs
      *    in with it and makes new ones;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
@@ -153,12 +164,13 @@ final readonly class EmailChangeReversals
             $user->forceFill([
                 'password' => $password,
                 'two_factor_recovery_codes' => null,
-                ...($keepsApp ? [] : ['two_factor_secret' => null, 'two_factor_confirmed_at' => null]),
+                ...($keepsApp ? [] : ['two_factor_secret' => null, 'two_factor_confirmed_at' => null, 'two_factor_secret_set_at' => null]),
             ]);
             $user->setRememberToken(Str::random(60));
             $user->save();
-            $passkeys = $this->passkeys->removeAddedSince($user, $request->changed_at);
-            $links = $this->removeLinkedSince($user, $request->changed_at);
+            $since = self::doubtfulSince($request->changed_at);
+            $passkeys = $this->passkeys->removeAddedSince($user, $since);
+            $links = $this->removeLinkedSince($user, $since);
 
             $outcome = $this->giveBack($user, $request->old_email)
                 ? EmailReversalOutcome::Restored
@@ -216,6 +228,20 @@ final readonly class EmailChangeReversals
         return hash('sha256', $token);
     }
 
+    /** The line for a change made at $changedAt: what was added at it or later goes with the undo. */
+    private static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
+    {
+        return $changedAt->copy()->subHours(self::LOOKBACK_HOURS);
+    }
+
+    /** authenticatorHash() of an app that was in place before the line of a change made at $changedAt; null for a later one. */
+    private static function trustedAuthenticatorHash(User $user, CarbonInterface $changedAt): ?string
+    {
+        $setAt = $user->authenticatorSetAt();
+
+        return $setAt !== null && $setAt->lessThan(self::doubtfulSince($changedAt)) ? self::authenticatorHash($user) : null;
+    }
+
     /** SHA-256 of the secret of $user's confirmed app; null without one, or when it cannot be read. */
     private static function authenticatorHash(User $user): ?string
     {
@@ -224,7 +250,7 @@ final readonly class EmailChangeReversals
         return $secret === '' ? null : hash('sha256', self::AUTHENTICATOR_PREFIX.$secret);
     }
 
-    /** Whether $user's app is the one the account had when the change of $request was made. */
+    /** Whether $user's app is the one $request keeps a hash of: the account's at the change, in place before the line. */
     private function sameAuthenticator(User $user, EmailChangeReversal $request): bool
     {
         $now = self::authenticatorHash($user);

@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Schema;
 /*
  * The table of requests to undo a sign-in email change: platform-wide, addresses compared without
  * regard to case, hashes and never a token or a secret, and app_user may change nothing of a row but
- * when it was used.
+ * when it was used. The same migration adds when a member's authenticator app was put in place.
  */
 
 /** @return array<string, mixed> a valid row for $userId */
@@ -87,13 +87,23 @@ it('is dropped by down() and made again by up()', function (): void {
     DB::beginTransaction();
     try {
         $migration->down();
-        $dropped = ! Schema::hasTable('email_change_reversals');
+        $dropped = [Schema::hasTable('email_change_reversals'), Schema::hasColumn('users', 'two_factor_secret_set_at')];
         $migration->up();
-        $made = Schema::hasTable('email_change_reversals');
+        $made = [Schema::hasTable('email_change_reversals'), Schema::hasColumn('users', 'two_factor_secret_set_at')];
     } finally {
         DB::rollBack(); // the shared table itself stays as it was
         DB::setDefaultConnection($default);
     }
 
-    expect($dropped)->toBeTrue()->and($made)->toBeTrue();
+    expect($dropped)->toBe([false, false])->and($made)->toBe([true, true]);
+});
+
+it('adds the time a member\'s authenticator app was put in place, empty and written by app_user', function (): void {
+    $column = DB::connection('pgsql_admin')->table('information_schema.columns')
+        ->where('table_name', 'users')->where('column_name', 'two_factor_secret_set_at')->sole();
+    $user = User::factory()->create();
+
+    expect([$column->udt_name, $column->is_nullable, $column->column_default])->toBe(['timestamptz', 'YES', null])
+        ->and($user->fresh()->two_factor_secret_set_at)->toBeNull()
+        ->and(ecrState(fn () => DB::table('users')->where('id', $user->id)->update(['two_factor_secret_set_at' => now()])))->toBe('ok');
 });

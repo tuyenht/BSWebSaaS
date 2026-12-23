@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
  * Global (D6 — no site_id, no RLS): the right of the address an account had before a sign-in email
  * change to take the account back, until `expires_at` and once. Written and read only through
  * Admin\Support\EmailChangeReversals; the token it is found by and the secret of the authenticator app
- * the account had at the change (null: none) are stored as hashes alone.
+ * the account had at the change (null: none, or one too recent then to be trusted) are stored as hashes alone.
  *
  * @property int $id
  * @property int $user_id

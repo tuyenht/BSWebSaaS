@@ -34,7 +34,8 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string|null $phone stored as E.164 ("+84901234567"); personal data, never on a storefront
  * @property string|null $two_factor_secret
  * @property list<string>|null $two_factor_recovery_codes
- * @property Carbon|null $two_factor_confirmed_at
+ * @property Carbon|null $two_factor_confirmed_at when two-step sign-in was turned on; a move to another phone leaves it
+ * @property Carbon|null $two_factor_secret_set_at when the secret in use was put in place (NULL: before this was kept, or no app)
  * @property array<string, mixed> $preferences
  * @property string|null $terms_version the terms and privacy version accepted at sign-up (NULL: none, staff-made or invited)
  * @property Carbon|null $terms_accepted_at
@@ -71,6 +72,7 @@ class User extends Authenticatable implements MustVerifyEmail
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'two_factor_secret_set_at',
         // personal data: shown on purpose by the screens allowed to, never in a serialised user
         'phone',
     ];
@@ -130,6 +132,35 @@ class User extends Authenticatable implements MustVerifyEmail
 
             return null;
         }
+    }
+
+    /**
+     * When the authenticator app in use was put in place: turned on, or moved to another phone since.
+     * An app from before that time was kept counts from when two-step sign-in was turned on.
+     */
+    public function authenticatorSetAt(): ?Carbon
+    {
+        return $this->two_factor_secret_set_at ?? $this->two_factor_confirmed_at;
+    }
+
+    /**
+     * A keyed hash of who this account is and what it signs in with (its address and password hash):
+     * lets a sign-in step begun earlier check, when it ends, that none of that changed meanwhile,
+     * without carrying any of it.
+     */
+    public function signInFingerprint(): string
+    {
+        return hash_hmac(
+            'sha256',
+            implode("\n", ['sign-in-state', (string) $this->id, $this->email, $this->getAuthPassword()]),
+            Cast::string(config('app.key')),
+        );
+    }
+
+    /** Whether $fingerprint is this account's signInFingerprint() now; an empty one never is. */
+    public function signsInAs(string $fingerprint): bool
+    {
+        return hash_equals($this->signInFingerprint(), $fingerprint);
     }
 
     /** A new address of its own for an account that may keep none it had: no mail can reach it. */
@@ -238,6 +269,7 @@ class User extends Authenticatable implements MustVerifyEmail
             'two_factor_secret' => 'encrypted',
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',
+            'two_factor_secret_set_at' => 'datetime',
             'preferences' => 'array',
             'terms_accepted_at' => 'datetime',
             'marketing_opt_in_at' => 'datetime',

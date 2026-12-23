@@ -181,8 +181,10 @@ it('masks the new address in the notice to the old one and says how to reach sup
         ->and($notice->via(new AnonymousNotifiable))->toBe(['mail']);
 });
 
-it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (): void {
+it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (int $hours, bool $known): void {
     $user = emWithApp(emMember());
+    // turned on long ago; the app of today was put in place $hours hours ago
+    $user->forceFill(['two_factor_confirmed_at' => now()->subDays(100), 'two_factor_secret_set_at' => now()->subHours($hours)])->save();
     $secret = (string) $user->two_factor_secret;
     $recovery = $user->two_factor_recovery_codes[0];
     $new = emNewAddress();
@@ -208,10 +210,11 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
 
     expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery)
         ->and($user->fresh()->email)->toBe($new)
-        // which app the account had is stored with the right to undo the change, as a hash
+        // which app the account had is stored with the right to undo the change, as a hash, unless it
+        // was put in place too shortly before
         ->and(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->authenticator_hash)
-        ->toBe(hash('sha256', 'email-change-authenticator|'.$secret));
-});
+        ->toBe($known ? hash('sha256', 'email-change-authenticator|'.$secret) : null);
+})->with(['an app in place for 73 hours' => [73, true], 'an app moved here an hour ago' => [1, false]]);
 
 it('takes a recovery code issued before the 8-character form once, however it is typed', function (): void {
     $user = emWithApp(emMember());

@@ -1,18 +1,26 @@
 <?php
 
+use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 
 /*
  * Undoing an email change under real races. The member's row is locked first, as a change of email
  * does, and the request is read again under that lock: two uses at once run one after the other, and
- * a use at the same moment as another change of email waits for it, then undoes that one too.
+ * a use at the same moment as another change of email waits for it, then undoes that one too. A new
+ * password whose check passed before the undo is not stored after it.
  *
  * PHP runs one statement at a time, so a race is staged on two real connections: the first piece of
  * work runs on pgsql_admin in a transaction left open, the second on the app connection with a short
@@ -131,4 +139,87 @@ it('does nothing when the request was used between finding it and getting the me
         ->and($result)->toBeNull()
         ->and($user->fresh()->email)->toBe($moved)
         ->and(Hash::check('old-password-123', $user->fresh()->password))->toBeTrue();
+});
+
+// ── a new password already past its check when the account is taken back ─────
+
+/** A member of website 1 with the password «old-password-123», whose email was just changed; and the token that undoes it. */
+function erraMoved(): array
+{
+    seedTenancy();
+    fakePwnedVerifier();
+    $user = User::factory()->create(['email' => 'erra-'.Str::lower(Str::random(12)).'@example.test', 'password' => Hash::make('old-password-123')]);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'reversal-member', []));
+    RateLimiter::clear('account-reauth:'.$user->id);
+    $token = erraChange($user);
+
+    return [$user->fresh(), $token];
+}
+
+function erraAudits(string $action, User $user): int
+{
+    return AuditLog::query()->where('action', $action)->where('actor_id', $user->id)->count();
+}
+
+it('stores no password changed on the account page when the account was taken back after the current one was checked', function (): void {
+    [$user, $token] = erraMoved();
+    $taken = null;
+    $came = justBeforeMemberLock(function () use ($token, $user, &$taken): void {
+        app(EmailChangeReversals::class)->use($token);
+        $taken = User::query()->whereKey($user->id)->value('password');
+    });
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(Account::class)->set('tab', 'security')
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')
+        ->assertHasErrors(['current_password' => __('admin.account.pw_current_wrong')])
+        ->assertSet('passwordChanged', false));
+
+    expect($came())->toBeTrue()
+        ->and($taken)->toBeString()
+        ->and($user->fresh()->password)->toBe($taken)
+        ->and(erraAudits('auth.password.changed', $user))->toBe(0)
+        ->and(erraAudits('identity.email.reversed', $user))->toBe(1);
+});
+
+it('stores no password of a reset link when the account was taken back after the link was checked', function (): void {
+    [$user, $token] = erraMoved();
+    $link = Password::createToken($user);
+    $taken = null;
+    app(Tenancy::class)->enter(1, function () use ($user, $link, $token, &$taken): void {
+        $page = Livewire::withQueryParams(['token' => $link, 'email' => $user->email])->test(ResetPassword::class)->assertSet('linkValid', true)
+            ->set('password', 'mua-ca-phe-luc-7-gio')->set('password_confirmation', 'mua-ca-phe-luc-7-gio');
+        $came = justBeforeMemberLock(function () use ($token, $user, &$taken): void {
+            app(EmailChangeReversals::class)->use($token);
+            $taken = User::query()->whereKey($user->id)->value('password');
+        });
+
+        $page->call('resetPassword')->assertHasErrors(['email' => __('auth.reset_failed')])->assertSet('linkValid', false)->assertNoRedirect();
+        expect($came())->toBeTrue();
+    });
+
+    expect($taken)->toBeString()
+        ->and($user->fresh()->password)->toBe($taken)
+        ->and(erraAudits('auth.password.reset', $user))->toBe(0);
+});
+
+it('takes a reset link once when it is sent twice side by side, and leaves a newer link alone', function (): void {
+    [$user] = erraMoved();
+    $link = Password::createToken($user);
+    $newer = null;
+    app(Tenancy::class)->enter(1, function () use ($user, $link, &$newer): void {
+        $page = Livewire::withQueryParams(['token' => $link, 'email' => $user->email])->test(ResetPassword::class)
+            ->set('password', 'mua-ca-phe-luc-7-gio')->set('password_confirmation', 'mua-ca-phe-luc-7-gio');
+        // the other request with this link stores its password first, and a new link is asked for
+        $came = justBeforeMemberLock(function () use ($user, &$newer): void {
+            User::query()->whereKey($user->id)->update(['password' => Hash::make('the-first-one-789')]);
+            DB::table('password_reset_tokens')->where('email', $user->email)->update(['token' => $newer = Hash::make('newer')]);
+        });
+        $page->call('resetPassword')->assertHasErrors('email');
+        expect($came())->toBeTrue();
+    });
+
+    expect(Hash::check('the-first-one-789', $user->fresh()->password))->toBeTrue()
+        ->and(DB::table('password_reset_tokens')->where('email', $user->email)->value('token'))->toBe($newer);
 });

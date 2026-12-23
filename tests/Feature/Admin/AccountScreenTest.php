@@ -381,6 +381,7 @@ it('turns two-step sign-in off only with the password, on record, and warns the 
 
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and($user->fresh()->two_factor_secret)->toBeNull()
+        ->and($user->fresh()->two_factor_secret_set_at)->toBeNull()
         ->and(auditCount('auth.2fa.disabled', $user))->toBe(1);
     Notification::assertSentTo($user, TwoFactorDisabledNotification::class);
 });

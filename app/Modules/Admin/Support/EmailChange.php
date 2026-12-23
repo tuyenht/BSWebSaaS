@@ -237,7 +237,7 @@ final class EmailChange
         try {
             $outcome = DB::transaction(function () use ($user, $old, $new): string {
                 $locked = User::query()->whereKey($user->getKey())->lockForUpdate()
-                    ->first(['id', 'email', 'two_factor_secret', 'two_factor_confirmed_at']);
+                    ->first(['id', 'email', 'two_factor_secret', 'two_factor_confirmed_at', 'two_factor_secret_set_at']);
                 // changed some other way meanwhile, or by a second request with the same code
                 if (! $locked instanceof User || Str::lower($locked->email) !== Str::lower($old)) {
                     return self::GONE;
