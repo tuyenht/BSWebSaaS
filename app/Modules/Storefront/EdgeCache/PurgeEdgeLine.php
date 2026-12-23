@@ -93,7 +93,7 @@ final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
         ['batch' => $batch, 'hosts' => $hosts, 'sent' => $sent, 'idle' => $idle, 'apart' => $without] = $this->fill($taken['members'], $taken['sent'], $line, $sites);
         if ($without !== []) {
-            $line->addRefused($without); // what was written to their websites is still to be purged there
+            $line->addHosts($without, true); // what was written to their websites is still to be purged there
         }
         $line->done($idle);
 
@@ -125,7 +125,7 @@ final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
                     $answer = EdgePurgeAnswer::NotNow;
                     $batch = array_diff_key($batch, array_flip($left));
                 } elseif (count($batch) === 1 && count($names) > 1) {
-                    $line->addRefused($names); // the names of one website: the good ones must not wait for the bad one
+                    $line->addHosts($names, true); // the names of one website: the good ones must not wait for the bad one
                 }
             }
             if ($answer === EdgePurgeAnswer::NotNow) {

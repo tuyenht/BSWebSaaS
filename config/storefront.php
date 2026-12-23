@@ -28,6 +28,8 @@ return [
         // by rate, per account: all its zones on the same plan share it. The Free plan allows 5 a minute
         // (bucket of 25), so 15 seconds and 20 stay under it as long as no other zone purges much.
         // Paid plans (Pro 5 a second, Business 10 a second) can change both through the environment.
+        // This rate sets how long a sweep takes: 10,000 host names are 100 calls, 25 minutes at one every
+        // 15 seconds, and about 110 minutes while the sites' own edits use every token (one call a minute).
         'purge_pace_seconds' => (int) env('STOREFRONT_EDGE_PURGE_PACE', 15),
         'purge_burst' => (int) env('STOREFRONT_EDGE_PURGE_BURST', 20),
         // The domain name of the edge's one zone (`services.cloudflare.zone_id`): only names in it are

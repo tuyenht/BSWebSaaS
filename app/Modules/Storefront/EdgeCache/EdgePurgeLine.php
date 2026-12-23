@@ -26,9 +26,9 @@ use Throwable;
  * the edge keeps no page longer than a day, so none from before that write is left.
  *
  * When every call is refused, the fault is not in the names (it may be the zone id). After
- * REFUSED_IN_A_ROW calls with none accepted between them, nothing more is marked: the whole line waits
- * between calls, and each call tries one member, the next one each time, so that one good name is enough
- * to find out that calls go through again. The first accepted call takes all marks away.
+ * REFUSED_IN_A_ROW calls with none accepted and no long pause between them, nothing more is marked: the
+ * whole line waits between calls, and each call tries one member, the next one each time, so that one good
+ * name is enough to find out that calls go through again. The first accepted call takes all marks away.
  *
  * Keys: the members with their versions; all of them by the time they began to wait (the order they
  * are taken in, so a website written without pause cannot push itself back for ever, and what the
@@ -91,8 +91,15 @@ final class EdgePurgeLine
     /** The longest the edge keeps a page (its lifetime ends by the site's next midnight): a purge asked for longer ago has nothing left to purge. */
     private const int PAGES_KEPT = 86400;
 
-    /** This many refused calls with none accepted between them mean that the edge refuses every call. One bad name among a hundred takes three. */
+    /**
+     * This many refused calls in a row mean that the edge refuses every call. An accepted call ends the row,
+     * and so does this many seconds without another refusal: more than the longest wait of the whole line, so
+     * the count stays while every call is refused, and less than one refused name waits (twenty minutes and
+     * more, after three calls alone), so a name that is always refused never makes up a row by itself.
+     */
     private const int REFUSED_IN_A_ROW = 25;
+
+    private const int ROW_ENDS_AFTER = 900;
 
     /** What can wait and has waited for OVERDUE (members that go apart, a sweep) goes before the others, one call per this many seconds for all of it. */
     private const int TURN_EVERY = 60;
@@ -248,11 +255,13 @@ final class EdgePurgeLine
         return 0
         LUA;
 
-    /** KEYS: line, apart, sent. ARGV: now (ms), member, version, names sent. */
+    /** KEYS: line, apart, sent. ARGV: now (ms), member, version, names sent, ready too long after (ms). */
     private const string PART_SENT = <<<'LUA'
         if redis.call('ZSCORE', KEYS[1], ARGV[2]) then
             redis.call('HSET', KEYS[3], ARGV[2], ARGV[3] .. ':' .. ARGV[4])
             redis.call('ZADD', KEYS[2], 'NX', ARGV[1], ARGV[2])
+            -- after a turn it goes behind all that have been ready too long, and still counts as one of them
+            redis.call('ZADD', KEYS[2], 'XX', 'GT', tonumber(ARGV[1]) - tonumber(ARGV[5]), ARGV[2])
         end
         return 0
         LUA;
@@ -260,19 +269,21 @@ final class EdgePurgeLine
     /**
      * KEYS: line, since, apart, refused, sent, homes, failures, retry_at, refusals. ARGV: now (ms), first
      * wait (ms), longest wait (ms), how often refused one alone is at the least, refusals in a row that
-     * mean every call is refused, how long ago the last write of a member that leaves was (ms; 0 when none
-     * may leave), members of the call. Returns 1 when every call is refused, else 0, then the members that left.
+     * mean every call is refused, how long without another ends the row (ms), how long ago the last write of
+     * a member that leaves was (ms; 0 when none may leave), members of the call. Returns 1 when every call
+     * is refused, else 0, then the members that left.
      */
     private const string REFUSE = <<<'LUA'
         local now = tonumber(ARGV[1])
-        local alone = #ARGV == 7
-        local kept = tonumber(ARGV[6])
+        local alone = #ARGV == 8
+        local kept = tonumber(ARGV[7])
         local every = redis.call('INCR', KEYS[9]) >= tonumber(ARGV[5])
+        redis.call('PEXPIRE', KEYS[9], ARGV[6])
         local answer = { every and 1 or 0 }
         if not every then
             redis.call('DEL', KEYS[7], KEYS[8]) -- the edge can be reached
         end
-        for i = 7, #ARGV do
+        for i = 8, #ARGV do
             local version = tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]))
             if version and kept > 0 and now - version >= kept then
                 for key = 1, 3 do
@@ -399,15 +410,15 @@ final class EdgePurgeLine
     }
 
     /**
-     * Put these hosts in the line, each by itself, after the edge refused a call that named them all, so
-     * the line finds the ones it refuses and purges the others. One that stands there already counts as
-     * written now, its mark and wait unchanged. The caller sees to the job.
+     * Put these hosts in the line, each by itself. $refused: the edge refused a call that named them all, so
+     * they go apart, and the line finds the ones it refuses and purges the others. One that stands there
+     * already counts as written now, its mark and wait unchanged. The caller sees to the job.
      *
      * @param  list<string>  $hosts
      */
-    public function addRefused(array $hosts): void
+    public function addHosts(array $hosts, bool $refused): void
     {
-        $this->put($this->hostMembers($hosts), true);
+        $this->put($this->hostMembers($hosts), $refused);
     }
 
     /**
@@ -488,7 +499,7 @@ final class EdgePurgeLine
     /** The first $sent names of a website with more than a call takes have gone: the rest go apart, a call at a time. */
     public function partSent(string $member, string $version, int $sent): void
     {
-        $this->script(self::PART_SENT, [self::LINE, self::APART, self::SENT], [$this->now(), $member, $version, $sent]);
+        $this->script(self::PART_SENT, [self::LINE, self::APART, self::SENT], [$this->now(), $member, $version, $sent, self::OVERDUE * 1000]);
     }
 
     public function waiting(): bool
@@ -512,7 +523,7 @@ final class EdgePurgeLine
         $answer = (array) $this->script(
             self::REFUSE,
             [self::LINE, self::SINCE, self::APART, self::REFUSED, self::SENT, self::HOMES, self::FAILURES, self::RETRY_AT, self::REFUSALS],
-            [$this->now(), self::ALONE_FIRST * 1000, self::ALONE_MOST * 1000, self::ALONE, self::REFUSED_IN_A_ROW, $names === 1 ? self::PAGES_KEPT * 1000 : 0, ...$members],
+            [$this->now(), self::ALONE_FIRST * 1000, self::ALONE_MOST * 1000, self::ALONE, self::REFUSED_IN_A_ROW, self::ROW_ENDS_AFTER * 1000, $names === 1 ? self::PAGES_KEPT * 1000 : 0, ...$members],
         );
 
         return ['every' => Cast::int($answer[0] ?? 0) === 1, 'left' => Cast::strings(array_slice($answer, 1))];

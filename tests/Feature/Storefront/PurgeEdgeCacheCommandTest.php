@@ -8,7 +8,6 @@ use App\Modules\Storefront\EdgeCache\PurgeEdgeHosts;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 
 /*
@@ -91,9 +90,8 @@ it('names a website it does not know, and fails', function (): void {
     expect($edge->calls)->toBe([]);
 });
 
-it('retries a refused batch later, purging its homes at once', function (): void {
+it('retries a refused batch later, purging its homes at once, and leaves it to the purge line after the last try', function (): void {
     $edge = edgeCacheRecorder(hostsAccepted: false);
-    Exceptions::fake(); // the report would add a log line of its own
     Log::spy();
 
     $job = (new PurgeEdgeHosts(['a.test', 'congty-an.vn', 'b.test']))->withFakeQueueInteractions();
@@ -108,7 +106,8 @@ it('retries a refused batch later, purging its homes at once', function (): void
     $last->job->attempts = 5;
     $last->handle($edge, app(EdgePurgePace::class), app(EdgePurgeLine::class));
     $last->assertNotReleased();
-    Log::shouldHaveReceived('error')->once();
+    expect(edgeLineMembers())->toBe(['h:a.test']);
+    Log::shouldNotHaveReceived('error'); // not given up: the line's alarm speaks when it still waits
 });
 
 it('says nothing is configured, and queues nothing, without an edge', function (): void {
