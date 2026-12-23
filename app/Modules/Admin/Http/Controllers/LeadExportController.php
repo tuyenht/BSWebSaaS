@@ -168,12 +168,14 @@ final class LeadExportController
         try {
             foreach ([self::memberLockKey($user), self::siteLockKey($siteId)] as $key) {
                 $lock = Cache::lock($key, self::LOCK_SECONDS);
+                // listed before it is asked for: when the cache takes it and the answer is lost, it is let
+                // go too (letting go of a lock somebody else holds does nothing)
+                $taken[] = $lock;
                 if (! $lock->get()) {
                     self::end($taken);
 
                     return null;
                 }
-                $taken[] = $lock;
             }
         } catch (Throwable $e) {
             self::end($taken);

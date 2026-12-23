@@ -12,8 +12,10 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as BaseCollection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * «Tải danh sách về máy»: the leads of a filter (status group, search, forms, time) as a text file that
@@ -28,8 +30,8 @@ use Illuminate\Support\Collection as BaseCollection;
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
  * without a time (none is written so today) comes first, by its code. A file takes MAX_SECONDS at
- * most, its first read included: past it no further lead is written, and the file ends with its
- * «unfinished» line.
+ * most, its first read included: past it no further lead is written, no read may run longer than the
+ * time left (read()), and the file ends with its «unfinished» line.
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.
@@ -93,7 +95,7 @@ final readonly class LeadCsvExport
         fwrite($out, "\xFF\xFE");
         $tab = in_array($filter['tab'], LeadListQuery::TABS, true) ? $filter['tab'] : 'all';
         /** @var array{0: Collection<int, Form>, 1: LeadListQuery, 2: string, 3: string, 4: list<int>|null, 5: string} $read */
-        $read = $this->tenancy->enter($siteId, function () use ($filter, $tab): array {
+        $read = $this->read($siteId, $deadline, function () use ($filter, $tab): array {
             [$forms, $hidden] = LeadListQuery::knownForms();
             $list = LeadListQuery::of($filter['search'], $filter['forms'], $filter['when'], $filter['from'], $filter['to'], $forms, $hidden, $this->time)->pinNow();
 
@@ -112,9 +114,9 @@ final readonly class LeadCsvExport
             if ($ids !== null) {
                 $part = array_slice($ids, $page * self::CHUNK, self::CHUNK);
                 $page++;
-                $rows = $part === [] ? new BaseCollection : $this->tenancy->enter($siteId, fn (): BaseCollection => $this->byIds($part));
+                $rows = $part === [] ? new BaseCollection : $this->read($siteId, $deadline, fn (): BaseCollection => $this->byIds($part));
             } else {
-                $rows = $this->tenancy->enter($siteId, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
+                $rows = $this->read($siteId, $deadline, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
             }
             foreach ($rows as $row) {
                 // asked per lead: a slow reader can make one chunk last, and a file whose last lead is
@@ -155,6 +157,26 @@ final readonly class LeadCsvExport
         }
 
         return true;
+    }
+
+    /**
+     * One read of the file, in the website's own transaction. Each statement may run for the time the
+     * file has left (a second at least, so a file whose last lead is written can see that none follows);
+     * the limit ends with the transaction, and a statement past it fails, which ends the file.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @return T
+     */
+    private function read(int $siteId, CarbonImmutable $deadline, Closure $read): mixed
+    {
+        return $this->tenancy->enter($siteId, function () use ($deadline, $read): mixed {
+            $left = max(1000, (int) CarbonImmutable::now()->diffInMilliseconds($deadline));
+            DB::select("select set_config('statement_timeout', ?, true)", [(string) $left]);
+
+            return $read();
+        });
     }
 
     /**
