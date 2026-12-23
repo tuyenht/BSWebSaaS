@@ -98,7 +98,8 @@ return [
     | the brand domain can set or read them. Blank = no sign-up host: its routes are not even
     | registered. It must never be a customer website's address. Behind Cloudflare on another domain
     | than the ones the web server's @platform_zone names (docker/caddy/Caddyfile), add that domain
-    | there first: otherwise every visitor counts as one network in the sign-up limits.
+    | there first: otherwise visitors share the sign-up limits of the few Cloudflare addresses they
+    | come through.
     */
 
     'signup_host' => env('SIGNUP_HOST') ?: null,

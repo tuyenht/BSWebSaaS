@@ -7,14 +7,15 @@ namespace App\Modules\Signup\Support;
 use RuntimeException;
 
 /**
- * Many sign-up codes were mailed within one hour (PendingSignups::sendCode()). Reported, never thrown: the
- * staff look at who signs up, and can close sign-up (config signup.enabled) before the shared outbox
- * suffers. It names no email and no network.
+ * The sign-up codes mailed in a one-hour window reached config signup.mail_alert_per_hour
+ * (PendingSignups::sendCode()). Reported, never thrown: the staff get an error notice the first time in
+ * 24 hours, later windows are counted in the morning summary (Monitoring\ErrorReporter). They can close
+ * sign-up (config signup.enabled) before the shared outbox suffers. It names no email and no network.
  */
 final class SignupMailSurge extends RuntimeException
 {
-    public function __construct(public readonly int $mailed)
+    public function __construct()
     {
-        parent::__construct("{$mailed} sign-up codes were mailed within one hour.");
+        parent::__construct('Many sign-up codes were mailed within one hour.');
     }
 }

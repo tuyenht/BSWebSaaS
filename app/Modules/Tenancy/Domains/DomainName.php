@@ -50,7 +50,7 @@ final class DomainName
         // Control plane and sign-in
         'admin', 'administrator', 'api', 'app', 'auth', 'account', 'accounts', 'console',
         'dashboard', 'id', 'login', 'logout', 'oauth', 'panel', 'platform', 'portal', 'root',
-        'signin', 'signup', 'sso', 'system',
+        'signin', 'signup', 'sso', 'system', 'register', 'password', 'verify', 'otp', 'secure', 'security',
         // Media and static files
         'assets', 'cdn', 'companion', 'files', 'images', 'img', 'media', 'static', 'upload', 'uploads',
         // First-party tracking (ADR-22)
@@ -63,14 +63,15 @@ final class DomainName
         // Operations
         'ci', 'db', 'ftp', 'git', 'horizon', 'logs', 'metrics', 'monitor', 'sftp', 'ssh', 'status', 'vpn',
         // Money and support
-        'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'support',
+        'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'checkout', 'support',
         // The same services by their Vietnamese names, with and without hyphens: a page there reads as
         // the platform's own
         'dang-nhap', 'dangnhap', 'dang-ky', 'dangky', 'tai-khoan', 'taikhoan', 'mat-khau', 'matkhau',
-        'quan-tri', 'quantri', 'he-thong', 'hethong', 'xac-minh', 'xacminh', 'xac-thuc', 'xacthuc',
+        'dang-xuat', 'dangxuat', 'quan-tri', 'quantri', 'quan-ly', 'quanly', 'he-thong', 'hethong', 'xac-minh', 'xacminh', 'xac-thuc', 'xacthuc',
         'bao-mat', 'baomat', 'thanh-toan', 'thanhtoan', 'hoa-don', 'hoadon', 'nap-tien', 'naptien',
-        'hoan-tien', 'hoantien', 'gia-han', 'giahan', 'ho-tro', 'hotro', 'tro-giup', 'trogiup',
+        'hoan-tien', 'hoantien', 'ho-tro', 'hotro', 'tro-giup', 'trogiup',
         'huong-dan', 'huongdan', 'cham-soc-khach-hang', 'chamsockhachhang', 'cskh', 'tong-dai', 'tongdai',
+        'hoan-phi', 'hoanphi', 'giao-dich', 'giaodich', 'khieu-nai', 'khieunai',
     ];
 
     /**
@@ -165,10 +166,11 @@ final class DomainName
 
         $added = config('tenancy.reserved_labels');
 
-        // a base's own name (`example.example.com`) is the platform's brand
-        $brands = array_map(fn (string $base): string => explode('.', $base)[0], self::bases());
+        // a base's own name (`example.example.com`) is the platform's brand, hyphens or not
+        $bare = fn (string $name): string => str_replace('-', '', $name);
+        $brands = array_map(fn (string $base): string => $bare(explode('.', $base)[0]), self::bases());
 
-        return in_array($label, self::RESERVED_LABELS, true) || in_array($label, $brands, true)
+        return in_array($label, self::RESERVED_LABELS, true) || in_array($bare($label), $brands, true)
             || (is_array($added) && in_array($label, $added, true))
             ? $label
             : null;
