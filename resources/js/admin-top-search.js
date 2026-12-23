@@ -41,8 +41,9 @@ function bsTopSearch() {
             this.observer.observe(input);
             const wide = window.matchMedia('(min-width: 40rem)');
             const close = () => {
-                if (wide.matches) {
+                if (wide.matches && this.open) {
                     this.open = false;
+                    this.drop = false; // the bar's list opens when its own field is used
                 }
             };
             wide.addEventListener('change', close);

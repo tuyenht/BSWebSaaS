@@ -350,7 +350,8 @@ async function bar() {
         </div></body></html>`, { url: 'https://a.test/admin', pretendToBeVisual: true });
     const w = dom.window;
     let factory = null;
-    w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const wide = { matches: false, changed: null, addEventListener(name, fn) { this.changed = fn; }, removeEventListener() {} };
+    w.matchMedia = () => wide;
     const observed = new Map();
     w.ResizeObserver = class {
         constructor(fn) { this.fn = fn; }
@@ -368,7 +369,7 @@ async function bar() {
     Object.assign(part, { $refs: { input: d.getElementById('input'), full: d.getElementById('full') }, $root: d.getElementById('root'), $nextTick: (fn) => fn() });
     part.init();
 
-    return { w, d, part, seenBy: (el) => observed.get(el)() };
+    return { w, d, part, wide, seenBy: (el) => observed.get(el)() };
 }
 
 test('Esc: the phone search closes and the magnifier gets the focus back; from 640px the list closes and the words stay', async () => {
@@ -512,6 +513,19 @@ test('a lost download shows its line in the box the member is at, and opens noth
         assert.equal(part.drop, drop);
         part.destroy();
     }
+});
+
+test('widening past the phone width closes the phone search and leaves the bar\'s list shut; a list open in the bar stays', async () => {
+    const { part, wide } = await bar();
+    part.show();
+    part.drop = true;
+    wide.matches = true;
+    wide.changed();
+    assert.deepEqual([part.open, part.drop], [false, false]);
+    part.drop = true;
+    wide.changed();
+    assert.equal(part.drop, true);
+    part.destroy();
 });
 
 test('once the part is there, words put in a field without the cursor are asked too', async () => {
