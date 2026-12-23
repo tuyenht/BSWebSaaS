@@ -267,7 +267,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
         app('auth')->forgetGuards();
         app('livewire')->flushState();
-        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        stageSecondStep($member, ADMIN_PREVIEW_HOST);
+        $html = (string) $this->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(__('auth.step2_pk_use'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }

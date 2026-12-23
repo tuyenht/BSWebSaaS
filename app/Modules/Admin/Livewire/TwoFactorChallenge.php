@@ -7,12 +7,11 @@ use App\Modules\Admin\Livewire\Concerns\PasskeySecondStep;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
@@ -38,7 +37,7 @@ final class TwoFactorChallenge extends Component
 
     public function mount(): mixed
     {
-        if (! session()->has('2fa.user_id')) {
+        if (PassedFirstStep::member() === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
         $this->preparePasskey();
@@ -63,20 +62,20 @@ final class TwoFactorChallenge extends Component
             return null;
         }
 
-        $user = User::find(session('2fa.user_id'));
+        $user = PassedFirstStep::member();
 
-        if (! $user instanceof User || $user->two_factor_confirmed_at === null) {
-            session()->forget('2fa.user_id');
+        if ($user === null || $user->two_factor_confirmed_at === null) {
+            PassedFirstStep::end();
 
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
         // Defense in depth: never authenticate a non-operator on the platform plane, even if a
-        // 2fa.user_id were somehow staged. The login gate already rejects them and host-only session
-        // cookies isolate the planes; this enforces the operator-only rule at the point Auth::login
-        // happens, so the invariant survives any future change to session-cookie scope.
+        // first step were somehow staged. The login gate already rejects them and a passed first step
+        // holds only on its own host (PassedFirstStep); this enforces the operator-only rule at the
+        // point Auth::login happens, whatever changes there.
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            session()->forget('2fa.user_id');
+            PassedFirstStep::end();
 
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
@@ -111,8 +110,7 @@ final class TwoFactorChallenge extends Component
 
         RateLimiter::clear(SecondFactorGuesses::key($user));
         // A Google/Facebook sign-in that reached this step: the log says which one.
-        $via = Cast::string(session()->pull('2fa.via'));
-        session()->forget('2fa.user_id');
+        $via = PassedFirstStep::finish();
         Auth::login($user);
         session()->regenerate();
         Audit::record('auth.login.succeeded', [

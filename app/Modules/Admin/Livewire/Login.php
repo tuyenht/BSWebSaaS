@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
@@ -245,8 +246,7 @@ final class Login extends Component
         // Second factor is mandatory: the authenticator app when enrolled, otherwise a
         // one-time code emailed to the (verified) address. The user is NOT authenticated
         // here — Auth::login happens only after the challenge passes.
-        session()->put('2fa.user_id', $user->getAuthIdentifier());
-        session()->forget('2fa.via');
+        PassedFirstStep::begin($user);
 
         if ($user->two_factor_confirmed_at !== null) {
             return $this->redirectRoute(AdminPlane::prefix().'.two-factor.challenge', navigate: false);
