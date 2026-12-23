@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
  * Server-side fetch of an EXTERNAL image URL for the picker's "Ảnh từ URL" source. The admin
  * types an arbitrary URL and the APP fetches it, so it goes through the shared SSRF guard
  * (SafeHttp: http(s) only, no private/reserved IPs, every redirect hop re-validated); the body is
- * streamed under the upload cap and the real type sniffed from magic bytes. The verified bytes land on the SAME `_incoming/` staging as presigned uploads (one R2
+ * taken up to the upload cap and the real type sniffed from magic bytes. The verified bytes land on the SAME `_incoming/` staging as presigned uploads (one R2
  * lifecycle rule covers abandons) with the same ownership cache, so RegisterMediaUpload can
  * finalize an import through the existing hardened pipeline.
  *
@@ -81,16 +81,17 @@ class ExternalImageFetcher
     }
 
     /**
-     * GET through the shared SSRF guard (every redirect hop re-validated), then the body streamed
-     * under the upload cap.
+     * GET through the shared SSRF guard (every redirect hop re-validated), the body up to the
+     * upload cap, twenty seconds in all: enough for a full-size picture at 4 Mbit/s.
      *
      * @return array{0: string, 1: string} [bytes, final url]
      */
     private function download(string $url): array
     {
+        $cap = UploadMedia::MAX_KB * 1024;
         try {
             ['response' => $response, 'url' => $url] = new SafeHttp($this->resolveHostIps(...))
-                ->get($url, ['Accept' => implode(',', array_keys(self::imageTypes()))], timeout: 10, connectTimeout: 5);
+                ->get($url, ['Accept' => implode(',', array_keys(self::imageTypes()))], timeout: 20, connectTimeout: 5, maxBytes: $cap);
         } catch (SafeHttpException $e) {
             throw new MediaRejectedException($e->reason);
         }
@@ -101,8 +102,8 @@ class ExternalImageFetcher
             throw new MediaRejectedException('fetch_failed', ['status' => $response->status()]);
         }
 
-        // A lying Content-Length can never balloon memory: read at most one byte over the cap.
-        [$bytes, $more] = SafeHttp::readUpTo($response, UploadMedia::MAX_KB * 1024);
+        // A lying Content-Length can never balloon memory: at most one byte over the cap is taken.
+        [$bytes, $more] = SafeHttp::readUpTo($response, $cap);
         if ($more) {
             throw new MediaRejectedException('image_too_large');
         }

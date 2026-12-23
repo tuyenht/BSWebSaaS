@@ -74,6 +74,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryCoverWords;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
@@ -5291,9 +5292,7 @@ final class Editor extends Component
         ] + $share)->save();
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
-            // (their pages then say the picture's own words, else the title), in this save's transaction
-            EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', '!=', $this->locale)
-                ->whereNotNull('cover_alt')->update(['cover_alt' => null]);
+            EntryCoverWords::clearOthers($entry, $this->locale);
         }
 
         // Materialize block image usage into mediables so it surfaces in "where is this media used".
