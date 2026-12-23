@@ -55,6 +55,7 @@ beforeEach(function (): void {
     $this->mqTransport = new ArrayTransport;
     $transport = $this->mqTransport;
     Mail::extend('smtp', fn (): ArrayTransport => $transport);
+    Mail::extend('site_smtp', fn (): ArrayTransport => $transport);   // a website's own server
     mqPlatformOutbox();
 });
 

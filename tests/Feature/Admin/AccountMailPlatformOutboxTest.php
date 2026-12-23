@@ -111,12 +111,16 @@ it('sends the account mails through the platform outbox, not the website\'s own'
     app(Tenancy::class)->enter(1, function () use ($send, $user): void {
         // Control: ordinary website mail does go through the website's own server.
         app(TenantMailer::class)->apply();
-        expect(config('mail.mailers.smtp.host'))->toBe('smtp.cong-ty.test');
+        expect(config('mail.mailers.smtp.host'))->toBe('smtp.cong-ty.test')
+            ->and(config('mail.mailers.smtp.transport'))->toBe('site_smtp');
 
         $send($user);
 
         expect(config('mail.default'))->toBe('smtp')
             ->and(config('mail.mailers.smtp.host'))->toBe('smtp.nen-tang.test')
+            // Nothing of the website's connection stays behind.
+            ->and(config('mail.mailers.smtp.transport'))->toBe('smtp')
+            ->and(config('mail.mailers.smtp.address'))->toBeNull()
             ->and(config('mail.from.address'))->toBe('no-reply@nen-tang.test')
             // The website's sender name stays; only the server and address are the platform's.
             ->and(config('mail.from.name'))->toBe('Cong Ty A')
