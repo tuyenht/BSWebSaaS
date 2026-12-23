@@ -15,7 +15,14 @@ const dom = new JSDOM(`<!doctype html><html><body>
     <p role="status" aria-live="polite" class="sr-only" data-nvb-live data-opening="Đang mở trang…" data-opening-named="Đang mở trang :name…" data-slow="Mạng chậm, vẫn đang mở trang…"></p>
     <div class="nvb-bar"></div>
     <main data-nav-area>
-      <div class="nvb-veil"><div class="nvb-t2" data-nvb-to></div></div>
+      <div class="nvb-veil" aria-hidden="true">
+        <div class="nvb-t2" data-nvb-to></div>
+        <div class="nvb-t1" role="alert" data-nvb-failed data-text="Chưa mở được trang"></div>
+        <button type="button" data-nvb-retry><svg></svg><span>Thử lại</span></button>
+        <button type="button" data-nvb-stay>Ở lại trang này</button>
+      </div>
+      <div id="session" x-data="bsSession({})"><button type="button">Tiếp tục</button></div>
+      <div id="already" inert></div>
       <a id="row" href="/admin/content/01ABC/edit" wire:navigate>
         <span>Bài   viết
           mới</span>
@@ -27,6 +34,7 @@ const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
 globalThis.CustomEvent = window.CustomEvent;
+globalThis.DOMException ??= window.DOMException;
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true, writable: true });
 
 // the page's own fetch, which the module watches as it loads
@@ -35,6 +43,7 @@ window.fetch = pageFetch;
 
 mock.timers.enable({ apis: ['setTimeout'] });
 const { VEIL_MS, SLOW_MS, NAME_MAX, begin, end, isNavigateRequest, labelOf, navLinkOf, onNavigate, onPress, watchFetch } = await import('../../resources/js/admin-nav-loading.js');
+const { guardLeave } = await import('../../resources/js/admin-leave.js');
 const doc = window.document;
 const $ = (id) => doc.getElementById(id);
 const root = doc.documentElement;
@@ -50,6 +59,26 @@ function navigate(href, { cached = false, prevent = false } = {}) {
     doc.dispatchEvent(e);
     doc.removeEventListener('livewire:navigate', guard);
     return e;
+}
+
+const state = () => root.getAttribute('data-nav-load');
+const veil = () => doc.querySelector('.nvb-veil');
+const alertText = () => doc.querySelector('[data-nvb-failed]').textContent;
+const focused = () => doc.activeElement.getAttributeNames().find((n) => n.startsWith('data-nvb-'));
+doc.querySelector('[data-nvb-retry]').id = 'retry';
+doc.querySelector('[data-nvb-stay]').id = 'stay';
+
+const visits = [];
+window.Livewire = { navigate: (url) => { visits.push(url); navigate(url); } };
+
+function offline() {
+    globalThis.navigator.onLine = false;
+    window.dispatchEvent(new window.Event('offline'));
+}
+
+function online() {
+    globalThis.navigator.onLine = true;
+    window.dispatchEvent(new window.Event('online'));
 }
 
 function press(el) {
@@ -118,7 +147,7 @@ test('a page reached without a pressed link shows no name', () => {
     navigated();
 });
 
-test('a navigation a leave guard stopped, a cached step back and an offline browser show nothing', () => {
+test('a navigation a leave guard stopped and a cached step back show nothing', () => {
     press($('posts'));
     const e = navigate('/admin/content?section=posts', { prevent: true });
     assert.equal(e.defaultPrevented, true);
@@ -126,20 +155,12 @@ test('a navigation a leave guard stopped, a cached step back and an offline brow
 
     navigate('/admin', { cached: true });
     assert.equal(root.hasAttribute('data-nav-load'), false);
-
-    globalThis.navigator.onLine = false;
-    navigate('/admin');
-    assert.equal(root.hasAttribute('data-nav-load'), false);
-    globalThis.navigator.onLine = true;
 });
 
-test('going offline mid-way clears it (Livewire stays on the page then)', () => {
-    navigate('/admin');
-    assert.equal(root.getAttribute('data-nav-load'), 'busy');
-    window.dispatchEvent(new window.Event('offline'));
+test('going offline with nothing on its way shows nothing', () => {
+    offline();
     assert.equal(root.hasAttribute('data-nav-load'), false);
-    mock.timers.tick(SLOW_MS);
-    assert.equal(root.hasAttribute('data-nav-load'), false, 'its timers are gone too');
+    online();
 });
 
 test('the start tells the frame to close its drawer', () => {
@@ -230,35 +251,59 @@ function livewireRequest(win, uri, onError = () => {}) {
     })();
 }
 
-test('a page request that fails while online clears everything (Livewire stays on the page without a word)', async () => {
+test('a page request that fails while online shows the failed card', async () => {
     const { win, calls } = fakeWindow();
     press($('posts'));
     navigate('/admin/content?section=posts');
     livewireRequest(win, '/admin/content?section=posts');
     mock.timers.tick(VEIL_MS);
-    assert.equal(root.getAttribute('data-nav-load'), 'veil');
     assert.equal(liveText(), 'Đang mở trang Tin tức…');
 
     calls[0].reject(networkError());
     await settle();
-    assert.equal(root.hasAttribute('data-nav-load'), false, 'the layer and the bar go');
+    assert.equal(state(), 'failed');
+    assert.equal(alertText(), 'Chưa mở được trang');
+    assert.equal(veil().hasAttribute('aria-hidden'), false, 'screen readers reach the card');
     assert.equal(area().hasAttribute('aria-busy'), false);
-    assert.equal(liveText(), '');
-    assert.equal(nameText(), '');
+    assert.equal(liveText(), '', 'the alert speaks, not the status line');
+    assert.ok(focused() === 'data-nvb-retry', '«Thử lại» has the focus');
     mock.timers.tick(SLOW_MS);
-    assert.equal(root.hasAttribute('data-nav-load'), false, 'the 8 s line never comes');
+    assert.equal(state(), 'failed', 'the 8 s line never comes');
+    navigated();
 });
 
-test('the page cut off on its way clears it too', async () => {
+test('it shows before the layer\'s 0.4 s, covers the content from the keyboard and undoes it all', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/settings');
+    livewireRequest(win, '/admin/settings');
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(state(), 'failed');
+    assert.equal($('row').hasAttribute('inert'), true, 'covered content is out of the Tab order');
+    assert.equal($('session').hasAttribute('inert'), false, 'the session notices stay usable');
+    assert.equal(veil().hasAttribute('inert'), false);
+    mock.timers.tick(VEIL_MS);
+    assert.equal(state(), 'failed', 'the pending 0.4 s does not put the loading layer back');
+
+    navigated();
+    assert.equal(state(), null);
+    assert.equal(alertText(), '');
+    assert.equal(veil().getAttribute('aria-hidden'), 'true');
+    assert.equal($('row').hasAttribute('inert'), false);
+    assert.equal($('already').hasAttribute('inert'), true, 'what was inert before stays so');
+});
+
+test('the page cut off on its way shows it too', async () => {
     const { win, calls } = fakeWindow();
     navigate('/admin/settings');
     livewireRequest(win, '/admin/settings');
     calls[0].resolve({ text: () => Promise.reject(networkError()) });
     await settle();
-    assert.equal(root.hasAttribute('data-nav-load'), false);
+    assert.equal(state(), 'failed');
+    navigated();
 });
 
-test('a failed prefetch that Livewire asks again for keeps it until that answer', async () => {
+test('a failed prefetch that Livewire asks again for keeps loading until that answer', async () => {
     const { win, calls } = fakeWindow();
     navigate('/admin/media');
     // the prefetch fails; Livewire's fallback asks for the same page at once (prefetchHtml → whenFailed)
@@ -266,14 +311,215 @@ test('a failed prefetch that Livewire asks again for keeps it until that answer'
     calls[0].reject(networkError());
     await settle();
     assert.equal(calls.length, 2, 'Livewire asked again');
-    assert.equal(root.getAttribute('data-nav-load'), 'busy', 'still on its way');
+    assert.equal(state(), 'busy', 'still on its way');
 
     calls[1].reject(networkError());
     await settle();
-    assert.equal(root.hasAttribute('data-nav-load'), false);
+    assert.equal(state(), 'failed');
+    navigated();
 });
 
-test('a cancelled request, another page\'s prefetch, other requests and an offline failure leave it', async () => {
+test('«Thử lại» opens the same page again as an ordinary visit, with the layer as usual', async () => {
+    const { win, calls } = fakeWindow();
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[0].reject(networkError());
+    await settle();
+
+    visits.length = 0;
+    $('retry').querySelector('svg').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(visits, ['https://a.test/admin/content?section=posts']);
+    assert.equal(state(), 'busy');
+    assert.equal(area().getAttribute('aria-busy'), 'true');
+    assert.equal(nameText(), 'Tin tức');
+    assert.equal(alertText(), '');
+    assert.equal($('row').hasAttribute('inert'), false);
+    mock.timers.tick(VEIL_MS);
+    assert.equal(state(), 'veil');
+    navigated();
+});
+
+test('a leave guard holds the first visit and does not ask again on «Thử lại»', async () => {
+    const { win, calls } = fakeWindow();
+    let asked = 0;
+    let go = null;
+    const off = guardLeave({ dirty: () => true, ask: (goOn) => { asked += 1; go = goOn; }, win: window, doc, navigate: (url) => window.Livewire.navigate(url) });
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    assert.equal(state(), null, 'held');
+    go();
+    assert.equal(state(), 'busy');
+    livewireRequest(win, '/admin/content?section=posts');
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(state(), 'failed');
+    $('retry').click();
+    assert.equal(state(), 'busy');
+    assert.equal(asked, 1);
+    off();
+    navigated();
+});
+
+async function failOn(href, link) {
+    const { win, calls } = fakeWindow();
+    if (link) {
+        press(link);
+    }
+    navigate(href);
+    livewireRequest(win, href);
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(state(), 'failed');
+}
+
+test('«Ở lại trang này» clears it and gives the focus back to the link that was pressed', async () => {
+    const link = $('row');
+    link.getClientRects = () => [{}];
+    await failOn('/admin/content/01ABC/edit', link);
+    $('stay').click();
+    assert.equal(state(), null);
+    assert.equal(veil().getAttribute('aria-hidden'), 'true');
+    assert.ok(doc.activeElement === link);
+    delete link.getClientRects;
+});
+
+test('«Ở lại trang này» goes to the content area when the link is hidden, gone or not the one', async () => {
+    await failOn('/admin/content?section=posts', $('posts')); // jsdom draws nothing: no client rects
+    $('stay').click();
+    assert.ok(doc.activeElement === area());
+    area().blur();
+    assert.equal(area().hasAttribute('tabindex'), false);
+
+    $('posts').getClientRects = () => [{}];
+    press($('posts'));
+    await failOn('/admin/settings'); // not the page that link opens
+    $('stay').click();
+    assert.ok(doc.activeElement === area());
+    delete $('posts').getClientRects;
+    area().blur();
+});
+
+function escape(target, { prevented = false } = {}) {
+    const e = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    if (prevented) {
+        e.preventDefault();
+    }
+    target.dispatchEvent(e);
+}
+
+test('Escape does what «Ở lại trang này» does, but leaves menus and dialogs their own', async () => {
+    await failOn('/admin/settings');
+    escape($('posts')); // in the side menu
+    escape($('retry'), { prevented: true });
+    const dialog = doc.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    $('session').append(dialog);
+    escape(dialog);
+    assert.equal(state(), 'failed');
+    escape($('retry'));
+    assert.equal(state(), null);
+    dialog.remove();
+});
+
+test('another link, a finished visit and a page back from the browser cache clear the failed state', async () => {
+    await failOn('/admin/settings');
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    assert.equal(state(), 'busy');
+    assert.equal(alertText(), '');
+    assert.equal($('row').hasAttribute('inert'), false);
+    navigated();
+
+    await failOn('/admin/settings');
+    navigated();
+    assert.equal(state(), null);
+
+    await failOn('/admin/settings');
+    const e = new window.Event('pageshow');
+    Object.defineProperty(e, 'persisted', { value: true });
+    window.dispatchEvent(e);
+    assert.equal(state(), null);
+    assert.equal(alertText(), '');
+
+    // a step back from Livewire's cache, and a link a guard holds (its question is in the content area)
+    for (const options of [{ cached: true }, { prevent: true }]) {
+        await failOn('/admin/settings');
+        navigate('/admin', options);
+        assert.equal(state(), null);
+        assert.equal($('row').hasAttribute('inert'), false);
+    }
+});
+
+test('going offline on the way shows the card, drops the request and never navigates by itself', async () => {
+    const { win, calls } = fakeWindow();
+    const errors = [];
+    navigate('/admin/media');
+    livewireRequest(win, '/admin/media', (e) => errors.push(e.name));
+    offline();
+    assert.equal(state(), 'failed');
+    assert.ok(focused() === 'data-nvb-retry');
+    await settle();
+    assert.deepEqual(errors, ['AbortError'], 'Livewire drops it quietly instead of a full page load');
+
+    visits.length = 0;
+    online();
+    let answered = false;
+    calls[0].resolve({ text: () => { answered = true; return Promise.resolve('<html></html>'); } });
+    await settle();
+    assert.equal(answered, false, 'the late answer never reaches Livewire');
+    assert.deepEqual(visits, []);
+    assert.equal(state(), 'failed');
+    navigated();
+});
+
+test('going offline while the words are still coming drops them too', async () => {
+    const { win, calls } = fakeWindow();
+    const errors = [];
+    navigate('/admin/media');
+    livewireRequest(win, '/admin/media', (e) => errors.push(e.name));
+    calls[0].resolve({ text: () => new Promise(() => {}) });
+    await settle();
+    offline();
+    await settle();
+    assert.deepEqual(errors, ['AbortError']);
+    assert.equal(state(), 'failed');
+    online();
+    navigated();
+});
+
+test('a dropped request that fails later says nothing about the retry', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/media');
+    livewireRequest(win, '/admin/media');
+    offline();
+    online();
+    $('retry').click();
+    assert.equal(state(), 'busy');
+    calls[0].reject(networkError());
+    await settle();
+    assert.equal(state(), 'busy');
+    navigated();
+});
+
+test('a link pressed while offline shows the layer, then the card when the page cannot be fetched', async () => {
+    const { win, calls } = fakeWindow();
+    const errors = [];
+    offline();
+    press($('posts'));
+    navigate('/admin/content?section=posts');
+    assert.equal(state(), 'busy');
+    livewireRequest(win, '/admin/content?section=posts', (e) => errors.push(e.name));
+    calls[0].reject(networkError());
+    await settle();
+    assert.deepEqual(errors, ['AbortError']);
+    assert.equal(state(), 'failed');
+    online();
+    assert.equal(state(), 'failed');
+    navigated();
+});
+
+test('a cancelled request, another page\'s prefetch and other requests leave it', async () => {
     const { win, calls } = fakeWindow();
     navigate('/admin/content?section=posts');
 
@@ -286,21 +532,26 @@ test('a cancelled request, another page\'s prefetch, other requests and an offli
     update.catch(() => {});
     calls[2].reject(networkError());
     await settle();
-    assert.equal(root.getAttribute('data-nav-load'), 'busy');
-
-    globalThis.navigator.onLine = false; // Livewire then opens the page natively
-    livewireRequest(win, '/admin/content?section=posts');
-    calls[3].reject(networkError());
-    await settle();
-    globalThis.navigator.onLine = true;
-    assert.equal(root.getAttribute('data-nav-load'), 'busy');
+    assert.equal(state(), 'busy');
 
     livewireRequest(win, '/admin/content?section=posts');
-    calls[4].resolve({ text: () => Promise.resolve('<html></html>') });
+    calls[3].resolve({ text: () => Promise.resolve('<html></html>') });
     await settle();
-    assert.equal(root.getAttribute('data-nav-load'), 'busy', 'an answer waits for the new page');
+    assert.equal(state(), 'busy', 'an answer waits for the new page');
     navigated();
-    assert.equal(root.hasAttribute('data-nav-load'), false);
+    assert.equal(state(), null);
+});
+
+test('an error page from the server is left to Livewire', async () => {
+    const { win, calls } = fakeWindow();
+    navigate('/admin/media');
+    let html = null;
+    win.fetch('/admin/media', NAV).then((r) => r.text()).then((t) => { html = t; });
+    calls[0].resolve({ status: 500, text: () => Promise.resolve('500') });
+    await settle();
+    assert.equal(html, '500');
+    assert.equal(state(), 'busy');
+    navigated();
 });
 
 test('another page\'s request still on its way does not hold back the failure of the page being opened', async () => {
@@ -312,9 +563,8 @@ test('another page\'s request still on its way does not hold back the failure of
     await settle();
     calls[0].resolve({ text: () => Promise.resolve('<html></html>') });
     await settle();
-    assert.equal(root.hasAttribute('data-nav-load'), false);
-    mock.timers.tick(SLOW_MS);
-    assert.equal(root.hasAttribute('data-nav-load'), false);
+    assert.equal(state(), 'failed');
+    navigated();
 });
 
 test('a failed prefetch with nothing on its way changes nothing', async () => {

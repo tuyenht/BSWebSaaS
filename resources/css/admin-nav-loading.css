@@ -4,7 +4,9 @@
  |   busy  — the 3px accent bar runs along the top of the content area;
  |   veil  — after 0.4 s a frosted layer covers the content area only (<main data-nav-area>; the menu and the
  |           top bar stay usable) with the platform's mark in a turning ring, «Đang mở trang…» and the name;
- |   slow  — after 8 s the line «Mạng chậm, vẫn đang mở…» under them.
+ |   slow  — after 8 s the line «Mạng chậm, vẫn đang mở…» under them;
+ |   failed — the page could not be fetched: the same layer with the ring still in the danger colour,
+ |           «Chưa mở được trang», what happened, «Thử lại» and «Ở lại trang này»; no bar.
  | The board's content area scrolls on its own under the top bar; here the window scrolls, so the bar and the
  | ring stay under the top bar (as .ped-bar does) instead of at the top of a scroll box.
  | Motion only when the reader has not asked for less (the device setting; «Luôn giảm» stops it anywhere).
@@ -12,15 +14,20 @@
 
 .nvb-bar,
 .nvb-veil,
-.nvb-slow {
+.nvb-slow,
+.nvb-fail {
     display: none;
+}
+
+.nvb-ok {
+    display: contents;
 }
 
 :root[data-nav-load] .nvb-bar {
     display: block;
 }
 
-:root:is([data-nav-load='veil'], [data-nav-load='slow']) .nvb-veil {
+:root:is([data-nav-load='veil'], [data-nav-load='slow'], [data-nav-load='failed']) .nvb-veil {
     display: block;
 }
 
@@ -32,7 +39,7 @@
    (z-20) and the bar (19), over the content and its sticky bars (.ped-bar: 10). It makes no stacking layer of
    its own on <main>: a dialog or drawer open inside <main> (z-60 / z-90) would then sink under the top bar and
    the side menu while the page loads. */
-:root:is([data-nav-load='veil'], [data-nav-load='slow']) [data-nav-area] {
+:root:is([data-nav-load='veil'], [data-nav-load='slow'], [data-nav-load='failed']) [data-nav-area] {
     position: relative;
 }
 
@@ -152,6 +159,34 @@
     color: var(--color-text-muted);
 }
 
+:root[data-nav-load='failed'] .nvb-bar,
+:root[data-nav-load='failed'] .nvb-ok {
+    display: none;
+}
+
+:root[data-nav-load='failed'] .nvb-veil {
+    cursor: default;
+}
+
+:root[data-nav-load='failed'] .nvb-ring::before {
+    border-color: color-mix(in srgb, var(--color-admin-danger) 55%, transparent);
+}
+
+:root[data-nav-load='failed'] .nvb-fail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.nvb-acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+}
+
 @keyframes nvb-run {
     from {
         transform: translateX(-100%);
@@ -191,5 +226,9 @@
 
     .nvb-ring::before {
         animation: nvb-spin 1s linear infinite;
+    }
+
+    :root[data-nav-load='failed'] .nvb-ring::before {
+        animation: none;
     }
 }
