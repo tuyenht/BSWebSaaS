@@ -10777,7 +10777,7 @@
     "guide.audit.filter_t": "Filter",
     "guide.audit.filter": "Press [[@]] to filter by person, website, kind of action and time.",
     "guide.audit.support_t": "Support sessions only",
-    "guide.audit.support": "Press [[@]] to see only what staff did while signed in to a customer’s website to help.",
+    "guide.audit.support": "Press [[@]] to see only what staff did while signed in to a customer’s website to help. If the button opens a panel, tick «Support actions only» in it.",
     "guide.audit.q1": "Find what one person did?",
     "guide.audit.a1": "Type the name in the search box, or press \"Filter\" and choose that person.",
     "guide.audit.q2": "See everything done in one support session?",

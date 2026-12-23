@@ -10777,7 +10777,7 @@
     "guide.audit.filter_t": "筛选",
     "guide.audit.filter": "按 [[@]] 按操作人、网站、操作类型和时间筛选。",
     "guide.audit.support_t": "仅支持会话",
-    "guide.audit.support": "按 [[@]] 只查看员工以支持身份登录客户网站期间的操作。",
+    "guide.audit.support": "按 [[@]] 只查看员工以支持身份登录客户网站期间的操作。如果按钮打开了一个面板，请在其中勾选«仅支持操作»。",
     "guide.audit.q1": "查找某个人的操作？",
     "guide.audit.a1": "在搜索框中输入姓名，或按“筛选”并选择该人。",
     "guide.audit.q2": "查看一次支持会话中做的所有操作？",
