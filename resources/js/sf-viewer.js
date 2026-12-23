@@ -23,7 +23,7 @@ function show(index) {
     if (thumb?.srcset) {
         img.srcset = thumb.srcset;
         // The list of a small photo ends with the photo's own width: it is not drawn larger than that.
-        const widest = Math.max(...[...thumb.srcset.matchAll(/ (\d+)w/g)].map((m) => Number(m[1])));
+        const widest = parseInt(thumb.srcset.split(' ').pop(), 10);
         img.sizes = widest < 960 ? `min(100vw, ${widest}px)` : '100vw';
     }
     img.src = link.href;
