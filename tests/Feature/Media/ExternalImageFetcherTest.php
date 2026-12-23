@@ -51,6 +51,15 @@ it('fetches a valid public image and stages it with a site-ownership record', fu
     expect((int) Cache::get(PresignMediaUpload::ownershipKey($result['tempKey'])))->toBe(1);
 });
 
+it('stages under a named folder, whatever the website is called', function (string $name): void {
+    Http::fake([PUBLIC_IMG => Http::response(externalPngBytes(), 200, ['Content-Type' => 'image/png'])]);
+
+    $result = app(Tenancy::class)->enter(1, fn (): array => app(ExternalImageFetcher::class)->handle(PUBLIC_IMG, $name));
+
+    expect($result['tempKey'])->toStartWith('_incoming/site/url-');
+    Storage::disk('r2')->assertExists($result['tempKey']);
+})->with(['Japanese' => '株式会社', 'signs only' => '!!!', 'none' => '']);
+
 it('logs the fetch step when storage does not keep the fetched image', function (): void {
     Http::fake([PUBLIC_IMG => Http::response(externalPngBytes(), 200, ['Content-Type' => 'image/png'])]);
     $fake = Storage::fake('r2');
