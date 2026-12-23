@@ -148,9 +148,11 @@ it('shows the quote button beside the phone while no menu is assigned: the conta
 
     // no contact page: the button calls the site's number
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->where('key', 'contact_page')->delete());
+    app()->forgetScopedInstances(); // each request of a worker reads the settings afresh
     expect(emptyStatesPage('/'))->toMatch('#<a class="sf-bar__quote" href="tel:[^"]+">Liên hệ báo giá</a>#');
 
     // neither a contact page nor a number: no button that leads nowhere
     app(Tenancy::class)->enter($site, fn () => $brand(['name' => 'Xưởng Mẫu']));
+    app()->forgetScopedInstances();
     expect(emptyStatesPage('/'))->not->toContain('sf-bar__quote')->not->toContain('sf-bar__contact')->not->toContain('sf-bar__inner--nomenu');
 });
