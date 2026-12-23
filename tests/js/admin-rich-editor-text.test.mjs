@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote } from '../../resources/js/admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -99,4 +99,15 @@ test('the text of a quote is moved out of it, not copied', async () => {
     const text = body.querySelector('b').firstChild;
     unquote(body.firstChild);
     assert.equal(body.querySelector('p b').firstChild, text);
+});
+
+test('a caret told from the quote itself is told from what the quote holds', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { body } = new JSDOM('<body><blockquote>ab<b>c</b></blockquote><blockquote></blockquote></body>').window.document;
+    const [quote, empty] = body.children;
+    assert.deepEqual(pointInside(quote, quote, 0), [quote.firstChild, 0]);
+    assert.deepEqual(pointInside(quote, quote, 1), [quote.lastChild, 0]);
+    assert.deepEqual(pointInside(quote, quote, 2), [quote.lastChild, 1]);
+    assert.deepEqual(pointInside(quote, quote.firstChild, 1), [quote.firstChild, 1]);
+    assert.deepEqual(pointInside(empty, empty, 0), [empty, 0]);
 });

@@ -27,7 +27,7 @@
 
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote } from './admin-rich-editor-text.js';
+import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from './admin-rich-editor-text.js';
 import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
@@ -203,7 +203,8 @@ function editorOptions(placeholder) {
         askBeforePasteHTML: false,
         defaultActionOnPaste: 'insert_clear_html',
         // Text from Word or Excel is cleaned the same way, with no question («insert_as_text» is Jodit's
-        // name for its "Clean" choice: headings, lists, tables and bold stay, Word's own styles go).
+        // name for its "Clean" choice: headings, lists, tables and bold stay, Word's own styles go; a
+        // merged table cell becomes a single one).
         askBeforePasteFromWord: false,
         defaultActionOnPasteFromWord: 'insert_as_text',
         disablePlugins: ['add-new-line'],
@@ -664,14 +665,18 @@ function mountFrame(wrap) {
             return;
         }
         // the caret stays where it was in the text while the quote around it goes
-        const { startContainer, startOffset, endContainer, endOffset } = liveRange();
-        unquote(at);
-        if (body.contains(startContainer) && body.contains(endContainer)) {
-            const back = document.createRange();
-            back.setStart(startContainer, startOffset);
-            back.setEnd(endContainer, endOffset);
-            editor.s.selectRange(back);
+        const live = liveRange();
+        const start = pointInside(at, live.startContainer, live.startOffset);
+        const end = pointInside(at, live.endContainer, live.endOffset);
+        const first = unquote(at);
+        const back = document.createRange();
+        back.selectNodeContents(first);
+        back.collapse(true);
+        if (body.contains(start[0]) && body.contains(end[0])) {
+            back.setStart(...start);
+            back.setEnd(...end);
         }
+        editor.s.selectRange(back);
         frame.save();
         editor.synchronizeValues();
         toast(words.quoteOff);

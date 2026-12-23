@@ -268,6 +268,10 @@ final class ReviewInbox extends Component
     public function updatedSearch(): void
     {
         $this->resetList();
+        if ($this->search === '') {
+            // an empty tab has no search field (one card stands in its place): the keyboard goes to the tab
+            $this->js("if (document.activeElement === document.body) document.querySelector('[data-inbox-tabs] [aria-pressed=true]')?.focus()");
+        }
     }
 
     public function updatedSectionFilter(): void

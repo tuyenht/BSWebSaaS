@@ -93,7 +93,7 @@ export function quoteOf(node, body) {
 const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|IFRAME|OL|P|PRE|SECTION|TABLE|UL|VIDEO)$/;
 
 // Take the quote away and keep what it held: its paragraphs, lists and tables stay as they are, text that
-// stood in it bare becomes a paragraph. The text nodes are moved, never copied, so a caret in them holds.
+// stood in it bare becomes a paragraph. The text nodes are moved, never copied, so a caret in them holds. Returns the first piece.
 export function unquote(quote) {
     const doc = quote.ownerDocument;
     const out = [];
@@ -115,4 +115,21 @@ export function unquote(quote) {
         out[0].append(doc.createElement('br'));
     }
     quote.replaceWith(...out);
+
+    return out[0];
+}
+
+// The same place as [node, offset], told from a node inside the quote when it is told from the quote itself
+// (where the editor leaves the caret after making one), so it still stands once the quote is gone.
+export function pointInside(quote, node, offset) {
+    if (node !== quote || !quote.firstChild) {
+        return [node, offset];
+    }
+    const child = quote.childNodes[offset];
+    if (child) {
+        return [child, 0];
+    }
+    const last = quote.lastChild;
+
+    return [last, last.nodeType === 3 ? last.length : last.childNodes.length];
 }
