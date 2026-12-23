@@ -217,7 +217,7 @@
     @if ($ggOn && ! $ggAway)
         @include('admin::partials.google-steps', [
             'gg' => $google['data'], 'ggId' => 'tq-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_dash'),
-            'ggSeoUrl' => route('admin.settings.seo'), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
+            'ggSeoUrl' => route('admin.settings.seo'), 'ggSitemapUrl' => route('admin.settings.seo', ['open' => 'sitemap']), 'ggDomainUrl' => $google['domains'], 'ggRestoreHere' => false,
         ])
     @endif
 
