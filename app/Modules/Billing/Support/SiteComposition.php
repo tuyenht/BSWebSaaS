@@ -9,7 +9,6 @@ use App\Modules\Tenancy\Actions\SyncSiteFeatures;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use stdClass;
@@ -89,8 +88,9 @@ final readonly class SiteComposition
         } catch (Throwable $e) {
             try {
                 $this->leave($setting, $before);
-            } catch (QueryException) {
-                // the transaction was aborted: it rolls back whole, the setting with it
+            } catch (Throwable) {
+                // the transaction was aborted or its connection lost: it rolls back whole, the setting
+                // with it, and the first error is the one to report
             }
 
             throw $e;
