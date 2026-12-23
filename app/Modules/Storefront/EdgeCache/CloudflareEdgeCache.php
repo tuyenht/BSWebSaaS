@@ -12,7 +12,8 @@ use Throwable;
 
 /**
  * Cloudflare's purge API for one zone (POST /zones/{zone}/purge_cache). The token needs only
- * "Zone → Cache Purge". At most 100 host names or URLs go in one call (any plan; purge by host is limited by request rate, not by plan).
+ * "Zone → Cache Purge". At most 100 host names or URLs go in one call on any plan;
+ * the calls are limited by rate, per account and plan (EdgePurgePace).
  * A purge that did not go through leaves a warning in the log that says why: Cloudflare could not
  * take it now (network, rate limit, token, its own fault), or refused the call for what it names.
  * Nothing is thrown, so a failed purge never fails the write that caused it.

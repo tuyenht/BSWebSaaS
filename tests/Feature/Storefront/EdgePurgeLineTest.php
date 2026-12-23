@@ -22,8 +22,8 @@ use Illuminate\Support\Facades\Redis;
 /*
  * Every website's purge waits in one line (EdgePurgeLine) and leaves it only when Cloudflare took the
  * call that purged it: many websites to a call, at one shared pace, a write made while a purge runs
- * purged again, a refusal or a killed worker losing nothing, and one name or website that cannot be
- * purged never holding up the others.
+ * purged again, a refusal or a killed worker losing nothing, and one name or website the edge refuses
+ * not holding up the others.
  */
 
 beforeEach(function (): void {
@@ -411,7 +411,166 @@ it('purges the good names of a website whose other name is refused', function ()
 
     expect(edgeCalls())->toBe([['a.test', 'xau-1.test'], ['a.test', 'xau-1.test'], ['a.test'], ['xau-1.test']])
         ->and(edgeLineMembers())->toBe(['h:xau-1.test', 's:1']);
+
+    passEdgeLine(300); // the website's own wait: it goes without that name, and is done
+    expect(edgeLineMembers())->toBe(['h:xau-1.test']);
+
+    // from then on its edits go at once, in a call with others
+    app(EdgePurgeLine::class)->queue(1);
+    app(EdgePurgeLine::class)->queue(2);
+    runEdgeLine();
+    expect(array_last(edgeCalls()))->toBe(['a.test', 'b.test'])->and(edgeLineMembers())->toBe(['h:xau-1.test']);
 });
+
+it('leaves no name out of a big website when one of those that went is refused alone before its next call', function (): void {
+    moreHosts(2, 150, 'ten');
+    edgeAnswers();
+    $line = app(EdgePurgeLine::class);
+    $line->queue(2);
+    runEdgeLine();
+    $line->addRefused(['ten-5.test']);
+    $line->refused(['h:ten-5.test'], 1);
+
+    drainEdgeLine();
+
+    expect(array_map(count(...), edgeCalls()))->toBe([100, 51])
+        ->and(array_unique(array_merge(...edgeCalls())))->toHaveCount(151)
+        ->and(edgeLineMembers())->toBe(['h:ten-5.test']);
+});
+
+it('starts a big website again from its first name when a part of it is refused, or it is written between two calls', function (): void {
+    $this->freezeTime();
+    moreHosts(2, 150, 'ten');
+    edgeAnswers(fn (array $hosts): int => in_array('ten-150.test', $hosts, true) ? 400 : 200);
+    $line = app(EdgePurgeLine::class);
+    $firstPart = fn (): int => count(array_filter(edgeCalls(), fn (array $hosts): bool => in_array('ten-1.test', $hosts, true)));
+    $line->queue(2);
+
+    passEdgeLine(270);
+    expect($firstPart())->toBe(1)->and(edgeLineSites())->toBe([2]);
+    passEdgeLine(60);
+    expect($firstPart())->toBe(2)->and(edgeLineMembers())->toBe(['h:ten-150.test']);
+
+    $this->travel(15)->minutes();
+    $before = count(edgeCalls());
+    $line->queue(2);
+    runEdgeLine();
+    $line->queue(2);
+    passEdgeLine(30);
+    $sizes = array_map(count(...), array_filter(array_slice(edgeCalls(), $before), fn (array $hosts): bool => $hosts !== ['ten-150.test']));
+    expect(array_values($sizes))->toBe([100, 100, 50])->and(edgeLineMembers())->toBe(['h:ten-150.test']);
+});
+
+it('sends full calls again within a few minutes when calls go through after half an hour of refusing every one', function (): void {
+    $this->freezeTime();
+    $refuse = true;
+    edgeAnswers(function () use (&$refuse): int {
+        return $refuse ? 400 : 200;
+    });
+    foreach (manyWebsites(300) as $id) {
+        app(EdgePurgeLine::class)->add($id);
+    }
+    passEdgeLine(1800);
+    $before = count(edgeCalls());
+    expect($before)->toBeGreaterThan(25)->toBeLessThanOrEqual(25 + 8); // then after 1, 2, 3, 4 and every 5 minutes
+
+    $refuse = false;
+    passEdgeLine(330);
+
+    $after = array_slice(edgeCalls(), $before);
+    expect(array_map(count(...), $after))->toBe([1, 100, 100, 99])
+        ->and(array_unique(array_merge(...$after)))->toHaveCount(300)
+        ->and(edgeLineMembers())->toBe([])
+        ->and(Redis::exists('edge_purge:refused', 'edge_purge:apart', 'edge_purge:refusals'))->toBe(0);
+});
+
+it('purges an edit within ten minutes when the only calls of the last hours were for one refused name', function (): void {
+    $this->freezeTime();
+    edgeAnswers(fn (array $hosts): int => in_array('a.test', $hosts, true) ? 400 : 200);
+    $line = app(EdgePurgeLine::class);
+    $line->queue(1);
+    for ($minute = 0; $minute < 23 * 60; $minute++) {
+        runEdgeLine();
+        $this->travel(1)->minutes();
+    }
+    expect((int) Redis::get('edge_purge:refusals'))->toBeGreaterThan(25);
+
+    $line->queue(2);
+    passEdgeLine(600);
+
+    expect(edgeCalls())->toContain(['b.test'])->and(edgeLineSites())->toBe([1]);
+});
+
+it('tries a sweep\'s refused call again while every call is refused, and hands it to the line otherwise', function (): void {
+    $this->freezeTime();
+    $status = 400;
+    edgeAnswers(function () use (&$status): int {
+        return $status;
+    });
+    $line = app(EdgePurgeLine::class);
+    $sweep = function () use ($line): PurgeEdgeHosts {
+        $job = (new PurgeEdgeHosts(['a.test', 'b.test']))->withFakeQueueInteractions();
+        $job->handle(app(EdgeCache::class), app(EdgePurgePace::class), $line);
+        test()->travel(1)->minutes();
+
+        return $job;
+    };
+    foreach (range(1, 23) as $ignored) {
+        $line->refused([], 100);
+    }
+
+    $sweep()->assertNotReleased(); // the 24th in a row
+    expect(edgeLineMembers())->toBe(['h:a.test', 'h:b.test']);
+    forgetEdgePurgeLine();
+    foreach (range(1, 24) as $ignored) {
+        $line->refused([], 100);
+    }
+
+    $sweep()->assertReleased(); // the 25th
+    expect(edgeLineMembers())->toBe([]);
+
+    $status = 200;
+    $sweep()->assertNotReleased(); // accepted: the count starts again
+    $status = 400;
+    $sweep()->assertNotReleased();
+    expect(edgeLineMembers())->toBe(['h:a.test', 'h:b.test']);
+});
+
+it('drops a name still refused a day after it was last written, and says so once', function (string $member, bool $others): void {
+    Exceptions::fake();
+    Log::spy();
+    $this->freezeTime();
+    moreHosts(1, 1, 'xau'); // xau-1.test
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', $member === 's:1' ? 'a.test' : 'none')->delete();
+    edgeAnswers(fn (array $hosts): int => in_array('xau-1.test', $hosts, true) ? 400 : 200);
+    $line = app(EdgePurgeLine::class);
+    $hours = function (int $hours) use ($line, $others): void {
+        for ($minute = 0; $minute < $hours * 60; $minute += 5) {
+            if ($others && $minute % 60 === 0) {
+                $line->queue(2);
+            }
+            passEdgeLine(15);
+            test()->travel(285)->seconds();
+        }
+    };
+
+    $line->queue(1);
+    $hours(20);
+    expect(edgeLineMembers())->toBe([$member]);
+    $line->queue(1); // its pages kept since the first write are old again
+    $hours(23);
+    expect(edgeLineMembers())->toBe([$member]);
+    Exceptions::assertNothingReported();
+
+    $hours(3);
+    expect(edgeLineMembers())->toBe([])->and(Redis::exists('edge_purge:refused', 'edge_purge:apart', 'edge_purge:homes'))->toBe(0);
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context === ['hosts' => ['xau-1.test']]);
+    Exceptions::assertReportedCount(1);
+})->with([
+    'a name of a website with others' => ['h:xau-1.test', true],
+    'the one name of a website' => ['s:1', true],
+    'the one name of a website, with no other purge meanwhile' => ['s:1', false],
+]);
 
 it('clears a thousand waiting websites in full calls after the edge was away for half an hour', function (): void {
     $this->freezeTime();
@@ -505,19 +664,31 @@ it('gives the line back only to the run that holds it, also after a run that bro
     expect(edgeCalls())->toBe([['a.test']]);
 });
 
-it('never holds the line longer than the longest wait when the clock was ahead', function (): void {
-    $line = app(EdgePurgeLine::class);
+it('is not held by a wait that a clock running ahead wrote', function (): void {
+    $answers = [503, 200];
+    edgeAnswers(function () use (&$answers): int {
+        return array_shift($answers);
+    });
     $this->freezeTime();
     $this->travel(50)->minutes();
-    $line->postponed(['s:1' => '1']);
-    $line->add(1);
-    $line->refused(['s:1']);
-    $this->travelBack();
-    $this->freezeTime();
+    app(EdgePurgeLine::class)->queue(1);
+    runEdgeLine(); // the edge is away: wait a minute, by that clock
+    $this->travel(-50)->minutes();
 
-    expect($line->holdMs())->toBe(300_000)
-        ->and($line->take()['members'])->toBe([]); // within its longest wait
+    $this->travel(300)->seconds();
+    runEdgeLine();
+
+    expect(edgeCalls())->toBe([['a.test'], ['a.test']])->and(edgeLineMembers())->toBe([]);
+});
+
+it('holds a member refused alone no longer than its longest wait when the clock was ahead', function (): void {
+    $line = app(EdgePurgeLine::class);
+    $this->freezeTime();
+    $line->add(1);
+    $this->travel(2)->hours();
+    $line->refused(['s:1'], 2);
     $this->travel(-2)->hours();
+
     expect($line->take()['members'])->toHaveKey('s:1');
 });
 
@@ -583,6 +754,45 @@ it('lets a sweep that waited ten minutes use the last token, and keeps when it b
     $oneToken();
     latestSweep()->handle($edge, $pace, $line);
     expect(edgeCalls())->toBe([['b.test']])->and(Bus::dispatched(PurgeEdgeHosts::class))->toHaveCount(2);
+});
+
+it('gives sweeps that waited ten minutes, and what waits too long in the line, one turn a minute between them', function (): void {
+    config(['storefront.edge_cache.purge_burst' => 6]);
+    $this->freezeTime();
+    edgeAnswers();
+    $line = app(EdgePurgeLine::class);
+    $sweep = function (string $host) use ($line): void {
+        $job = (new PurgeEdgeHosts([$host]))->withFakeQueueInteractions();
+        $job->waitingSince = now()->getTimestamp() - 700;
+        $job->handle(app(EdgeCache::class), app(EdgePurgePace::class), $line);
+    };
+    $line->add(1);
+    $line->refused(['s:1', 's:2'], 2);
+    $this->travel(11)->minutes();
+    $line->add(2);
+
+    emptyEdgePace();
+    $sweep('sweep-0.test'); // no token: the turn is still there
+    $this->travel(15)->seconds();
+    $sweep('sweep-1.test');
+    $this->travel(15)->seconds();
+    $sweep('sweep-2.test');
+    runEdgeLine();
+    expect(edgeCalls())->toBe([['sweep-1.test'], ['b.test']]);
+
+    $this->travel(45)->seconds();
+    emptyEdgePace();
+    $this->travel(15)->seconds();
+    runEdgeLine();
+    $this->travel(15)->seconds();
+    $sweep('sweep-2.test');
+    expect(array_slice(edgeCalls(), 2))->toBe([['a.test']]);
+
+    $this->travel(60)->seconds();
+    emptyEdgePace();
+    $this->travel(15)->seconds();
+    $sweep('sweep-2.test');
+    expect(array_slice(edgeCalls(), 3))->toBe([['sweep-2.test']]);
 });
 
 it('says once that a sweep has waited an hour, and goes on waiting', function (): void {

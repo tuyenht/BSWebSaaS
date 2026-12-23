@@ -33,6 +33,12 @@ final class EdgePurgeRefused extends RuntimeException
         return new self($hosts, 0, $refused === [] ? $what : $what.' (refused by the edge: '.implode(', ', array_slice($refused, 0, 10)).')');
     }
 
+    /** @param list<string> $hosts hosts whose purge the edge refused until every page from before it had expired */
+    public static function expired(array $hosts): self
+    {
+        return new self($hosts, 0, 'A purge by host that the edge cache refuses has waited a day and is no longer tried, as the pages from before it have expired');
+    }
+
     /** @param list<string> $hosts hosts of a sweep that found no room in the pace of purges, and still waits for it */
     public static function noTurn(array $hosts): self
     {

@@ -12,6 +12,7 @@ use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Sends one Cloudflare purge call for what waits in EdgePurgeLine: the hosts of as many websites as
@@ -25,11 +26,13 @@ use Illuminate\Queue\InteractsWithQueue;
  *
  * Members leave the line only after their call was accepted. When the edge could not take a call, the
  * home pages of its hosts go by URL (once for each change) and the whole line waits, a minute longer
- * each time up to five. When the edge refused a call for what it names, the others go on at once and
- * the members of that call go apart until the refused name stands alone (EdgePurgeLine). It never
- * gives up: a member waiting too long raises the alarm (EdgePurgeAlarm) until it goes through.
+ * each time up to five; the same when it refuses every call. When the edge refused a call for what it names, the others go on at once and
+ * the members of that call go apart until the refused name stands alone (EdgePurgeLine). A website goes
+ * without its names that stand refused alone in the line, and is done when the others went through. A
+ * member waiting too long raises the alarm (EdgePurgeAlarm); it leaves the line when it goes through, or
+ * when its one name is still refused after the edge let every page of before go (a day), which is logged.
  *
- * Only hosts inside the platform's zone go (PurgeSiteEdgeCache::inZone); a member with none leaves
+ * Only hosts inside the edge's zone go (PurgeSiteEdgeCache::purgeable); a member with none leaves
  * the line without a call.
  */
 final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
@@ -88,38 +91,55 @@ final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
             return null; // what still waits is not ready: the scheduled run looks again each minute
         }
 
-        ['batch' => $batch, 'hosts' => $hosts, 'sent' => $sent, 'idle' => $idle] = $this->fill($taken['members'], $taken['sent'], $sites);
+        ['batch' => $batch, 'hosts' => $hosts, 'sent' => $sent, 'idle' => $idle, 'apart' => $without] = $this->fill($taken['members'], $taken['sent'], $line, $sites);
+        if ($without !== []) {
+            $line->addRefused($without); // what was written to their websites is still to be purged there
+        }
         $line->done($idle);
 
         if ($hosts !== []) {
             $apart = $taken['turn'] === 'apart';
+            $late = $taken['turn'] === 'late';
+            if ($late && ! $line->takeTurn()) {
+                return 0; // a sweep took it since: the next run takes the others
+            }
             $wait = $pace->take($apart ? EdgePurgePace::LEAVE : 0);
             if ($wait > 0) {
+                if ($late) {
+                    $line->giveTurnBack();
+                }
+
                 // a job queued for what goes apart would hold back the next edit's job, so the scheduled run takes it up
                 return $apart ? null : $wait;
-            }
-            if ($taken['turn'] === 'late') {
-                $line->lateTurnTaken();
             }
 
             $names = array_values(array_unique(array_merge(...array_values($hosts))));
             $answer = $edge->purgeHosts($names);
+            if ($answer === EdgePurgeAnswer::Refused) {
+                ['every' => $every, 'left' => $left] = $line->refused(array_keys($batch), count($names));
+                if ($left !== []) {
+                    Log::error('A purge the edge refuses has waited a day and is no longer tried: the pages from before it have expired.', ['hosts' => $names]);
+                    report(EdgePurgeRefused::expired($names));
+                }
+                if ($every) {
+                    $answer = EdgePurgeAnswer::NotNow;
+                    $batch = array_diff_key($batch, array_flip($left));
+                } elseif (count($batch) === 1 && count($names) > 1) {
+                    $line->addRefused($names); // the names of one website: the good ones must not wait for the bad one
+                }
+            }
             if ($answer === EdgePurgeAnswer::NotNow) {
                 return $this->postpone($line, $edge, $batch, $hosts);
             }
-            $line->answered();
 
-            if ($answer === EdgePurgeAnswer::Refused) {
-                $line->refused(array_keys($batch));
-                if (count($batch) === 1 && count($names) > 1) {
-                    $line->addRefused($names); // the names of one website: the good ones must not wait for the bad one
-                }
-            } elseif ($sent === null) {
-                $line->done($batch);
-            }
-            if ($sent !== null) {
-                foreach ($batch as $member => $version) { // the one member of the call
-                    $line->partSent($member, $version, $sent);
+            if ($answer === EdgePurgeAnswer::Done) {
+                $line->accepted();
+                if ($sent === null) {
+                    $line->done($batch);
+                } else {
+                    foreach ($batch as $member => $version) { // the one member of the call
+                        $line->partSent($member, $version, $sent);
+                    }
                 }
             }
         }
@@ -132,25 +152,30 @@ final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
      *
      * @param  non-empty-array<string, string>  $taken
      * @param  array<string, int>  $alreadySent  member => how many of its names went in earlier calls
-     * @return array{batch: array<string, string>, hosts: array<string, list<string>>, sent: int|null, idle: array<string, string>} hosts: member => its names in this call; sent: when the call holds only a part of its one member's names, how many have gone after it
+     * @return array{batch: array<string, string>, hosts: array<string, list<string>>, sent: int|null, idle: array<string, string>, apart: list<string>} hosts: member => its names in this call; sent: when the call holds only a part of its one member's names, how many have gone after it; apart: names of these websites left out, as they stand refused alone in the line
      */
-    private function fill(array $taken, array $alreadySent, SiteDirectory $sites): array
+    private function fill(array $taken, array $alreadySent, EdgePurgeLine $line, SiteDirectory $sites): array
     {
         $members = EdgePurgeLine::split(array_keys($taken));
-        $ofSites = $sites->hostsOfMany(array_values($members['sites']));
+        $ofSites = array_map(PurgeSiteEdgeCache::purgeable(...), $sites->hostsOfMany(array_values($members['sites'])));
+        $apart = $line->refusedAlone(array_merge(...array_values($ofSites)));
 
         $batch = $hosts = $idle = $names = [];
         foreach ($taken as $member => $version) {
             $before = $alreadySent[$member] ?? 0;
-            $own = isset($members['sites'][$member]) ? ($ofSites[$members['sites'][$member]] ?? []) : [$members['hosts'][$member]];
-            $own = array_slice(PurgeSiteEdgeCache::inZone($own), $before);
+            // a website's names keep their place in the list as keys: how many went is counted with those left out
+            $own = isset($members['sites'][$member])
+                ? array_diff(array_slice($ofSites[$members['sites'][$member]] ?? [], $before, null, true), $apart)
+                : PurgeSiteEdgeCache::purgeable([$members['hosts'][$member]]);
             if ($own === []) {
                 $idle[$member] = $version;
 
                 continue;
             }
             if ($batch === [] && count($own) > EdgePurgeLine::PER_CALL) {
-                return ['batch' => [$member => $version], 'hosts' => [$member => array_slice($own, 0, EdgePurgeLine::PER_CALL)], 'sent' => $before + EdgePurgeLine::PER_CALL, 'idle' => $idle];
+                $part = array_slice($own, 0, EdgePurgeLine::PER_CALL, true);
+
+                return ['batch' => [$member => $version], 'hosts' => [$member => array_values($part)], 'sent' => array_key_last($part) + 1, 'idle' => $idle, 'apart' => $apart];
             }
             $with = $names + array_fill_keys($own, true);
             if (count($with) > EdgePurgeLine::PER_CALL) {
@@ -158,10 +183,10 @@ final class PurgeEdgeLine implements ShouldBeUniqueUntilProcessing, ShouldQueue
             }
             $names = $with;
             $batch[$member] = $version;
-            $hosts[$member] = $own;
+            $hosts[$member] = array_values($own);
         }
 
-        return ['batch' => $batch, 'hosts' => $hosts, 'sent' => null, 'idle' => $idle];
+        return ['batch' => $batch, 'hosts' => $hosts, 'sent' => null, 'idle' => $idle, 'apart' => $apart];
     }
 
     /**

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
 /*
  * `storefront:purge-edge` drops edge-cached pages by host name, 100 names per Cloudflare call: every
  * website's (--all, after a deploy that changes how pages look) or the ones named. Names outside the
- * platform's zone are never sent. With no edge configured it says so and does nothing.
+ * edge's zone are never sent. With no edge configured it says so and does nothing.
  */
 
 beforeEach(function (): void {

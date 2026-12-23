@@ -15,14 +15,16 @@ use Illuminate\Support\Facades\Log;
 /**
  * Drops every edge-cached page of a batch of host names, whatever sites they belong to: one
  * Cloudflare call for up to 100 names (EdgeHostBatches fills them). Queued by `storefront:purge-edge`
- * and by a change to a plan's grants. Only names inside the platform's zone go. A call the edge could
+ * and by a change to a plan's grants. Only names inside the edge's zone go. A call the edge could
  * not take is pursued as RetriesHostPurge says; one it refused for what it names goes to the purge
- * line, which finds the refused name and purges the others.
+ * line, which finds the refused name and purges the others. While the edge refuses every call
+ * (EdgePurgeLine), a refused one is pursued like one it could not take.
  *
  * It shares the pace of the purge line (EdgePurgePace) and leaves some of it unused, so a sweep over
  * every website does not hold back the purges of the sites' own edits. Without a token it queues
  * itself again for later instead of using up a try. After ten minutes of that it asks for any token
- * there is, and after an hour it says so once (log and report) and goes on asking.
+ * there is, in the one turn a minute it shares with what waits too long in the line, and after an hour
+ * it says so once (log and report) and goes on asking.
  */
 final class PurgeEdgeHosts implements ShouldQueue
 {
@@ -55,14 +57,18 @@ final class PurgeEdgeHosts implements ShouldQueue
 
     public function handle(EdgeCache $edge, EdgePurgePace $pace, EdgePurgeLine $line): void
     {
-        $hosts = PurgeSiteEdgeCache::inZone($this->hosts);
+        $hosts = PurgeSiteEdgeCache::purgeable($this->hosts);
         if ($hosts === []) {
             return;
         }
 
         $now = (int) now()->getTimestamp();
         $waited = $now - ($this->waitingSince ?? $now);
-        $wait = $pace->take($waited >= self::PATIENT ? 0 : EdgePurgePace::LEAVE);
+        $late = $waited >= self::PATIENT && $line->takeTurn();
+        $wait = $pace->take($late ? 0 : EdgePurgePace::LEAVE);
+        if ($late && $wait > 0) {
+            $line->giveTurnBack();
+        }
         // a synchronous queue cannot hold a job back, so there the call goes now
         if ($wait > 0 && $this->job?->getConnectionName() !== 'sync') {
             $again = new self($this->hosts);
@@ -80,9 +86,9 @@ final class PurgeEdgeHosts implements ShouldQueue
         }
 
         match ($edge->purgeHosts($hosts)) {
-            EdgePurgeAnswer::Done => null,
+            EdgePurgeAnswer::Done => $line->accepted(),
             EdgePurgeAnswer::NotNow => $this->retryLater($edge, $hosts),
-            EdgePurgeAnswer::Refused => $this->handOver($line, $hosts),
+            EdgePurgeAnswer::Refused => $line->refused([], count($hosts))['every'] ? $this->retryLater($edge, $hosts) : $this->handOver($line, $hosts),
         };
     }
 

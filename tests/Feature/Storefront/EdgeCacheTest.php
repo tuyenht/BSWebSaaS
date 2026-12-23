@@ -334,14 +334,14 @@ it('purges the site after the category tree is rebuilt', function (): void {
     expect($edge->calls)->toBe([['hosts', ['a.test']]]);
 });
 
-it('purges only the hosts inside the platform zone, never a customer domain', function (): void {
+it('purges only the hosts inside the edge\'s zone, never a customer domain', function (): void {
     $edge = edgeCacheRecorder();
     DB::connection('pgsql_admin')->table('domains')->insert([
         ['site_id' => 1, 'hostname' => 'congty-an.vn', 'kind' => 'custom', 'is_primary' => false, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
     ]);
     config(['tenancy.base_domains' => ['test']]);
 
-    expect(PurgeSiteEdgeCache::inZone(['a.test', 'congty-an.vn', 'www.a.test', 'test', 'nottest']))->toBe(['a.test', 'www.a.test', 'test']);
+    expect(PurgeSiteEdgeCache::purgeable(['a.test', 'congty-an.vn', 'www.a.test', 'test', 'nottest']))->toBe(['a.test', 'www.a.test', 'test']);
 
     app(Tenancy::class)->enter(1, fn () => Product::query()->create(['status' => 'draft']));
     expect($edge->calls)->toBe([['hosts', ['a.test']]]);
@@ -380,6 +380,27 @@ it('keeps a page of a host inside the zone a day, cut at the site\'s midnight, n
     'midday: twelve hours to midnight' => ['2026-11-18 12:00:00', 43200],
     'just after midnight: a whole day, no more' => ['2026-11-18 00:00:00', 86400],
     'thirty seconds before midnight: the one-minute floor' => ['2026-11-18 23:59:30', 60],
+]);
+
+it('keeps the pages of a platform domain that is not the edge\'s zone like those of a customer\'s own domain, and never purges them', function (?string $zone, string $in, string $out): void {
+    $edge = edgeCacheRecorder();
+    config(['tenancy.base_domains' => ['a.test', 'b.test'], 'storefront.edge_cache.zone' => $zone]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-18 12:00:00', 'Asia/Ho_Chi_Minh'));
+
+    expect($this->get("http://{$in}/")->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=43200,')
+        ->and($this->get("http://{$out}/")->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=300,')
+        ->and(PurgeSiteEdgeCache::purgeable(['a.test', 'x.a.test', 'b.test', 'x.b.test', 'xa.test']))->toBe([$in, "x.{$in}"])
+        ->and(PurgeSiteEdgeCache::inZone(['a.test', 'b.test', 'xa.test']))->toBe(['a.test', 'b.test']);
+
+    foreach ([1, 2] as $site) {
+        app(Tenancy::class)->enter($site, fn () => Product::query()->create(['status' => 'draft']));
+    }
+    $this->artisan('storefront:purge-edge', ['--all' => true])->assertSuccessful();
+
+    expect($edge->calls)->toBe([['hosts', [$in]], ['hosts', [$in]]]); // the write, then the sweep
+})->with([
+    'not configured: the first base domain' => [null, 'a.test', 'b.test'],
+    'configured' => [' B.test. ', 'b.test', 'a.test'],
 ]);
 
 it('reads the midnight on the site\'s own clock', function (): void {

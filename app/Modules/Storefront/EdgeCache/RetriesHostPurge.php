@@ -23,7 +23,7 @@ trait RetriesHostPurge
     /** Seconds added to the wait before each new try. */
     private const int RETRY_STEP = 60;
 
-    /** @param list<string> $hosts names inside the platform's zone, whose purge just failed */
+    /** @param list<string> $hosts names inside the edge's zone, whose purge just failed */
     private function retryLater(EdgeCache $edge, array $hosts): void
     {
         $edge->purgeUrls(array_map(static fn (string $host): string => 'https://'.$host.'/', $hosts));

@@ -13,7 +13,7 @@ use Throwable;
  * The one pace of every purge by host name, shared by all queue workers: a bucket of tokens in
  * Valkey, one token for each Cloudflare call of up to 100 names. It refills by one every
  * `purge_pace_seconds` and holds at most `purge_burst`, so a quiet platform purges an edit at once
- * and a busy one stays inside the zone's rate. A pace of 0 means no limit (a paid plan's rate is far
+ * and a busy one stays inside the rate Cloudflare allows the account. A pace of 0 means no limit (a paid plan's rate is far
  * above what is sent).
  */
 final class EdgePurgePace

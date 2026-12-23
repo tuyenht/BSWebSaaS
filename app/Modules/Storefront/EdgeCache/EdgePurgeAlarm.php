@@ -43,7 +43,7 @@ final readonly class EdgePurgeAlarm
     }
 
     /**
-     * The hosts of these members inside the platform's zone, at most NAMED of them.
+     * The hosts of these members inside the edge's zone, at most NAMED of them.
      *
      * @param  list<string>  $members
      * @return list<string>
@@ -51,7 +51,7 @@ final readonly class EdgePurgeAlarm
     private function hosts(array $members): array
     {
         $split = EdgePurgeLine::split($members);
-        $hosts = PurgeSiteEdgeCache::inZone(array_values(array_unique(array_merge(
+        $hosts = PurgeSiteEdgeCache::purgeable(array_values(array_unique(array_merge(
             array_values($split['hosts']),
             ...array_values($this->sites->hostsOfMany(array_values($split['sites']))),
         ))));
