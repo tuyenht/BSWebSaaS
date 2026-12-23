@@ -350,7 +350,7 @@ final readonly class MarkdownWriter
             }
             $open();
             if (array_filter($line, static fn (string $cell): bool => $cell !== '') !== []) {
-                $grid[] = $line;
+                $grid[] = array_values($line);
             }
         }
         if ($grid === []) {

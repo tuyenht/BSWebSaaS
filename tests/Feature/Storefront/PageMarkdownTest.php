@@ -6,7 +6,9 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Provisioning\Actions\SeedMeasurementSite;
+use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Markdown\PageDocument;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -14,6 +16,8 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Dom\Element;
 use Dom\HTMLDocument;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -361,6 +365,31 @@ it('gives way to a redirect the website stored for that very address', function 
     Cache::flush();
 
     pmGet('/bao-gia.md')->assertRedirect(PM_HOST.'/tin-tuc');
+});
+
+it('never turns a preview, whatever its address asks', function (): void {
+    $siteId = pmSite();
+    $answer = fn (Request $request): int => app(Tenancy::class)->enter($siteId, function () use ($request): int {
+        app()->instance('request', $request);
+        $page = '<html lang="vi"><head><link rel="canonical" href="'.PM_HOST.'/x"></head><body><main><h1>Nháp</h1></main></body></html>';
+
+        return (new ServePageFormat)->handle($request, fn (): Response => response($page))->getStatusCode();
+    });
+    $visitor = Request::create(PM_HOST.'/x?format=markdown');
+    $preview = Request::create(PM_HOST.'/x?format=markdown');
+    PreviewMode::enable($preview);
+
+    expect($answer($visitor))->toBe(200)->and($answer($preview))->toBe(404);
+});
+
+it('keeps its own Link header when the text of the page shows a head', function (): void {
+    $siteId = pmSite();
+    app(Tenancy::class)->enter($siteId, fn () => StorefrontCards::page('/ma-mau', 'Mã mẫu', [
+        ['type' => 'richtext', 'props' => ['paragraphs' => ['<link rel="stylesheet" href="/x.css"></head>']]],
+    ]));
+
+    expect(pmGet('/ma-mau?format=markdown')->assertOk()->assertSee('</head>', false)->headers->get('Link'))
+        ->toBe('<'.PM_HOST.'/ma-mau>; rel="canonical", <'.PM_HOST.'/llms.txt>; rel="describedby"');
 });
 
 it('leaves files and redirects as they are', function (): void {
