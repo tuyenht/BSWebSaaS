@@ -129,7 +129,8 @@ final class EmailChange
         if ($full === []) {
             // Counted BEFORE the mail, and the count itself decides: of two presses at the same moment
             // only the one within the number mails. The first number that is used up refuses the press, which
-            // gives back what it counted and counts nowhere else: two presses never refuse each other.
+            // gives back what it counted and counts nowhere else: two presses never refuse each other. Of three
+            // or more at once, one may be refused while another's count is on its way back: never one too many.
             $counted = [];
             foreach ($caps as $cap => [$key, $max]) {
                 $counted[] = $key;
