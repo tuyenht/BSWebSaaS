@@ -10,12 +10,13 @@ declare(strict_types=1);
  */
 
 /**
- * The cookie's name under exactly these variables (every other one unset), restoring the process
+ * config/session.php under exactly these variables (every other one unset), restoring the process
  * environment afterwards.
  *
  * @param  array<string, string>  $vars
+ * @return array{cookie: string, secure: mixed, path: mixed, domain: mixed}
  */
-function sessionCookieUnder(array $vars): string
+function sessionConfigUnder(array $vars): array
 {
     $saved = [];
     foreach (['APP_NAME', 'SESSION_COOKIE', 'SESSION_SECURE_COOKIE', 'SESSION_PATH', 'SESSION_DOMAIN'] as $key) {
@@ -30,10 +31,7 @@ function sessionCookieUnder(array $vars): string
     }
 
     try {
-        /** @var array{cookie: string} $config */
-        $config = require dirname(__DIR__, 3).'/config/session.php';
-
-        return $config['cookie'];
+        return require dirname(__DIR__, 3).'/config/session.php';
     } finally {
         foreach ($saved as $key => [$server, $env, $put]) {
             unset($_SERVER[$key], $_ENV[$key]);
@@ -49,15 +47,22 @@ function sessionCookieUnder(array $vars): string
 }
 
 it('keeps the session cookie to its host where it is sent over HTTPS only', function (array $vars): void {
-    expect(sessionCookieUnder(['APP_NAME' => 'BSWebSaaS', ...$vars]))->toBe('__Host-bswebsaas-session');
+    $config = sessionConfigUnder(['APP_NAME' => 'BSWebSaaS', ...$vars]);
+
+    expect($config['cookie'])->toBe('__Host-bswebsaas-session')
+        // and the cookie is sent as the prefix asks
+        ->and((bool) $config['secure'])->toBeTrue()
+        ->and($config['path'])->toBe('/')
+        ->and((string) $config['domain'])->toBe('');
 })->with([
     'secure' => [['SESSION_SECURE_COOKIE' => 'true']],
     'secure, written as 1' => [['SESSION_SECURE_COOKIE' => '1']],
     'secure, path and domain written out' => [['SESSION_SECURE_COOKIE' => 'true', 'SESSION_PATH' => '/', 'SESSION_DOMAIN' => 'null']],
+    'secure, an empty domain' => [['SESSION_SECURE_COOKIE' => 'true', 'SESSION_DOMAIN' => '']],
 ]);
 
 it('keeps the plain name where a browser would drop the prefixed cookie', function (array $vars): void {
-    expect(sessionCookieUnder(['APP_NAME' => 'BSWebSaaS', ...$vars]))->toBe('bswebsaas-session');
+    expect(sessionConfigUnder(['APP_NAME' => 'BSWebSaaS', ...$vars])['cookie'])->toBe('bswebsaas-session');
 })->with([
     'secure not set' => [[]],
     'not secure' => [['SESSION_SECURE_COOKIE' => 'false']],
@@ -66,5 +71,5 @@ it('keeps the plain name where a browser would drop the prefixed cookie', functi
 ]);
 
 it('uses the name the environment gives, as it is', function (): void {
-    expect(sessionCookieUnder(['SESSION_COOKIE' => 'my-session', 'SESSION_SECURE_COOKIE' => 'true']))->toBe('my-session');
+    expect(sessionConfigUnder(['SESSION_COOKIE' => 'my-session', 'SESSION_SECURE_COOKIE' => 'true'])['cookie'])->toBe('my-session');
 });
