@@ -145,11 +145,11 @@ REL_DRIFT_SQL="select count(*) from tenants t where t.live_site_count <> (select
 REL_ROWS_SQL="select (select count(*) from import_runs) + (select count(*) from import_items) + (select count(*) from consent_choice_daily) + (select count(*) from lead_spam_seen) + (select count(*) from form_submissions where is_held) + (select count(*) from consent_notices where published_by is not null)"
 REL_CONSENT_ROWS_SQL="select count(*) from consent_records"
 # ${HOST} as ServeOnPrimaryDomain reads it
-REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' else 'not-primary' end || '|' || coalesce(ssl_status, 'null') || '|' || case when verified_at is null then 'waiting' else 'verified' end || '|' || case when failing_since is null then 'ok' else 'failing' end from domains where hostname = '${HOST}'), 'none')"
-REL_SITE_SQL="select coalesce((select site_id::text from domains where hostname = '${HOST}'), 'none')"
+REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' else 'not-primary' end || '|' || coalesce(ssl_status, 'null') || '|' || case when verified_at is null then 'waiting' else 'verified' end || '|' || case when failing_since is null then 'ok' else 'failing' end from domains where hostname = '${HOST}' order by verified_at nulls last limit 1), 'none')"
+REL_SITE_SQL="select coalesce((select site_id::text from domains where hostname = '${HOST}' and verified_at is not null), 'none')"
 
 # websites out of the trash on the free plan (TrialRules::ON_FREE_PLAN) | ${HOST}'s among them
-REL_FREE_SQL="select count(*) || '|' || count(*) filter (where s.id = (select site_id from domains where hostname = '${HOST}')) from sites s where s.deleted_at is null and exists (select 1 from tenants t join plans p on p.id = coalesce(s.plan_id, t.plan_id) where t.id = s.tenant_id and p.is_free)"
+REL_FREE_SQL="select count(*) || '|' || count(*) filter (where s.id = (select site_id from domains where hostname = '${HOST}' and verified_at is not null)) from sites s where s.deleted_at is null and exists (select 1 from tenants t join plans p on p.id = coalesce(s.plan_id, t.plan_id) where t.id = s.tenant_id and p.is_free)"
 
 # ----------------------------------------------------------------------------------------------------- helpers
 # A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
