@@ -65,19 +65,15 @@
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.seoset.title')" /></x-slot:more>
     {{-- showSitemap(): «Bật sitemap» (the Google list, here or through `?open=sitemap`) opens «Nâng cao»,
          brings the switch to the middle and focuses it; it never flips it. On another language the switch
-         is read-only, so the page goes back to the source language first (the draft is kept). It tries
-         again for a moment while the group opens or that redraw arrives. --}}
+         is read-only, so the page goes back to the source language first (the draft is kept). The
+         bringing and focusing is bsShowSwitch (resources/js/admin-show-switch.js). --}}
     <div class="@container/seo flex flex-col gap-4" data-set-form
          x-data="{
              open: {{ Js::from($openSitemap ? 'advanced' : $groupKeys[0]) }}, info: null,
              showSitemap() {
                  this.open = 'advanced';
-                 if (document.getElementById('seo-sitemap')?.disabled) { this.$wire.setLang({{ Js::from($defaultLocale) }}) }
-                 const go = (left) => setTimeout(() => {
-                     const el = document.getElementById('seo-sitemap');
-                     if (el && ! el.disabled && el.offsetParent !== null) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }) } else if (left > 0) { go(left - 1) }
-                 }, 60);
-                 go(50);
+                 window.bsShowSwitch(this.$root, 'seo-sitemap',
+                     document.getElementById('seo-sitemap')?.disabled ? this.$wire.setLang({{ Js::from($defaultLocale) }}) : null);
              },
          }"
          @if ($openSitemap) x-init="showSitemap()" @endif
