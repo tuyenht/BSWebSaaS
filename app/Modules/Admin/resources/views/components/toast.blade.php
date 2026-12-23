@@ -9,6 +9,7 @@
     'action' => null,
     'actionLabel' => null,
     'sticky' => false,
+    'marked' => false,
 ])
 @php
     // A short message at the bottom of the screen (design 03 .kh-toast, 21 .tm-tst), read out
@@ -30,12 +31,14 @@
     // `action` (state only) names the Alpine method behind one more button, shown when the message
     // carries its label as `act` ("Thử lại", "Tải lại", "Mở …"); a message with one stays 10 seconds.
     // Without `state`, `action` names the host's public method and `actionLabel` its words, shown when set.
+    // `marked` (plain-view form only) gives an error a red left edge and a red icon (design 04 .wn-toast.err).
     // While a dialog is open the toast never lies over its controls (resources/js/admin-toast-spot.js): it
     // stands above the dialog (--toast-over), beside it, above a drawer's footer, or, with no room, under the
     // dialog's own layer with its timer held (over a drawer: where it is, its timer running).
     // The pointer or the focus leaving a box while it is under a dialog does not start its timer: the
     // placement starts it once the toast is back in sight.
     $serverAct = $state === null && $action !== null && $actionLabel !== null && $actionLabel !== '';
+    $red = $marked && $tone === 'error';
     $icon = ['error' => 'ri-error-warning', 'info' => 'ri-information'][$tone] ?? 'ri-check';
     $wait = $undo || $serverAct ? 10000 : 6000;
     $call = $dismiss.'('.($seq !== null ? (int) $seq : '').')';
@@ -74,8 +77,8 @@
                  x-data="{ init() { this.place() }, destroy() { this.unplace() }, {{ $spot }} }"
              @endif
              data-tone="{{ $tone }}"
-             class="{{ $box }}">
-            <x-bs-admin::icon :name="$icon" class="size-5 shrink-0" />
+             class="{{ $box }}{{ $red ? ' border-l-4 border-toast-danger' : '' }}">
+            <x-bs-admin::icon :name="$icon" class="size-5 shrink-0{{ $red ? ' text-toast-danger' : '' }}" />
             <span class="min-w-0 flex-[1_1_13.75rem] [overflow-wrap:anywhere]">{{ $message }}</span>
             @if ($serverAct)
                 <button type="button" wire:click="{{ $action }}" class="{{ $btn }}">{{ $actionLabel }}</button>

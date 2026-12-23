@@ -11,7 +11,6 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -225,8 +224,9 @@ final readonly class KeepSiteFeatures
         } catch (Throwable $e) {
             try {
                 $this->leave($setting, $before);
-            } catch (QueryException) {
-                // the transaction was aborted: it rolls back whole, the setting with it
+            } catch (Throwable) {
+                // the transaction was aborted or its connection lost: it rolls back whole, the setting
+                // with it, and the first error is the one to report
             }
 
             throw $e;
