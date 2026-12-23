@@ -21,10 +21,14 @@ final readonly class EntryCap
 {
     public function __construct(private TrialRules $trial) {}
 
-    /** Why one more entry may not be written (the cap reached), or null when it fits. Takes the cap's lock on a capped website (TrialRules::hasRoom()). */
-    public function refusal(): ?string
+    /**
+     * Why one more entry may not be written (the cap reached), or null when it fits. Takes the cap's lock
+     * on a capped website (TrialRules::hasRoom()). $planned counts entries that would be written before
+     * this one but are not in the database (an import tried out item by item).
+     */
+    public function refusal(int $planned = 0): ?string
     {
-        $room = $this->trial->hasRoom(TrialRules::ENTRIES, static fn (int $cap): int => DB::query()
+        $room = $this->trial->hasRoom(TrialRules::ENTRIES, static fn (int $cap): int => $planned + DB::query()
             ->fromSub(Entry::withTrashed()->select('id')->limit($cap), 'held')->count());
 
         return $room ? null : Cast::string(__('entries.err_cap_full', ['max' => $this->trial->entriesMax()]));

@@ -154,12 +154,13 @@ final readonly class RedirectImport
 
     /**
      * Check every row and write the good ones, in one transaction: committed when $write, rolled
-     * back otherwise (the preview: what an import would do now, row by row).
+     * back otherwise (the preview: what an import would do now, row by row). `errors` holds a sentence
+     * for each refused row that names its line, `problems` the reasons alone, by line.
      *
      * @param  list<array{line: int, cells: list<string>}>  $rows
      * @param  list<string>  $hosts  the site's own host names
      * @param  bool  $external  whether another website's address may be a new address here
-     * @return array{ok: list<array{locale: string, from: string, to: string, code: int}>, errors: list<string>}
+     * @return array{ok: list<array{locale: string, from: string, to: string, code: int}>, errors: list<string>, problems: array<int, string>}
      */
     public function run(array $rows, array $hosts, bool $external, bool $write): array
     {
@@ -172,7 +173,7 @@ final readonly class RedirectImport
 
         $enabled = $this->locales->enabled();
         $default = $this->locales->default();
-        $ok = $errors = [];
+        $ok = $errors = $problems = [];
         $lookup = new RedirectLookup;
         $connection = DB::connection();
         $connection->beginTransaction();
@@ -191,6 +192,7 @@ final readonly class RedirectImport
                 [$problem, $saved] = $this->one($row['cells'], $enabled, $default, $hosts, $external, $lookup);
                 if ($saved === null) {
                     $errors[] = (string) __('admin.rd.csv_line', ['line' => $row['line'], 'problem' => $problem]);
+                    $problems[$row['line']] = $problem;
 
                     continue;
                 }
@@ -207,7 +209,7 @@ final readonly class RedirectImport
             throw $e;
         }
 
-        return ['ok' => $ok, 'errors' => $errors];
+        return ['ok' => $ok, 'errors' => $errors, 'problems' => $problems];
     }
 
     /**
