@@ -29,8 +29,8 @@ use Throwable;
  * step (Tenancy::enter), never one around a batch. Each step finds the website open now (a paused,
  * closed or archived one is SiteNotActive) and reads the member's rights and the website's languages
  * again: what this process remembers of platform roles, category limits and languages is dropped first.
- * The rights are read in this website's permission team only. A trial's step runs the same work and is
- * rolled back. Holds no state.
+ * The rights are read in this website's permission team only, and the member is given back without
+ * them. A trial's step runs the same work and is rolled back. Holds no state.
  */
 final readonly class ImportContext
 {
@@ -80,6 +80,9 @@ final readonly class ImportContext
             });
         } catch (TrialFinished) {
             // rolled back: only the answer is left
+        } finally {
+            // the caller's User object does not keep this website's roles
+            $actor->unsetRelation('roles')->unsetRelation('permissions');
         }
 
         return $done[0] ?? throw new LogicException('A step of an import must answer something.');

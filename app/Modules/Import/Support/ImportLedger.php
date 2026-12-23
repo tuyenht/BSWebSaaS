@@ -7,7 +7,9 @@ namespace App\Modules\Import\Support;
 use App\Modules\Import\Models\ImportItem;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -45,7 +47,7 @@ final readonly class ImportLedger
                 'locale' => $item['locale'],
                 'source_key' => self::bytes($item['address']->key),
                 'source_url' => $item['address']->url,
-                'source_published_at' => ($item['publishedAt'] ?? null)?->format('Y-m-d H:i:sP'),
+                'source_published_at' => self::moment($item['publishedAt'] ?? null),
                 'first_run_id' => $runId,
                 'last_run_id' => $runId,
                 'status' => 'failed',
@@ -101,7 +103,7 @@ final readonly class ImportLedger
             'entry_id' => $row['entryId'] ?? null,
             'hash' => $row['hash'] ?? null,
             'url' => ($row['address'] ?? null)?->url,
-            'published_at' => ($row['publishedAt'] ?? null)?->format('Y-m-d H:i:sP'),
+            'published_at' => self::moment($row['publishedAt'] ?? null),
         ], $rows), JSON_THROW_ON_ERROR);
         $site = $this->site->id();
         $settled = DB::affectingStatement(<<<'SQL'
@@ -117,6 +119,21 @@ final readonly class ImportLedger
         if ($settled !== count($rows)) {
             throw new RuntimeException('What came of an imported item could not be written.');
         }
+    }
+
+    /**
+     * The old website's date as the column takes it, in UTC. One outside the years 1 to 9999 (WordPress
+     * writes 0000-00-00 for a text never published) says nothing, so none is kept.
+     */
+    private static function moment(?DateTimeInterface $at): ?string
+    {
+        if ($at === null) {
+            return null;
+        }
+        $utc = DateTimeImmutable::createFromInterface($at)->setTimezone(new DateTimeZone('UTC'));
+        $year = (int) $utc->format('Y');
+
+        return $year >= 1 && $year <= 9999 ? $utc->format('Y-m-d H:i:sP') : null;
     }
 
     /** A key as PostgreSQL reads a bytea value: `\x` and the hex digits. */

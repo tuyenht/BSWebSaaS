@@ -26,6 +26,7 @@ use App\Modules\Import\Support\ImportRuns;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
@@ -232,7 +233,8 @@ final readonly class ImportEntryDrafts
 
     /**
      * One item of a trial: written as an import writes it and rolled back. The pages of this trial it
-     * stands under are made again first, in the same transaction.
+     * stands under are made again first, in the same transaction. Locks are taken in an import's order:
+     * the rows of import_items (all in one claim), the cap's lock, the page tree's.
      *
      * @param  array<string, ImportedEntry>  $made  the items this trial could write so far
      */
@@ -252,7 +254,13 @@ final readonly class ImportEntryDrafts
         }
         $before = count($made);
         $result = $this->context->asMember($siteId, $actor, function () use ($position, $item, $actor, $parents, $before): ImportItemResult {
-            // the cap's lock first, as the draft's own check takes it
+            if ($before > 0) {
+                $rows = $this->ledger->claim($item->kind->value, null, self::wanted([...$parents, $item]));
+                if (($rows[count($parents)] ?? null)?->status === 'created') {
+                    // imported before: left alone, which needs neither its parents nor a place under the cap
+                    return $this->bring($position, $item, $actor, null);
+                }
+            }
             $full = $before > 0 ? $this->cap->refusal($before) : null;
             foreach ($parents as $parent) {
                 $this->bring(0, $parent, $actor, null);
@@ -266,6 +274,26 @@ final readonly class ImportEntryDrafts
         }
 
         return $result;
+    }
+
+    /**
+     * What ImportLedger::claim() is asked for, by the items' own keys. An item whose address or language
+     * cannot be kept has no row, so it is left out.
+     *
+     * @param  list<ImportedEntry>  $items
+     * @return array<int, array{locale: string, address: SourceAddress, publishedAt: DateTimeInterface|null}>
+     */
+    private static function wanted(array $items): array
+    {
+        $wanted = [];
+        foreach ($items as $index => $item) {
+            $address = SourceAddress::of($item->sourceUrl);
+            if ($address !== null && preg_match(self::LOCALE, $item->locale) === 1) {
+                $wanted[$index] = ['locale' => $item->locale, 'address' => $address, 'publishedAt' => $item->sourcePublishedAt];
+            }
+        }
+
+        return $wanted;
     }
 
     /** @param  array<string, ImportedEntry>  $made */

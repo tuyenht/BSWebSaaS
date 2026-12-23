@@ -22,7 +22,9 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -106,6 +108,26 @@ function iedTraces(): array
     return $counts;
 }
 
+/** Run $then while website 1 is on a free trial that holds $max pages and posts. */
+function iedCapped(int $max, Closure $then): void
+{
+    deleteAllPlans();
+    Cache::flush();
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId([
+        'key' => 'ied-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'trial.entries_max', 'value' => json_encode($max)]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    try {
+        $then();
+    } finally {
+        $admin->statement('truncate tenant_history restart identity cascade');
+        deleteAllPlans();
+        Cache::flush();
+    }
+}
+
 /** Run $then once, the first time a draft titled $title is written, in the import's own transaction. */
 function iedWhenWritten(string $title, Closure $then): void
 {
@@ -154,6 +176,18 @@ describe('bringing items in', function (): void {
             ->and(json_decode((string) $audit[0]->meta, true))->toMatchArray(['host' => 'old.example', 'created' => 2, 'skipped' => 0, 'failed' => 0])
             ->and((string) $audit[0]->meta)->not->toContain('Khai trương');
     });
+
+    it('brings in an item whose old date is none, and keeps no date for it', function (string $date): void {
+        $writer = iedMember();
+        $at = new DateTimeImmutable($date, new DateTimeZone('UTC'));
+
+        // a page that is written and one that is refused
+        $report = iedImport([iedPage('a', 'A', sourcePublishedAt: $at), iedPage('b', '', sourcePublishedAt: $at)], $writer);
+
+        expect(array_column(iedSaid($report), 0))->toBe(['created', 'failed'])
+            ->and($report->items[1]->problem)->not->toBe(__('import.fault'))
+            ->and(array_column(iedRows('import_items'), 'source_published_at'))->toBe([null, null]);
+    })->with(['the zero date of WordPress' => '0000-00-00 00:00:00', 'a year past 9999' => '9999-12-31 23:59:59 -01:00']);
 
     it('skips what is already here, whatever the spelling of its address, and says when the old text changed', function (): void {
         $writer = iedMember();
@@ -371,28 +405,74 @@ describe('a trial', function (): void {
     });
 
     it('counts the plan\'s cap over the whole batch, as the import meets it', function (): void {
-        deleteAllPlans();
-        Cache::flush();
-        $admin = DB::connection('pgsql_admin');
-        $plan = (int) $admin->table('plans')->insertGetId([
-            'key' => 'ied-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
-        ]);
-        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'trial.entries_max', 'value' => json_encode(3)]);
-        $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
         $writer = iedMember();
 
-        try {
+        iedCapped(3, function () use ($writer): void {
             $batch = [iedPage('a', 'A'), iedPage('b', 'B', parent: 'a'), iedPage('c', 'C', parent: 'b'), iedPage('d', 'D'), iedPage('e', '')];
             $trial = iedImport($batch, $writer, trial: true);
 
             expect(iedSaid($trial)[3])->toBe(['failed', __('entries.err_cap_full', ['max' => 3])])
                 ->and(array_column(iedSaid($trial), 0))->toBe(['created', 'created', 'created', 'failed', 'failed'])
                 ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial));
-        } finally {
-            $admin->statement('truncate tenant_history restart identity cascade');
-            deleteAllPlans();
-            Cache::flush();
-        }
+        });
+    });
+
+    it('holds the items\' rows before the cap\'s lock, as an import does', function (): void {
+        $writer = iedMember();
+        config(['database.connections.ied_rival' => config('database.connections.pgsql_admin')]);
+        $rival = DB::connection('ied_rival');
+        // at each taking of the cap's lock: the items another import would have to wait for
+        $held = [];
+        DB::listen(function (QueryExecuted $query) use ($rival, &$held): void {
+            if ($query->connectionName !== 'pgsql' || ! str_starts_with((string) json_encode($query->bindings), '["trial-cap:')) {
+                return;
+            }
+            $waits = '';
+            foreach (['a', 'b'] as $path) {
+                $rival->beginTransaction();
+                try {
+                    $rival->statement("set local lock_timeout = '200ms'");
+                    $rival->table('import_items')->insertOrIgnore([
+                        'ulid' => (string) Str::ulid(), 'site_id' => 1, 'item_kind' => 'page', 'locale' => 'vi', 'source_url' => 'https://old.example/'.$path,
+                        'source_key' => DB::raw("decode('".hash('sha256', 'old.example/'.$path)."', 'hex')"), 'status' => 'failed',
+                    ]);
+                } catch (QueryException $e) {
+                    $waits .= $e->getCode() === '55P03' ? $path : '?';
+                } finally {
+                    $rival->rollBack();
+                }
+            }
+            $held[] = $waits;
+        });
+
+        iedCapped(5, function () use ($writer, &$held): void {
+            $batch = [iedPage('a', 'A'), iedPage('b', 'B', parent: 'a')];
+
+            expect(array_column(iedSaid(iedImport($batch, $writer, trial: true)), 0))->toBe(['created', 'created'])
+                // the first item, then the second one: the places the trial counts, its parent, itself
+                ->and($held)->toBe(['a', 'ab', 'ab', 'ab']);
+
+            $held = [];
+            expect(array_column(iedSaid(iedImport($batch, $writer)), 0))->toBe(['created', 'created'])
+                ->and($held)->toBe(['a', 'b']);
+        });
+        DB::purge('ied_rival');
+    });
+
+    it('leaves a page imported before alone without taking the cap\'s lock for it', function (): void {
+        $writer = iedMember();
+        iedImport([iedPage('b', 'B')], $writer);
+        $taken = 0;
+        DB::listen(function (QueryExecuted $query) use (&$taken): void {
+            $taken += (int) str_starts_with((string) json_encode($query->bindings), '["trial-cap:');
+        });
+
+        iedCapped(5, function () use ($writer, &$taken): void {
+            $trial = iedImport([iedPage('a', 'A'), iedPage('b', 'B', parent: 'a')], $writer, trial: true);
+
+            expect(iedSaid($trial))->toBe([['created', null], ['skipped', __('import.already_here')]])
+                ->and($taken)->toBe(1);
+        });
     });
 });
 
@@ -543,6 +623,24 @@ it('writes nothing while the rights would be read for another website', function
     }
 
     expect(iedRows('import_runs'))->toBe([])->and(iedRows('entries'))->toBe([]);
+});
+
+it('gives the member back without the website\'s roles, whatever came of the import', function (): void {
+    $answers = static fn (User $member): array => [
+        $member->relationLoaded('roles'), $member->relationLoaded('permissions'),
+        app(Tenancy::class)->enter(2, static fn (): bool => $member->can('create', Entry::class)),
+    ];
+    $writer = iedMember();
+
+    iedImport([iedPage('a', 'A')], $writer);
+    expect($answers($writer))->toBe([false, false, false]);
+
+    iedImport([iedPage('b', 'B')], $writer, trial: true);
+    expect($answers($writer))->toBe([false, false, false]);
+
+    $reader = iedMember(['entries.view']); // the same role, which may only look from now on
+    expect(fn () => iedImport([iedPage('c', 'C')], $reader))->toThrow(AuthorizationException::class)
+        ->and($answers($reader))->toBe([false, false, false]);
 });
 
 it('asks the database a fixed number of things per item', function (): void {
