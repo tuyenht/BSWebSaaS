@@ -165,6 +165,13 @@ it('tells the owners of a support session only once its request commits', functi
         ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'support.session.entered')->exists())->toBe(! $fails);
 })->with(['fault' => [true], 'success' => [false]]);
 
+it('sends every notice of a changed sign-in factor after the commit', function (string $file): void {
+    $code = (string) file_get_contents(app_path($file));
+
+    expect(substr_count($code, 'new TwoFactorDisabledNotification('))->toBeGreaterThan(0)
+        ->toBe(substr_count($code, '->forCurrentSite()->afterCommit()'));
+})->with(['Modules/Admin/Livewire/Account.php', 'Modules/Admin/Support/AccountPasskeys.php']);
+
 it('queues a reset link and a passkey notice at once where no transaction is open', function (): void {
     mailCommitTimebox();
     $user = User::factory()->create();
