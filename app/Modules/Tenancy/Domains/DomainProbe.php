@@ -12,8 +12,9 @@ namespace App\Modules\Tenancy\Domains;
  * `pointing` is null when the name points at the platform, else the reason it does not
  * (not_pointing · points_elsewhere · dns_lame), or dns_unknown when DNS gave no answer; `proved` says the
  * site's TXT record for this hostname is
- * published. `seen` is how the row stood when it was read for the probe (verified, failing, last
- * checked): a write that finds the row changed since then knows someone else checked it meanwhile.
+ * published. `seen` is how the row stood when it was read for the probe (which row, verified,
+ * failing, last checked): a write that finds it different knows someone else checked the name
+ * meanwhile, or that it was removed and added again. It names a row id, so it stays on the server.
  * `twin` is the other spelling, when the check will need it.
  */
 final readonly class DomainProbe
