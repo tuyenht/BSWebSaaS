@@ -3452,7 +3452,6 @@
     "media.picker_url_placeholder": "https://example.com/product-photo.jpg",
     "media.picker_url_selected": "已选择插入",
     "media.picker_url_save_copy": "保存副本到图片库",
-    "media.picker_url_save_copy_note": "推荐 — 原链接失效时图片不会损坏",
     "media.picker_url_hint": "粘贴公开图片链接（JPG、PNG、WEBP、GIF），点击<b>加载预览</b>在插入前检查。",
     "media.picker_back_sources": "来源",
     "media.picker_prev": "上一页",
@@ -11877,7 +11876,7 @@
     "admin.int.cn.ver_row_langs_anon": "第 :n 版 · :langs · :when",
     "admin.int.cn.ver_in_use_for": ":langs使用中",
     "admin.int.cn.ai_out_ask": "本月 AI 字数已用完 — 你仍可手动输入。如需继续用 AI 翻译,请让网站的付款管理者购买更多 AI 字数。",
-    "admin.int.cn.ai_off_lang": "未能翻译::lang刚在网站上被关闭 — 未扣除任何 AI 字数。请为网站重新开启:lang,然后重新加载本页再翻译。",
+    "admin.int.cn.ai_off_lang": ":lang刚在网站上被关闭,因此暂时无法预览或翻译:lang版本。请为网站重新开启:lang,然后重新加载本页。",
     "admin.int.cn.reload_page": "重新加载页面",
     "admin.int.cn.preview_no_home": "暂时无法预览:网站还没有:lang版本的首页。请先创建首页的:lang版本,再预览。",
     "admin.int.cn.preview_no_perm": "暂时无法预览:预览会打开首页,而你的权限组不能查看和编辑页面。请让成员管理者添加权限;文字编辑仍可正常使用。"
