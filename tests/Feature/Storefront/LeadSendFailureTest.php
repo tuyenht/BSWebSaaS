@@ -102,10 +102,11 @@ it('gives the form back with what was typed and the banner, keeps nothing, and a
     $fault = (object) ['on' => true];
     lsfBreak($fault);
 
-    lsfSend(['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")]])
+    lsfSend(['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")], 'x' => 'thừa'])
         ->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
 
     expect($fault->on)->toBeFalse()
+        ->and(session('_old_input'))->toBe(['lead_form' => 'contact', 'name' => 'Khách Lan', 'phone' => '0912000111'])
         ->and(lsfLeads())->toBe(0)
         // the file written for the rolled back lead is gone too
         ->and(Storage::disk('leads')->allFiles())->toBe([]);
@@ -220,9 +221,10 @@ it('shows the banner, never a thank-you, when the connection drops in a read aft
 
     $cookies = ['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc; _ga=GA1.1.1234567890.1700000000'];
     test()->withHeaders($cookies);
-    lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
+    lsfSend(['x' => 'thừa'])->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
 
-    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(0);
+    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(0)
+        ->and(session('_old_input'))->toBe(['lead_form' => 'contact', 'name' => 'Khách Lan', 'phone' => '0912000111']);
     Bus::assertNothingDispatched();
     expect(lsfPage())->toContain('Chưa gửi được')->toContain('value="Khách Lan"')->not->toContain('lead-form__sent');
 
