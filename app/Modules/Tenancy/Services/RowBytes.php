@@ -15,12 +15,14 @@ use Illuminate\Support\Facades\DB;
  * with the writes of its models, for the observers of Cms, Catalog and Forms. Each names the columns
  * it counts, table by table ("parts": table => [the column that names the owner, counted columns]).
  *
- *  - created(), updating(), deleting(): one row's change, new minus old, from the attributes the model
- *    holds (StoredBytes measures them as SQL does). A write that changes no counted column asks
+ *  - created(), updating(): one row's change, new minus old, from the attributes the model holds
+ *    (StoredBytes measures them as SQL does). A write that changes no counted column asks
  *    nothing and records nothing. A model read without one of the columns has it read by one statement
  *    before the write: a missing column is never taken for an empty one.
- *  - measure(): before owners are deleted for good, the bytes of each with everything the database
- *    deletes along (ON DELETE CASCADE, no model event), one statement for all of them, no content loaded.
+ *  - deleting(), measure(): what a delete for good takes off is read from the rows, locked by the same
+ *    statement, never from the model: a row another request deleted first takes nothing off again.
+ *    measure() reads owners with everything the database deletes along (ON DELETE CASCADE, no model
+ *    event), one statement for all of them, no content loaded.
  *  - total(): the recount of the current website, for counters:reconcile.
  *
  * Changes go through SiteCounterBatch: written when the outermost transaction commits, dropped with a
@@ -83,7 +85,7 @@ final readonly class RowBytes
     public function deleting(string $metric, Model $row, array $columns): void
     {
         if ($this->siteOf($row) !== null) {
-            $this->add($metric, $row, -$this->stored($row, $columns));
+            $this->add($metric, $row, -$this->read($row, $columns, ' FOR UPDATE'));
         }
     }
 
@@ -100,15 +102,18 @@ final readonly class RowBytes
         if (! array_key_exists(self::MEASURED, $owner->getAttributes())) {
             $this->measure([$owner], $parts);
         }
-        $this->add($metric, $owner, -Cast::int($owner->getAttributes()[self::MEASURED] ?? 0));
+        $bytes = Cast::int($owner->getAttributes()[self::MEASURED] ?? 0);
+        $owner->offsetUnset(self::MEASURED); // for this delete only: another one measures again
+        $this->add($metric, $owner, -$bytes);
     }
 
     /**
      * Read what each of these owners takes, all in one statement, and leave it on the model for
-     * deletingOwner(): called right before they are deleted for good, in the same transaction.
+     * deletingOwner(): called right before they are deleted for good, in the same transaction. The
+     * owners' rows are locked in id order, so one already gone measures 0.
      *
      * @param  iterable<Model>  $owners
-     * @param  Parts  $parts
+     * @param  Parts  $parts  the owners' own table among them, named by its key
      */
     public function measure(iterable $owners, array $parts): void
     {
@@ -123,14 +128,17 @@ final readonly class RowBytes
         }
 
         $ids = '{'.implode(',', array_keys($byId)).'}';
-        $selects = [];
-        $bindings = [];
-        foreach ($parts as $table => [$key, $columns]) {
-            $selects[] = "SELECT {$table}.{$key} AS owner, ".StoredBytes::sql($table, $columns)." AS n FROM {$table} WHERE {$table}.site_id = ? AND {$table}.{$key} = ANY (?::bigint[])";
-            array_push($bindings, $this->current->id(), $ids);
+        $own = reset($byId)->getTable();
+        [$id, $columns] = $parts[$own];
+        $locked = "SELECT {$own}.{$id} AS owner, ".StoredBytes::sql($own, $columns)." AS n FROM {$own} WHERE {$own}.site_id = ? AND {$own}.{$id} = ANY (?::bigint[]) ORDER BY {$own}.{$id} FOR UPDATE";
+        $bindings = [$this->current->id(), $ids];
+        $selects = ['SELECT owner, n FROM locked'];
+        foreach (array_diff_key($parts, [$own => true]) as $table => [$key, $columns]) {
+            $selects[] = "SELECT {$table}.{$key}, ".StoredBytes::sql($table, $columns)." FROM {$table} JOIN locked ON locked.owner = {$table}.{$key} WHERE {$table}.site_id = ?";
+            $bindings[] = $this->current->id();
         }
         $found = [];
-        foreach (DB::select('SELECT owner, sum(n) AS n FROM ('.implode(' UNION ALL ', $selects).') AS r GROUP BY owner', $bindings) as $row) {
+        foreach (DB::select("WITH locked AS ({$locked}) SELECT owner, sum(n) AS n FROM (".implode(' UNION ALL ', $selects).') AS r GROUP BY owner', $bindings) as $row) {
             $row = (array) $row;
             $found[Cast::int($row['owner'] ?? 0)] = Cast::int($row['n'] ?? 0);
         }
@@ -180,15 +188,23 @@ final readonly class RowBytes
             $bytes += StoredBytes::of($kind, $values[$column]);
         }
         $unread = array_diff_key($columns, $values);
-        if ($unread !== []) {
-            $table = $row->getTable();
-            $bytes += Cast::int(DB::scalar(
-                'SELECT '.StoredBytes::sql($table, $unread)." FROM {$table} WHERE {$table}.site_id = ? AND {$table}.{$row->getKeyName()} = ?",
-                [$this->current->id(), Cast::int($row->getRawOriginal($row->getKeyName()) ?? $row->getKey())],
-            ));
-        }
 
-        return $bytes;
+        return $bytes + ($unread === [] ? 0 : $this->read($row, $unread));
+    }
+
+    /**
+     * What these columns of the stored row take now, read from the row; 0 when it is gone.
+     *
+     * @param  array<string, string>  $columns
+     */
+    private function read(Model $row, array $columns, string $lock = ''): int
+    {
+        $table = $row->getTable();
+
+        return Cast::int(DB::scalar(
+            'SELECT '.StoredBytes::sql($table, $columns)." FROM {$table} WHERE {$table}.site_id = ? AND {$table}.{$row->getKeyName()} = ?{$lock}",
+            [$this->current->id(), Cast::int($row->getRawOriginal($row->getKeyName()) ?? $row->getKey())],
+        ));
     }
 
     /**

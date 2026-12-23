@@ -9,6 +9,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Forms\Support\LeadBytes;
+use App\Modules\Forms\Support\LeadBytesReconciler;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadTrash;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -159,6 +160,56 @@ it('takes off the leads the nightly purges delete', function (): void {
     expect(lbIn(fn (): int => FormSubmission::query()->count()))->toBe(3)->and(lbTotal())->toBe(lbTrue());
     $this->artisan('leads:purge-old')->assertSuccessful();
     expect(lbIn(fn (): int => FormSubmission::query()->count()))->toBe(1)->and(lbTotal())->toBe(lbTrue())->toBeGreaterThan(0);
+});
+
+it('takes a lead off once when a second request deletes it again', function (): void {
+    $form = lbForm();
+    $gone = lbSubmit($form);
+    lbSubmit($kept = lbForm('khac'), 'Còn lại');
+
+    lbIn(fn (): bool => app(EraseLead::class)->handle($gone->ulid));
+    lbIn(fn () => app(LeadBytes::class)->removing([$gone->id])); // read before the first one committed, deleted after
+    lbIn(fn () => app(LeadBytes::class)->removingForm($form->id));
+    expect(lbTotal())->toBe(lbTrue())->toBeGreaterThan(0);
+
+    $locks = [];
+    DB::listen(function ($query) use (&$locks): void {
+        if (str_contains($query->sql, 'octet_length')) {
+            $locks[] = str_contains($query->sql, 'ORDER BY id FOR UPDATE');
+        }
+    });
+    lbIn(fn (): ?array => app(DeleteForm::class)->handle($kept));
+    expect($locks)->toBe([true])->and(lbTotal())->toBe(0);
+});
+
+it('recounts one website\'s files without reading every other website\'s', function (): void {
+    $lead = lbSubmit(lbForm());
+    lbFile($lead);
+    $admin = DB::connection('pgsql_admin');
+    // 300 other websites of 40 leads, a file each, and a few files whose lead is gone
+    $admin->statement("insert into sites (ulid, tenant_id, name, status, created_at, updated_at) select lpad(g::text, 26, 'W'), 1, 'W' || g, 'active', now(), now() from generate_series(1, 300) g");
+    $admin->statement("insert into forms (site_id, ulid, key, name, status, created_at, updated_at) select id, lpad(id::text, 26, 'F'), 'f', '{}', 'active', now(), now() from sites where ulid like 'WW%'");
+    $admin->statement("insert into form_submissions (site_id, ulid, form_id, name, status, created_at, updated_at) select f.site_id, lpad(f.id || 'X' || g, 26, 'L'), f.id, 'K', 'new', now(), now() from forms f, generate_series(1, 40) g where f.ulid like 'FF%'");
+    $admin->statement(<<<'SQL'
+        insert into form_submission_files (site_id, ulid, form_submission_id, field_key, original_name, size_bytes, storage_key, status, created_at, updated_at)
+        select site_id, lpad(id::text, 26, 'T'), case when id % 50 <> 0 then id end, 'cv', 'a.pdf', 1000, 'k' || id, 'stored', now(), now() from form_submissions where ulid like 'LL%'
+        SQL);
+    foreach (['sites', 'form_submissions', 'form_submission_files'] as $table) {
+        $admin->statement("analyze {$table}");
+    }
+
+    $plan = lbIn(function (): string {
+        [$sql, $bindings] = app(LeadBytesReconciler::class)->recount();
+
+        return implode("\n", array_map(static fn (object $row): string => (string) $row->{'QUERY PLAN'}, DB::select('EXPLAIN '.$sql, $bindings)));
+    });
+
+    expect($plan)->toContain('form_submission_files_submission_idx')
+        ->toContain('form_submission_files_orphan_idx')
+        ->not->toContain('Seq Scan on form_submission_files');
+    // and it still finds every file: the ones with a lead and the ones without
+    $site = (int) $admin->table('form_submission_files')->whereNull('form_submission_id')->min('site_id');
+    expect(lbIn(fn (): int => app(LeadBytesReconciler::class)->count(500)[LeadBytes::METRIC], $site))->toBe(lbTrue($site))->toBeGreaterThan(40000);
 });
 
 it('adds nothing for a file whose savepoint rolled back, and never moves another website\'s total', function (): void {

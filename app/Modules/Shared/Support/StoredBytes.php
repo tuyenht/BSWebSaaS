@@ -17,8 +17,10 @@ use Stringable;
  *    of two equal keys, stores accents, emoji and slashes unescaped, and writes a number out in full
  *    (1.0e+25 is 26 digits). jsonb() works that length out from the decoded value.
  *
- * What jsonb() cannot see is how a number was spelled: 1.50, stored as such by hand-written SQL, is
- * 1.5 once decoded. json_encode never spells one so; the nightly recount corrects such a row.
+ * What jsonb() cannot see is what decoding a number loses: how it was spelled (1.50 is 1.5), the digits
+ * of an integer past PHP's range or of a decimal longer than a float holds, and a number past a float's
+ * range (1e400). json_encode writes none of them, only hand-written JSON does; the nightly recount
+ * corrects such a row.
  */
 final class StoredBytes
 {

@@ -20,7 +20,8 @@ use Illuminate\Container\Container;
  *
  * EntryBytesObserver counts every Eloquent write, whichever action makes it (the editors, a duplicate,
  * a restored version, an approval, a content pack); a delete for good counts what the foreign keys
- * take along. Left to the nightly `counters:reconcile` (EntryBytesReconciler), because they write past
+ * take along, and the cover's words cleared in the other languages by one bulk write are recorded where
+ * they are cleared (EntryCoverWords). Left to the nightly `counters:reconcile` (EntryBytesReconciler), because they write past
  * the model events: the maintenance rewrites of stored bodies (ResanitizePageBodies, BlockCategoryKeys,
  * PageBodyWriter, SliderSlideButtons, MediaRefsBackfill), and the cover address dropped from `meta` when
  * its file is deleted for good (EntryCoverUsage::purging: no writer leaves one beside the file's id).

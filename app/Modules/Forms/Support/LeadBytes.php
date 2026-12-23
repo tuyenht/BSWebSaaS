@@ -25,7 +25,8 @@ use Illuminate\Support\Facades\DB;
  * LeadBytesObserver counts a lead and a file as they are stored. Leads are deleted for good by bulk
  * queries, which fire no model event, so each of those calls removing() or removingForm() in its
  * transaction, BEFORE the delete (EraseLead, DeleteForm, DeleteLargeForm, PurgeOldLeads,
- * PurgeTrashedLeads): one statement for all of them, no answer loaded. A deleted lead's files stay in
+ * PurgeTrashedLeads): one statement for all of them, no answer loaded, which locks the leads in id
+ * order, so one that another request deleted first takes nothing off again. A deleted lead's files stay in
  * the bucket until SweepLeadFiles deletes them: they leave the total then (removingFiles()), not
  * with the lead. The nightly `counters:reconcile` (LeadBytesReconciler) corrects any drift.
  *
@@ -57,7 +58,7 @@ final readonly class LeadBytes
     {
         if ($ids !== []) {
             $this->takeOff(
-                'SELECT coalesce(sum('.StoredBytes::sql('form_submissions', self::LEAD).'), 0) FROM form_submissions WHERE site_id = ? AND id = ANY (?::bigint[])',
+                self::locked('id = ANY (?::bigint[])'),
                 '{'.implode(',', $ids).'}',
             );
         }
@@ -66,10 +67,7 @@ final readonly class LeadBytes
     /** Every lead of this form is about to be deleted for good (the form with them). */
     public function removingForm(int $formId): void
     {
-        $this->takeOff(
-            'SELECT coalesce(sum('.StoredBytes::sql('form_submissions', self::LEAD).'), 0) FROM form_submissions WHERE site_id = ? AND form_id = ?',
-            $formId,
-        );
+        $this->takeOff(self::locked('form_id = ?'), $formId);
     }
 
     /**
@@ -89,15 +87,30 @@ final readonly class LeadBytes
         }
     }
 
-    /** @return array{0: string, 1: list<int|string>} everything the current website's leads take, as one scalar SQL expression */
+    /**
+     * Everything the current website's leads take, as one scalar SQL expression. No index of
+     * form_submission_files leads with site_id alone, so its files are reached the two ways that have
+     * one: through the website's leads, and the ones whose lead is gone.
+     *
+     * @return array{0: string, 1: list<int|string>}
+     */
     public function total(): array
     {
         [$sql, $bindings] = $this->rows->total(['form_submissions' => ['id', self::LEAD]]);
+        $site = $this->current->id();
 
         return [
-            $sql.' + (SELECT coalesce(sum(size_bytes), 0) FROM form_submission_files WHERE site_id = ? AND status = ?)',
-            [...$bindings, $this->current->id(), FormSubmissionFile::STORED],
+            $sql.' + (SELECT coalesce(sum(f.size_bytes), 0) FROM form_submissions AS s JOIN form_submission_files AS f ON f.form_submission_id = s.id
+                    WHERE s.site_id = ? AND f.site_id = ? AND f.status = ?)
+                + (SELECT coalesce(sum(size_bytes), 0) FROM form_submission_files WHERE site_id = ? AND form_submission_id IS NULL AND status = ?)',
+            [...$bindings, $site, $site, FormSubmissionFile::STORED, $site, FormSubmissionFile::STORED],
         ];
+    }
+
+    /** What the current website's leads that meet $which take, their rows locked in id order. */
+    private static function locked(string $which): string
+    {
+        return 'SELECT coalesce(sum(n), 0) FROM (SELECT '.StoredBytes::sql('form_submissions', self::LEAD)." AS n FROM form_submissions WHERE site_id = ? AND {$which} ORDER BY id FOR UPDATE) AS l";
     }
 
     private function takeOff(string $sum, int|string $which): void

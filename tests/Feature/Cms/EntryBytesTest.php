@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Support\EntryBytes;
+use App\Modules\Cms\Support\EntryCoverWords;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -143,6 +144,68 @@ it('keeps counting an entry in the Trash until it is deleted for good', function
     expect(ebTotal())->toBe(ebTrue())->toBeLessThan($both)->toBeGreaterThan(0);
     ebIn(fn () => $b->fresh()?->forceDelete()); // straight away, never in the Trash
     expect(ebTotal())->toBe(0)->and(ebTrue())->toBe(0);
+});
+
+it('takes a row off once when a second request deletes the copy it had read before', function (): void {
+    [$gone, $kept] = ebIn(fn (): array => [ebEntry('Xóa hai lần'), ebEntry('Còn lại')]);
+    $second = ebIn(fn (): Entry => Entry::query()->findOrFail($gone->id));
+    [$words, $again] = ebIn(fn (): array => [EntryTranslation::query()->where('entry_id', $kept->id)->firstOrFail(), EntryTranslation::query()->where('entry_id', $kept->id)->firstOrFail()]);
+
+    ebIn(fn () => $gone->forceDelete());
+    ebIn(fn () => $second->forceDelete());                 // alone
+    $gone->exists = $second->exists = true;
+    ebIn(function () use ($gone, $second): void {          // and in a chunk
+        EntryBytes::purging([$gone, $second]);
+        $gone->forceDelete();
+        $second->forceDelete();
+    });
+    expect(ebTotal())->toBe(ebTrue())->toBeGreaterThan(0);
+
+    ebIn(fn () => $words->delete());
+    ebIn(fn () => $again->delete());
+    expect(ebTotal())->toBe(ebTrue())->toBeGreaterThan(0);
+});
+
+it('measures an entry again when its first delete rolled back and its text changed since', function (): void {
+    $entry = ebIn(fn (): Entry => ebEntry());
+    ebIn(function () use ($entry): void {
+        try {
+            DB::transaction(function () use ($entry): void {
+                EntryBytes::purging([$entry]);
+                $entry->forceDelete();
+                throw new RuntimeException('this delete fails');
+            });
+        } catch (RuntimeException) {
+        }
+    });
+    expect($entry->getAttributes())->not->toHaveKey('stored_bytes');
+    ebIn(fn () => EntryTranslation::query()->where('entry_id', $entry->id)->firstOrFail()->update(['title' => str_repeat('Dài hơn ', 20)]));
+
+    $entry->exists = true;
+    ebIn(fn () => $entry->forceDelete());
+
+    expect(ebTotal())->toBe(0)->and(ebTrue())->toBe(0);
+});
+
+it('takes off the cover\'s words cleared in the other languages, and writes nothing when they have none', function (): void {
+    $entry = ebIn(fn (): Entry => ebEntry());
+    ebIn(function () use ($entry): void {
+        foreach (['en' => 'A machinist at work', 'zh' => '工人', 'ja' => null] as $locale => $words) {
+            $entry->translations()->create(['locale' => $locale, 'title' => $locale, 'slug' => "{$locale}-{$entry->id}", 'status' => 'draft', 'body' => [], 'cover_alt' => $words]);
+        }
+        EntryTranslation::query()->where('entry_id', $entry->id)->toBase()->update(['updated_at' => '2026-01-01 00:00:00+00']);
+    });
+    $before = ebTotal();
+
+    ebIn(fn () => EntryCoverWords::clearOthers($entry, 'vi'));
+    expect(ebTotal())->toBe($before - strlen('A machinist at work') - strlen('工人'))->toBe(ebTrue());
+    $rows = ebIn(fn (): array => EntryTranslation::query()->where('entry_id', $entry->id)->get()
+        ->mapWithKeys(fn (EntryTranslation $row): array => [$row->locale => [$row->cover_alt, $row->updated_at?->year === 2026 && $row->updated_at->month === 1]])->all());
+    // the words gone and the time of the change marked, on the rows that had words alone
+    expect($rows)->toEqualCanonicalizing(['vi' => ['Ảnh bìa', true], 'en' => [null, false], 'zh' => [null, false], 'ja' => [null, true]]);
+
+    $ran = ebStatements(fn () => ebIn(fn () => EntryCoverWords::clearOthers($entry, 'vi')));
+    expect(array_filter($ran['all'], fn (string $sql): bool => str_starts_with($sql, 'update')))->toBe([])->and($ran['total'])->toBe(0);
 });
 
 it('counts a legal document\'s number and issuer, and takes them off with the post', function (): void {
