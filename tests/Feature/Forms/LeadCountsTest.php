@@ -162,7 +162,7 @@ it('reads the last seven days and the seven before them in one expression', func
     expect($window)->toBe(['last' => 3, 'before' => 2]);
 });
 
-it('writes a lead\'s day as the last statement of the request, after the lead, its notices and its mail', function (): void {
+it('writes a lead\'s totals, its day and its bytes, as the last statements of the request, after the lead, its notices and its mail', function (): void {
     $form = lcForm();
     $log = [];
     Event::listen(QueryExecuted::class, function (QueryExecuted $query) use (&$log): void {
@@ -179,8 +179,8 @@ it('writes a lead\'s day as the last statement of the request, after the lead, i
     $commit = array_search('COMMIT', $log, true);
     $upserts = array_keys(array_filter($log, static fn (string $sql): bool => str_starts_with($sql, 'INSERT INTO site_counters')));
     $lead = array_key_first(array_filter($log, static fn (string $sql): bool => str_starts_with($sql, 'insert into "form_submissions"')));
-    expect($upserts)->toBe([$commit - 1])
-        ->and($lead)->toBeLessThan($commit - 2)
+    expect($upserts)->toBe([$commit - 2, $commit - 1])
+        ->and($lead)->toBeLessThan($commit - 3)
         ->and(lcDays())->toBe([lcToday() => 1]);
 });
 
