@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Notifications\DomainNoticeNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
@@ -9,11 +10,13 @@ use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Events\MailQuotaReached;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Jobs\WithinSite;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Notifications\Notification;
@@ -36,7 +39,8 @@ use Symfony\Component\Mailer\Transport\AbstractTransport;
  * invitation, a domain notice) sent by its queued job takes its place before it leaves and, past
  * ten times the limit (or at once with a limit of 0) or while the platform's own ceiling is reached,
  * waits for the next day as the same queued mail. Security mails and contact-form notices always
- * leave, and mail through the website's own outbox is never limited.
+ * leave, and mail through the website's own outbox is never limited. An invitation has no outbox but
+ * the shared one, so a limit of 0 does not stop it: the default limit's ceiling does.
  *
  * Each queued mail is caught by a queue fake and then run through its own job middleware, as the
  * worker does; the shared outbox's server is an array transport (nothing leaves the box).
@@ -102,6 +106,18 @@ function mqQueue(Notification $note, string $to = 'nguoi-nhan@example.test'): Se
 {
     Notifications::route('mail', $to)->notify($note);
     $job = Queue::pushed(SendQueuedNotifications::class)->last();
+    expect($job)->toBeInstanceOf(SendQueuedNotifications::class);
+
+    return $job;
+}
+
+/** The mail job of a notice about the website itself, to one of its people: an ordinary mail that may use its own outbox. */
+function mqQueueNotice(): SendQueuedNotifications
+{
+    $note = new DomainNoticeNotification('failing', ['a.test'], '01/01/2027');
+    $note->tenantSiteId = 1;
+    User::factory()->create()->notify($note);
+    $job = Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->channels === ['mail'])->last();
     expect($job)->toBeInstanceOf(SendQueuedNotifications::class);
 
     return $job;
@@ -246,12 +262,30 @@ it('runs the held copy later through the same limit', function (): void {
 it('holds an ordinary mail at once when the limit is 0', function (): void {
     mqLimit(0);
 
-    mqRun(mqQueue(mqInvite()));
+    mqRun(mqQueueNotice());
 
     expect($this->mqTransport->messages())->toHaveCount(0)
         ->and(mqDay()->held)->toBe(1)
         ->and(mqDay()->sent)->toBe(0)
-        ->and(Queue::pushed(SendQueuedNotifications::class))->toHaveCount(2);
+        ->and(Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->channels === ['mail']))->toHaveCount(2);
+});
+
+it('lets an invitation leave with a limit of 0, up to the ceiling of the default limit', function (): void {
+    // It leaves through the shared outbox only, so holding it at 0 would never let anyone be invited.
+    mqLimit(0);
+    mqOwnOutbox();
+
+    mqRun(mqQueue(mqInvite()));
+    expect($this->mqTransport->messages())->toHaveCount(1)
+        ->and(mqDay()->sent)->toBe(1)
+        ->and(mqDay()->held)->toBe(0)
+        ->and(mqLogs()->pluck('via')->all())->toBe(['platform']);
+
+    $ceiling = (int) FeatureRegistry::default(MailQuotaGate::FEATURE) * (int) config('mail.quota.abuse_multiplier');
+    DB::connection('pgsql_admin')->table('mail_daily')->where('site_id', 1)->update(['sent' => $ceiling]);
+    mqRun(mqQueue(mqInvite()));
+    expect($this->mqTransport->messages())->toHaveCount(1)
+        ->and(mqDay()->held)->toBe(1);
 });
 
 it('never holds a security mail past the ceiling', function (): void {
@@ -282,7 +316,7 @@ it('never limits mail through the website own outbox', function (): void {
     mqOwnOutbox();
     mqLimit(0);
 
-    mqRun(mqQueue(mqInvite()));
+    mqRun(mqQueueNotice());
 
     expect($this->mqTransport->messages())->toHaveCount(1)
         ->and(mqDay('own')->sent)->toBe(1)

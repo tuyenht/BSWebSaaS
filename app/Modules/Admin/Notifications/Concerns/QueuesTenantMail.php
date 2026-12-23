@@ -110,8 +110,9 @@ trait QueuesTenantMail
     }
 
     /**
-     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail carrying a link
-     * or code that acts on the person's account on every website (TenantMailer::applyPlatform()).
+     * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail about the person's
+     * account, which opens every website they belong to (TenantMailer::applyPlatform()). Such a mail
+     * says so in platformOutboxOnly() too.
      */
     protected function applyPlatformMailer(): void
     {

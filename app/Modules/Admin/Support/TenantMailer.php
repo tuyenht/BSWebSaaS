@@ -17,7 +17,7 @@ use Throwable;
  * admin mail (password reset, notifications) goes out via the right mailer.
  *
  * Hybrid resolution: tenant override (site_settings group 'email') → platform default
- * (platform_settings group 'email') → log (safe no-op, guaranteed by apply()).
+ * (platform_settings group 'email') → the 'log' mailer (sends nothing, guaranteed by apply()).
  *
  * Two methods: 'smtp_password' (host/port/user/password) and 'oauth2' (Google/Microsoft/
  * Yahoo) — the latter mints a short-lived access token from the stored refresh token and
@@ -27,9 +27,11 @@ use Throwable;
  * Octane isolation guarantee: apply() ALWAYS leaves the mailer in a deterministic state:
  * — resolved config found → smtp or admin_xoauth2 (tenant/platform SMTP or OAuth setting)
  * — no config found       → config('mail.default') forced to 'log'; callers may still
- *                           send (messages go to the log channel, never to another tenant's
- *                           SMTP). This prevents cross-tenant SMTP bleed under Octane where
- *                           the config repo is a warmed singleton shared across requests.
+ *                           send: the mail reaches nobody (never another tenant's SMTP) and only
+ *                           its kind and the reason are logged, never its body (UnsentTransport;
+ *                           on a developer's machine the whole mail is written to the log). This
+ *                           prevents cross-tenant SMTP bleed under Octane where the config repo
+ *                           is a warmed singleton shared across requests.
  * Cached mailer transports ('smtp', 'admin_xoauth2') are purged on every call so a
  * warmed Octane worker cannot reuse a previous request/tenant's live transport object.
  */
@@ -98,12 +100,13 @@ final readonly class TenantMailer implements TenantMailConfigurator
     }
 
     /**
-     * For a mail that carries something acting on the person's account across every website (a
-     * password-reset link, an email-verification link, a sign-in code, a code that changes the sign-in
-     * email): it leaves only through the platform's shared outbox, never the website's own, so a
-     * website's mail server never sees it. The website's sender name stays; the address and the
-     * server are the platform's. No platform outbox → the log mailer, never the website's own. Nor
-     * does it carry the website's Reply-To (MailSendContext::$accountMail, read by SetTenantReplyTo).
+     * For a mail about the person's account, which opens every website they belong to (a password-reset
+     * or email-verification link, a sign-in code, a code that changes the sign-in email, an invitation,
+     * the notice that the sign-in email or the second step changed): it leaves only through the
+     * platform's shared outbox, never the website's own, so a website's mail server never sees it. The
+     * website's sender name stays; the address and the server are the platform's. No platform outbox →
+     * the log mailer (sent nowhere), never the website's own. Nor does it carry the website's Reply-To
+     * (MailSendContext::$accountMail, read by SetTenantReplyTo).
      */
     public function applyPlatform(): bool
     {

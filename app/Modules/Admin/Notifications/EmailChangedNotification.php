@@ -17,7 +17,8 @@ use Throwable;
  * Security notice to the OLD address once the sign-in email changed: when, the new address
  * masked, and how to reach support if it was not the member. Mail only (no bell row) and sent on
  * demand to the old address, so no notification choice can turn it off and the account's new
- * address never receives it in the old one's place.
+ * address never receives it in the old one's place. Through the platform's outbox only: it is about
+ * the account every website shares.
  */
 final class EmailChangedNotification extends Notification implements ShouldQueue
 {
@@ -58,9 +59,14 @@ final class EmailChangedNotification extends Notification implements ShouldQueue
         return ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
         $support = SupportChannels::all();
         $contact = implode(' · ', array_filter([$support['email'], $support['phone']], static fn (string $way): bool => $way !== ''));
 

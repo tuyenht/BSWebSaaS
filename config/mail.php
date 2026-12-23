@@ -18,6 +18,8 @@ return [
     |
     */
 
+    // `log` sends nothing. Only where APP_ENV is `local` does it write the mail to the application log;
+    // anywhere else just the mail's kind and the reason are logged (Admin\Support\Mail\UnsentTransport).
     'default' => env('MAIL_MAILER', 'log'),
 
     /*

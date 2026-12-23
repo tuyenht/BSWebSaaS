@@ -433,6 +433,20 @@ it('sends the mail in its wording in code when the template cannot be read, and 
     expect($armed)->toBeFalse();
 });
 
+it('shows the platform\'s sender in the preview of the invitation, which the website still words', function (): void {
+    mailTplModules('users');
+    $admin = mailTplAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
+            ->call('open', 'team_invite')
+            ->assertSet('editing', 'team_invite')
+            ->assertSee('&lt;no-reply@nen-tang.test&gt;', false)
+            ->assertDontSee('lienhe@anvinh.test')
+            ->assertDontSee(__('admin.mt_sys_note_secure'));
+    });
+});
+
 it('sends the member invitation in the website\'s wording, its personal message as text', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         app(MailTemplateStore::class)->put('team_invite', 'vi', '{inviter_name} mời bạn vào {site_name}', '<p>Vai trò: {roles}</p><p>{invite_message}</p><p><a href="{accept_url}">Nhận lời mời</a></p><p>Hạn {expires_at}</p>');
