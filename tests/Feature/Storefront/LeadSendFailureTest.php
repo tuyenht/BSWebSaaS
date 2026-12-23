@@ -231,6 +231,28 @@ it('shows the banner, never a thank-you, when the connection drops in a read aft
     expect(lsfLeads())->toBe(1);
 })->with(['the visitor\'s consent' => 'site_integrations', 'the thank-you page' => '"entries"."ulid"']);
 
+it('shows the banner, never a thank-you, when the connection drops inside the save', function (string $query, array $extra): void {
+    Exceptions::fake();
+    Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);
+    Event::listen(LeadReceived::class, fn () => DB::select('select 1 as confirmation'));
+    $drop = lsfDropOn(fn (string $sql): bool => str_contains($sql, $query));
+
+    if ($extra === ['file']) {
+        $extra = ['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")]];
+    }
+    lsfSend($extra)->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
+
+    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(0)
+        ->and(Storage::disk('leads')->allFiles())->toBe([]);
+    Bus::assertNothingDispatched();
+
+    lsfSend($extra)->assertSessionHas('form_success');
+    expect(lsfLeads())->toBe(1);
+})->with([
+    'the visitor\'s confirmation' => ['select 1 as confirmation', ['email' => 'lan@khach.test']],
+    'a file kept with the lead' => ['insert into "form_submission_files"', ['file']],
+]);
+
 it('keeps the lead, its thank-you and its webhook, and grants no consent, when the consent read after the save fails', function (): void {
     Exceptions::fake();
     Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);

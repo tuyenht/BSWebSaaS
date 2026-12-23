@@ -86,7 +86,7 @@ function giveBack(send) {
     }
     // «Thử lại» has the focus again, or the main button after the offline line's, unless the visitor moved on
     if ('focus' in send.dataset && document.activeElement === document.body) {
-        (failed?.querySelector('button') ?? send).focus();
+        (failed?.querySelector('button') ?? send).focus({ preventScroll: true });
     }
     delete send.dataset.focus;
 }

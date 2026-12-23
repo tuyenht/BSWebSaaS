@@ -21,6 +21,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
@@ -120,6 +121,9 @@ final readonly class FormSubmissionController
 
         $sent = array_sum(array_map(count(...), $files));
 
+        // the request's own transaction, which holds the lead until its commit; read before the save, as a
+        // connection dropped inside the save takes it down
+        $level = DB::transactionLevel();
         try {
             // A savepoint inside the request's tenant transaction: a fault part way through the save rolls
             // all of it back, so the send can be tried again without ever giving two leads.
@@ -139,6 +143,9 @@ final readonly class FormSubmissionController
                 // found the lead clean: a post that fails the checks never uses the hour up.
                 ceilingWeight: 1,
             ));
+            if (DB::transactionLevel() < $level) {
+                throw new RuntimeException('The connection dropped during the save of a lead.');
+            }
         } catch (ValidationException|HttpExceptionInterface $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -147,8 +154,6 @@ final readonly class FormSubmissionController
             // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
             return back()->withInput()->with('form_send_failed', true);
         }
-        // the request's own transaction, which holds the lead until its commit
-        $level = DB::transactionLevel();
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
         if ($failures !== null && $refused) {

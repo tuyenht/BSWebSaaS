@@ -148,12 +148,16 @@ final readonly class SubmitForm
             // template, so it is sent where the templates live; a fault there never costs the lead: a
             // savepoint of its own, as a failed query would otherwise undo the whole save at the commit.
             if (is_string($submission->email) && $submission->email !== '') {
+                $level = DB::transactionLevel();
                 try {
                     $received = new LeadReceived($submission, $submission->email, app()->getLocale());
                     DB::transaction(static function () use ($received): void {
                         event($received);
                     });
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
                 }
             }
@@ -188,6 +192,7 @@ final readonly class SubmitForm
     private function keepFiles(Form $form, FormSubmission $lead, array $files): array
     {
         $rows = [];
+        $level = DB::transactionLevel();
         foreach ($form->fields as $field) {
             if ($field->type !== FormFieldTypes::FILE || ! FormFieldTypes::isCollectable($field)) {
                 continue;
@@ -202,6 +207,9 @@ final readonly class SubmitForm
                         ? $this->storeFile->handle($lead, $field->key, $kind, $file)
                         : $this->storeFile->refuse($lead, $field->key, $file));
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
 
                     continue;
