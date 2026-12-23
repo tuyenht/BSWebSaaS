@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -432,7 +433,10 @@ trait EditsPendingChange
                 app(ApplyEntryDraft::class)->handle($entry, $this->user(), $this->changeSeen);
             } catch (EntryDraftRejectedException $refused) {
                 if ($refused->reason === 'subpage_scheduled') {
-                    $this->addError('slug', $refused->userMessage());
+                    // the link field shows this language only: another one's link is named, by the buttons
+                    $refused->locale === $this->locale
+                        ? $this->addError('slug', $refused->userMessage())
+                        : $this->addError('workflow', LangBar::name($refused->locale).': '.$refused->userMessage());
 
                     return;
                 }

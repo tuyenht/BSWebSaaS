@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
@@ -42,19 +43,22 @@ final readonly class ScheduledSubPages
             return null;
         }
         $stored = EntryTranslation::query()->where('entry_id', $page->id)->whereIn('locale', array_keys($slugs))->pluck('slug', 'locale');
-        $changed = false;
+        $changed = [];
         foreach ($slugs as $locale => $slug) {
             $now = Cast::string($stored->get($locale));
-            $changed = $changed || ($slug === null ? trim($now) === '' : $slug !== $now);
+            if ($slug === null ? trim($now) === '' : $slug !== $now) {
+                $changed[] = $locale;
+            }
         }
-        if (! $changed) {
+        if ($changed === []) {
             return null;
         }
         $levels = PageRules::subPages($page, PageRules::WALK_SIZE);
         if ($levels === []) {
             return null;
         }
-        $scheduled = Entry::query()->where('type', 'page')->where('status', 'scheduled')->whereKeyNot($page->id);
+        $scheduled = Entry::query()->where('type', 'page')->where('status', 'scheduled')->whereKeyNot($page->id)
+            ->whereHas('translations', static fn (Builder $version) => $version->whereIn('locale', $changed)); // it has an address in no other language
         if ($levels !== null) {
             $scheduled->whereKey(array_map(static fn (Entry $sub): int => $sub->id, array_merge(...$levels)));
         } // a branch too big to read: any scheduled page of the site may be under it

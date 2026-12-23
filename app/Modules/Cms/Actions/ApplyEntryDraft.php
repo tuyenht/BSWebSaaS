@@ -83,12 +83,11 @@ final readonly class ApplyEntryDraft
                 }
 
                 // the change's links are part of the address of the pages under it
-                $below = $this->scheduledSubPages->heldBy($entry, $actor, array_map(
-                    static fn (array $text): string => Cast::string($text['slug'] ?? null),
-                    $change->content['locales'],
-                ));
-                if ($below !== null) {
-                    throw new EntryDraftRejectedException('subpage_scheduled', title: $below);
+                foreach ($change->content['locales'] as $locale => $text) {
+                    $below = $this->scheduledSubPages->heldBy($entry, $actor, [$locale => Cast::string($text['slug'] ?? null)]);
+                    if ($below !== null) {
+                        throw new EntryDraftRejectedException('subpage_scheduled', locale: (string) $locale, title: $below);
+                    }
                 }
 
                 $applied = $this->applier->apply($entry, $change, actor: $actor);

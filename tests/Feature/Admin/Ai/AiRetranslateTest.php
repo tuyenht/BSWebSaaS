@@ -646,6 +646,7 @@ it('makes no first version of a page above a scheduled one the member may not pu
         $page->translations()->where('locale', 'en')->delete();
         $sub = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id, 'parent_id' => $page->id, 'meta' => []]);
         $sub->translations()->create(['locale' => 'vi', 'title' => 'Đội ngũ', 'slug' => 'doi-ngu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $sub->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $schedule = fn () => Entry::query()->whereKey($sub->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
         $calls = 0;
         TextTranslationAgent::fake(function (string $prompt) use ($schedule, &$calls): array {

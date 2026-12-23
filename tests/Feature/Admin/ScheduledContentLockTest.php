@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\MovePage;
@@ -112,6 +113,13 @@ function sclEditor(User $member, Entry $entry): Testable
 function sclSentence(): string
 {
     return __('entries.err_scheduled_later');
+}
+
+/** The current website shows English beside Vietnamese. */
+function sclEnglish(): void
+{
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    app(SiteLanguages::class)->forget();
 }
 
 /** The current website puts a page's address under its parent page's (`nested`), or not (`flat`). */
@@ -455,16 +463,16 @@ describe('the link of a page above a scheduled one', function (): void {
         });
     });
 
-    it('is not made in another language by a first version', function (): void {
+    it('is made in another language by a first version only where the page under it is not in that language', function (): void {
         $writer = sclWriter();
         $publisher = sclPublisher();
 
         app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
-            SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
-            app(SiteLanguages::class)->forget();
+            sclEnglish();
             sclPageAddresses('nested');
             $page = sclDraft($writer, 'gioi-thieu', 'page');
-            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page);
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page)
+                ->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
             $before = sclStored($page);
 
             Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
@@ -477,6 +485,13 @@ describe('the link of a page above a scheduled one', function (): void {
             Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
                 ->set('title', 'About us')->set('slug', 'about-us')->call('save')->assertHasNoErrors();
             expect($page->fresh()->translationFor('en')?->slug)->toBe('about-us');
+
+            // a page whose scheduled sub-page is in Vietnamese only has no English address to change
+            $other = sclDraft($writer, 'dich-vu', 'page');
+            sclScheduled($writer, $publisher, 'tu-van', 'page', $other);
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $other->ulid, 'locale' => 'en'])
+                ->set('title', 'Services')->set('slug', 'services')->call('save')->assertHasNoErrors();
+            expect($other->fresh()->translationFor('en')?->slug)->toBe('services');
         });
     });
 
@@ -529,6 +544,28 @@ describe('the link of a page above a scheduled one', function (): void {
             expect($page->fresh()->translationFor('vi')?->slug)->toBe('abc');
         });
     });
+
+    it('says in the editor which language of the pending change is held', function (string $changed, string $field): void {
+        $owner = sclMember(['entries.view', 'entries.edit.own', 'entries.publish']);
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($owner, $publisher, $changed, $field): void {
+            sclEnglish();
+            sclPageAddresses('nested');
+            $page = sclDraft($owner, 'gioi-thieu', 'page');
+            $page->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about', 'status' => 'draft', 'body' => ['blocks' => []]]);
+            app(PublishEntry::class)->handle($page, 'vi', $publisher);
+            sclScheduled(null, $publisher, 'doi-ngu', 'page', $page)
+                ->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
+            app(SaveEntryDraft::class)->handle($page->fresh(), $owner, $changed, ['slug' => 'abc']);
+            $before = sclStored($page);
+
+            $form = sclEditor($owner, $page)->call('askApplyChange')->call('applyChange')->assertHasErrors($field);
+            $said = (string) $form->errors()->first($field);
+            expect($said)->toBe($changed === 'vi' ? sclNamed('doi-ngu') : LangBar::name('en').': '.sclNamed('doi-ngu'))
+                ->and(sclStored($page))->toBe($before);
+        });
+    })->with([['vi', 'slug'], ['en', 'workflow']]);
 });
 
 it('offers no save in the leave dialog and the builder while the entry is locked for the member', function (): void {
