@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Settings\Redirects;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Redirects\RedirectBook;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -175,8 +176,19 @@ it('takes a language’s code off as often as the storefront does', function (st
     'with an anchor' => ['/VI#x', 'vi', true, '/#x'],
     'several' => ['/vi/vi//vi/cu', 'vi', true, '/cu'],
     'only the first one' => ['/en/en/old', 'en', false, '/en/old'],
+    'an empty part after the first one stays' => ['/en//old', 'en', false, '//old'],
+    'the first one alone, with a query' => ['/en?a=1', 'en', false, '/?a=1'],
     'never another host' => ['/vi//evil.example/x', 'vi', true, '/evil.example/x'],
     'nothing at all' => ['', 'vi', true, ''],
+]);
+
+it('finds a loop of another language’s addresses that repeat its code', function (string $from, string $to, ?string $message): void {
+    $errors = rdIn(fn (): array => app(RedirectBook::class)->problems(null, 'en', $from, $to, ['a.test']));
+
+    expect($errors)->toBe($message === null ? [] : ['to' => __($message)]);
+})->with([
+    'the same address' => ['/en/en/old', '/en/en/old', 'admin.rd.err_same'],
+    'two addresses that differ by one code' => ['/en/old', '/en/en/old', null],
 ]);
 
 it('says what is wrong with each field, as it is left and on save', function (string $from, string $to, string $field, string $message): void {
@@ -200,6 +212,8 @@ it('says what is wrong with each field, as it is left and on save', function (st
     'script address' => ['/cu', 'javascript:alert(1)', 'to', 'admin.rd.err_to_site'],
     'the same address' => ['/Cu/', '/cu', 'to', 'admin.rd.err_same'],
     'the same address behind the default language’s code' => ['/cu.html', '/vi/cu.html', 'to', 'admin.rd.err_same'],
+    'a part the browser resolves away' => ['/cu.html', '/./cu.html', 'to', 'admin.rd.err_to_site'],
+    'the same, encoded, in the old address' => ['/a/%2E%2e/cu', '/moi', 'from', 'admin.rd.err_from_site'],
     'a loop behind the default language’s code' => ['/VI/a', '/vi/b', 'to', 'admin.rd.err_loop'],
     'an old address in use' => ['/da-co/', '/moi', 'from', 'admin.rd.err_taken'],
     'a loop' => ['/a', '/b', 'to', 'admin.rd.err_loop'],

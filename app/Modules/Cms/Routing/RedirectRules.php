@@ -69,8 +69,8 @@ final class RedirectRules
 
     /**
      * $path without the language code $code in front of it: each of them with $every (the default language's code
-     * changes nothing however often it stands there), else the first one only. Read from the start once, so a
-     * very long path costs no more than its length.
+     * changes nothing however often it stands there), else the first one only, as the storefront reads another
+     * language's address. Read from the start once, so a very long path costs no more than its length.
      */
     public static function withoutCode(string $path, string $code, bool $every): string
     {
@@ -86,7 +86,13 @@ final class RedirectRules
             $at = $start + $length;
         } while ($every);
 
-        return $at === 0 ? $path : '/'.ltrim(substr($path, $at), '/');
+        $rest = substr($path, $at);
+
+        return match (true) {
+            $at === 0 => $path,
+            $every => '/'.ltrim($rest, '/'),
+            default => str_starts_with($rest, '/') ? $rest : '/'.$rest,
+        };
     }
 
     /** Whether the storefront follows $row. */

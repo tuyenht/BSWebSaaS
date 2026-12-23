@@ -73,8 +73,30 @@ final class RedirectBook
         if ($path === null) {
             return null;
         }
-        $path = (string) preg_replace('/[?#].*\z/s', '', $path);
-        $path = mb_strtolower($path);
+
+        return self::lookupPath($path);
+    }
+
+    /**
+     * Where the storefront looks next when it follows a row to the stored new address $to; null for another
+     * website. The row's own language code is already off a stored address: a further one is part of the path,
+     * except the default language's, which changes nothing however often it stands there.
+     *
+     * @param  list<string>  $hosts
+     */
+    private function leadsTo(string $to, string $locale, array $hosts): ?string
+    {
+        if (! SafeLink::isSitePath($to)) {
+            return $this->oldPath($to, $locale, $hosts);
+        }
+
+        return self::lookupPath($locale === $this->locales->default() ? RedirectRules::withoutCode($to, $locale, every: true) : $to);
+    }
+
+    /** A path of this site as its old address is stored: no query, no anchor, lower case, no "/" at the end. */
+    private static function lookupPath(string $path): string
+    {
+        $path = mb_strtolower((string) preg_replace('/[?#].*\z/s', '', $path));
 
         return $path === '/' ? '/' : rtrim($path, '/');
     }
@@ -144,7 +166,7 @@ final class RedirectBook
 
         $selfId = $ulid === null ? null : $this->find($ulid, false)?->id;
         $lookup = $ulid === null ? $lookup : null;
-        if ($from === $this->oldPath($to, $locale, $hosts)) {
+        if ($from === $this->leadsTo($to, $locale, $hosts)) {
             return ['to' => __('admin.rd.err_same')];
         }
 
@@ -186,7 +208,7 @@ final class RedirectBook
                 $next = [];
                 foreach ($frontier as $path) {
                     $to = $lookup->next($locale, $path);
-                    $at = $to === null ? null : $this->oldPath($to, $locale, $hosts);
+                    $at = $to === null ? null : $this->leadsTo($to, $locale, $hosts);
                     if ($at !== null && ! $lookup->has($locale, $at)) {
                         $next[] = $at;
                     }
@@ -485,14 +507,14 @@ final class RedirectBook
     private function loopThrough(string $locale, string $from, string $to, ?int $self, array $hosts, ?RedirectLookup $lookup): ?array
     {
         $chain = [$from, $to];
-        $at = $this->oldPath($to, $locale, $hosts);
+        $at = $this->leadsTo($to, $locale, $hosts);
         for ($hop = 0; $hop < self::CHAIN_MAX && $at !== null; $hop++) {
             $next = $this->nextOf($locale, $at, $self, $lookup);
             if ($next === null) {
                 return null;
             }
             $chain[] = $next;
-            $at = $this->oldPath($next, $locale, $hosts);
+            $at = $this->leadsTo($next, $locale, $hosts);
             if ($at === $from) {
                 return $chain;
             }
@@ -544,6 +566,10 @@ final class RedirectBook
         }
 
         $value = RedirectRules::withoutCode('/'.ltrim($value, '/'), $locale, every: $locale === $this->locales->default());
+        // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
+        if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
+            return null;
+        }
 
         return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
     }
