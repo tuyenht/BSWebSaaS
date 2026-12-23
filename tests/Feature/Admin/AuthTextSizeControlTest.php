@@ -58,9 +58,21 @@ it('keeps the language row off the logo on a tablet-wide window: a line of its o
     $css = (string) file_get_contents(public_path('assets/css/auth.css'));
 
     $corner = strpos($css, "@media (min-width: 768px) {\n  .auth-lang {\n    position: absolute;");
-    $own = strpos($css, "@media (min-width: 768px) and (max-width: 959.98px) {\n  .auth-lang {\n    position: relative;");
+    $own = strpos($css, <<<'CSS'
+        @media (min-width: 768px) and (max-width: 959.98px) {
+          .auth-lang {
+            position: relative;
+            top: auto;
+            right: auto;
+            width: 100%;
+            justify-content: center;
+            margin-bottom: 16px;
+          }
+        }
+        CSS);
 
-    // Same specificity: the narrower rule wins only by standing after the corner's.
+    // Same specificity: the narrower rule wins only by standing after the corner's, and it takes back every
+    // value the corner sets (a left-over `top` would push the row down onto the logo).
     expect($corner)->toBeInt()->and($own)->toBeInt()->toBeGreaterThan((int) $corner);
 });
 
