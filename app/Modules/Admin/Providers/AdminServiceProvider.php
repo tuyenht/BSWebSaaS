@@ -377,7 +377,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
 
-        // When each session signed in: an ended session the index may have forgotten is told apart by it.
+        // When and on which host each session signed in: an ended session the index may have forgotten is
+        // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
 
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.

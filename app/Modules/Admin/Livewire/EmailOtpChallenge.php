@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -50,10 +51,11 @@ final class EmailOtpChallenge extends Component
 
     public function mount(): mixed
     {
-        if (! session()->has('2fa.user_id')) {
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
-        if ($this->usesAuthenticator(User::find(session('2fa.user_id')))) {
+        if ($this->usesAuthenticator($user)) {
             return $this->toAuthenticatorStep();
         }
 
@@ -98,8 +100,8 @@ final class EmailOtpChallenge extends Component
         if ($this->phase !== 'code' || $this->codeSent) {
             return null;
         }
-        $user = User::find(session('2fa.user_id'));
-        if (! $user instanceof User) {
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
         if ($this->usesAuthenticator($user)) {
@@ -134,9 +136,9 @@ final class EmailOtpChallenge extends Component
      * the app on is asked for it however they reached this step: a code mailed to the inbox must
      * never replace it (that inbox may be exactly what was taken, e.g. with a Google account).
      */
-    private function usesAuthenticator(mixed $user): bool
+    private function usesAuthenticator(User $user): bool
     {
-        return $user instanceof User && $user->two_factor_confirmed_at !== null;
+        return $user->two_factor_confirmed_at !== null;
     }
 
     private function toAuthenticatorStep(): mixed
@@ -161,10 +163,8 @@ final class EmailOtpChallenge extends Component
             return null;
         }
 
-        $user = User::find(session('2fa.user_id'));
-        if (! $user instanceof User) {
-            session()->forget('2fa.user_id');
-
+        $user = PassedFirstStep::member();
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
         if ($this->usesAuthenticator($user)) {
@@ -172,11 +172,11 @@ final class EmailOtpChallenge extends Component
         }
 
         // Defense in depth: never authenticate a non-operator on the platform plane, even if a
-        // 2fa.user_id were somehow staged. The login gate already rejects them and host-only session
-        // cookies isolate the planes; this enforces the operator-only rule at the point Auth::login
-        // happens, so the invariant survives any future change to session-cookie scope.
+        // first step were somehow staged. The login gate already rejects them and a passed first step
+        // holds only on its own host (PassedFirstStep); this enforces the operator-only rule at the
+        // point Auth::login happens, whatever changes there.
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            session()->forget('2fa.user_id');
+            PassedFirstStep::end();
 
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
@@ -209,8 +209,7 @@ final class EmailOtpChallenge extends Component
 
         RateLimiter::clear($rlKey);
         // A Google/Facebook sign-in that reached this step: the log says which one.
-        $via = Cast::string(session()->pull('2fa.via'));
-        session()->forget('2fa.user_id');
+        $via = PassedFirstStep::finish();
         Auth::login($user);
         session()->regenerate();
         Audit::record('auth.login.succeeded', [
@@ -233,7 +232,12 @@ final class EmailOtpChallenge extends Component
         if ($this->phase !== 'code') {
             return;
         }
-        $user = User::find(session('2fa.user_id'));
+        $user = PassedFirstStep::member();
+        if ($user === null) {
+            $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
+
+            return;
+        }
         if ($this->usesAuthenticator($user)) {
             $this->toAuthenticatorStep();
 
@@ -242,7 +246,7 @@ final class EmailOtpChallenge extends Component
 
         // Locked out after too many wrong codes: a new code would be refused until the wait is over,
         // so none is sent; the wait stays on screen instead of a "sent" that cannot be used.
-        if ($user instanceof User && RateLimiter::tooManyAttempts(self::verifyKey($user), self::ATTEMPTS)) {
+        if (RateLimiter::tooManyAttempts(self::verifyKey($user), self::ATTEMPTS)) {
             $this->resent = '';
             $this->resetErrorBag();
             $this->addError('code', __('auth.otp_locked', ['seconds' => max(1, RateLimiter::availableIn(self::verifyKey($user)))]));
@@ -253,7 +257,7 @@ final class EmailOtpChallenge extends Component
 
         // canResend = the cooldown gate; send() returns false when an hourly abuse cap is hit. Either
         // way the user sees the same "wait" message (no signal about which limit stopped them).
-        if ($user instanceof User && app(EmailOtp::class)->canResend($user) && app(EmailOtp::class)->send($user)) {
+        if (app(EmailOtp::class)->canResend($user) && app(EmailOtp::class)->send($user)) {
             // The old code no longer counts: empty the field and drop its error so only the new
             // code's notice shows, then put the cursor there for the code from the new email.
             $this->reset('code');
@@ -279,8 +283,8 @@ final class EmailOtpChallenge extends Component
 
     public function render(): View
     {
-        $user = $this->phase === 'code' ? User::find(session('2fa.user_id')) : null;
-        $view = view('admin::livewire.email-otp-challenge', $this->stepTwoView($user instanceof User ? $user : null));
+        $user = $this->phase === 'code' ? PassedFirstStep::member() : null;
+        $view = view('admin::livewire.email-otp-challenge', $this->stepTwoView($user));
         $view->title(__('auth.step2_title'));
 
         return $view;
