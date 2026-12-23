@@ -12,7 +12,9 @@
         "laravel/ai": "^1.5",
         "laravel/framework": "^13.8",
         "laravel/horizon": "^5.47",
+        "laravel/mcp": "^1.4",
         "laravel/octane": "^2.17",
+        "laravel/passport": "^13.14",
         "laravel/tinker": "^3.0",
         "league/flysystem-aws-s3-v3": "^3.35",
         "livewire/blaze": "^1.0",
@@ -100,7 +102,9 @@
     },
     "extra": {
         "laravel": {
-            "dont-discover": []
+            "dont-discover": [
+                "laravel/passport"
+            ]
         }
     },
     "config": {
