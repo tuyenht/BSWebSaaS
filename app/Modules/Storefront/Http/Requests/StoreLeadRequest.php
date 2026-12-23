@@ -31,13 +31,13 @@ use Illuminate\Validation\ValidationException;
  * A refused send, here or in the controller, goes back to the form with what was typed. Only the form's
  * own answers are ever kept for that, each within its field's length and all within KEPT_TOTAL letters
  * (keptInput()); past MAX_KEPT sends
- * a minute from one address, over every form, the send goes on but nothing typed is kept for its refusal.
+ * a minute from one address (one website, when the address is unknown), over every form, the send goes on but nothing typed is kept for its refusal.
  */
 final class StoreLeadRequest extends FormRequest
 {
     /**
-     * Sends a minute from one address, over every form of every website, whose typed answers are kept in case
-     * they are refused: above what one form accepts from an address (the controller's MAX_SENDS).
+     * Sends a minute from one address, over every form of every website (visitors whose address is unknown:
+     * together, per website), whose typed answers are kept in case they are refused: above what one form accepts from an address (the controller's MAX_SENDS).
      */
     private const int MAX_KEPT = 30;
 

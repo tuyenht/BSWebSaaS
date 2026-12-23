@@ -134,6 +134,11 @@ it('counts senders whose address is unknown together, website by website', funct
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia']);
     keptSend(['name' => '', 'note' => 'Địa chỉ rõ'])->assertSessionHasErrors('name');
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'note' => 'Địa chỉ rõ']);
+
+    // another website has its own count
+    app(Tenancy::class)->enter(2, fn () => Form::query()->create(['key' => 'lien-he', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active']));
+    test()->withServerVariables(['REMOTE_ADDR' => '198.51.100.99'])->from('http://b.test/lien-he')->post('http://b.test/forms/lien-he', ['name' => 'Khách B', 'email' => 'sai'])->assertSessionHasErrors('email');
+    expect(session('_old_input'))->toBe(['lead_form' => 'lien-he', 'name' => 'Khách B', 'email' => 'sai']);
 });
 
 it('keeps the same answers when the form took too many sends', function (): void {
