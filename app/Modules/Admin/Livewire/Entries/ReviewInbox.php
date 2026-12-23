@@ -268,7 +268,7 @@ final class ReviewInbox extends Component
     public function updatedSearch(): void
     {
         $this->resetList();
-        $this->keepFocus('[data-inbox-search]');
+        $this->keepFocus();
     }
 
     public function updatedSectionFilter(): void
@@ -298,12 +298,12 @@ final class ReviewInbox extends Component
     }
 
     /**
-     * When the control in use went away with the list, the keyboard goes on: to $field when it is on
-     * screen, else to the open tab (an empty tab is one card, with no field).
+     * An empty tab is one card, with no search field or filter: the control just used went away with the
+     * list, so the keyboard goes to the open tab.
      */
-    private function keepFocus(?string $field = null): void
+    private function keepFocus(): void
     {
-        $this->js('if (document.activeElement === document.body) (document.querySelector('.Js::from($field ?? '[data-inbox-tabs] [aria-pressed=true]').") ?? document.querySelector('[data-inbox-tabs] [aria-pressed=true]'))?.focus()");
+        $this->js("if (document.activeElement === document.body && document.querySelector('[data-inbox-empty]')) document.querySelector('[data-inbox-tabs] [aria-pressed=true]')?.focus()");
     }
 
     /** Open a post in the reader (only one that is actually in this person's queue). */
