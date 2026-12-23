@@ -9841,6 +9841,7 @@
     "form_builder.thanks_page_many": "本网站已发布的页面超过 :max 个。输入名称或地址中的几个字进行搜索；下面是最近编辑的 :n 个页面。",
     "form_builder.thanks_page_found": "匹配到 :n 个页面。|匹配到 :n 个页面。",
     "form_builder.thanks_page_found_more": "显示最近编辑的 :n 个匹配页面。请继续输入以缩小范围。",
+    "form_builder.thanks_page_found_part": "目前匹配到 :n 个页面。您输入的字在很多内容中都有，因此只检查了最近编辑的 :max 个页面。要查找更早的页面，请输入更多名称或地址。|目前匹配到 :n 个页面。您输入的字在很多内容中都有，因此只检查了最近编辑的 :max 个页面。要查找更早的页面，请输入更多名称或地址。",
     "form_builder.thanks_page_found_none": "没有结果。",
     "form_builder.thanks_page_none": "没有与“:q”匹配的已发布页面。请少输入一些字，或输入部分地址，例如 /cam-on。",
     "form_builder.success_label_fallback": "备用感谢语",

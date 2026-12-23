@@ -690,7 +690,11 @@ final class FormEditor extends Component
      * index; no index serves a recency order, so the newest are picked from that one website's published
      * pages, and one more than the select holds is read to know which of the two to show.
      *
-     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool}|null, state: string, title: string, path: string|null, missing: bool}|null
+     * The search is asked again on every update of the editor while a text is in its box, so the list never
+     * shows a page renamed, unpublished or added meanwhile as it was before; ThanksPageSearch bounds what
+     * that costs whatever the website holds.
+     *
+     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool, partial: bool}|null, state: string, title: string, path: string|null, missing: bool}|null
      */
     private function thanksView(): ?array
     {
@@ -703,10 +707,10 @@ final class FormEditor extends Component
             ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX + 1)->get(['id', 'ulid', 'status']);
         $many = $pages->count() > self::THANKS_PICKER_MAX;
         $query = SearchQuery::from($this->thanksSearch);
-        $found = $many ? app(ThanksPageSearch::class)->find($query, self::THANKS_FOUND_MAX + 1) : null;
+        $found = $many ? app(ThanksPageSearch::class)->find($query, self::THANKS_FOUND_MAX) : null;
         $shown = match (true) {
             ! $many => $pages,
-            $found !== null => $found->take(self::THANKS_FOUND_MAX),
+            $found !== null => $found['pages'],
             default => $pages->take(self::THANKS_RECENT),
         };
         if ($found === null) {
@@ -739,7 +743,8 @@ final class FormEditor extends Component
                 'chosen' => $chosenTitle === null ? null : ['title' => $chosenTitle, 'path' => $chosenLive ? ($mainPaths[$chosen] ?? null) : null],
                 'rows' => $rows,
                 'query' => $found === null ? '' : $query->text,
-                'more' => $found !== null && $found->count() > self::THANKS_FOUND_MAX,
+                'more' => $found !== null && $found['more'],
+                'partial' => $found !== null && $found['partial'],
             ];
         } else {
             foreach ($titles as $ulid => $title) {

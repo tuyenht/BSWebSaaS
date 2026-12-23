@@ -9841,6 +9841,7 @@
     "form_builder.thanks_page_many": "Website có hơn :max trang đã xuất bản. Gõ vài chữ của tên hoặc địa chỉ để tìm; dưới đây là :n trang mới sửa gần nhất.",
     "form_builder.thanks_page_found": ":n trang khớp.|:n trang khớp.",
     "form_builder.thanks_page_found_more": "Hiện :n trang khớp mới sửa gần nhất. Gõ thêm để thu hẹp.",
+    "form_builder.thanks_page_found_part": "Mới thấy :n trang khớp. Chữ này có ở rất nhiều nội dung nên chỉ dò :max trang mới sửa gần nhất. Muốn tìm trang cũ hơn, hãy gõ thêm tên hoặc địa chỉ trang.|Mới thấy :n trang khớp. Chữ này có ở rất nhiều nội dung nên chỉ dò :max trang mới sửa gần nhất. Muốn tìm trang cũ hơn, hãy gõ thêm tên hoặc địa chỉ trang.",
     "form_builder.thanks_page_found_none": "Không có kết quả.",
     "form_builder.thanks_page_none": "Không có trang đã xuất bản nào khớp với «:q». Thử gõ ít chữ hơn, hoặc một phần địa chỉ như /cam-on.",
     "form_builder.success_label_fallback": "Lời cảm ơn dự phòng",

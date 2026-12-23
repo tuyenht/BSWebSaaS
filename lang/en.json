@@ -9841,6 +9841,7 @@
     "form_builder.thanks_page_many": "This website has more than :max published pages. Type a few letters of the name or address to search; below are the :n most recently edited.",
     "form_builder.thanks_page_found": ":n matching page.|:n matching pages.",
     "form_builder.thanks_page_found_more": "Showing the :n most recently edited matches. Type more to narrow the list.",
+    "form_builder.thanks_page_found_part": ":n matching page so far. What you typed is very common here, so only the :max most recently edited pages were checked. To reach an older page, type more of its name or address.|:n matching pages so far. What you typed is very common here, so only the :max most recently edited pages were checked. To reach an older page, type more of its name or address.",
     "form_builder.thanks_page_found_none": "No results.",
     "form_builder.thanks_page_none": "No published page matches “:q”. Try fewer words, or part of an address such as /cam-on.",
     "form_builder.success_label_fallback": "Fallback thank-you message",

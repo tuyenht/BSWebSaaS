@@ -1,6 +1,9 @@
 <?php
 
 use App\Modules\Admin\Livewire\Forms\FormEditor;
+use App\Modules\Admin\Support\Search\SearchContext;
+use App\Modules\Admin\Support\Search\SearchQuery;
+use App\Modules\Admin\Support\ThanksPageSearch;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Forms\Models\Form;
@@ -8,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -315,13 +319,11 @@ it('names each page in the main language while another language is open', functi
 /** $n published pages of site 1, older than any made by tpEntry after this call's $age days. */
 function tpFill(int $n, int $age = 100): void
 {
-    app(Tenancy::class)->enter(1, function () use ($n, $age): void {
-        $at = now()->subDays($age);
-        DB::connection('pgsql_admin')->table('entries')->insert(array_map(
-            fn (): array => ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => $at, 'updated_at' => $at],
-            range(1, $n),
-        ));
-    });
+    $at = now()->subDays($age);
+    DB::connection('pgsql_admin')->table('entries')->insert(array_map(
+        fn (): array => ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => $at, 'updated_at' => $at],
+        range(1, $n),
+    ));
 }
 
 /** The editor on a new page-mode choice, run inside site 1. */
@@ -375,6 +377,199 @@ it('finds a page by name without accents, in any language, or by the start of it
             expect(tpListed($editor))->toBe(['Đặt hàng thành công'], $typed);
         }
         $editor->set('thanksSearch', 'dat hang')->assertSee(trans_choice('form_builder.thanks_page_found', 1, ['n' => 1], 'en'));
+    });
+});
+
+it('finds a name typed with đ, Đ and accents, or without', function (string $typed): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+    tpEntry(1, title: 'Đăng ký đã nhận');
+    tpEntry(1, title: 'Đánh giá');
+
+    tpEditor($form, $user, function (Testable $editor) use ($typed): void {
+        expect(tpListed($editor->set('thanksSearch', $typed)))->toBe(['Đăng ký đã nhận']);
+    });
+})->with(['đăng ký', 'ĐĂNG KÝ ĐÃ', 'dang ky da', 'decomposed accents' => [Normalizer::normalize('Đăng ký', Normalizer::FORM_D)]]);
+
+it('leaves out a page in the trash and a page that has the word only in its short description', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+    tpEntry(1, title: 'Bảo hành còn đây');
+    tpEntry(1, trashed: true, title: 'Bảo hành đã xóa');
+    $described = tpEntry(1, title: 'Hướng dẫn');
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $described)->firstOrFail()->translations()->firstOrFail()->update(['excerpt' => 'Bảo hành ba năm']));
+    expect(DB::connection('pgsql_admin')->table('entry_search_words')->where('word', 'hanh')->pluck('weight')->sort()->values()->all())->toBe([1, 1, 3]);
+
+    tpEditor($form, $user, function (Testable $editor): void {
+        expect(tpListed($editor->set('thanksSearch', 'bao hanh')))->toBe(['Bảo hành còn đây']);
+    });
+});
+
+it('shows the newest pages while one character is typed', function (string $typed): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+    tpEntry(1, title: 'Liên hệ');
+
+    tpEditor($form, $user, function (Testable $editor) use ($typed): void {
+        $editor->set('thanksSearch', $typed)->assertSee(trans('form_builder.thanks_page_many', ['max' => 200, 'n' => 8], 'en'));
+        expect(tpListed($editor))->toHaveCount(FormEditor::THANKS_RECENT)->and(tpListed($editor)[0])->toBe('Liên hệ');
+    });
+})->with(['a letter' => ['x'], 'no letter or digit' => ['%%'], 'spaces' => ['   ']]);
+
+it('reads % and _ as ordinary characters', function (string $typed): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+    tpEntry(1, title: 'Cảm ơn');
+
+    tpEditor($form, $user, function (Testable $editor) use ($typed): void {
+        expect(tpListed($editor->set('thanksSearch', 'cam_on')))->toBe(['Cảm ơn'])
+            ->and(tpListed($editor->set('thanksSearch', $typed)))->toBe([]);
+    });
+})->with(['c%n', 'c_m', '%on%x']);
+
+it('does not count the search text as an unsaved change', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+    $page = tpEntry(1);
+    app(Tenancy::class)->enter(1, fn () => $form->update(['settings' => ['redirect_entry' => $page]]));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form): void {
+        $editor = Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid]);
+        expect($editor->viewData('changes'))->toBe(0)
+            ->and($editor->set('thanksSearch', 'cam on')->viewData('changes'))->toBe(0)
+            ->and($editor->set('name', 'Tên khác')->viewData('changes'))->toBe(1);
+    });
+});
+
+it('keeps the chosen page when the website passes 200 pages while the editor is open', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(FormEditor::THANKS_PICKER_MAX - 1);
+    $page = tpEntry(1, title: 'Cảm ơn đã chọn');
+
+    tpEditor($form, $user, function (Testable $editor) use ($page): void {
+        $editor->set('thanksPage', $page)->assertSeeHtml('<select id="bm-thp"');
+        tpFill(1);
+        $editor->set('success', 'Cảm ơn bạn')
+            ->assertDontSeeHtml('<select id="bm-thp"')
+            ->assertSeeHtml('data-thanks-chosen')
+            ->assertSee(['Cảm ơn đã chọn', 'Selected · /cam-on-'])
+            ->assertSet('thanksPage', $page)
+            ->call('save')->assertSet('toastTone', 'success');
+    });
+    expect(tpStored($form))->toBe($page);
+});
+
+it('says the search is required to a screen reader', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpFill(201);
+
+    tpEditor($form, $user, function (Testable $editor): void {
+        $editor->assertSeeHtml('<span id="bm-thp-r" class="sr-only">'.trans('forms.required_sr', [], 'en').'</span>');
+        expect($editor->html())->toMatch('/<input[^>]*id="bm-thp"[^>]*aria-describedby="bm-thp-r bm-thp-m"/s');
+    });
+});
+
+/** $n posts of site 1, each with «phổ biến» in its title and at the start of its address, all newer than any page. */
+function tpPosts(int $n): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement("insert into entries (ulid, site_id, type, status, published_at, created_at, updated_at)
+        select 'P' || lpad(g::text, 25, '0'), 1, 'post', 'published', now(), now(), now() + interval '1 day' from generate_series(1, ?::int) g", [$n]);
+    $admin->statement("insert into entry_translations (entry_id, site_id, locale, title, slug, status)
+        select id, 1, 'vi', 'Phổ biến', 'pho-bien-' || lower(ulid), 'published' from entries where site_id = 1 and type = 'post'");
+    $admin->statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+        select 1, 'vi', w, id, 1 from entries, unnest(array['pho', 'bien']) w where site_id = 1 and type = 'post'");
+    foreach (['entries', 'entry_translations', 'entry_search_words'] as $table) {
+        $admin->statement("analyze {$table}");
+    }
+}
+
+/**
+ * The most rows one step of a plan read from a table, over all its loops.
+ *
+ * @param  array<string, mixed>  $node
+ */
+function tpMostRead(array $node): int
+{
+    $most = isset($node['Relation Name']) ? (int) ceil(($node['Actual Rows'] + ($node['Rows Removed by Filter'] ?? 0)) * $node['Actual Loops']) : 0;
+    foreach ($node['Plans'] ?? [] as $child) {
+        $most = max($most, tpMostRead($child));
+    }
+
+    return $most;
+}
+
+it('never reads every post that holds the words typed', function (string $typed, array $found): void {
+    tpFill(30);
+    tpEntry(1, title: 'Phổ biến cảm ơn');
+    tpEntry(1, title: 'Hiếm phổ biến');
+    tpPosts(3 * SearchContext::GATHER);
+
+    app(Tenancy::class)->enter(1, function () use ($typed, $found): void {
+        $asked = [];
+        DB::listen(function ($query) use (&$asked): void {
+            if (preg_match('/^[\s(]*select/i', $query->sql) === 1 && preg_match('/entry_search_words|entry_translations|entries/', $query->sql) === 1) {
+                $asked[] = [$query->sql, $query->bindings];
+            }
+        });
+        $result = app(ThanksPageSearch::class)->find(SearchQuery::from($typed), 20) ?? ['pages' => new Collection];
+        $search = $asked;   // the plans read below are asked too
+        expect($search)->not->toBeEmpty();
+        DB::statement('set local enable_seqscan = off');   // a table this small is read whole otherwise; a real one is not
+        foreach ($search as [$sql, $bindings]) {
+            $row = (array) DB::selectOne('explain (analyze, format json) '.$sql, $bindings);
+            $plan = json_decode((string) $row['QUERY PLAN'], true)[0]['Plan'];
+            // up to GATHER rows counted, and the few of each page tested; the posts have three times as many
+            expect(tpMostRead($plan))->toBeLessThan(2 * SearchContext::GATHER, $sql)
+                ->and((string) $row['QUERY PLAN'])->not->toContain('hashed SubPlan');
+        }
+        expect($result['pages']->map(fn (Entry $page): string => $page->translations->first()->title)->sort()->values()->all())->toBe($found);
+    });
+})->with([
+    'common words' => ['pho bien', ['Hiếm phổ biến', 'Phổ biến cảm ơn']],
+    'a common and a rare word' => ['pho bien hiem', ['Hiếm phổ biến']],
+    'the start of many addresses' => ['/pho-bien-p000', []],
+]);
+
+it('says older pages were not searched instead of finding none', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    $old = tpEntry(1, title: 'Phổ biến lâu rồi');
+    app(Tenancy::class)->enter(1, function () use ($old): void {
+        Entry::query()->where('ulid', $old)->toBase()->update(['updated_at' => now()->subYear()]);
+        Entry::query()->where('ulid', $old)->firstOrFail()->translations()->toBase()->update(['slug' => 'pho-bien-lau-roi']);
+    });
+    tpPosts(SearchContext::GATHER + 1);
+    tpFill(ThanksPageSearch::WALK - 1);
+    $part = fn (int $n): string => trans_choice('form_builder.thanks_page_found_part', $n, ['n' => $n, 'max' => '1,500'], 'en');
+
+    // every published page is within reach: the oldest is found
+    tpEditor($form, $user, function (Testable $editor) use ($part): void {
+        expect(tpListed($editor->set('thanksSearch', 'pho bien')))->toBe(['Phổ biến lâu rồi']);
+        $editor->assertDontSee($part(1));
+        expect(tpListed($editor->set('thanksSearch', 'pho bien nua')))->toBe([]);
+        $editor->assertSee(trans('form_builder.thanks_page_found_none', [], 'en'));
+    });
+
+    // one page more: the oldest is past the pages tested, and the screen says so
+    $described = tpEntry(1, title: 'Hướng dẫn');
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $described)->firstOrFail()->translations()->firstOrFail()->update(['excerpt' => 'Phổ biến']));
+    tpEditor($form, $user, function (Testable $editor) use ($part): void {
+        expect(tpListed($editor->set('thanksSearch', 'pho bien')))->toBe([]);
+        $editor->assertSee($part(0))
+            ->assertDontSee(trans('form_builder.thanks_page_found_none', [], 'en'))
+            ->assertDontSee(trans('form_builder.thanks_page_none', ['q' => 'pho bien'], 'en'));
+        // a rarer word, or more of the address, reaches it
+        expect(tpListed($editor->set('thanksSearch', 'pho bien lau')))->toBe(['Phổ biến lâu rồi'])
+            ->and(tpListed($editor->set('thanksSearch', '/pho-bien-lau')))->toBe(['Phổ biến lâu rồi']);
+        $editor->assertDontSee($part(1));
     });
 });
 

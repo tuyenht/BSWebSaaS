@@ -9841,6 +9841,7 @@
     "form_builder.thanks_page_many": "このサイトには公開ページが:maxを超えてあります。名前やアドレスの一部を入力して検索してください。下は最近編集した:n件です。",
     "form_builder.thanks_page_found": ":n件のページが一致しました。|:n件のページが一致しました。",
     "form_builder.thanks_page_found_more": "一致するページのうち、最近編集した:n件を表示しています。さらに入力して絞り込んでください。",
+    "form_builder.thanks_page_found_part": "現在:n件のページが一致しています。入力された文字は多くのコンテンツに含まれるため、最近編集した:max件のページだけを確認しました。それより古いページを探すには、名前またはアドレスをさらに入力してください。|現在:n件のページが一致しています。入力された文字は多くのコンテンツに含まれるため、最近編集した:max件のページだけを確認しました。それより古いページを探すには、名前またはアドレスをさらに入力してください。",
     "form_builder.thanks_page_found_none": "結果がありません。",
     "form_builder.thanks_page_none": "「:q」に一致する公開ページはありません。文字を減らすか、/cam-on のようにアドレスの一部を入力してください。",
     "form_builder.success_label_fallback": "予備のお礼メッセージ",

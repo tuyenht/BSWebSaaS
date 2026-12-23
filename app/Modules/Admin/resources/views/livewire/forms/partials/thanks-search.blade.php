@@ -5,11 +5,13 @@
     $count = count($search['rows']);
     $status = match (true) {
         $typed === '' => __('form_builder.thanks_page_many', ['max' => \App\Modules\Admin\Livewire\Forms\FormEditor::THANKS_PICKER_MAX, 'n' => $count]),
+        // older pages were left untested: never «no result», and the way to reach them is said
+        $search['partial'] => trans_choice('form_builder.thanks_page_found_part', $count, ['n' => $count, 'max' => \Illuminate\Support\Number::format(\App\Modules\Admin\Support\ThanksPageSearch::WALK, locale: app()->getLocale())]),
         $count === 0 => __('form_builder.thanks_page_found_none'),
         $search['more'] => __('form_builder.thanks_page_found_more', ['n' => $count]),
         default => trans_choice('form_builder.thanks_page_found', $count, ['n' => $count]),
     };
-    $described = trim('bm-thp-m '.($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''));
+    $described = trim('bm-thp-r bm-thp-m '.($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''));
 @endphp
 {{-- left as a whole (not from the box to a page found), the picker counts as left --}}
 <div class="flex min-w-0 flex-col gap-2" x-on:focusout="if (! $el.contains($event.relatedTarget)) { $wire.touchThanksPage() }">
@@ -24,6 +26,8 @@
             </span>
         </div>
     @endif
+    {{-- the field's name is the search's own, so «required» (the asterisk of the label) is said in its description --}}
+    <span id="bm-thp-r" class="sr-only">{{ __('forms.required_sr') }}</span>
     <div @class(['min-w-0', '[&>label]:border-danger-text' => $err('redirect')])>
         <x-bs-admin::search id="bm-thp" :label="__('form_builder.thanks_page_label').': '.__('form_builder.thanks_page_search')" :placeholder="__('form_builder.thanks_page_search')"
             wire:model.live.debounce.300ms="thanksSearch" maxlength="{{ \App\Modules\Admin\Support\Search\SearchQuery::MAX_LENGTH }}" :disabled="$translating"
@@ -55,7 +59,7 @@
                 </li>
             @endforeach
         </ul>
-    @elseif ($typed !== '')
+    @elseif ($typed !== '' && ! $search['partial'])
         <p class="m-0 rounded border border-dashed border-border-input px-3 py-4 text-center text-small text-text-muted [overflow-wrap:anywhere]">{{ __('form_builder.thanks_page_none', ['q' => $typed]) }}</p>
     @endif
 </div>
