@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Markdown;
 
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\Request;
 
 /**
@@ -37,7 +38,7 @@ final class PageFormat
             return null;
         }
 
-        return in_array(self::KEY.'='.$format, explode('&', (string) $request->server('QUERY_STRING')), true) ? $format : null;
+        return in_array(self::KEY.'='.$format, explode('&', Cast::string($request->server('QUERY_STRING'))), true) ? $format : null;
     }
 
     /** $address (absolute, it may carry a query) with the reading added to its query. */

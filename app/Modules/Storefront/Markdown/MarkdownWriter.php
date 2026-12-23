@@ -361,9 +361,17 @@ final readonly class MarkdownWriter
         $headed = $head !== [] || ($first !== null && $first->querySelector('td') === null);
         $columns = max(array_map(count(...), $grid));
         $header = $headed ? array_shift($grid) : [];
-        $draw = static fn (array $cells): string => '| '.implode(' | ', array_pad($cells, $columns, '')).' |';
 
-        return [...$caption, implode("\n", [$draw($header), '|'.str_repeat(' --- |', $columns), ...array_map($draw, $grid)])];
+        return [...$caption, implode("\n", [
+            self::row($header, $columns), '|'.str_repeat(' --- |', $columns),
+            ...array_map(static fn (array $cells): string => self::row($cells, $columns), $grid),
+        ])];
+    }
+
+    /** @param list<string> $cells */
+    private static function row(array $cells, int $columns): string
+    {
+        return '| '.implode(' | ', array_pad($cells, $columns, '')).' |';
     }
 
     /**
@@ -381,9 +389,10 @@ final readonly class MarkdownWriter
         $headings = preg_grep('/^#{2,6} /', $blocks) ?: [];
         $words = preg_grep('/^(?!!\[|- |\d+\. |[|>`])/', $blocks) ?: [];
         $at = array_key_first($headings) ?? array_key_first($words) ?? 0;
-        preg_match('/^(#{2,6} )?(.*)$/s', $blocks[$at], $parts);
+        $block = $blocks[$at] ?? '';
+        preg_match('/^(#{2,6} )?(.*)$/s', $block, $parts);
         // a link never holds another one
-        if (preg_match('/(?<!!)\[[^\]]*\]\(/', $blocks[$at]) !== 1) {
+        if (preg_match('/(?<!!)\[[^\]]*\]\(/', $block) !== 1) {
             $blocks[$at] = ($parts[1] ?? '').'['.preg_replace('/ *\n */', ' ', $parts[2] ?? '').']('.$url.')';
         }
 

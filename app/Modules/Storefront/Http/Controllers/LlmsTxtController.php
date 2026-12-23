@@ -65,14 +65,13 @@ final readonly class LlmsTxtController
         $brand = $this->identity->for($locale) ?? [];
         $name = MarkdownWriter::text(Cast::string($brand['name'] ?? null) ?: $this->directory->nameOfCurrent($this->current));
         $description = MarkdownWriter::text($this->seo->description(null, $locale) ?? Cast::string($brand['description'] ?? null));
-        $say = static fn (string $key, array $with = []): string => trans('storefront.markdown.'.$key, $with, $locale);
         $base = $request->getSchemeAndHttpHost();
 
         $blocks = ['# '.($name !== '' ? $name : MarkdownWriter::text($request->getHost()))];
         if ($description !== '') {
             $blocks[] = '> '.MarkdownWriter::lineStart($description);
         }
-        $blocks[] = $say('how', ['markdown' => '`?format='.PageFormat::MARKDOWN.'`', 'llms' => '`?format='.PageFormat::LLMS.'`']);
+        $blocks[] = self::say($locale, 'how', ['markdown' => '`?format='.PageFormat::MARKDOWN.'`', 'llms' => '`?format='.PageFormat::LLMS.'`']);
 
         foreach ([
             'pages' => $this->routes->pages($locale, self::GROUP),
@@ -81,17 +80,23 @@ final readonly class LlmsTxtController
             'products' => $this->routes->newestProducts($locale, self::NEWEST),
         ] as $group => $links) {
             if ($links !== []) {
-                $blocks[] = '## '.$say($group);
+                $blocks[] = '## '.self::say($locale, $group);
                 $blocks[] = implode("\n", array_map(fn (array $link): string => '- ['.MarkdownWriter::text($link['title']).']('.$base.$this->paths->publicUrl($link['path'], $locale).')', $links));
             }
         }
         if ($this->seo->sitemapOn()) {
-            $blocks[] = '## '.$say('sitemap');
+            $blocks[] = '## '.self::say($locale, 'sitemap');
             $blocks[] = '- [sitemap.xml]('.$base.'/sitemap.xml)';
         }
 
         return response(PageDocument::join($blocks), 200, [
             'Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff', 'Content-Language' => $locale,
         ]);
+    }
+
+    /** @param array<string, string> $with */
+    private static function say(string $locale, string $key, array $with = []): string
+    {
+        return trans('storefront.markdown.'.$key, $with, $locale);
     }
 }
