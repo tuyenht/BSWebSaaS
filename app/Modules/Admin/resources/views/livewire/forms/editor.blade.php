@@ -257,14 +257,18 @@
                     @if ($afterPage && $thanks !== null)
                         <div>
                             <label for="bm-thp" class="{{ $lab }}">{{ __('form_builder.thanks_page_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
-                            <select id="bm-thp" class="field {{ $in }} disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
-                                @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
-                                @if ($err('redirect')) aria-invalid="true" @endif>
-                                <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
-                                @foreach ($thanks['options'] as $page)
-                                    <option value="{{ $page['ulid'] }}" @disabled($page['disabled']) @selected(trim($thanksPage) === $page['ulid'])>{{ $page['title'] }}</option>
-                                @endforeach
-                            </select>
+                            @if ($thanks['search'] === null)
+                                <select id="bm-thp" class="field {{ $in }} disabled:opacity-60" wire:model.live="thanksPage" wire:blur="touchThanksPage" @disabled($translating) aria-required="true"
+                                    @if ($thpDescribed = trim(($err('redirect') ? 'bm-thp-e ' : '').($thanks['state'] === 'live' && $thanks['path'] !== null ? 'bm-thp-h' : ''))) aria-describedby="{{ $thpDescribed }}" @endif
+                                    @if ($err('redirect')) aria-invalid="true" @endif>
+                                    <option value="" disabled @selected(trim($thanksPage) === '')>{{ __('form_builder.thanks_page_choose') }}</option>
+                                    @foreach ($thanks['options'] as $page)
+                                        <option value="{{ $page['ulid'] }}" @disabled($page['disabled']) @selected(trim($thanksPage) === $page['ulid'])>{{ $page['title'] }}</option>
+                                    @endforeach
+                                </select>
+                            @else
+                                @include('admin::livewire.forms.partials.thanks-search', ['search' => $thanks['search']])
+                            @endif
                             @if ($err('redirect'))
                                 <x-bs-admin::field-error id="bm-thp-e" class="mt-1.5">{{ $err('redirect') }}</x-bs-admin::field-error>
                             @endif
