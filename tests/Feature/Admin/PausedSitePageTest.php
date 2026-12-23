@@ -20,6 +20,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -301,7 +302,7 @@ it('promises no other member that a sign-in opens the website, whatever it was p
 
     $card = pzCard((string) $this->actingAs(pzMember('editor'))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-member');
 
-    expect($card)->toContain('Hãy nhờ chủ website hoặc người có vai trò Quản trị đăng nhập để mở lại hoặc xem cách mở lại. Bài viết của bạn vẫn còn nguyên.')
+    expect($card)->toContain('Hãy nhờ chủ website hoặc người có vai trò Quản trị đăng nhập để mở lại hoặc xem cách mở lại. Dữ liệu giữ nguyên.')
         ->not->toContain('mở lại ngay');
 })->with(['idle', 'plan ended']);
 
@@ -535,6 +536,40 @@ it('says it to nobody when another request had opened the website first', functi
     pzSite(1, ['status' => 'active']);
 
     $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertOk()->assertDontSee('data-state="site-reopened"', false);
+});
+
+it('says it to nobody when another request opens the website while this one is judged', function (): void {
+    pzSite(1, ['status' => 'paused']);
+    $waiting = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$waiting): void {
+        if ($waiting && str_starts_with($sql, "update sites set status = 'active'")) {
+            $waiting = false;
+            pzSite(1, ['status' => 'active']);
+        }
+    });
+
+    $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertOk()->assertDontSee('data-state="site-reopened"', false);
+
+    expect($waiting)->toBeFalse()
+        ->and(pzStatus())->toBe('active')
+        ->and(AuditLog::query()->where('action', ResumeIdleSite::AUDIT)->exists())->toBeFalse();
+});
+
+it('neither opens nor judges a paused website for a menu warm-up', function (): void {
+    pzSite(1, ['status' => 'paused']);
+    $this->actingAs(pzMember('owner'));
+    $locks = 0;
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        $locks += str_contains($query->sql, 'for no key update') ? 1 : 0;
+    });
+
+    $this->get('http://a.test/admin', ['X-Bs-Nav-Warm' => '1'])->assertForbidden();
+
+    expect(pzStatus())->toBe('paused')->and($locks)->toBe(0);
+
+    $this->flushHeaders();
+    $this->get('http://a.test/admin')->assertOk()->assertSee('data-state="site-reopened"', false);
+    expect(pzStatus())->toBe('active')->and($locks)->toBeGreaterThan(0);
 });
 
 it('keeps the line through a menu warm-up, whose answer the browser drops', function (): void {

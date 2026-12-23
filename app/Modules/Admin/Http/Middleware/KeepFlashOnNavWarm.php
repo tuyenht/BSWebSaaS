@@ -43,7 +43,7 @@ final class KeepFlashOnNavWarm
 
         $response = $next($request);
 
-        // asked after the page: the warm-up itself may be the request that opened the website again
+        // asked after the page: the website is known only once SetCurrentSite has read the host
         if ($keep || ($warm && self::reopenedWaits($request))) {
             $response->headers->set(self::HEADER, 'skip');
         }

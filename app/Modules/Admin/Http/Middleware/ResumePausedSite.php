@@ -34,6 +34,8 @@ use Throwable;
  * back; a sent form, a Livewire update and a caller that wants JSON get the fault itself, as any other). The
  * reason goes with the request (PausedRefusal) for the page that says it; platform staff and a support
  * session (staff signed in as a member) carry none and get the plain «Website đang tạm ngưng» page.
+ * A menu warm-up (KeepFlashOnNavWarm) neither opens nor judges a paused website: it is refused at once, an
+ * answer the browser never uses.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
  */
 final readonly class ResumePausedSite
@@ -55,6 +57,11 @@ final readonly class ResumePausedSite
     {
         if ($request->attributes->get(EnsureSiteActive::PAUSED) !== true) {
             return $next($request);
+        }
+
+        // resting the pointer on a menu link is no visit: only the page then opened is judged
+        if ($request->headers->get(KeepFlashOnNavWarm::HEADER) === '1') {
+            throw new SiteNotActive('paused');
         }
 
         $user = $request->user();
