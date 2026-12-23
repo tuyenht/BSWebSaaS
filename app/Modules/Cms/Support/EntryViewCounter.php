@@ -2,6 +2,7 @@
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Redis;
 use Throwable;
 
@@ -26,8 +27,9 @@ final class EntryViewCounter
     }
 
     /**
-     * Drain a site's buffered views into [entryId => count] and clear the hash. Best-effort: a
-     * view landing between the read and the delete is lost (acceptable for a view tally).
+     * Take a site's buffered views out as [entryId => count], ids in order. Read and clear are one
+     * step, so two runs side by side never take the same views; the order lets both write the same
+     * posts without waiting for each other in a circle.
      *
      * @return array<int, int>
      */
@@ -36,20 +38,19 @@ final class EntryViewCounter
         $key = self::KEY_PREFIX.$siteId;
 
         try {
-            /** @var array<int|string, int|string> $counts */
-            $counts = Redis::hgetall($key);
-            if ($counts === []) {
-                return [];
-            }
-            Redis::del($key);
+            $taken = Redis::transaction(function (\Redis $valkey) use ($key): void {
+                $valkey->hGetAll($key);
+                $valkey->del($key);
+            });
         } catch (Throwable) {
             return [];
         }
 
         $drained = [];
-        foreach ($counts as $entryId => $count) {
-            $drained[(int) $entryId] = (int) $count;
+        foreach (Cast::arr(is_array($taken) ? $taken[0] ?? [] : []) as $entryId => $count) {
+            $drained[(int) $entryId] = Cast::int($count);
         }
+        ksort($drained);
 
         return $drained;
     }
