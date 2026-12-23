@@ -39,7 +39,8 @@ use stdClass;
  *
  * What one unit grants (`grants`: FeatureRegistry key → switch or whole number, billing_item_grants,
  * §2.2 a2) is given whole: keys left out are no longer granted. On a plan item a grant is the plan's
- * fixed value. A gift key (FeatureRegistry::isGift: what staff give one website for free beside what it
+ * fixed value. A number here, a plan's included AI and an AI pack's units are at most FeatureRegistry::LIMIT_MAX,
+ * the most a plan's table takes: a larger one would refuse every later change of the plan. A gift key (FeatureRegistry::isGift: what staff give one website for free beside what it
  * bought) is never granted: staff set it on the website alone, so it is refused (gift_key, `key`). A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
  * Every composed plan whose table depends on what changed — its own grants or AI, a component's
  * grants, a feature in every plan, or that feature's «Sắp có» (a feature in every plan that is «Sắp
@@ -114,7 +115,7 @@ final readonly class SaveItem
             throw new CatalogChangeRejected('invalid', ['field' => 'recurrence']);
         }
         if ($kind === 'ai_pack') {
-            if (! in_array($row['book'], ['words', 'images'], true) || ! is_int($row['units']) || $row['units'] < 1 || $row['scope'] !== 'account') {
+            if (! in_array($row['book'], ['words', 'images'], true) || ! is_int($row['units']) || $row['units'] < 1 || $row['units'] > FeatureRegistry::LIMIT_MAX || $row['scope'] !== 'account') {
                 throw new CatalogChangeRejected('invalid', ['field' => 'units']);
             }
             $once = $row['recurrence'] === 'once';
@@ -297,7 +298,7 @@ final readonly class SaveItem
                 throw new CatalogChangeRejected('not_a_plan', ['field' => $column]);
             }
             $value = $data[$column];
-            if ($value !== null && (! is_int($value) || $value < 0 || $value > 2_147_483_647)) {
+            if ($value !== null && (! is_int($value) || $value < 0 || $value > FeatureRegistry::LIMIT_MAX)) {
                 throw new CatalogChangeRejected('invalid', ['field' => $column]);
             }
             if ($value !== ($item->{$column} === null ? null : Cast::int($item->{$column}))) {
@@ -431,7 +432,7 @@ final readonly class SaveItem
         $grants = [];
         foreach ($given as $key => $value) {
             if (! is_string($key) || preg_match('/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/', $key) !== 1 || strlen($key) > 64
-                || ! (is_bool($value) || (is_int($value) && $value >= 0 && $value <= 2_147_483_647))) {
+                || ! (is_bool($value) || (is_int($value) && $value >= 0 && $value <= FeatureRegistry::LIMIT_MAX))) {
                 throw new CatalogChangeRejected('invalid', ['field' => 'grants', 'key' => $key]);
             }
             // a paid plan would write it over what staff gave, and the website would lose what it bought
