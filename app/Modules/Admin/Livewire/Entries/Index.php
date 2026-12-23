@@ -49,6 +49,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
@@ -1901,6 +1902,7 @@ final class Index extends Component
 
                 return (bool) $entry->forceDelete();
             },
+            beforeChunk: EntryBytes::purging(...),   // what a locked chunk takes of the storage in one read, not one per row
         ), 'entries.bulk_destroyed', 'entries.bulk_skipped_trash');
     }
 
