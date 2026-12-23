@@ -9,8 +9,8 @@ use App\Modules\Shared\Support\Bytes;
 
 /**
  * The «Dung lượng thư viện» card of "Tổng quan" (design board 02) put into figures, from the bytes
- * the media library's meter reads (MediaStorage::usage(): the running total `media.bytes` against the
- * plan's `media.storage_mb`).
+ * the media library's meter reads (MediaStorage::usage(): what the library and the website's content
+ * take together, against the plan's `media.storage_mb`).
  *
  * The percent and the warning are the library meter's, from the one shared reading
  * (MediaStorage::share()): rounded down, at most 100 — a website above its plan (while uploads past
