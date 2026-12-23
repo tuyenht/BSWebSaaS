@@ -42,7 +42,7 @@ function onceWrongCode(string $secret): string
 function onceSignIn(User $user, string $code): mixed
 {
     Auth::logout();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     // a browser without passkeys: no offer to make one after the code, straight on
     return Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', $code)->call('verify');
