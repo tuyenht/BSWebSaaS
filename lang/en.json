@@ -4626,6 +4626,8 @@
     "entries.revision_err_entry_trashed": "This content is in the Trash. Restore it from the Trash first, then restore the version.",
     "entries.revision_err_approved_later": "Approved and scheduled — locked for editing until it goes live. To change it, press «Cancel schedule» first.",
     "entries.revision_err_scheduled_later": "Scheduled — locked for editing until it goes live. To change it, ask someone who can publish to press «Cancel schedule» first.",
+    "entries.revision_err_subpage_scheduled": "Scheduled — locked for editing until it goes live. To change it, ask someone who can publish to press «Cancel schedule» first.",
+    "entries.change_err_subpage_scheduled": "Scheduled — locked for editing until it goes live. To change it, ask someone who can publish to press «Cancel schedule» first.",
     "entries.rev.btn": "Version history",
     "entries.rev.btn_loc": "Version history · :code",
     "entries.rev.region": "Version history",

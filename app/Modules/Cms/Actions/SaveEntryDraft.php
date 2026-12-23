@@ -65,8 +65,12 @@ final readonly class SaveEntryDraft
      * Why $actor may not write to a scheduled entry until its schedule is cancelled, or null when they may
      * (also for anything not scheduled). It is cleared to go live, in every language, as it is stored:
      * `approved_later` when an approval cleared it (Entry::approvedForLater(): nobody writes to it),
-     * `scheduled_later` when $actor may not publish it. The one rule every write to an entry asks, on the
-     * row as it is under its lock; the sentence is `entries.err_` and the reason.
+     * `scheduled_later` when $actor may not publish it. The one rule every write to an entry's content asks, on
+     * the row as it is under its lock; the sentence is `entries.err_` and the reason.
+     *
+     * A move of an approval workflow is the exception (ApplyEntryWorkflowTransition): it follows the
+     * workflow's own rights, writes no content, ends the schedule and sends the content back to review (or to
+     * its writer). Made by a member who may not publish, it never makes anything go live.
      *
      * @return 'approved_later'|'scheduled_later'|null
      */

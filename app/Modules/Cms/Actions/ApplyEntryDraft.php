@@ -13,7 +13,9 @@ use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -38,6 +40,7 @@ final readonly class ApplyEntryDraft
         private EntryDraftApplier $applier,
         private RecordEntryRevision $revisions,
         private EntryNotifier $notifier,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -45,7 +48,7 @@ final readonly class ApplyEntryDraft
      * @return list<string> the languages written, in order
      *
      * @throws AuthorizationException the actor may not publish, or the change files the post outside their category limits
-     * @throws EntryDraftRejectedException workflow_governed · not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken
+     * @throws EntryDraftRejectedException workflow_governed · not_live · change_stale · content_invalid · category_governed · slug_taken · subpage_path_taken · subpage_scheduled
      */
     public function handle(Entry $entry, User $actor, string $seenVersion): array
     {
@@ -77,6 +80,15 @@ final readonly class ApplyEntryDraft
                 $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
                 if ($change === null || ! hash_equals($change->version(), $seenVersion)) {
                     throw new EntryDraftRejectedException('change_stale');
+                }
+
+                // the change's links are part of the address of the pages under it
+                $below = $this->scheduledSubPages->heldBy($entry, $actor, array_map(
+                    static fn (array $text): string => Cast::string($text['slug'] ?? null),
+                    $change->content['locales'],
+                ));
+                if ($below !== null) {
+                    throw new EntryDraftRejectedException('subpage_scheduled', title: $below);
                 }
 
                 $applied = $this->applier->apply($entry, $change, actor: $actor);

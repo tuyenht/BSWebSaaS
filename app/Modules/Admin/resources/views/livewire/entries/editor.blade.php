@@ -73,8 +73,8 @@
         @endif
         @if ($scheduleBand !== null)
             {{-- A scheduled entry (board 07's band, the list's «Hủy hẹn giờ»): when it goes live, and the way back to a
-                 draft, asked first (Editor::unschedule). The time itself is changed in the "Đăng" card. For a
-                 member it is locked for: when, and why it cannot be edited, with no button. --}}
+                 draft, asked first (Editor::unschedule). The time itself is changed in the "Đăng" card. On one
+                 locked for the member: when, and why it cannot be edited; the button for those who may cancel. --}}
             <x-bs-admin::alert role="status" color="warning" icon="ri-time" data-sched-band>
                 <div class="flex flex-wrap items-start gap-2.5">
                     <div class="flex min-w-0 flex-[1_1_16.25rem] flex-col gap-0.5 [overflow-wrap:anywhere]">
@@ -882,7 +882,7 @@
             @include('admin::livewire.entries.partials.builder.insert')
         @endif
     @endif
-    <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
+    <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
     @if ($stale !== null)
         {{-- Someone else saved since this form was loaded (Editor::askBeforeOverwrite; design 07, the

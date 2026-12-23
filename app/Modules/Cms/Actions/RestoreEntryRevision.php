@@ -14,6 +14,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -55,6 +56,7 @@ final readonly class RestoreEntryRevision
         private RecordEntryRevision $revisions,
         private SiteLocale $locales,
         private SaveEntryDraft $changes,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -112,6 +114,11 @@ final readonly class RestoreEntryRevision
                     $this->intoChange($entry, $revision->locale, $content, $actor);
 
                     return true;
+                }
+                // the version's link, when it is another one, is part of the address of the pages under it
+                $below = $this->scheduledSubPages->heldBy($entry, $actor, [$revision->locale => $content['slug']]);
+                if ($below !== null) {
+                    throw new RevisionRestoreRejectedException('subpage_scheduled', title: $below);
                 }
 
                 $content['meta'] = JobFacts::restored($entry->meta, $content['meta'], $revision->locale, $this->locales->default());

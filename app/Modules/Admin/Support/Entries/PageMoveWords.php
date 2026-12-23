@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Shared\Support\Cast;
 
 /**
@@ -21,7 +22,7 @@ final class PageMoveWords
             'path_taken' => Cast::string(__('entries.move_path_taken', ['path' => $refused->path])),
             'page_scheduled' => Cast::string(__('entries.err_scheduled_later')),
             // the page under it that is locked, by its name
-            'subpage_scheduled' => ($refused->title !== '' ? '«'.$refused->title.'»: ' : '').Cast::string(__('entries.err_scheduled_later')),
+            'subpage_scheduled' => ScheduledSubPages::sentence($refused->title),
             default => Cast::string(__('entries.move_refused_'.$refused->reason)),
         };
     }

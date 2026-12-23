@@ -80,10 +80,12 @@ interface AiTranslatable
     public function lock(): void;
 
     /**
-     * Why no version of the item, an empty one included, may be written now (a lang key), or null. Read
-     * before the AI is called and again under the item's lock (lock()) before a version is written.
+     * Why the empty versions in $codes may not be written now (a sentence in the current locale), or null.
+     * Read before the AI is called and again under the item's lock (lock()) before a version is written.
+     *
+     * @param  list<string>  $codes
      */
-    public function writeRefusal(): ?string;
+    public function writeRefusal(array $codes): ?string;
 
     /**
      * Why the version in $to, which holds text, cannot be translated again now (a lang key), or null.

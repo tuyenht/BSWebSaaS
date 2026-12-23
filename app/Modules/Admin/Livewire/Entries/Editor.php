@@ -79,6 +79,7 @@ use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -3235,11 +3236,11 @@ final class Editor extends Component
         // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
         $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
         $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
-        // a scheduled entry this member may not publish is locked until its schedule is cancelled: the band says so,
-        // and the bar offers no save. Nothing to read for a member who may publish a post no workflow governs.
-        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value && ($workflow !== null || ! $this->mayPublish)
+        // a scheduled entry locked for this member (approved for later: for everyone) stays so until its schedule
+        // is cancelled: the band says why, and neither the bar, the leave dialog nor the builder offers a save
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value
             ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
-        $locked = $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) === 'scheduled_later';
+        $locked = $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) !== null;
         $buttonPanel = $this->buttonPanel($schemas);
         $this->readSeoAi();
 
@@ -3281,7 +3282,7 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $leave = $this->leaveWords($actions),
+            'leave' => $leave = $this->leaveWords($actions, $locked),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
@@ -3337,7 +3338,7 @@ final class Editor extends Component
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
             'statusPanel' => $this->statusPanel(),
-            'scheduleBand' => $this->scheduleBand($workflow, $row, $locked),
+            'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
             'changeBand' => $this->changeBand($workflow, $liveRow),
             'revisions' => $this->revisionPanel(),
         ]);
@@ -4645,29 +4646,33 @@ final class Editor extends Component
 
     /**
      * The leave dialog's sentence and its buttons, and which save it runs (the bar's save, or its
-     * main button when the bar has no other).
+     * main button when the bar has no other); none on an entry locked for this member ($locked).
      *
      * @param  array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}  $actions
-     * @return array{body: string, save: string, discard: string, method: string}
+     * @return array{body: string, save: string, discard: string, method: string|null}
      */
-    private function leaveWords(array $actions): array
+    private function leaveWords(array $actions, bool $locked): array
     {
         return [
             'body' => (string) __('entries.ed.leave_body', ['unit' => $this->unit()]),
             'save' => (string) __('entries.ed.leave_save'),
             'discard' => (string) __('entries.ed.leave_discard'),
-            'method' => $actions['secondary'] !== null ? 'save' : $actions['primaryAction'],
+            'method' => match (true) {
+                $locked => null,
+                $actions['secondary'] !== null => 'save',
+                default => $actions['primaryAction'],
+            },
         ];
     }
 
     /**
      * What the full-screen builder's frame says around the page (board 27): the website's address for its
      * heading, the context note (L1: what «Lưu & thu nhỏ» does to live content), the save it runs (the
-     * leave dialog's), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
+     * leave dialog's; none on a locked entry), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
      * no query), the frame's address, and the theme link for a member who may change the website's look.
      *
-     * @param  array{body: string, save: string, discard: string, method: string}  $leave
-     * @return array{host: string, address: string, note: string|null, live: bool, save: string, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     * @param  array{body: string, save: string, discard: string, method: string|null}  $leave
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string|null, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
@@ -5217,6 +5222,18 @@ final class Editor extends Component
             $this->shareWrite = $share;
             if ($held) {
                 return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody, $reparent, $filled);
+            }
+            // the page's link is part of the address the scheduled pages under it go live at: another link, or
+            // the first one in this language, waits for a member they are not locked for (ScheduledSubPages)
+            $below = $this->type === 'page' ? app(ScheduledSubPages::class)->heldBy($entry, $this->user(), [$this->locale => $this->slug]) : null;
+            if ($below !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+                $this->addError('slug', ScheduledSubPages::sentence($below));
+
+                return null;
             }
             // not held back: no change is open (one put on the website in another tab is gone from the bar too)
             $this->changeSeen = null;
@@ -5878,7 +5895,8 @@ final class Editor extends Component
      * The band of a scheduled entry (board 07): when it goes live, and «Hủy hẹn giờ» with the question the list
      * asks first. Only for a member who may publish it, where no approval workflow governs it; under one, for
      * a post approved for later, to a member who could approve it again (it goes back to waiting at its stage).
-     * For a member the entry is locked for ($locked): when it goes live, and why it cannot be edited; no button.
+     * On an entry locked for the member ($locked): when it goes live and why it cannot be edited, the button still
+     * only for a member who may cancel; the others are told whom to ask.
      *
      * @return array{head: string, sub: string, ask: array{title: string, text: string, confirm: string, cancel: string}|null}|null
      */
@@ -5887,32 +5905,29 @@ final class Editor extends Component
         if ($this->ulid === null || $this->status !== EntryStatus::Scheduled->value) {
             return null;
         }
-        if ($locked) {
-            $step = '';
-        } elseif ($workflow === null) {
-            if (! $this->mayPublish) {
-                return null;
-            }
+        if ($workflow === null) {
+            $mayCancel = $this->mayPublish;
             $step = Cast::string(__('entries.status_draft'));
         } else {
             $later = app(ApproveEntryForLater::class);
-            if (! $entry instanceof Entry || ! $later->mayCancel($entry, $this->user(), $workflow)) {
-                return null;
-            }
-            $step = $later->stepAfterCancel($entry, $workflow);
+            $mayCancel = $entry instanceof Entry && $later->mayCancel($entry, $this->user(), $workflow);
+            $step = $mayCancel ? $later->stepAfterCancel($entry, $workflow) : '';
+        }
+        if (! $mayCancel && ! $locked) {
+            return null;
         }
         $at = preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/', $this->scheduleLoaded, $m) === 1 ? $m : null;
         $time = $at !== null ? $at[4].':'.$at[5] : '';
         $date = $at !== null ? $at[3].'/'.$at[2].'/'.$at[1] : '';
         $unit = $this->unit();
         $head = Cast::string(__('entries.ed.sched_band', ['unit' => Str::ucfirst($unit), 'time' => $at !== null ? $time.' '.$date : __('entries.ed.sched_when_set')]));
-        if ($locked) {
+        if (! $mayCancel) {
             return ['head' => $head, 'sub' => Cast::string(__('entries.err_scheduled_later')), 'ask' => null];
         }
 
         return [
             'head' => $head,
-            'sub' => Cast::string(__('entries.ed.sched_band_sub', ['unit' => $unit, 'step' => $step])),
+            'sub' => ($locked ? Cast::string(__('entries.err_approved_later')).' ' : '').Cast::string(__('entries.ed.sched_band_sub', ['unit' => $unit, 'step' => $step])),
             'ask' => [
                 'title' => Cast::string(__('entries.unsched_title')),
                 'text' => Cast::string(__('entries.unsched_text', ['noun' => $unit, 'time' => $time, 'date' => $date, 'step' => $step])),

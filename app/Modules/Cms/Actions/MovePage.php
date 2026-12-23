@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -72,6 +73,7 @@ final readonly class MovePage
         private CurrentSite $site,
         private SaveEntryDraft $changes,
         private SiteLocale $locales,
+        private ScheduledSubPages $scheduledSubPages,
     ) {}
 
     /**
@@ -299,8 +301,8 @@ final readonly class MovePage
      * queries however many there are (up to PageRules::WALK_SIZE, under the site's tree lock): a page
      * files under no category, so no approval workflow governs it (EntryWorkflowResolver); one pending
      * change on any live one holds the move back; and the right to publish is asked once per author
-     * among them, the only thing about a page that right turns on (`entries.edit.own`). Scheduled ones
-     * approved for later are asked apart from the rest: nobody writes to those.
+     * among them, the only thing about a page that right turns on (`entries.edit.own`). The scheduled ones
+     * are judged where every write of a page's link judges them (ScheduledSubPages).
      *
      * @param  list<int>  $branch  the pages under it (PageRules::subPageIds()), their rows locked
      *
@@ -335,13 +337,9 @@ final readonly class MovePage
                 throw new PageMoveRejectedException('subpage_held');
             }
         }
-        $locked = [];
-        foreach ($scheduled as $sub) {
-            $key = ($sub->author_id ?? 0).($sub->approvedForLater() ? ':approved' : '');
-            $locked[$key] ??= $this->changes->scheduleLock($sub, $user) !== null;
-            if ($locked[$key]) {
-                throw new PageMoveRejectedException('subpage_scheduled', title: Cast::string($sub->translationFor($this->locales->default())?->title));
-            }
+        $held = $this->scheduledSubPages->firstLocked($scheduled, $user);
+        if ($held !== null) {
+            throw new PageMoveRejectedException('subpage_scheduled', title: $held);
         }
     }
 

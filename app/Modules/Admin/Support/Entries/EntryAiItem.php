@@ -20,6 +20,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -122,13 +123,21 @@ final readonly class EntryAiItem implements AiTranslatable
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');
     }
 
-    public function writeRefusal(): ?string
+    public function writeRefusal(array $codes): ?string
     {
-        // a scheduled post goes live in every language it holds: a new one is a write to it like any other
         $entry = Entry::withTrashed()->find($this->entry->id);
-        $lock = $this->actor !== null && $entry instanceof Entry ? app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor) : null;
+        if ($this->actor === null || ! $entry instanceof Entry) {
+            return null;
+        }
+        // a scheduled post goes live in every language it holds: a new one is a write to it like any other
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor);
+        if ($lock !== null) {
+            return Cast::string(__('entries.err_'.$lock));
+        }
+        // a first version makes the page's link in that language, part of the address of the pages under it
+        $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, array_fill_keys($codes, null));
 
-        return $lock === null ? null : 'entries.err_'.$lock;
+        return $below === null ? null : ScheduledSubPages::sentence($below);
     }
 
     public function replaceRefusal(string $to): ?string

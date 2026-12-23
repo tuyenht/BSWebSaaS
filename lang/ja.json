@@ -4626,6 +4626,8 @@
     "entries.revision_err_entry_trashed": "このコンテンツはゴミ箱にあります。先にゴミ箱から復元してから、バージョンを復元してください。",
     "entries.revision_err_approved_later": "承認済み・公開予約中のため、公開まで編集できません。修正するには先に「予約を取り消す」を押してください。",
     "entries.revision_err_scheduled_later": "公開予約中のため、公開まで編集できません。修正するには、公開権限のある人に先に「予約を取り消す」を押してもらってください。",
+    "entries.revision_err_subpage_scheduled": "公開予約中のため、公開まで編集できません。修正するには、公開権限のある人に先に「予約を取り消す」を押してもらってください。",
+    "entries.change_err_subpage_scheduled": "公開予約中のため、公開まで編集できません。修正するには、公開権限のある人に先に「予約を取り消す」を押してもらってください。",
     "entries.rev.btn": "バージョン履歴",
     "entries.rev.btn_loc": "バージョン履歴 · :code",
     "entries.rev.region": "バージョン履歴",

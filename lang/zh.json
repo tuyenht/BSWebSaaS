@@ -4626,6 +4626,8 @@
     "entries.revision_err_entry_trashed": "此内容在回收站中。请先从回收站恢复，再恢复版本。",
     "entries.revision_err_approved_later": "已批准并定时发布 — 发布前锁定，不能编辑。如需修改，请先点击“取消定时”。",
     "entries.revision_err_scheduled_later": "已定时发布 — 发布前锁定，不能编辑。如需修改，请先让有发布权限的人点击“取消定时”。",
+    "entries.revision_err_subpage_scheduled": "已定时发布 — 发布前锁定，不能编辑。如需修改，请先让有发布权限的人点击“取消定时”。",
+    "entries.change_err_subpage_scheduled": "已定时发布 — 发布前锁定，不能编辑。如需修改，请先让有发布权限的人点击“取消定时”。",
     "entries.rev.btn": "版本历史",
     "entries.rev.btn_loc": "版本历史 · :code",
     "entries.rev.region": "版本历史",

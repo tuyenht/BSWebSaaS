@@ -431,6 +431,11 @@ trait EditsPendingChange
             try {
                 app(ApplyEntryDraft::class)->handle($entry, $this->user(), $this->changeSeen);
             } catch (EntryDraftRejectedException $refused) {
+                if ($refused->reason === 'subpage_scheduled') {
+                    $this->addError('slug', $refused->userMessage());
+
+                    return;
+                }
                 $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
                 return;

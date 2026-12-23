@@ -612,3 +612,19 @@ it('finds a document by any part of its number, with or without the type word', 
             ->and(ldFound('15/2027'))->toBe([]);
     });
 });
+
+it('writes no facts onto a scheduled post for a member who may not publish it', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = ldPost(ldSection(), 'Quyết định hẹn giờ');
+        $post->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+        $publisher = User::factory()->create();
+        grantRole($publisher, 'ld-publisher', ['entries.view', 'entries.edit.any', 'entries.publish']);
+
+        expect(fn () => ldSave($post, ldData('01/QĐ'), ldEditor()))->toThrow(AuthorizationException::class, __('entries.err_scheduled_later'))
+            ->and(LegalDocumentDetail::query()->find($post->id))->toBeNull();
+
+        ldSave($post, ldData('01/QĐ'), $publisher->fresh());
+        expect(LegalDocumentDetail::query()->find($post->id)?->doc_number)->toBe('01/QĐ');
+    });
+});

@@ -134,7 +134,7 @@ final readonly class ProductAiItem implements AiTranslatable
         ProductSearchWords::lock($this->product->site_id, $this->product->id);
     }
 
-    public function writeRefusal(): ?string
+    public function writeRefusal(array $codes): ?string
     {
         return null;   // a product is never scheduled
     }

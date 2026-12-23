@@ -2,13 +2,18 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Cms\Actions\ApplyEntryDraft;
+use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\MovePage;
+use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Models\Entry;
@@ -17,7 +22,12 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -102,6 +112,18 @@ function sclEditor(User $member, Entry $entry): Testable
 function sclSentence(): string
 {
     return __('entries.err_scheduled_later');
+}
+
+/** The current website puts a page's address under its parent page's (`nested`), or not (`flat`). */
+function sclPageAddresses(string $pattern): void
+{
+    SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => $pattern]]);
+}
+
+/** The same sentence, naming the scheduled page it is about. */
+function sclNamed(string $slug): string
+{
+    return '«Bài '.$slug.'»: '.sclSentence();
 }
 
 it('puts a scheduled post live as it was scheduled, whatever its author without the right to publish sends meanwhile', function (): void {
@@ -361,5 +383,200 @@ it('leaves the schedule itself to those who may publish', function (): void {
         sclEditor($writer, $post)->call('unschedule');
         Livewire::actingAs($writer)->test(Index::class)->call('unschedule', (string) $post->ulid);
         expect(sclStored($post))->toBe($before);
+    });
+});
+
+describe('the link of a page above a scheduled one', function (): void {
+    it('is not changed from the list by a member who may not publish the page under it', function (string $under): void {
+        $writer = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $under): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $parent = $under === 'two levels down' ? sclDraft($writer, 'cong-ty', 'page', $page) : $page;
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $parent);
+            $before = sclStored($page);
+
+            Livewire::actingAs($writer)->test(Index::class)->call('saveSlug', $page->ulid, 'abc')
+                ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === sclNamed('doi-ngu'));
+            expect(sclStored($page))->toBe($before);
+
+            // its title is not part of an address
+            Livewire::actingAs($writer)->test(Index::class)->call('saveTitle', $page->ulid, 'Về chúng tôi');
+            expect($page->fresh()->translationFor('vi')?->title)->toBe('Về chúng tôi');
+
+            Livewire::actingAs($publisher)->test(Index::class)->call('saveSlug', $page->ulid, 'abc');
+            expect($page->fresh()->translationFor('vi')?->slug)->toBe('abc');
+        });
+    })->with(['its sub-page', 'two levels down']);
+
+    it('is changed freely where page addresses are not nested, or no page under it is scheduled', function (string $case): void {
+        $writer = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $case): void {
+            sclPageAddresses($case === 'flat' ? 'flat' : 'nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            $case === 'flat'
+                ? sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page)
+                : sclDraft($writer, 'doi-ngu', 'page', $page);
+            sclScheduled($writer, $publisher, 'noi-khac', 'page');
+
+            Livewire::actingAs($writer)->test(Index::class)->call('saveSlug', $page->ulid, 'abc');
+            sclEditor($writer, $page)->set('slug', 'xyz')->call('save')->assertHasNoErrors();
+            expect($page->fresh()->translationFor('vi')?->slug)->toBe('xyz');
+        });
+    })->with(['flat', 'a draft under it']);
+
+    it('is refused on the link field in the editor, everything typed kept', function (): void {
+        $writer = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page);
+            $before = sclStored($page);
+
+            $form = sclEditor($writer, $page)->set('title', 'Về chúng tôi')->set('slug', 'abc')->call('save')
+                ->assertHasErrors('slug')
+                ->assertSee(sclNamed('doi-ngu'))
+                ->assertSet('title', 'Về chúng tôi')
+                ->assertSet('slug', 'abc');
+            expect(sclStored($page))->toBe($before);
+
+            // the link put back: the rest is saved
+            $form->set('slug', 'gioi-thieu')->call('save')->assertHasNoErrors();
+            expect($page->fresh()->translationFor('vi')?->title)->toBe('Về chúng tôi');
+
+            sclEditor($publisher, $page)->set('slug', 'abc')->call('save')->assertHasNoErrors();
+            expect($page->fresh()->translationFor('vi')?->slug)->toBe('abc');
+        });
+    });
+
+    it('is not made in another language by a first version', function (): void {
+        $writer = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            app(SiteLanguages::class)->forget();
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page);
+            $before = sclStored($page);
+
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+                ->set('title', 'About us')->set('slug', 'about-us')->call('save')
+                ->assertHasErrors('slug')
+                ->assertSee(sclNamed('doi-ngu'))
+                ->assertSet('title', 'About us');
+            expect(sclStored($page))->toBe($before);
+
+            Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+                ->set('title', 'About us')->set('slug', 'about-us')->call('save')->assertHasNoErrors();
+            expect($page->fresh()->translationFor('en')?->slug)->toBe('about-us');
+        });
+    });
+
+    it('is not brought back by an earlier version', function (): void {
+        $writer = sclWriter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($writer, 'gioi-thieu', 'page');
+            app(RecordEntryRevision::class)->forLocale($page, $page->translationFor('vi'), RevisionKind::Edit, $writer);
+            $otherLink = EntryRevision::query()->where('entry_id', $page->id)->sole();
+            $page->translationFor('vi')?->update(['slug' => 've-chung-toi', 'title' => 'Về chúng tôi']);
+            app(RecordEntryRevision::class)->forLocale($page->fresh(), $page->fresh()->translationFor('vi'), RevisionKind::Edit, $writer);
+            $sameLink = EntryRevision::query()->where('entry_id', $page->id)->whereKeyNot($otherLink->id)->sole();
+            $page->translationFor('vi')?->update(['title' => 'Tiêu đề mới']);
+            sclScheduled($writer, $publisher, 'doi-ngu', 'page', $page);
+            $before = sclStored($page);
+
+            expect(fn () => app(RestoreEntryRevision::class)->handle($otherLink, $writer))
+                ->toThrow(fn (RevisionRestoreRejectedException $e) => expect([$e->reason, $e->userMessage()])->toBe(['subpage_scheduled', sclNamed('doi-ngu')]));
+            expect(sclStored($page))->toBe($before);
+
+            app(RestoreEntryRevision::class)->handle($sameLink, $writer);
+            expect($page->fresh()->translationFor('vi')?->title)->toBe('Về chúng tôi');
+
+            app(RestoreEntryRevision::class)->handle($otherLink, $publisher);
+            expect($page->fresh()->translationFor('vi')?->slug)->toBe('gioi-thieu');
+        });
+    });
+
+    it('goes into the pending change of a live page, which is put on the website only by a member the page under it is not locked for', function (): void {
+        $owner = sclMember(['entries.view', 'entries.edit.own', 'entries.publish']);
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($owner, $publisher): void {
+            sclPageAddresses('nested');
+            $page = sclDraft($owner, 'gioi-thieu', 'page');
+            app(PublishEntry::class)->handle($page, 'vi', $publisher);
+            sclScheduled(null, $publisher, 'doi-ngu', 'page', $page);
+            $change = app(SaveEntryDraft::class)->handle($page->fresh(), $owner, 'vi', ['slug' => 'abc']);
+            $before = sclStored($page);
+
+            expect(fn () => app(ApplyEntryDraft::class)->handle($page->fresh(), $owner, $change->version()))
+                ->toThrow(fn (EntryDraftRejectedException $e) => expect([$e->reason, $e->userMessage()])->toBe(['subpage_scheduled', sclNamed('doi-ngu')]));
+            expect(sclStored($page))->toBe($before)
+                ->and($change->fresh())->not->toBeNull();
+
+            app(ApplyEntryDraft::class)->handle($page->fresh(), $publisher, $change->version());
+            expect($page->fresh()->translationFor('vi')?->slug)->toBe('abc');
+        });
+    });
+});
+
+it('offers no save in the leave dialog and the builder while the entry is locked for the member', function (): void {
+    $writer = sclWriter();
+    $publisher = sclPublisher();
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+        $page = sclScheduled($writer, $publisher, 'hen-gio', 'page');
+
+        sclEditor($writer, $page)
+            ->assertViewHas('leave', fn (array $leave): bool => $leave['method'] === null)
+            ->assertViewHas('builder', fn (array $builder): bool => $builder['save'] === null)
+            ->assertSeeHtml('data-unsaved-nosave')
+            ->assertSeeHtml('data-pb-save=""')
+            ->assertDontSeeHtml('saveShrink()');
+        sclEditor($publisher, $page)
+            ->assertViewHas('leave', fn (array $leave): bool => $leave['method'] === 'save')
+            ->assertDontSeeHtml('data-unsaved-nosave')
+            ->assertSeeHtml('data-pb-save="save"')
+            ->assertSeeHtml('saveShrink()');
+    });
+});
+
+it('lets a workflow switched on later take a scheduled post back to review, never live, its text as it was', function (): void {
+    $writer = sclMember(['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit']);
+    $publisher = sclPublisher();
+
+    $post = app(Tenancy::class)->enter(1, function () use ($writer, $publisher): Entry {
+        $post = sclScheduled($writer, $publisher, 'khuyen-mai');
+        ContentSection::query()->create([
+            'key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $post->primaryCategory()?->id,
+            'permission_prefix' => 'entries', 'sort_order' => 1,
+        ]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $versions = sclStored($post)['versions'];
+
+        app(ApplyEntryWorkflowTransition::class)->handle($post->fresh(), 'vi', $writer, 'submit');
+        expect($post->fresh()->status)->toBe('pending')
+            ->and(array_map(fn (array $v): array => [$v['title'], $v['slug'], $v['body']], sclStored($post)['versions']))
+            ->toBe(array_map(fn (array $v): array => [$v['title'], $v['slug'], $v['body']], $versions));
+
+        return $post;
+    });
+
+    $this->travel(2)->days();
+    $this->artisan('entries:publish-due')->assertSuccessful();
+    app(Tenancy::class)->enter(1, function () use ($post): void {
+        expect($post->fresh()->status)->toBe('pending')
+            ->and(SiteRoute::query()->where('entry_id', $post->id)->exists())->toBeFalse();
     });
 });

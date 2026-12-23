@@ -57,6 +57,7 @@ use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
@@ -1064,6 +1065,13 @@ final class Index extends Component
             return;
         }
         if ($slug === $translation->slug || ! $this->passesContentRule('slug', $slug)) {
+            return;
+        }
+        // the page's link is part of the address the scheduled pages under it go live at
+        $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actingUser(), [$locale => $slug]);
+        if ($below !== null) {
+            $this->fieldError(ScheduledSubPages::sentence($below));
+
             return;
         }
 

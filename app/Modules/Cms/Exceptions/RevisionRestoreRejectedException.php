@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Exceptions;
 
+use App\Modules\Cms\Support\ScheduledSubPages;
 use DomainException;
 
 /**
@@ -21,14 +22,16 @@ use DomainException;
  *  - approved_later: the post is approved to go live later as it was approved; «Hủy hẹn giờ» first.
  *  - scheduled_later: the entry is scheduled and the person may not publish it; someone who may
  *    presses «Hủy hẹn giờ» first.
+ *  - subpage_scheduled: the version changes the page's link, and a scheduled page under it ($title), which
+ *    the person may not publish, would go live at another address.
  *  - change_pending: the live entry's pending change, which the restore would go into, was sent
  *    for review; it is the reviewer's to return first.
  */
 final class RevisionRestoreRejectedException extends DomainException
 {
-    public const array REASONS = ['slug_taken', 'subpage_path_taken', 'locale_disabled', 'snapshot_incompatible', 'entry_trashed', 'approved_later', 'scheduled_later', 'change_pending'];
+    public const array REASONS = ['slug_taken', 'subpage_path_taken', 'locale_disabled', 'snapshot_incompatible', 'entry_trashed', 'approved_later', 'scheduled_later', 'subpage_scheduled', 'change_pending'];
 
-    public function __construct(public readonly string $reason, public readonly string $path = '')
+    public function __construct(public readonly string $reason, public readonly string $path = '', public readonly string $title = '')
     {
         parent::__construct($reason);
     }
@@ -36,6 +39,8 @@ final class RevisionRestoreRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __('entries.revision_err_'.$this->reason, ['path' => $this->path]);
+        return $this->reason === 'subpage_scheduled'
+            ? ScheduledSubPages::sentence($this->title)
+            : __('entries.revision_err_'.$this->reason, ['path' => $this->path]);
     }
 }
