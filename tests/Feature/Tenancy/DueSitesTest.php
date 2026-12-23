@@ -52,7 +52,7 @@ it('visits no website that has nothing due', function (string $command): void {
 
     $entered = 0;
     DB::listen(function (QueryExecuted $query) use (&$entered): void {
-        $entered += (int) str_contains($query->sql, 'app.current_site_id');
+        $entered += (int) str_contains($query->sql, 'set_config(');
     });
     $this->artisan($command)->assertSuccessful();
 
