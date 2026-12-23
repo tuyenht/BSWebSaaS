@@ -155,9 +155,9 @@ final readonly class RollPeriod
     /**
      * What this pass did to the plan, or null when nothing was due. hold: why OpenRenewal holds its renewal
      * back for staff; why: why else its customer cannot pay (OwedRenewal), or, for KEPT and STUCK, why the
-     * promise was taken back on this pass.
+     * promise was taken back on this pass; untold: its customer's mail could not be queued.
      *
-     * @return array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null
+     * @return array{outcome: string, hold: string|null, unfit: bool, why: string|null, untold: bool}|null
      */
     public function handle(int $subscriptionId): ?array
     {
@@ -205,11 +205,9 @@ final readonly class RollPeriod
                 report($e);
             }
         }
-        if ($done['told'] !== null) {
-            $this->tell($done['told']);
-        }
+        $untold = $done['told'] !== null && ! $this->tell($done['told']);
 
-        return $done['result'];
+        return $done['result'] === null ? null : [...$done['result'], 'untold' => $untold];
     }
 
     /**
@@ -311,7 +309,7 @@ final readonly class RollPeriod
         }
 
         return Cast::bool($row->staff_time_over)
-            ? self::done(self::EXPIRED, dropped: $this->end($locks, $subscription, Cast::string($row->ends_unpaid_at)))
+            ? self::done(self::EXPIRED, dropped: $this->end($locks, $subscription, Cast::string($row->ends_unpaid_at), Cast::string($row->ending_reminded_at)))
             : self::done(null);
     }
 
@@ -443,14 +441,16 @@ final readonly class RollPeriod
     /**
      * After the commit: the mail queued, then, when it gives the notice of the day it names, that written down
      * for that very day (a promise changed meanwhile is left alone). Either failing is reported and leaves
-     * ending_reminded_at NULL, so a later pass tells the customer again.
+     * ending_reminded_at NULL, so a later pass tells the customer again. Whether the mail was queued.
      *
      * @param  array{mail: PlanPastDue|PlanEnding, to: string, id: int, day: string, notice: bool}  $told
      */
-    private function tell(array $told): void
+    private function tell(array $told): bool
     {
+        $queued = false;
         try {
             Notification::route('mail', $told['to'])->notify($told['mail']);
+            $queued = true;
             if ($told['notice']) {
                 DB::update(<<<'SQL'
                     update subscriptions set ending_reminded_at = now(), updated_at = now()
@@ -460,6 +460,8 @@ final readonly class RollPeriod
         } catch (Throwable $e) {
             report($e);
         }
+
+        return $queued;
     }
 
     /**
@@ -552,13 +554,13 @@ final readonly class RollPeriod
     }
 
     /**
-     * Stopped at its period end, or (with $promised, the day it was promised) ended unpaid after that day: the
-     * subscription cancelled, or expired, with what still waits on it, the website back on its customer's
+     * Stopped at its period end, or (with $promised, the day it was promised, and $toldAt, when the mail that
+     * gave the notice of that day was queued) ended unpaid after that day: the subscription cancelled, or expired, with what still waits on it, the website back on its customer's
      * plan. The references of the checkouts cancelled, for the gateway after the commit.
      *
      * @return list<string>
      */
-    private function end(BillingLocks $locks, stdClass $subscription, ?string $promised = null): array
+    private function end(BillingLocks $locks, stdClass $subscription, ?string $promised = null, ?string $toldAt = null): array
     {
         $subscriptionId = Cast::int($subscription->id);
         $siteId = Cast::int($subscription->site_id);
@@ -593,7 +595,7 @@ final readonly class RollPeriod
         Catalog::audit(null, $promised === null ? 'billing.subscription.ended' : 'billing.subscription.expired_unpaid', [
             'subscription' => Cast::string($subscription->ulid), 'site' => $siteId, 'checkouts_cancelled' => $dropped, 'sets_retired' => $retired,
             'trial' => $trial['trial'] ?? null, 'claim' => $trial['claim'] ?? null,
-            ...($promised === null ? [] : ['promised' => $promised]),
+            ...($promised === null ? [] : ['promised' => $promised, 'told_at' => $toldAt]),
         ]);
 
         return $dropped;

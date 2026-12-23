@@ -9,10 +9,12 @@ use App\Modules\Billing\Exceptions\NoYearlyFigure;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
 use App\Modules\Billing\Exceptions\RenewalSkipped;
 use App\Modules\Billing\Support\BillingLocks;
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\HeldPeriod;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\OwedRenewal;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\RenewalCheckouts;
@@ -224,8 +226,30 @@ final readonly class OpenRenewal
             CheckoutCancellation::cancel($locks, null, $checkout, null, 'billing.checkout.replaced');
             $replaced[] = Cast::string($checkout->ulid);
         }
+        self::takeBackDay($subscriptionId);
 
         return ['purpose' => 'renew', 'subscription' => $subscriptionId, 'cycle' => $period->cycle, 'replaced' => $replaced, 'set' => null];
+    }
+
+    /**
+     * Under the subscription's lock: a past due plan's customer was told a day together with the order to pay by
+     * then; with that order gone and another one opened, the day is taken back, and the period roll promises one
+     * again by a mail that names the new order (RollPeriod).
+     */
+    private static function takeBackDay(int $subscriptionId): void
+    {
+        $told = DB::selectOne(<<<'SQL'
+            update subscriptions s set ends_unpaid_at = null, ending_reminded_at = null, updated_at = now()
+            from (select id, ends_unpaid_at from subscriptions where id = ?) was
+            where s.id = was.id and s.status = 'past_due' and s.ends_unpaid_at is not null
+            returning s.ulid, s.site_id, was.ends_unpaid_at as promised
+            SQL, [$subscriptionId]);
+        if ($told instanceof stdClass) {
+            Catalog::audit(null, 'billing.subscription.end_withdrawn', [
+                'subscription' => Cast::string($told->ulid), 'site' => Cast::int($told->site_id),
+                'promised' => Cast::string($told->promised), 'reason' => OwedRenewal::ORDER_REPLACED,
+            ]);
+        }
     }
 
     /**

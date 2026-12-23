@@ -55,6 +55,7 @@ final class RollPeriods extends Command
         $counts = [RollPeriod::RENEWED => 0, RollPeriod::ENDED => 0, RollPeriod::PAST_DUE => 0, RollPeriod::STUCK => 0,
             RollPeriod::PROMISED => 0, RollPeriod::REMINDED => 0, RollPeriod::EXPIRED => 0, RollPeriod::KEPT => 0];
         $failed = 0;
+        $untold = 0;
         do {
             $rows = DB::select(sprintf(<<<'SQL'
                 select s.id, s.ulid, s.current_period_end from subscriptions s
@@ -83,18 +84,19 @@ final class RollPeriods extends Command
                     continue;
                 }
                 $counts[$done['outcome']]++;
+                $untold += $done['untold'] ? 1 : 0;
                 $this->tell($ulid, $done);
             }
         } while (count($rows) === $page);
 
         $this->info("Renewed {$counts[RollPeriod::RENEWED]} plan(s); ended {$counts[RollPeriod::ENDED]}; {$counts[RollPeriod::EXPIRED]} ended unpaid; {$counts[RollPeriod::PAST_DUE]} past due; "
             ."{$counts[RollPeriod::PROMISED]} promised a day later; {$counts[RollPeriod::REMINDED]} reminded; {$counts[RollPeriod::KEPT]} kept past their day; "
-            ."{$counts[RollPeriod::STUCK]} with a paid renewal staff must settle; {$failed} failed.");
+            ."{$counts[RollPeriod::STUCK]} with a paid renewal staff must settle; {$untold} mail(s) not queued; {$failed} failed.");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
 
-    /** @param  array{outcome: string, hold: string|null, unfit: bool, why: string|null}  $done */
+    /** @param  array{outcome: string, hold: string|null, unfit: bool, why: string|null, untold: bool}  $done */
     private function tell(string $ulid, array $done): void
     {
         match ($done['outcome']) {
@@ -115,6 +117,9 @@ final class RollPeriods extends Command
             $state = in_array($done['outcome'], [RollPeriod::KEPT, RollPeriod::STUCK], true) ? 'not ended, the day promised taken back' : 'past due with no day promised';
             Log::warning("billing: an unpaid plan is {$state}", ['subscription' => $ulid, 'reason' => $done['why']]);
             $this->warn("Subscription {$ulid}: {$state} ({$done['why']}): ".OwedRenewal::text($done['why']));
+        }
+        if ($done['untold']) {
+            $this->warn("Subscription {$ulid}: that mail could not be queued; a later pass tells its customer the day, and the plan does not end before.");
         }
         if ($done['unfit']) {
             Log::warning('billing: a paid renewal no longer fits its plan', ['subscription' => $ulid]);

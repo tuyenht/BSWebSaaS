@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\CancelSubscription;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\ExpireBilling;
@@ -352,6 +353,7 @@ it('keeps the plan on day 13, reminds once three days before the day, and ends t
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(0)
         ->and($meta)->toMatchArray(['subscription' => $ended->ulid, 'checkouts_cancelled' => [$order->ulid]])
         ->and(strtotime($meta['promised']))->toBe($promised)
+        ->and(strtotime($meta['told_at']))->toBeLessThanOrEqual($promised - RollPeriod::NOTICE_DAYS * 86400)
         ->and(app(CurrentSite::class)->hasId())->toBeFalse();
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
     Notification::assertSentOnDemandTimes(PlanEnding::class, 1);
@@ -434,7 +436,7 @@ function ureBlocks(): array
             });
         },
         OwedRenewal::CHECKOUT_OFF => fn (int $sub) => ureCheckout(false),
-        OwedRenewal::ACCOUNT_MISSING => fn (int $sub) => DB::table('platform_settings')->where('group_name', 'billing')->where('key', TransferAccount::KEY)->delete(),
+        OwedRenewal::TRANSFER_ACCOUNT_MISSING => fn (int $sub) => DB::table('platform_settings')->where('group_name', 'billing')->where('key', TransferAccount::KEY)->delete(),
         OwedRenewal::NO_ORDER => fn (int $sub) => DB::update("update billing_checkouts set status = 'cancelled' where subscription_id = ?", [$sub]),
         OwedRenewal::TRANSFER_WAITING => fn (int $sub) => DB::table('billing_attention_items')->insert([
             'ulid' => (string) Str::ulid(), 'checkout_id' => ureOrder($sub)->id, 'kind' => 'transfer', 'gateway' => 'self', 'received_vnd' => 1_000, 'bank_ref' => 'FTUREWAIT',
@@ -472,7 +474,7 @@ it('takes the promise back, once, when its day comes and the customer cannot pay
         ->and(strtotime($meta['promised']))->toBe($day);
     Notification::assertSentOnDemandTimes(PlanEnding::class, 0);
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
-})->with([RenewalHeldBack::NO_YEARLY_FIGURE, OwedRenewal::CHECKOUT_OFF, OwedRenewal::ACCOUNT_MISSING, OwedRenewal::NO_ORDER, OwedRenewal::TRANSFER_WAITING, OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
+})->with([RenewalHeldBack::NO_YEARLY_FIGURE, OwedRenewal::CHECKOUT_OFF, OwedRenewal::TRANSFER_ACCOUNT_MISSING, OwedRenewal::NO_ORDER, OwedRenewal::TRANSFER_WAITING, OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
 
 it('takes the promise back when the customer cannot pay any more in the days staff have after the day told', function (): void {
     $sub = ureLapsed();
@@ -526,6 +528,48 @@ it('promises a new day, at least three days ahead and told by a new mail, once c
     ureCheckout(true);
     ureEndsAfterItsNewDay($sub);
 });
+
+it('takes the told day back when its renewal order is replaced, and promises a new one by a mail that names the new order', function (): void {
+    $sub = ureLapsed();
+    ureRoll();
+    $old = ureOrder($sub);
+    ureAge($sub, '11 days');
+    ureRoll();
+    expect(ureIs($sub, 'ending_reminded_at is not null'))->toBeTrue();
+
+    app(CancelCheckout::class)->handle(ureStaff(), $old->ulid);
+    expect(Artisan::call('billing:renew'))->toBe(0);
+    $new = ureOrder($sub);
+    expect($new->code)->not->toBe($old->code)
+        ->and(ureIs($sub, "status = 'past_due' and ends_unpaid_at is null and ending_reminded_at is null"))->toBeTrue()
+        ->and(ureMeta('billing.subscription.end_withdrawn'))->toMatchArray(['subscription' => ureSub($sub)->ulid, 'reason' => 'order_replaced']);
+
+    ureRoll();
+    $mails = ureMails(PlanPastDue::class);
+    expect($mails)->toHaveCount(2)
+        ->and($mails[1][1])->toContain($new->code)->toContain(ureDay($sub));
+
+    // another pass that opens nothing leaves the day alone
+    $day = ureSub($sub)->ends_unpaid_at;
+    Artisan::call('billing:renew');
+    expect(ureSub($sub)->ends_unpaid_at)->toBe($day);
+});
+
+it('names on every renewal pass a plan that runs past due with no day promised, with what staff must put right', function (string $why): void {
+    $sub = $why === OwedRenewal::ZERO_TOTAL ? ureRunning() : ureLapsed();
+    if ($why === OwedRenewal::ZERO_TOTAL) {
+        ureAge($sub, '5 days 1 minute');
+        ureRenewsForNothing($sub);
+    } else {
+        DB::connection('pgsql_admin')->table('billing_accounts')->update(['invoice_email' => 'a..b@anvinh.test']);
+    }
+    ureRoll();
+
+    foreach ([1, 2] as $pass) {
+        expect(Artisan::call('billing:renew'))->toBe(0);
+        expect(Artisan::output())->toContain('Subscription '.ureSub($sub)->ulid.": past due with no day promised ({$why})")->toContain('1 held back for staff');
+    }
+})->with([OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
 
 it('takes the promise back, once, when a paid renewal no longer fits the plan, and promises a new day once staff settled it and an order waits again', function (): void {
     $staff = ureStaff();
@@ -713,7 +757,7 @@ it('tells again on the next pass a promise three days ahead whose mail could not
     $sub = ureLapsed();
     ureAge($sub, '20 days');
     $down = ureQueueDown();
-    ureRoll();
+    expect(ureRoll())->toContain('that mail could not be queued')->toContain('1 mail(s) not queued');
     expect(ureIs($sub, "status = 'past_due' and ends_unpaid_at > now() + interval '2 days' and ending_reminded_at is null"))->toBeTrue();
 
     ureAge($sub, '30 days');                                                     // long after that day and staff's days
