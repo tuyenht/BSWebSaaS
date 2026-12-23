@@ -45,7 +45,7 @@ final class PassedFirstStep
         }
 
         $age = now()->getTimestamp() - Cast::int($step['since'] ?? null);
-        $user = ($step['host'] ?? null) === request()->getHost() && $age < Cast::int(config('auth.second_step_timeout'))
+        $user = ($step['host'] ?? null) === request()->getHost() && $age < Cast::int(config('auth.second_step_timeout', 900))
             ? User::find(Cast::int($step['user_id'] ?? null))
             : null;
         if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($step['password'] ?? null))) {
