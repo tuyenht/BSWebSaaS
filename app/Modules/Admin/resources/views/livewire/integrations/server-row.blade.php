@@ -6,7 +6,7 @@
     $state = $serverSide ? __('admin.int.off') : __('admin.int.on');
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $serverSide, 'border-border bg-surface' => ! $serverSide])
-     x-data="{ me: 't-server' }" wire:key="int-tool-server">
+     x-data="{ me: 't-server' }" wire:key="int-tool-server" data-int-tool="server" @if ($paused && $serverSide) data-held @endif>
     <div class="flex items-start gap-3">
         <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg bg-success-soft text-success-text">
             <x-bs-admin::icon name="ri-server" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -19,7 +19,7 @@
                     <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                 </button>
                 <span class="{{ $badge }} bg-success-soft text-success-text" title="{{ __('admin.int.rec_title') }}"><x-bs-admin::icon name="ri-star-fill" class="{{ $small }}" />{{ __('admin.int.rec_badge') }}</span>
-                @if ($serverSide)
+                @if ($serverSide && ! $paused)
                     <span class="{{ $badge }} bg-info-soft text-primary-text" title="{{ __('admin.int.server_badge_title') }}"><x-bs-admin::icon name="ri-server" class="{{ $small }}" />{{ __('admin.int.server_badge') }}</span>
                 @endif
                 <span class="{{ $badge }} bg-warning-soft text-warning-text" title="{{ __('admin.int.consent_badge_title') }}"><x-bs-admin::icon name="ri-shield-user" class="{{ $small }}" />{{ __('admin.int.consent_badge') }}</span>
@@ -33,7 +33,12 @@
         <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $serverSide ? 'true' : 'false' }}" wire:click="toggleServerSide"
                 aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
     </div>
-    @if ($serverSide)
+    @if ($serverSide && $paused)
+        <div class="mt-3 flex flex-col items-start gap-2.5 border-t border-dashed border-border pt-3">
+            @include('admin::livewire.integrations.paused-chip')
+            @include('admin::livewire.integrations.paused-status')
+        </div>
+    @elseif ($serverSide)
         <div class="mt-3 border-t border-dashed border-border pt-3">
             <div class="flex items-start gap-2 rounded-lg border border-success-text/20 bg-success-soft px-3 py-2.5 text-caption leading-normal text-success-text">
                 <x-bs-admin::icon name="ri-checkbox-circle-fill" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))] shrink-0 mt-0.5" />

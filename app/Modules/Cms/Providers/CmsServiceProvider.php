@@ -30,12 +30,14 @@ use App\Modules\Cms\Listeners\KeepCustomRolesWithinCategoryScope;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Navigation\MenuTargets;
 use App\Modules\Cms\Navigation\SpecialLinks;
 use App\Modules\Cms\Observers\ContentBlockObserver;
+use App\Modules\Cms\Observers\EntryBytesObserver;
 use App\Modules\Cms\Observers\EntryCountsObserver;
 use App\Modules\Cms\Observers\EntryObserver;
 use App\Modules\Cms\Observers\EntryTranslationCountsObserver;
@@ -52,6 +54,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryBytesReconciler;
 use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
@@ -98,6 +101,8 @@ final class CmsServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryItemCounts::class);
         // The page and post totals of "Tổng quan", recounted nightly by counters:reconcile.
         $this->app->tag([EntryCountsReconciler::class], CounterReconciler::TAG);
+        // What the pages and posts take of the plan's storage, recounted nightly too.
+        $this->app->tag([EntryBytesReconciler::class], CounterReconciler::TAG);
         $this->app->scoped(CategoryPublicCounts::class);
 
         // The blocks of the slots around posts, lists and products: reads the request's settings memo
@@ -161,6 +166,10 @@ final class CmsServiceProvider extends ServiceProvider
         Entry::observe(EntryCountsObserver::class);
         // ... and a language going live or off, which moves an entry on or off the website.
         EntryTranslation::observe(EntryTranslationCountsObserver::class);
+        // What the website's pages and posts take of its storage (EntryBytes), in the same transaction.
+        Entry::observe(EntryBytesObserver::class);
+        EntryTranslation::observe(EntryBytesObserver::class);
+        LegalDocumentDetail::observe(EntryBytesObserver::class);
         // A file deleted for good is no entry's cover any more (its id, and a value left beside it in meta). Registered
         // here, before MediaServiceProvider's observer drops the usage rows that find those entries.
         // Media never depends on Cms: Cms listens.
