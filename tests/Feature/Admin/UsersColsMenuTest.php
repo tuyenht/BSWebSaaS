@@ -61,6 +61,14 @@ function colsStored(User $user): array
     return json_decode((string) $raw, true)['lists'][Index::PREFS] ?? [];
 }
 
+/** The text of the first row's card line: the one the narrow forms draw instead of the columns. */
+function colsCardLine(string $html): string
+{
+    preg_match('/<p class="list-line m-0">(.*?)<\/p>/s', $html, $line);
+
+    return strip_tags($line[1] ?? '');
+}
+
 it('shows every column of both tabs by default', function (): void {
     colsPage(colsActor(), fn (Testable $page) => $page
         ->assertSet('memberCols', Index::MEMBER_COLS)
@@ -79,9 +87,9 @@ it('saves what is hidden per person and per tab, and leaves the cards every fiel
     colsPage($owner, function (Testable $page) use ($owner): void {
         $page->set('memberCols', ['status'])
             ->assertSeeHtml('data-hide="email"')
-            // the card line is drawn whatever the table hides
-            ->assertSeeHtml('<p class="list-line m-0">')
-            ->assertSee('cols-owner@');
+            // the copy under the name is the one the table hides
+            ->assertSeeHtml('<p class="list-sub m-0" data-col="email">');
+        expect(colsCardLine($page->html()))->toContain('cols-owner@', __('admin.members.status_active'));
         expect(colsStored($owner))->toMatchArray(['cols' => ['status']])
             ->and(colsStored($owner))->not->toHaveKey('invite_cols');
 
@@ -89,7 +97,9 @@ it('saves what is hidden per person and per tab, and leaves the cards every fiel
             ->set('tab', 'loi-moi')
             ->assertSeeHtml('data-hide=""')
             ->set('inviteCols', ['by'])
-            ->assertSeeHtml('data-hide="roles sent"');
+            ->assertSeeHtml('data-hide="roles sent"')
+            ->assertSeeHtml('<p class="list-sub m-0" data-col="by">');
+        expect(trim(colsCardLine($page->html())))->not->toBe('');
         expect(colsStored($owner))->toMatchArray(['cols' => [], 'invite_cols' => ['by']]);
     });
 
@@ -154,13 +164,20 @@ it('refuses a member who may not manage members', function (): void {
 
 it('hides each column only from the table width', function (): void {
     $css = (string) file_get_contents(resource_path('css/admin-list.css'));
-    $at = strpos($css, "[data-hide~='email'] [data-col='email']");
+    $at = strpos($css, "[data-cols='people'][data-hide~='email'] [data-col='email']");
     expect($at)->not->toBeFalse();
+    // the block it stands in, then the one rule every selector below shares
     $before = substr($css, 0, (int) $at);
     expect(substr($before, (int) strrpos($before, '@container')))->toStartWith('@container list (width >= 56.25rem)');
+    expect(preg_match('/^([^{}]*)\{([^{}]*)\}/', substr($css, (int) $at), $rule))->toBe(1)
+        ->and(trim($rule[2]))->toBe('display: none;');
 
-    foreach (["[data-hide~='status'] .list-c-st", "[data-hide~='roles'] .list-c-f1", "[data-hide~='by'] [data-col='by']", "[data-hide~='sent'] .list-c-f2"] as $rule) {
-        expect($css)->toContain($rule);
+    foreach ([
+        "[data-cols='people'][data-hide~='email'] [data-col='email']", "[data-cols='people'][data-hide~='status'] .list-c-st",
+        "[data-cols='invites'][data-hide~='roles'] .list-c-f1", "[data-cols='invites'][data-hide~='by'] [data-col='by']",
+        "[data-cols='invites'][data-hide~='sent'] .list-c-f2",
+    ] as $selector) {
+        expect($rule[1])->toContain($selector);
     }
 });
 
