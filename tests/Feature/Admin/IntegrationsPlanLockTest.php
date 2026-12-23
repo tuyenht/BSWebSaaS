@@ -38,8 +38,8 @@ use Livewire\Livewire;
 
 const IPL_GA4 = 'G-8XY2AVML7Q';
 
-/** The statements opening the screen ran before it said anything about the plan, website 2's tools saved. */
-const IPL_PAGE_QUERIES = 21;
+/** The statements opening the screen runs, the plan's answer among them, website 2's tools saved. */
+const IPL_PAGE_QUERIES = 20;
 
 beforeEach(function (): void {
     truncateRbac();
@@ -55,6 +55,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    app(UpgradeInvitation::class)->set(false);
     // a plan change's history row holds its plans (ON DELETE RESTRICT)
     DB::connection('pgsql_admin')->statement('delete from tenant_history where from_plan_id is not null or to_plan_id is not null');
     deleteAllPlans();
@@ -512,6 +513,9 @@ it('marks every saved tool as paused on a plan without the tools and leaves them
         $board = $page->viewData('board');
         expect([$board['kb'], $board['cats'], $board['origins'], $board['marketingOn'], $board['hint']])->toBe([0, [], [], false, null]);
 
+        // asking is off while a marketing tool is saved: never the green «asks first»
+        $page->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
+
         // the ownership code is not tied to the plan
         $page->assertSee(__('admin.int.status_added'));
 
@@ -552,7 +556,6 @@ it('offers the higher plan to the owner while the platform invites upgrades, and
         Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->assertSeeHtml('data-state="plan-paused"')->assertSeeHtml('data-plan-ask')->assertDontSeeHtml('data-plan-lock-cta');
     });
-    app(UpgradeInvitation::class)->set(false);
 })->with([true, false]);
 
 it('changes nothing on the page of a plan with the tools, and reads the plan with the settings it opens with', function (): void {

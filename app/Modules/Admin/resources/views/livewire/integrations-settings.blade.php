@@ -76,7 +76,7 @@
             {{-- main column --}}
             <div class="flex min-w-0 flex-1 flex-col gap-4">
                 @if ($paused)
-                    {{-- board c-integrations-panel: the plan lacks the tools. Who is offered «Xem gói nâng cấp» is the rule of the other plan locks. --}}
+                    {{-- board c-integrations-panel: the plan lacks the tools. «Xem gói nâng cấp» for the owner while the platform invites upgrades, else a word to ask the owner: the rule of the trial strip on the leads screen. --}}
                     <x-bs-admin::alert color="warning" role="status" data-state="plan-paused">
                         <div class="flex flex-wrap items-start gap-x-3 gap-y-2">
                             <x-bs-admin::icon name="ri-lock-2" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
@@ -453,7 +453,8 @@
 
                 {{-- security checklist --}}
                 @php
-                    $consentOk = ! ($board['marketingOn'] && $consentMode === 'off');
+                    // paused tools count as none in $board, so on such a plan the consent mode alone decides (as the board draws it)
+                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn']);
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],

@@ -1029,11 +1029,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         config(['support.mailbox' => $mailboxWas]);
     }
     enableTrackingIntegrations(1);
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
-    file_put_contents($dir.'/integrations.html', $html);
-    DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
+    try {
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations.html', $html);
+    } finally {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
+    }
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
     // the owner sees it; then the same page «Chỉ xem» for the website's admin.
