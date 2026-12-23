@@ -24,9 +24,9 @@ use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
-use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
@@ -483,6 +483,7 @@ Route::prefix(config('admin.prefix', 'admin'))
         // activity.view sees the screen's own no-permission card, and the component asks again on every
         // later request. Its file (CSV) asks activity.view and "not a support session" itself.
         Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
+        Route::get('/activity/export', [AuditExportController::class, 'site'])->middleware('throttle:10,1')->name('admin.activity.export');
 
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');
