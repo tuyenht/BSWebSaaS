@@ -428,6 +428,52 @@ test('Ctrl/⌘K leaves the page builder alone while it covers the frame', async 
     part.destroy();
 });
 
+test('a download that ends after the cursor left the field opens nothing; the cursor coming back asks', async () => {
+    const { d, part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const step of ['focused', 'typed']) {
+        part.$refs.input.focus();
+        part[step]();
+        part.$refs.input.blur();
+        arrive();
+        await settled();
+        assert.deepEqual(seen, [], `${step}: nothing opens behind the member's back`);
+    }
+
+    part.$refs.input.focus();
+    part.focused();
+    arrive();
+    await settled();
+    assert.deepEqual(seen, [true]);
+
+    part.show();
+    assert.equal(d.activeElement.id, 'full');
+    part.typed();
+    arrive();
+    await settled();
+    assert.deepEqual(seen, [true, false], 'the phone search asks from its own field');
+    part.destroy();
+});
+
+test('the placeholder is the longest form that fits the field shown, the phone search\'s included', async () => {
+    const { w, d, part } = await bar();
+    w.HTMLCanvasElement.prototype.getContext = () => ({ measureText: (text) => ({ width: text.length * 10 }) });
+    part.full = ['Ví dụ: tên khách hàng, tên miền', 'Tìm kiếm…', 'Tìm…'];
+    const width = (id, value) => Object.defineProperty(d.getElementById(id), 'clientWidth', { value, configurable: true });
+    width('full', 120);
+    part.show();
+    assert.equal(d.getElementById('full').placeholder, 'Tìm kiếm…');
+    part.hide();
+    width('input', 400);
+    part.fit();
+    assert.equal(d.getElementById('input').placeholder, 'Ví dụ: tên khách hàng, tên miền');
+    part.destroy();
+});
+
 test('Tab out of the field closes the list', async () => {
     const { part } = await bar();
     part.drop = true;

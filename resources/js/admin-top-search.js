@@ -74,9 +74,9 @@ function bsTopSearch() {
             this.ctl?.destroy();
         },
 
-        // Pick the longest placeholder that fits the text area of the field.
+        // Pick the longest placeholder that fits the text area of the field shown (the bar's or the phone dialog's).
         fit() {
-            const input = this.$refs.input;
+            const input = this.open && this.$refs.full ? this.$refs.full : this.$refs.input;
             if (input.clientWidth < 1) {
                 return;
             }
@@ -109,11 +109,21 @@ function bsTopSearch() {
         },
 
         typed() {
-            this.quick().then((ctl) => ctl?.input());
+            this.ask();
         },
 
         focused() {
-            this.quick().then((ctl) => ctl?.input(true));
+            this.ask(true);
+        },
+
+        // The list opens only while the cursor is still in the box: the first time, the download may end after
+        // the member has clicked elsewhere (the words stay, and are asked when the cursor comes back).
+        ask(again = false) {
+            this.quick().then((ctl) => {
+                if ([this.$refs.input, this.$refs.full].includes(document.activeElement)) {
+                    ctl?.input(again);
+                }
+            });
         },
 
         key(e) {
