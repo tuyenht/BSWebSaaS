@@ -34,7 +34,7 @@ use Throwable;
  *   counted change). A change committed before that statement is in both figures, one committed
  *   after it adds itself on top of the correction: never lost, and an upload is never kept waiting
  *   by the recount. Only totals that differ are written, so a second run reports 0.
- *   One case waits for the next night: a total stored too low when a deletion commits between that
+ *   One case waits for the website's next turn: a total stored too low when a deletion commits between that
  *   statement and the correction. A total never goes below 0, so part of the deletion is dropped and
  *   the total stays too high until the next recount; holding the row through the count would close it,
  *   and make saves wait.
