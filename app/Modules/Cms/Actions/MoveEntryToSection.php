@@ -133,17 +133,6 @@ final readonly class MoveEntryToSection
     }
 
     /**
-     * The keys of the sections that take this post moved by this member: sectionsFor()'s open ones.
-     *
-     * @param  string  $locale  the language the member works in (handle()'s)
-     * @return list<string>
-     */
-    public function openSections(Entry $entry, User $actor, string $locale): array
-    {
-        return $this->sectionsFor($entry, $actor, $locale)['open'];
-    }
-
-    /**
      * How this website's post sections stand to this post moved by this member, keys in menu order (the
      * section the post is in not left out: the dialog leaves it out).
      *
