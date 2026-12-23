@@ -8,6 +8,7 @@
     'why' => null,
     'show' => 'true',
     'only' => null,
+    'view' => false,
     'note' => true,
     'part' => 'all',
 ])
@@ -28,6 +29,7 @@
     // as its own last item of the meta line (the card), the other call drawing the chips and the note in front of them.
     // A screen whose editor opens only some versions passes `only` (the locales that open) and `why` as a
     // closure taking the locale: every other chip is a locked one with that locale's reason, never a link.
+    // `view` is for a member who may read but not change: the versions that open are named «Xem bản …».
     $locales = array_values($locales);
     $has = array_values($has);
     $canAny = $href instanceof \Closure || $run instanceof \Closure;
@@ -117,12 +119,12 @@
                                 @if ($run instanceof \Closure && $canEdit($lc))
                                     <button type="button" role="menuitem" class="list-mi" x-on:click="close(false); {{ $run($lc) }}">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </button>
                                 @elseif ($canEdit($lc))
                                     <a href="{{ $href($lc) }}" wire:navigate role="menuitem" class="list-mi" x-on:click="close(false)">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </a>
                                 @else
                                     <button type="button" role="menuitem" aria-disabled="true" class="list-mi">
@@ -149,7 +151,7 @@
                             @php
                                 $tip = $s === 'empty'
                                     ? __($isSrc($lc) ? 'entries.lc_add_tip_source' : 'entries.lc_add_tip', ['lang' => $lang])
-                                    : __($s === 'src' ? 'entries.lc_edit_source' : 'entries.lc_edit', ['lang' => $lang]);
+                                    : __(($view ? 'entries.lc_view' : 'entries.lc_edit').($s === 'src' ? '_source' : ''), ['lang' => $lang]);
                                 $aria = __('entries.lc_named', ['label' => $s === 'empty' ? __($isSrc($lc) ? 'entries.lc_add_source' : 'entries.lc_add', ['lang' => $lang]) : $tip, 'title' => $name]);
                             @endphp
                             @if ($run instanceof \Closure)
