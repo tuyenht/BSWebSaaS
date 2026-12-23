@@ -204,7 +204,7 @@ it('cuts the menu into the untitled top, then the content, tools and system grou
         ->and($byKey['tools']->label)->toBe(__('admin.nav_group.tools'))
         ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['tools']->items))->toBe(['media', 'contacts', 'forms', 'menus', 'blocks'])
         ->and($byKey['system']->label)->toBe(__('admin.nav_group.system'))
-        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'settings']);
+        ->and(array_map(fn (NavItem $i): string => $i->key, $byKey['system']->items))->toBe(['users', 'roles', 'activity', 'settings']);
 });
 
 it('names the menu entries with the design wording and its icons', function (): void {

@@ -1,3 +1,5 @@
+{{-- The audit log's screen, for the console and (with $onSite) for a website's own log: that one has no
+     Website column, filter or detail, no «Dọn nhật ký», and its own name, line, guide and empty words. --}}
 @php
     use App\Modules\Admin\Livewire\Platform\Audit\Index;
     use App\Modules\Admin\Support\AuditCatalog;
@@ -11,9 +13,10 @@
     ];
     $whenText = $when === Index::RANGE ? __('admin.audit.range', ['from' => $day($from), 'to' => $day($to)]) : ($when !== '' ? $whenLabels[$when] : '');
     $groupNames = [];
-    foreach (array_keys(AuditCatalog::GROUPS) as $g) {
+    foreach ($onSite ? AuditCatalog::siteGroups() : array_keys(AuditCatalog::GROUPS) as $g) {
         $groupNames[$g] = $catalog->groupLabel($g);
     }
+    $sites = $onSite ? [] : $sites;
     $siteLabels = array_column($siteChoices, 'label', 'value');
     $personLabels = array_column($peopleChoices, 'label', 'value');
 
@@ -30,6 +33,9 @@
         ['key' => 'support', 'label' => __('admin.audit.f_support'), 'icon' => 'ri-user-shared', 'model' => 'support',
             'toggle' => ['call' => '$toggle(\'support\')', 'on' => $support, 'label' => __('admin.audit.support_only')]],
     ];
+    if ($onSite) {
+        $sections = array_values(array_filter($sections, fn (array $section): bool => $section['key'] !== 'sites'));
+    }
     $active = count($groups) + count($sites) + count($people) + ($when !== '' ? 1 : 0) + ($support ? 1 : 0);
 
     // remove calls are fixed method names with Js::from() arguments, never raw input (filter-status contract)
@@ -65,9 +71,9 @@
     };
 @endphp
 <div class="flex flex-col gap-4">
-    <x-bs-admin::screen-head :title="__('admin.platform_audit')" :crumb="[['label' => __('admin.platform_audit')]]"
-        :desc="__('admin.audit.intro')" :mdesc="__('admin.audit.mdesc')"
-        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('audit', __('admin.platform_audit'))">
+    <x-bs-admin::screen-head :title="$title" :crumb="[['label' => $title]]"
+        :desc="$onSite ? __('admin.activity.desc') : __('admin.audit.intro')" :mdesc="$onSite ? null : __('admin.audit.mdesc')"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($onSite ? 'activity' : 'audit', $title)">
         @if ($canPurge)
             <x-slot:more>
                 {{-- ⋮ «Việc khác» of the log, for the platform super-admin only: «Dọn nhật ký» (its dialog
@@ -82,12 +88,12 @@
         {{-- the main button: the rows the search and filters select, in the order shown. Locked (kept
              focusable, with why under the head) during a support session and while no row is selected. --}}
         @if ($exportLock === null)
-            <x-bs-admin::button color="primary" id="audit-export" class="shrink-0" :href="$exportUrl" :navigate="false"
+            <x-bs-admin::button color="primary" id="audit-export" data-guide="export" class="shrink-0" :href="$exportUrl" :navigate="false"
                 :title="__('admin.audit.export_title')" :label="__('admin.audit.export')" :short="__('admin.audit.export_short')">
                 <x-bs-admin::icon name="ri-download-2" class="size-4" />
             </x-bs-admin::button>
         @else
-            <x-bs-admin::button color="primary" id="audit-export" class="shrink-0" aria-disabled="true" aria-describedby="audit-export-why"
+            <x-bs-admin::button color="primary" id="audit-export" data-guide="export" class="shrink-0" aria-disabled="true" aria-describedby="audit-export-why"
                 :title="$exportWhy" :label="__('admin.audit.export')" :short="__('admin.audit.export_short')">
                 <x-bs-admin::icon :name="$exportLock === 'support' ? 'ri-lock' : 'ri-download-2'" class="size-4" />
             </x-bs-admin::button>
@@ -114,7 +120,9 @@
             <span class="w-33 shrink-0">{{ __('admin.audit.col_when') }}</span>
             <span class="min-w-50 flex-1">{{ __('admin.audit.col_what') }}</span>
             <span class="w-57.5 shrink-0 @max-[73.75rem]:w-50">{{ __('admin.audit.col_who') }}</span>
-            <span class="w-42.5 shrink-0">{{ __('admin.audit.col_site') }}</span>
+            @unless ($onSite)
+                <span class="w-42.5 shrink-0">{{ __('admin.audit.col_site') }}</span>
+            @endunless
             <span class="hidden w-37.5 shrink-0 @min-[73.8125rem]:block">{{ __('admin.audit.col_device') }}</span>
             <span class="w-5 shrink-0"></span>
         </div>
@@ -130,7 +138,7 @@
         @elseif ($rows->isEmpty() && ! $filtering)
             <div class="flex flex-col items-start gap-3 px-4 py-5">
                 <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.audit.empty_title') }}</h2>
-                <p class="m-0 max-w-[62ch]">{{ __('admin.audit.empty_text') }}</p>
+                <p class="m-0 max-w-[62ch]">{{ $onSite ? __('admin.activity.empty_text') : __('admin.audit.empty_text') }}</p>
             </div>
         @elseif ($rows->isEmpty())
             <div class="flex flex-col items-start gap-3 px-4 py-5">
@@ -147,7 +155,7 @@
                         $target = $entries->target($row);
                     @endphp
                     <li wire:key="audit-{{ $row->ulid }}" class="border-b border-border last:border-b-0">
-                        <button type="button" id="audit-row-{{ $row->ulid }}" wire:click="openDetail({{ Js::from($row->ulid) }})"
+                        <button type="button" id="audit-row-{{ $row->ulid }}" wire:click="openDetail({{ Js::from($row->ulid) }})" @if ($loop->first) data-guide="row-open" @endif
                                 class="flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-start text-body text-text transition-colors hover:bg-surface-hover @max-[47.9375rem]:flex-wrap @max-[47.9375rem]:gap-x-2 @max-[47.9375rem]:gap-y-0.5 @max-[47.9375rem]:p-3">
                             <span class="w-33 shrink-0 tabular-nums @max-[47.9375rem]:order-2 @max-[47.9375rem]:w-auto @max-[47.9375rem]:text-small @max-[47.9375rem]:text-text-muted">{{ $time($row->created_at) }}</span>
                             <span class="min-w-50 flex-1 @max-[47.9375rem]:order-1 @max-[47.9375rem]:min-w-0">
@@ -165,8 +173,10 @@
                                         <span class="min-w-0">{{ $who }}</span>
                                     </span>
                                 </span>
-                                <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
-                                <span class="{{ $cell }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
+                                @unless ($onSite)
+                                    <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
+                                    <span class="{{ $cell }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
+                                @endunless
                                 <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
                                 <span class="{{ $cell }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $row->ip_address ?? '—' }} · {{ $entries->device($row) }}</span>
                             </span>
@@ -219,13 +229,13 @@
                 </div>
             @endif
             <dl class="m-0 grid grid-cols-[minmax(0,8.125rem)_minmax(0,1fr)] gap-x-4 gap-y-2 @max-[25rem]:grid-cols-1 @max-[25rem]:gap-y-0.5">
-                @foreach ([
+                @foreach (array_filter([
                     'd_who' => $entries->who($openRow),
-                    'd_site' => $site($openRow),
+                    'd_site' => $onSite ? null : $site($openRow),
                     'd_target' => $openTarget !== '' ? $openTarget : '—',
                     'd_ip' => $openRow->ip_address ?? '—',
                     'd_device' => $entries->device($openRow),
-                ] as $key => $value)
+                ], fn (?string $value): bool => $value !== null) as $key => $value)
                     <dt class="text-text-muted @max-[25rem]:mt-2">{{ __('admin.audit.'.$key) }}</dt>
                     <dd class="m-0 text-text-strong [overflow-wrap:anywhere]">{{ $value }}</dd>
                 @endforeach

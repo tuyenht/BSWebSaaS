@@ -24,6 +24,7 @@ use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\AdminUiSettings;
@@ -477,6 +478,11 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website's roles, read-only: what each may do, who holds it. No `can:` here either: a
         // member without roles.manage sees the screen's own no-permission card.
         Route::get('/roles', RolesIndex::class)->name('admin.roles.index');
+
+        // «Nhật ký hoạt động»: who did what on this website. No `can:` here either: a member without
+        // activity.view sees the screen's own no-permission card, and the component asks again on every
+        // later request. Its file (CSV) asks activity.view and "not a support session" itself.
+        Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
 
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');
