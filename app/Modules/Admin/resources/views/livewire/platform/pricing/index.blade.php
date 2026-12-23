@@ -77,7 +77,7 @@
             @php($dirtyText = $dirty === [] ? '' : __('admin.pricing_dirty', ['list' => implode(', ', array_map(fn (string $k): string => $dirtyNames[$k], $dirty))]))
             @if ($dirty !== [])
                 {{-- board .gb-sb: a sticky bar at the foot of the page, the sentence first, the buttons at the end --}}
-                <div role="region" aria-label="{{ __('admin.pricing_savebar') }}"
+                <div role="region" data-bulk-bar aria-label="{{ __('admin.pricing_savebar') }}"
                      class="sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 py-3 shadow-[0_-2px_8px_rgb(15_23_41/0.08)]">
                     <span class="min-w-0 flex-[1_1_220px] text-body text-text [overflow-wrap:anywhere]">{{ $dirtyText }}</span>
                     <x-bs-admin::button variant="outline" color="neutral" wire:click="resetChanges">{{ __('admin.pricing_discard') }}</x-bs-admin::button>

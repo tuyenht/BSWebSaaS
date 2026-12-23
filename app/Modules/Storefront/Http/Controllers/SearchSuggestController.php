@@ -9,13 +9,13 @@ use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\Search\SearchSuggestions;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Support\SiteMaintenance;
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -39,7 +39,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class SearchSuggestController
 {
-    /** Suggestion requests one visitor address may make on one site per minute. */
+    /** Suggestion requests one visitor may make on one site per minute (VisitorLimit). */
     public const int MAX_PER_MINUTE = 120;
 
     public function __construct(
@@ -80,14 +80,13 @@ final readonly class SearchSuggestController
             return self::answer(new JsonResponse(['q' => $q->text, 'items' => [], 'total' => null, 'total_more' => false, 'all_url' => $all]));
         }
 
-        $key = 'site-suggest:'.$this->current->id().'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($key, self::MAX_PER_MINUTE)) {
+        $wait = VisitorLimit::wait($request, 'site-suggest:'.$this->current->id().'|', self::MAX_PER_MINUTE);
+        if ($wait > 0) {
             $busy = self::private(new JsonResponse(new \stdClass, 429));
-            $busy->headers->set('Retry-After', (string) max(1, RateLimiter::availableIn($key)));
+            $busy->headers->set('Retry-After', (string) $wait);
 
             return $busy;
         }
-        RateLimiter::hit($key, 60);
 
         $items = $this->suggestions->build($q, $locale);
         // counted only for a box that shows rows: «Xem tất cả N kết quả» sits under them

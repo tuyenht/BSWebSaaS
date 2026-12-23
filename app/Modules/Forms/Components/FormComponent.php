@@ -87,6 +87,7 @@ final class FormComponent implements Component
                 ? app(BranchMap::class)->places($locale)
                 : [],
             'callLink' => BranchMap::callLink(),
+            'callLine' => BranchMap::callLine(),
             // Only on a host the platform's Turnstile widget serves; a customer's own domain gets no widget.
             'turnstileSiteKey' => $preview || ! TurnstileHosts::covers(request()->getHost()) ? '' : Cast::string(config('services.turnstile.site_key')),
             'preview' => $preview,

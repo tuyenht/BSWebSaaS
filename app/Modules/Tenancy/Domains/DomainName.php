@@ -182,6 +182,17 @@ final class DomainName
     }
 
     /**
+     * pairKey() as SQL, for a count over many websites in one statement. Hostnames are stored in lower case.
+     *
+     * @param  literal-string  $column
+     * @return literal-string
+     */
+    public static function pairKeySql(string $column): string
+    {
+        return "regexp_replace({$column}::text, '^www[.]', '')";
+    }
+
+    /**
      * The name a customer registered — the part the DNS rows of a name are written under, so the
      * pointing table can say `@` for it and `shop` / `www.shop` for the names below it. Knows the
      * two-label endings people buy most (`com.vn`, `co.uk`…); any other ending is one label.
