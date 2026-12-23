@@ -16,7 +16,9 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
+use Livewire\Exceptions\LivewireReleaseTokenMismatchException;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Fixtures\FaultProbe;
 use Tests\Fixtures\MarkAfterCommitJob;
 
@@ -110,6 +112,7 @@ it('undoes a Livewire update whose screen cannot be drawn, and serves the error 
 });
 
 it('undoes a Livewire update that ends in a TypeError, which Livewire answers as a 419', function (): void {
+    config(['app.debug' => false]); // in debug mode Livewire throws it on instead
     Exceptions::fake();
 
     faultUpdate('type')->assertStatus(419);
@@ -194,6 +197,19 @@ it('tells a fault from an answer by the exception and the status together', func
     'json, 422, exception' => [JsonResponse::class, 422, true, true],
     'redirect, exception' => [RedirectResponse::class, 302, true, true],
     'page, 500, no exception' => [Response::class, 500, false, true],
+]);
+
+it('tells a bare 419 from one with an exception of its own', function (HttpException $refusal, bool $kept): void {
+    app(Tenancy::class)->enter(1, function () use ($refusal): Response {
+        TenantProbe::create(['value' => 'row']);
+
+        return (new Response('x', 419))->withException($refusal);
+    });
+
+    expect(faultStored())->toBe($kept ? ['row'] : []);
+})->with([
+    'abort(419)' => [fn () => new HttpException(419), false],
+    'a page from before a release' => [fn () => new LivewireReleaseTokenMismatchException, true],
 ]);
 
 it('undoes only its own savepoint when enter is nested in an open transaction', function (): void {

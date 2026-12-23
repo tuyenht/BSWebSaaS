@@ -47,7 +47,7 @@ final class AuditService
 
     /**
      * Tries the app refused: record() keeps these rows when the transaction they were written in rolls
-     * back. The other mails that could not be sent are recorded by the queue worker, outside any request.
+     * back. The other mails that could not be sent are recorded after the commit or by the queue worker.
      */
     public const array REFUSALS = [
         'auth.2fa.locked',

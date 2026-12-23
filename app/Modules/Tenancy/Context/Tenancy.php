@@ -121,7 +121,7 @@ final readonly class Tenancy
             return;
         }
 
-        if ($result->getStatusCode() >= 500 || ($fault instanceof HttpException && $fault->getStatusCode() === 419)) {
+        if ($result->getStatusCode() >= 500 || ($fault::class === HttpException::class && $fault->getStatusCode() === 419)) {
             throw new TenantRequestFaulted($result, $fault::class);
         }
     }
