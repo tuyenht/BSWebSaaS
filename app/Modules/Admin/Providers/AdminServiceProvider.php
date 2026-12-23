@@ -86,6 +86,7 @@ use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
+use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
@@ -355,6 +356,9 @@ final class AdminServiceProvider extends ServiceProvider
 
             return $transport;
         });
+
+        // The server a website typed in, reached only at the address TenantMailer checked.
+        Mail::extend('site_smtp', fn (array $config): SiteSmtpTransport => SiteSmtpTransport::fromConfig($config));
 
         // Stamp the tenant's reply-to onto outgoing mail so replies reach the customer, not the
         // shared platform inbox (stateless per-message — no Octane reply-to leak).
