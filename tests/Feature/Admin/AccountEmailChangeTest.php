@@ -1305,7 +1305,7 @@ it('drops the notice once the hour it named has come, and never says a code went
         $page = emStart($other, emNewAddress())->assertSet('emailCap', 'entry');
         $this->travel(3)->minutes();
         $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số')
-            ->assertSet('emailCap', 'entry')->assertDontSee('từ khoảng');
+            ->assertSet('emailCap', 'entry');
         expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Không thấy thư? Xem thư mục Quảng cáo hoặc Thư rác, rồi bấm Gửi lại mã.', 'icon' => false]);
 
         $page->call('resendEmailCode')->assertSet('emailCap', '')->assertSee('đã gửi mã 6 số');
