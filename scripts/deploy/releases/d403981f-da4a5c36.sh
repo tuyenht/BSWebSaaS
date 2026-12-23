@@ -10,8 +10,14 @@
 #   domain, with HTTPS on and open to search engines, is announced; its first announcement sends every page of its
 #   sitemap. INDEXNOW_ENABLED=false in prod .env turns it off. The release itself announces nothing: its only write to
 #   a table a public page reads is the slider one-off, which runs with the switch off in its own process (a write
-#   there counts as a change: StorefrontServiceProvider's query listener, EdgeCachePurges::TABLES). The last line of
-#   step 8 says all this to the owner.
+#   there counts as a change: StorefrontServiceProvider's query listener, EdgeCachePurges::TABLES). The plan and the
+#   last line of step 8 say all this to the owner.
+#
+# Leads, from the reload: on every website a lead past the hourly ceiling goes to «Thư rác» as «Bị giữ lại» instead of
+#   the inbox; it still sends no mail of its own, only the hour's digest (SubmitForm, LeadMailCeiling). A website on the
+#   free plan mails its lead notices only to verified members, for 50 leads a month (NotifyRecipients::narrow,
+#   TrialLeadMails); step 0 prints how many websites that is, ${HOST} included or not.
+# «Gợi ý tiêu đề & mô tả» spends the website's AI words once an Anthropic key is set in prod .env.
 #
 # !! AFTER STEP 7 ROLL FORWARD, NEVER BACK. `cms:slider-slide-buttons` moves every slider's buttons from the band onto
 #   each slide, and so does saving a slider in the new editor. Code before this release reads the band's only, so its
@@ -94,6 +100,7 @@ ONEOFFS=(site_counts consent_choices slider_buttons)
 
 REL_CONSOLE=website.baoson.net     # the console's host
 REL_OLD_HOST=av1.baoson.net        # An Vinh's platform subdomain, 301 to ${HOST}
+REL_INDEXNOW="khi một website đổi nội dung công khai, khoảng 10 phút sau hệ thống tự báo cho Bing, Yandex và vài công cụ tìm kiếm khác (không có Google). Chỉ báo cho website đang chạy bằng tên miền riêng, đã bật HTTPS và cho phép công cụ tìm kiếm; lần đầu báo mọi trang trong sơ đồ trang. Muốn tắt: đặt INDEXNOW_ENABLED=false trong .env của prod rồi nhắn AI nạp lại cấu hình."
 REL_FORWARD='KHÔNG lùi code về bản cũ (đừng thêm "rollback" vào dòng tmux): nút của băng chuyển ảnh đã nằm trong từng ảnh, code cũ không đọc nên băng chuyển ảnh sẽ mất nút. Có lỗi thì sửa bằng bản mới. Nhắn AI trước.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
@@ -111,9 +118,9 @@ rel_policy_sql() { printf '%s' "select coalesce((select string_agg(p.polname || 
 REL_POLICY_EXPR="(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)"
 REL_TABLES=(consent_choice_daily import_items import_runs lead_spam_seen)
 REL_TABLES_IN="'consent_choice_daily', 'import_items', 'import_runs', 'lead_spam_seen'"
-# per new table: RLS on, forced | app_user SELECT, INSERT, UPDATE, DELETE | PUBLIC SELECT
-REL_TABLES_SQL="select coalesce(string_agg(c.relname || '=' || c.relrowsecurity::int || c.relforcerowsecurity::int || '|' || has_table_privilege('app_user', c.oid, 'SELECT')::int || has_table_privilege('app_user', c.oid, 'INSERT')::int || has_table_privilege('app_user', c.oid, 'UPDATE')::int || has_table_privilege('app_user', c.oid, 'DELETE')::int || '|' || has_table_privilege('public', c.oid, 'SELECT')::int, ' ' order by c.relname), 'none') from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname in (${REL_TABLES_IN})"
-REL_TABLES_WANT="consent_choice_daily=11|1111|0 import_items=11|1111|0 import_runs=11|1111|0 lead_spam_seen=11|1111|0"
+# per new table: RLS on, forced | app_user SELECT, INSERT, UPDATE, DELETE, TRUNCATE (it skips RLS) | PUBLIC SELECT
+REL_TABLES_SQL="select coalesce(string_agg(c.relname || '=' || c.relrowsecurity::int || c.relforcerowsecurity::int || '|' || has_table_privilege('app_user', c.oid, 'SELECT')::int || has_table_privilege('app_user', c.oid, 'INSERT')::int || has_table_privilege('app_user', c.oid, 'UPDATE')::int || has_table_privilege('app_user', c.oid, 'DELETE')::int || has_table_privilege('app_user', c.oid, 'TRUNCATE')::int || '|' || has_table_privilege('public', c.oid, 'SELECT')::int, ' ' order by c.relname), 'none') from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname in (${REL_TABLES_IN})"
+REL_TABLES_WANT="consent_choice_daily=11|11110|0 import_items=11|11110|0 import_runs=11|11110|0 lead_spam_seen=11|11110|0"
 # the new tables' indexes, by name; one that is not valid shows as INVALID
 REL_INDEXES_SQL="select coalesce(string_agg(i.relname || case when x.indisvalid and x.indisready then '' else ':INVALID' end, ' ' order by i.relname::text collate \"C\"), 'none') from pg_index x join pg_class i on i.oid = x.indexrelid join pg_class c on c.oid = x.indrelid where c.relnamespace = 'public'::regnamespace and c.relname in (${REL_TABLES_IN})"
 REL_INDEXES_WANT="consent_choice_daily_pkey consent_choice_daily_site_day_unique import_items_dedup_unique import_items_entry_id_index import_items_first_run_id_index import_items_last_run_id_index import_items_media_id_index import_items_pkey import_items_ulid_unique import_runs_pkey import_runs_site_id_created_at_id_index import_runs_site_id_id_unique import_runs_ulid_unique lead_spam_seen_pkey lead_spam_seen_site_user_unique lead_spam_seen_user_id_idx"
@@ -140,6 +147,9 @@ REL_CONSENT_ROWS_SQL="select count(*) from consent_records"
 # ${HOST} as ServeOnPrimaryDomain reads it
 REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' else 'not-primary' end || '|' || coalesce(ssl_status, 'null') || '|' || case when verified_at is null then 'waiting' else 'verified' end || '|' || case when failing_since is null then 'ok' else 'failing' end from domains where hostname = '${HOST}'), 'none')"
 REL_SITE_SQL="select coalesce((select site_id::text from domains where hostname = '${HOST}'), 'none')"
+
+# websites out of the trash on the free plan (TrialRules::ON_FREE_PLAN) | ${HOST}'s among them
+REL_FREE_SQL="select count(*) || '|' || count(*) filter (where s.id = (select site_id from domains where hostname = '${HOST}')) from sites s where s.deleted_at is null and exists (select 1 from tenants t join plans p on p.id = coalesce(s.plan_id, t.plan_id) where t.id = s.tenant_id and p.is_free)"
 
 # ----------------------------------------------------------------------------------------------------- helpers
 # A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
@@ -189,11 +199,10 @@ rel_domains() {
 }
 rel_facts() { # what the eight files leave (step 4, and again in the smoke)
     local t
-    rel_is "bốn bảng mới: bật và ép RLS | app_user đọc, thêm, sửa, xoá | PUBLIC không đọc" "$REL_TABLES_SQL" "$REL_TABLES_WANT"
+    rel_is "bốn bảng mới: bật và ép RLS | app_user đọc, thêm, sửa, xoá, không TRUNCATE | PUBLIC không đọc" "$REL_TABLES_SQL" "$REL_TABLES_WANT"
     for t in "${REL_TABLES[@]}"; do
         rel_is "policy của $t (một policy, FOR ALL, theo app.current_site_id)" "$(rel_policy_sql "$t")" "${t}_site_isolation|*|true|${REL_POLICY_EXPR}|${REL_POLICY_EXPR}"
     done
-    rel_is "app_user không TRUNCATE được consent_choice_daily" "select has_table_privilege('app_user', 'public.consent_choice_daily', 'TRUNCATE')::int" "0"
     rel_is "chỉ mục của bốn bảng mới (đủ, hợp lệ)" "$REL_INDEXES_SQL" "$REL_INDEXES_WANT"
     rel_is "khoá ngoại mới (đủ, đã VALIDATE)" "$REL_FKS_SQL" "$REL_FKS_WANT"
     rel_is "CHECK mới theo bảng (số CHECK/số chưa VALIDATE)" "$REL_CHECKS_SQL" "$REL_CHECKS_WANT"
@@ -256,14 +265,20 @@ oneoff_slider_buttons() {
             [ "$(grep -cE '^exit=0 *$' <<<"$out" || true)" = 1 ] || die "cms:slider-slide-buttons có hàng chưa chuyển được (nêu ở trên). Website vẫn hiện đủ nút. $REL_FORWARD" ;;
         verify) n=$(rel_slider)
             note "nút trên băng chuyển ảnh của trang chủ: ${n%%|*}"
-            rel_same "băng chuyển ảnh của trang chủ ${HOST}" "$n" "$(cat "$STATE/slider-before")"
+            # noted by the preview, after the reload: this compares before and after the move, not old and new code
+            if [ "$n" = "$(cat "$STATE/slider-before")" ]; then printf 'OK   băng chuyển ảnh của trang chủ %s: không đổi sau khi chuyển nút\n' "$HOST"
+            else printf 'LƯU Ý băng chuyển ảnh của trang chủ %s: khác lúc ngay trước khi chuyển nút. Mở trang chủ xem lại; nếu không phải ai đó vừa sửa, nhắn AI.\n' "$HOST"; fi
             echo "     $REL_FORWARD" ;;
     esac
 }
 
 # ------------------------------------------------------------------------------------------------------- hooks
 release_guard() { # a line in the plan; then, before every step, the mark step 4 reads and a reminder once the slider one-off began to write
-    if [ "$MODE" = plan ]; then note "!! Từ lúc bước 7 chạy slider_buttons: KHÔNG dùng \"rollback\" của bản này nữa, dù dòng cuối kế hoạch có nhắc; có lỗi thì sửa bằng bản mới"; return 0; fi
+    if [ "$MODE" = plan ]; then
+        note "!! Từ lúc bước 7 chạy slider_buttons: KHÔNG dùng \"rollback\" của bản này nữa, dù dòng cuối kế hoạch có nhắc; có lỗi thì sửa bằng bản mới"
+        note "!! Từ bước 7: $REL_INDEXNOW"
+        return 0
+    fi
     # Step 5 puts the new code on disk: from there a worker that restarts and the scheduler run it, before step 7
     # reloads. The engine's own t7 comes later, and a rollback that stops in its build never writes it. Without s4-ok
     # step 5 stops before it touches the code, so nothing is marked; the first time stays.
@@ -285,14 +300,17 @@ release_before() { # read-only, step 0, old code serving
     rel_noindex > "$STATE/noindex-before"
     n=$(q "$REL_CONSENT_ROWS_SQL") || die "không đếm được lượt chọn cookie đã lưu"
     note "lượt chọn cookie đã lưu (một lần chạy consent_choices đếm lại): $n"
+    n=$(q "$REL_FREE_SQL") || die "không đếm được website dùng gói miễn phí"
+    note "website dùng gói miễn phí (sau khi lên: mail báo khách chỉ tới thành viên đã xác minh, 50 khách một tháng): ${n%%|*}; ${HOST} trong số đó: ${n##*|}"
 }
 
 release_check() { rel_absent; }   # step 3, after the dump, before migrate
 
 release_schema() { # step 4, right after the migrations (old code serving)
     rel_facts
-    # after a rollback this step meets rows the new code wrote: they stay, and the old code does not read the new tables and columns
-    if [ -s "$STATE/new-code" ]; then note "bỏ qua kiểm «code cũ không ghi»: code mới đã lên đĩa lúc $(cat "$STATE/new-code")"
+    # after a rollback this step meets rows the new code wrote: they stay, and the old
+    # code does not read the new tables and columns
+    if [ -s "$STATE/new-code" ]; then note "bỏ qua kiểm «code cũ không ghi»: đã tới bước 5 (đưa code mới lên) lúc $(cat "$STATE/new-code")"
     else rel_is "dòng nào trong bảng mới, liên hệ bị giữ lại, thông báo cookie ghi tên người đăng (code cũ không ghi)" "$REL_ROWS_SQL" "0"; fi
 }
 
@@ -371,7 +389,7 @@ release_smoke() {
     out=$(art config:show services.indexnow.enabled 2>&1) || die "config:show lỗi: $(tail -2 <<<"$out")"
     s=$(sed -nE 's/^ *services\.indexnow\.enabled[ .]+(true|false) *$/\1/p' <<<"$out")
     case "$s" in
-        true) echo "     Từ bây giờ, khi một website đổi nội dung công khai, khoảng 10 phút sau hệ thống tự báo cho Bing, Yandex và vài công cụ tìm kiếm khác (không có Google). Chỉ báo cho website đang chạy bằng tên miền riêng, đã bật HTTPS và cho phép công cụ tìm kiếm; lần đầu báo mọi trang trong sơ đồ trang. Muốn tắt: đặt INDEXNOW_ENABLED=false trong .env của prod rồi nhắn AI nạp lại cấu hình." ;;
+        true) echo "     Từ bây giờ, $REL_INDEXNOW" ;;
         false) echo "     Việc tự báo cho Bing, Yandex và vài công cụ tìm kiếm khác đang TẮT trên prod (INDEXNOW_ENABLED trong .env)." ;;
         *) die "config:show không cho biết việc báo công cụ tìm kiếm đang bật hay tắt: $(tail -2 <<<"$out")" ;;
     esac
