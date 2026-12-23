@@ -745,14 +745,18 @@ final class Domains extends Component
      */
     private function takeCheckTurn(string $name): bool
     {
-        $site = 'domain-checks:'.$this->siteId();
+        $turn = 'domain-check:'.$this->siteId().':'.$name;
 
-        if (RateLimiter::tooManyAttempts($site, self::CHECKS_A_MINUTE)
-            || ! RateLimiter::attempt('domain-check:'.$this->siteId().':'.$name, 1, fn (): bool => true, 60)) {
+        // Counted first, then compared: presses sent at the same moment cannot all read the old count.
+        if (RateLimiter::hit($turn, 60) > 1) {
             return false;
         }
 
-        RateLimiter::hit($site, 60);
+        if (RateLimiter::hit('domain-checks:'.$this->siteId(), 60) > self::CHECKS_A_MINUTE) {
+            RateLimiter::clear($turn);
+
+            return false;
+        }
 
         return true;
     }
