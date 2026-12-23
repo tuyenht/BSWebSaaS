@@ -50,7 +50,15 @@ final class ReconcileFormPlacements extends Command
     public function handle(Tenancy $tenancy): int
     {
         $chunk = max(1, Cast::int($this->option('chunk'), 500));
-        $rolling = $this->option('rolling') !== null ? max(1, Cast::int($this->option('rolling'), 1)) : null;
+        $rolling = $this->option('rolling');
+        if ($rolling !== null) {
+            $rolling = filter_var($rolling, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($rolling === false) {
+                $this->error('--rolling must be a whole number of page languages, 1 or more.');
+
+                return self::INVALID;
+            }
+        }
         $minutes = SiteTurns::minutes($this->option('minutes'));
         if ($minutes === false) {
             $this->error('--minutes must be a whole number of minutes, 1 or more.');

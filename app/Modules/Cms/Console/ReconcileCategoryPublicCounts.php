@@ -18,8 +18,9 @@ use Throwable;
  * Re-count every category's public totals per language (CategoryPublicCounts: the items a visitor
  * sees on the category's page, by its default and its card layout) and correct
  * `taxonomy_translations.public_own_count` / `public_tree_count` where they drifted. Scheduled
- * nightly, so a write path that missed the counters heals within a day, and the warning it logs per
- * drift (site, category, language, old → new) shows which path that was.
+ * nightly, so a write path that missed the counters heals at the site's next turn (within a day while
+ * a pass fits in one run), and the warning it logs per drift (site, category, language, old → new)
+ * shows which path that was.
  *
  * Run once with `--fill` right after the deploy that adds the counters, to fill the existing rows:
  * every row starts at 0, so nearly every row differs. That run takes smaller steps (FILL_CHUNK

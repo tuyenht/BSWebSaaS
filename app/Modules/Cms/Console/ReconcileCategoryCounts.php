@@ -16,9 +16,9 @@ use Throwable;
 /**
  * Re-count every category's items (CategoryItemCounts: the live posts and products whose main
  * category it is) and correct `taxonomies.items_count` where it drifted. Scheduled nightly, so a
- * write path that missed the counter heals within a day, and the warning it logs per drift (site,
- * category, old → new) shows which path that was. Run once after the deploy that adds the counter,
- * to fill the existing rows.
+ * write path that missed the counter heals at the site's next turn (within a day while a pass fits
+ * in one run), and the warning it logs per drift (site, category, old → new) shows which path that
+ * was. Run once after the deploy that adds the counter, to fill the existing rows.
  *
  * Site by site, inside each site's tenant context (RLS and the site scope pick the site's own
  * rows), like cms:fill-ulids, walking each site's categories by id in chunks:

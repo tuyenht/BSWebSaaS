@@ -16,9 +16,10 @@ use Throwable;
 
 /**
  * Recount every website's running totals (site_counters) from the rows they count and correct the
- * ones that drifted. Scheduled nightly, so a write path that missed its counter heals within a day,
- * and the warning logged per drift (site, metric, old → new) shows which total it was. Run once
- * after the deploy that adds a metric, to fill the totals of the websites that already have rows.
+ * ones that drifted. Scheduled nightly, so a write path that missed its counter heals at the
+ * website's next turn (within a day while a pass fits in one run), and the warning logged per drift
+ * (site, metric, old → new) shows which total it was. Run once after the deploy that adds a metric,
+ * to fill the totals of the websites that already have rows.
  *
  * Each module recounts its own metrics (a Shared\Contracts\CounterReconciler tagged
  * CounterReconciler::TAG), so this command depends on no module. Website by website, inside its

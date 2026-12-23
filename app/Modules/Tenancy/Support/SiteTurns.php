@@ -38,8 +38,9 @@ final class SiteTurns
     ) {}
 
     /**
-     * A command's --minutes option: null when not given, false when it is not a whole number of
-     * minutes from 1 (never to be read as "no limit").
+     * A command's --minutes option: null when not given (a bare `--minutes` reads the same: the
+     * console passes no value for either), false when its value is not a whole number of minutes
+     * from 1, which the command refuses rather than run without a limit.
      */
     public static function minutes(mixed $option): int|false|null
     {

@@ -543,6 +543,12 @@ it('reads no page of a website that has no form', function (): void {
         ->and(array_filter($sql, fn (string $statement): bool => str_contains($statement, '"forms"')))->toHaveCount(1);
 });
 
+it('refuses a --rolling that is not a whole number of page languages', function (string $rolling): void {
+    $this->artisan('forms:placements', ['--rolling' => $rolling])
+        ->expectsOutput('--rolling must be a whole number of page languages, 1 or more.')
+        ->assertExitCode(2);
+})->with(['0', '-3', 'ten', '']);
+
 it('checks the next page languages of a website each run with --rolling, and drops dead rows every run', function (): void {
     Cache::forget(ReconcileFormPlacements::cursorKey(1));
     placedForm(1, Form::SYSTEM_KEY, 'Liên hệ');
