@@ -1014,10 +1014,29 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
-    file_put_contents($dir.'/integrations.html', $html);
+    // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $mailboxWas = config('support.mailbox');
+    try {
+        config(['support.mailbox' => 'support@example.test']);
+        app(UpgradeInvitation::class)->set(true);
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-plan-lock-cta')->not->toContain('wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations-paused.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($upsellWas);
+        config(['support.mailbox' => $mailboxWas]);
+    }
+    enableTrackingIntegrations(1);
+    try {
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations.html', $html);
+    } finally {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
+    }
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
     // the owner sees it; then the same page «Chỉ xem» for the website's admin.
@@ -2372,5 +2391,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 230);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 231);
 });
