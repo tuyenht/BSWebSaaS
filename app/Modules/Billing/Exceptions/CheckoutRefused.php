@@ -46,8 +46,8 @@ use Throwable;
  *
  * A change from the next period (SchedulePlanChange): not_a_downgrade (the next period chosen, at its
  * cycle, costs no less than the running plan's next period at its own: a bigger plan is paid now) ·
- * committed (the website's commitment runs past this period, a paid move up included: it changes once the
- * commitment ends) · reason_required (staff changing a plan by hand say
+ * committed (the website's commitment runs past this period, a paid move up included: it changes, or a
+ * customer stops it (CancelSubscription), once the commitment ends) · reason_required (staff changing a plan by hand say
  * why), and plan_not_running, plan_changed as above.
  *
  * The next period paid already (a renewal paid early, RenewalCheckouts): renewal_paid (what the next period

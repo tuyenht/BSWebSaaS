@@ -235,7 +235,7 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 | `price_id` FK `billing_item_prices` RESTRICT | giá đang giữ cho kỳ này |
 | `status` CHECK IN (`pending`,`active`,`past_due`,`cancelled`,`expired`) | |
 | `current_period_start`, `current_period_end` | timestamptz |
-| `cancel_at_period_end` bool | |
+| `cancel_at_period_end` bool | khách không đặt dừng được khi cam kết còn chạy quá kỳ này (`committed`, như hạ gói); nhân viên thì được |
 | `next_item_id` NULL, `next_cycle` NULL | hạ gói hoặc đổi chu kỳ ở kỳ sau |
 | `ends_unpaid_at` NULL | timestamptz; ngày đã báo với khách là gói sẽ kết thúc nếu chưa trả tiền gia hạn; chỉ có khi `past_due`. Chỉ dời muộn hơn, khi thư nhắc đi trễ. Gói thật sự kết thúc 7 ngày sau ngày này (thời gian nhân viên xác nhận tiền). Từ ngày đó trở đi mà khách không trả được thì rút lại (NULL) và hứa ngày mới khi trả được |
 | `ending_reminded_at` NULL | timestamptz; lúc thư báo trước ngày đó (thư nhắc, hoặc thư đầu khi ngày đã gần) được đưa vào hàng đợi. NULL: thư chưa đi, gói chưa được kết thúc |

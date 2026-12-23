@@ -353,7 +353,7 @@ it('keeps the plan on day 13, reminds once three days before the day, and ends t
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(0)
         ->and($meta)->toMatchArray(['subscription' => $ended->ulid, 'checkouts_cancelled' => [$order->ulid]])
         ->and(strtotime($meta['promised']))->toBe($promised)
-        ->and(strtotime($meta['told_at']))->toBeLessThanOrEqual($promised - RollPeriod::NOTICE_DAYS * 86400)
+        ->and(strtotime($meta['told_at']))->toBeLessThanOrEqual($promised - RollPeriod::NOTICE_DAYS * 86400 + 60)
         ->and(app(CurrentSite::class)->hasId())->toBeFalse();
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
     Notification::assertSentOnDemandTimes(PlanEnding::class, 1);

@@ -18,13 +18,16 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use LogicException;
 use stdClass;
 use Throwable;
 
 /**
  * A website's running plan set to stop when its paid period ends («Huỷ gia hạn»), or set to go on again:
  * the customer (who may pay for the website: CustomerBilling `pay`) or staff (platform.billing.manage),
- * never in a support session. The customer: an active plan only. Staff: a past due plan too (its period
+ * never in a support session. The customer: an active plan only, and not set to stop while its commitment
+ * runs past this period (committed), as SchedulePlanChange refuses a smaller plan: the price it pays was
+ * given for the whole commitment. Staff: whatever the commitment, and a past due plan too (its period
  * over and unpaid), set to stop only, which the next period roll ends (RollPeriod) without waiting for the
  * day the plan would end unpaid: a day promised is taken back in the same UPDATE. Setting a past due plan to
  * go on is refused (plan_past_due): it goes on only once the renewal for the period it owes is paid.
@@ -54,7 +57,7 @@ final readonly class CancelSubscription
      * @return bool whether this call changed it
      *
      * @throws AuthorizationException
-     * @throws CheckoutRefused site_not_found · plan_not_running · plan_past_due · renewal_paid
+     * @throws CheckoutRefused site_not_found · plan_not_running · plan_past_due · committed · renewal_paid
      */
     public function atPeriodEnd(User $actor, string $siteUlid, bool $stop = true): bool
     {
@@ -70,8 +73,16 @@ final readonly class CancelSubscription
                 throw new CheckoutRefused(CheckoutRefused::PLAN_PAST_DUE);
             }
             $id = Cast::int($sub->id);
-            if (Cast::bool(DB::table('subscriptions')->where('id', $id)->value('cancel_at_period_end')) === $stop) {
+            $row = DB::table('subscriptions')->where('id', $id)
+                ->selectRaw('cancel_at_period_end, coalesce(commitment_ends_at > current_period_end, false) as committed')->first();
+            if (! $row instanceof stdClass) {
+                throw new LogicException('A subscription held for update is read again.');
+            }
+            if (Cast::bool($row->cancel_at_period_end) === $stop) {
                 return null;
+            }
+            if ($stop && ! $staff && Cast::bool($row->committed)) {
+                throw new CheckoutRefused(CheckoutRefused::COMMITTED);
             }
             $locks->counted($id);
             $dropped = $stop ? RenewalCheckouts::drop($locks, $actor, $id, 'billing.checkout.cancelled') : [];
