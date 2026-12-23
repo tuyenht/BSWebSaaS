@@ -22,7 +22,7 @@ function show(index) {
     img.removeAttribute('sizes');
     if (thumb?.srcset) {
         img.srcset = thumb.srcset;
-        // The list of a small photo ends with the photo's own width: it is not drawn larger than that.
+        // The list of a small photo ends with the photo's own width: it is not drawn larger than that (960: MediaUrlResolver::WHOLE_BELOW).
         const widest = parseInt(thumb.srcset.split(' ').pop(), 10);
         img.sizes = widest < 960 ? `min(100vw, ${widest}px)` : '100vw';
     }
