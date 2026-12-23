@@ -312,8 +312,8 @@ final class StoreLeadRequest extends FormRequest
     }
 
     /**
-     * The answers a refused send puts back in the form: its own fields only, each within its length. An answer
-     * that would take the whole past KEPT_TOTAL is left out.
+     * The answers a refused send puts back in the form: its own fields only, each within its length. The shortest
+     * are taken first, up to KEPT_TOTAL in all: a long text never costs the visitor their name or phone number.
      *
      * @return array<string, string|list<string>>
      */
@@ -329,17 +329,19 @@ final class StoreLeadRequest extends FormRequest
             $kept[$field->key] = FormFieldTypes::keptAnswer($field, $this->input($field->key));
         }
 
+        $kept = array_filter($kept, fn (string|array|null $value): bool => $value !== null);
+        $letters = array_map(fn (string|array $value): int => mb_strlen(is_array($value) ? implode('', $value) : $value), $kept);
+        asort($letters);
         $left = self::KEPT_TOTAL;
-        $fitting = [];
-        foreach ($kept as $key => $value) {
-            $letters = mb_strlen(is_array($value) ? implode('', $value) : (string) $value);
-            if ($value !== null && $letters <= $left) {
-                $fitting[$key] = $value;
-                $left -= $letters;
+        foreach ($letters as $key => $count) {
+            if ($count > $left) {
+                unset($kept[$key]);
+            } else {
+                $left -= $count;
             }
         }
 
-        return $fitting;
+        return $kept;
     }
 
     /**
