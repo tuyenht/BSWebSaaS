@@ -75,11 +75,11 @@ it('writes the counters as the last statements before the commit, after every ot
     $commit = array_search('COMMIT', $log, true);
     $upserts = array_keys(array_filter($log, static fn (string $sql): bool => str_starts_with($sql, 'INSERT INTO site_counters')));
     expect($commit)->toBeInt()
-        // one upsert per total (posts, posts on the website), with nothing between them and the commit
-        ->and($upserts)->toBe([$commit - 2, $commit - 1])
+        // one upsert per total (posts, posts on the website, their bytes), with nothing between them and the commit
+        ->and($upserts)->toBe([$commit - 3, $commit - 2, $commit - 1])
         // just before them: the statement that checks the tenant context and bounds the lock wait
-        ->and($log[$commit - 3])->toContain("current_setting('app.current_site_id', true)")
-        ->and($log[$commit - 4])->toStartWith('update "entries"')
+        ->and($log[$commit - 4])->toContain("current_setting('app.current_site_id', true)")
+        ->and($log[$commit - 5])->toStartWith('update "entries"')
         ->and(scbPosts())->toBe([1, 1]);
 });
 
