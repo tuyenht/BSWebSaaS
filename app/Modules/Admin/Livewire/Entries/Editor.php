@@ -2560,8 +2560,10 @@ final class Editor extends Component
         $resolver = app(EntryWorkflowResolver::class);
 
         $actions = [];
-        // a post approved for later offers no move here: it is locked until «Hủy hẹn giờ» (the band above)
-        $moves = $entry?->approvedForLater() === true ? [] : app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $user);
+        // a post approved for later, or scheduled and not this member's to publish, offers no move here: it is
+        // locked until «Hủy hẹn giờ» (the band above)
+        $locked = $entry !== null && app(SaveEntryDraft::class)->scheduleLock($entry, $user) !== null;
+        $moves = $locked ? [] : app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $user);
         foreach ($moves as $transition) {
             if (! $resolver->mayApply($transition, $subject, $user)) {
                 continue;
@@ -3233,11 +3235,16 @@ final class Editor extends Component
         // writes live: nothing to read (a change opened since in another tab refuses the save as stale).
         $heldBack = $workflow !== null || ! $this->mayPublish || $this->changeSeen !== null;
         $liveRow = $this->ulid !== null && $this->status === 'published' && $heldBack ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        // a scheduled entry this member may not publish is locked until its schedule is cancelled: the band says so,
+        // and the bar offers no save. Nothing to read for a member who may publish a post no workflow governs.
+        $scheduled = $this->ulid !== null && $this->status === EntryStatus::Scheduled->value && ($workflow !== null || ! $this->mayPublish)
+            ? ($row ?? Entry::query()->where('ulid', $this->ulid)->first()) : null;
+        $locked = $scheduled !== null && app(SaveEntryDraft::class)->scheduleLock($scheduled, $this->user()) === 'scheduled_later';
         $buttonPanel = $this->buttonPanel($schemas);
         $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
-        $actions = $this->actions($workflow, $liveRow);
+        $actions = $this->actions($workflow, $liveRow, $locked);
         $unit = $this->unit();
         $title = Cast::string(__($this->ulid === null ? 'entries.ed.h1_new' : 'entries.ed.h1_edit', ['unit' => $unit]));
         $listUrl = route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []);
@@ -3330,7 +3337,7 @@ final class Editor extends Component
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
             'statusPanel' => $this->statusPanel(),
-            'scheduleBand' => $this->scheduleBand($workflow, $row),
+            'scheduleBand' => $this->scheduleBand($workflow, $row, $locked),
             'changeBand' => $this->changeBand($workflow, $liveRow),
             'revisions' => $this->revisionPanel(),
         ]);
@@ -4589,12 +4596,16 @@ final class Editor extends Component
      * The bar's two buttons. The secondary one saves keeping the status; the main one publishes
      * ("Đăng", "Cập nhật" on live content), sends for review for a member who may not publish
      * ("Gửi duyệt"), or saves a scheduled, private or archived entry as it is. Under an approval
-     * workflow the moves are the workflow block's, so the bar keeps only the save.
+     * workflow the moves are the workflow block's, so the bar keeps only the save. No button at all on a
+     * scheduled entry locked for this member ($locked): its save would be refused.
      *
      * @return array{secondary: string|null, primary: string|null, primaryAction: string, primaryIcon: string}
      */
-    private function actions(?Workflow $workflow, ?Entry $liveRow): array
+    private function actions(?Workflow $workflow, ?Entry $liveRow, bool $locked): array
     {
+        if ($locked) {
+            return ['secondary' => null, 'primary' => null, 'primaryAction' => 'save', 'primaryIcon' => 'ri-save-3'];
+        }
         // the status picked in «Khi lưu, bài sẽ là» decides the buttons, as it decides the save (board 07)
         $saved = $this->status ?? 'draft';
         $status = $this->effectiveStatus();
@@ -5118,12 +5129,17 @@ final class Editor extends Component
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $entry->setRawAttributes($locked->getAttributes(), true);
 
-            // A post approved for later goes live as it was approved: nothing is written to it until «Hủy hẹn giờ».
-            if ($entry->approvedForLater()) {
+            // A post approved for later goes live as it was approved, and a scheduled one is written only by a
+            // member who may publish it (SaveEntryDraft::scheduleLock): nothing until «Hủy hẹn giờ».
+            $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->user());
+            if ($lock !== null) {
                 if ($filled) {
                     $this->slug = '';
                 }
-                $this->addError('workflow', __('entries.err_approved_later'));
+                if ($this->status !== $entry->status) {
+                    $this->takeStatus($entry);   // scheduled since the form was opened: the band and the bar say so
+                }
+                $this->addError('workflow', __('entries.err_'.$lock));
 
                 return null;
             }
@@ -5862,15 +5878,18 @@ final class Editor extends Component
      * The band of a scheduled entry (board 07): when it goes live, and «Hủy hẹn giờ» with the question the list
      * asks first. Only for a member who may publish it, where no approval workflow governs it; under one, for
      * a post approved for later, to a member who could approve it again (it goes back to waiting at its stage).
+     * For a member the entry is locked for ($locked): when it goes live, and why it cannot be edited; no button.
      *
-     * @return array{head: string, sub: string, ask: array{title: string, text: string, confirm: string, cancel: string}}|null
+     * @return array{head: string, sub: string, ask: array{title: string, text: string, confirm: string, cancel: string}|null}|null
      */
-    private function scheduleBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function scheduleBand(?Workflow $workflow, ?Entry $entry, bool $locked): ?array
     {
         if ($this->ulid === null || $this->status !== EntryStatus::Scheduled->value) {
             return null;
         }
-        if ($workflow === null) {
+        if ($locked) {
+            $step = '';
+        } elseif ($workflow === null) {
             if (! $this->mayPublish) {
                 return null;
             }
@@ -5886,9 +5905,13 @@ final class Editor extends Component
         $time = $at !== null ? $at[4].':'.$at[5] : '';
         $date = $at !== null ? $at[3].'/'.$at[2].'/'.$at[1] : '';
         $unit = $this->unit();
+        $head = Cast::string(__('entries.ed.sched_band', ['unit' => Str::ucfirst($unit), 'time' => $at !== null ? $time.' '.$date : __('entries.ed.sched_when_set')]));
+        if ($locked) {
+            return ['head' => $head, 'sub' => Cast::string(__('entries.err_scheduled_later')), 'ask' => null];
+        }
 
         return [
-            'head' => Cast::string(__('entries.ed.sched_band', ['unit' => Str::ucfirst($unit), 'time' => $at !== null ? $time.' '.$date : __('entries.ed.sched_when_set')])),
+            'head' => $head,
             'sub' => Cast::string(__('entries.ed.sched_band_sub', ['unit' => $unit, 'step' => $step])),
             'ask' => [
                 'title' => Cast::string(__('entries.unsched_title')),
@@ -6197,7 +6220,7 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
-    /** A post approved for later, or whose change waits for review, takes no edit: its save would be refused. */
+    /** A scheduled post this member may not write to, or one whose change waits for review, takes no edit: its save would be refused. */
     private function seoLocked(): ?string
     {
         $why = $this->ulid === null ? null : $this->aiItem()->replaceRefusal($this->locale);

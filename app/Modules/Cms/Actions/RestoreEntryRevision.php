@@ -96,9 +96,11 @@ final readonly class RestoreEntryRevision
                 if ($locked->trashed()) {
                     throw new RevisionRestoreRejectedException('entry_trashed');
                 }
-                // approved for later: it goes live as it was approved, so nothing is written until «Hủy hẹn giờ»
-                if ($locked->approvedForLater()) {
-                    throw new RevisionRestoreRejectedException('approved_later');
+                // scheduled: it goes live as it was approved, or as those who may publish it left it, so this
+                // member writes nothing until «Hủy hẹn giờ»
+                $lock = $this->changes->scheduleLock($locked, $actor);
+                if ($lock !== null) {
+                    throw new RevisionRestoreRejectedException($lock);
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
                 // The pictures the version names, checked in this transaction: the files kept stay

@@ -965,8 +965,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }
@@ -1027,8 +1028,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }

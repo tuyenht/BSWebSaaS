@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Gate;
  *
  * Only a post that is not on the website: edits to live content go into its pending change (SaveEntryDraft)
  * and are reviewed before visitors see them, which the editor handles. A post approved for later goes
- * live as it was approved, so nothing is written to it either («Hủy hẹn giờ» first). And never over a
+ * live as it was approved, and a scheduled one is written only by a member who may publish it
+ * (SaveEntryDraft::scheduleLock), so nothing is written to it either («Hủy hẹn giờ» first). And never over a
  * value someone else saved after the reader read it: the caller passes the fingerprint of what it
  * showed (print()), and a different one is refused, so the editor's own «someone else saved» question
  * and this one never write over each other unseen.
@@ -29,14 +30,18 @@ use Illuminate\Support\Facades\Gate;
  */
 final readonly class SaveEntrySeo
 {
-    /** Refusals: the post is live, approved for later, has no text in this language, or changed meanwhile. */
+    /** Refusals: the post is live, approved for later, scheduled and not the actor's to publish, has no text in this language, or changed meanwhile. */
     public const string LIVE = 'live';
 
     public const string APPROVED_LATER = 'approved_later';
 
+    public const string SCHEDULED_LATER = 'scheduled_later';
+
     public const string NO_TRANSLATION = 'no_translation';
 
     public const string CHANGED = 'changed';
+
+    public function __construct(private SaveEntryDraft $changes) {}
 
     /** What the reader showed of a translation's Google fields, to tell whether they changed since. */
     public static function print(?EntryTranslation $translation): string
@@ -56,8 +61,9 @@ final readonly class SaveEntrySeo
             if (! Gate::forUser($actor)->allows('update', $locked)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
-            if ($locked->approvedForLater()) {
-                return self::APPROVED_LATER;
+            $lock = $this->changes->scheduleLock($locked, $actor);
+            if ($lock !== null) {
+                return $lock;   // APPROVED_LATER or SCHEDULED_LATER
             }
             if ($locked->status === 'published') {
                 return self::LIVE;

@@ -291,13 +291,16 @@ final readonly class MovePage
      * A live page whose edits this member makes into its pending change keeps its parent, as their save
      * in the editor does: a new parent moves the page (and its sub-pages) for visitors at once. So does a
      * page with a live sub-page whose edits this member makes into a change, whatever the page's own
-     * status: the move gives that sub-page a new address and a new trail just as well.
+     * status: the move gives that sub-page a new address and a new trail just as well. A scheduled page this
+     * member may not publish is held the same way, itself or under the page: it goes live where it stands
+     * (SaveEntryDraft::scheduleLock).
      *
-     * The sub-pages are judged as SaveEntryDraft::holdsBack() judges one page, in a fixed number of
+     * The sub-pages are judged as holdsBack() and scheduleLock() judge one page, in a fixed number of
      * queries however many there are (up to PageRules::WALK_SIZE, under the site's tree lock): a page
      * files under no category, so no approval workflow governs it (EntryWorkflowResolver); one pending
-     * change on any of them holds the move back; and the right to publish is asked once per author
-     * among them, the only thing about a page that right turns on (`entries.edit.own`).
+     * change on any live one holds the move back; and the right to publish is asked once per author
+     * among them, the only thing about a page that right turns on (`entries.edit.own`). Scheduled ones
+     * approved for later are asked apart from the rest: nobody writes to those.
      *
      * @param  list<int>  $branch  the pages under it (PageRules::subPageIds()), their rows locked
      *
@@ -312,14 +315,15 @@ final readonly class MovePage
         if ($this->changes->holdsBack($page, $user)) {
             throw new PageMoveRejectedException('change_held');
         }
+        if ($this->changes->scheduleLock($page, $user) !== null) {
+            throw new PageMoveRejectedException('page_scheduled');
+        }
         if ($branch === []) {
             return;
         }
-        $live = Entry::query()->whereKey($branch)->where('type', 'page')->where('status', 'published')->orderBy('id')->get();
-        if ($live->isEmpty()) {
-            return;
-        }
-        if (EntryDraft::query()->whereIn('entry_id', $live->modelKeys())->exists()) {
+        [$live, $scheduled] = Entry::query()->whereKey($branch)->where('type', 'page')->whereIn('status', ['published', 'scheduled'])
+            ->orderBy('id')->get()->partition(static fn (Entry $sub): bool => $sub->status === 'published');
+        if ($live->isNotEmpty() && EntryDraft::query()->whereIn('entry_id', $live->pluck('id'))->exists()) {
             throw new PageMoveRejectedException('subpage_held');
         }
         $gate = Gate::forUser($user);
@@ -329,6 +333,14 @@ final readonly class MovePage
             $mayPublish[$author] ??= $gate->allows('publish', $sub);
             if (! $mayPublish[$author]) {
                 throw new PageMoveRejectedException('subpage_held');
+            }
+        }
+        $locked = [];
+        foreach ($scheduled as $sub) {
+            $key = ($sub->author_id ?? 0).($sub->approvedForLater() ? ':approved' : '');
+            $locked[$key] ??= $this->changes->scheduleLock($sub, $user) !== null;
+            if ($locked[$key]) {
+                throw new PageMoveRejectedException('subpage_scheduled', title: Cast::string($sub->translationFor($this->locales->default())?->title));
             }
         }
     }

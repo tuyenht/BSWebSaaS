@@ -587,6 +587,68 @@ it('refuses a post approved for later, calling nothing and charging nothing', fu
     });
 });
 
+it('writes no version of scheduled content for a member who may not publish it, calling nothing and charging nothing', function (string $case): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $case): void {
+        artEnglish();
+        $page = artPage($writer);
+        if ($case === 'an empty language') {
+            $page->translations()->where('locale', 'en')->delete();
+        }
+        $calls = artCounted();
+        $c = artOpen($writer, $page);
+        $again = $case === 'a language with text';
+        $version = $again ? artVersion($c) : null;
+
+        Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        $plan = artReturned($c->call('aiTranslatePlan', ['en'], $again));
+        expect($plan['ok'])->toBeFalse()->and($plan['message'])->toBe(__('entries.err_scheduled_later'));
+        $c->call('aiTranslate', 'en', $again, $version);
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($calls->n)->toBe(0)
+            ->and($page->translations()->where('locale', 'en')->value('title'))->toBe($again ? 'About us' : null)
+            ->and(artUsed())->toBe(0);
+    });
+})->with(['a language with text', 'an empty language']);
+
+it('writes no first version of a page scheduled while the AI was working, for a member who may not publish it', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer): void {
+        artEnglish();
+        $page = artPage($writer);
+        $page->translations()->where('locale', 'en')->delete();
+        TextTranslationAgent::fake(function (string $prompt) use ($page): array {
+            Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+            return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+        });
+
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
+            ->and(artUsed())->toBe(0);
+    });
+});
+
+it('fills an empty language of scheduled content for a member who may publish it', function (): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        artEnglish();
+        $page = artPage($member);
+        $page->translations()->where('locale', 'en')->delete();
+        Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+
+        expect(artReturned(artOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty');
+    });
+});
+
 it('refuses a post whose change was sent for review, calling nothing and charging nothing', function (): void {
     $author = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($author, 'art-author', ['entries.view', 'entries.edit.own', 'entries.submit']));
