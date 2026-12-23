@@ -749,9 +749,11 @@ jobs:
       # page's, so it reported contrast failures that no reader sees, on some runs only (12/11, av1
       # home: 4 of 4 plain loads flagged, 4 of 4 #noi-dung loads clean). A jump to a #target draws
       # every block (the sf-anchored switch), so axe checks the colours readers get.
+      # axe-scan.mjs runs axe and scans a page that did not load once more (Chrome's own error page was
+      # once reported as ours); a violation on a loaded page fails at once.
       - name: axe accessibility scan
         run: >-
-          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung" "https://${CWV_CONSENT_HOST}/#noi-dung"
+          node scripts/storefront/axe-scan.mjs "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung" "https://${CWV_CONSENT_HOST}/#noi-dung"
           --tags wcag2a,wcag2aa
           --chrome-path="${{ steps.chrome.outputs.chrome-path }}"
           --chromedriver-path="${{ steps.chrome.outputs.chromedriver-path }}"
