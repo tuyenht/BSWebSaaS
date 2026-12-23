@@ -20,6 +20,8 @@
 # Sales catalog: a count is at most 999.999.999 (FeatureRegistry::LIMIT_MAX) instead of 2.147.483.647. A stored count
 #   above it is not touched, and is refused only when it is saved again: step 0 counts them.
 # Screens: «Hoàn tác» on a website's feature says why it could not; a member who may only view leads reads whom to ask.
+# Domain checks started from a screen now keep the 20 seconds all their DNS lookups share (CheckDomain): a slow name
+#   can end as «not known yet» sooner than before.
 #
 # Migrations, schedule, permissions, config, env keys, one-offs: none. composer.lock: laravel/pint only, which prod does
 #   not install (--no-dev). package.json and pnpm-lock.yaml: @lhci/cli and what it brings, not used by the build.
@@ -57,7 +59,7 @@ REL_FACTS_SQL="select (select count(*) from invitations where accepted_at is nul
 # ----------------------------------------------------------------------------------------------------- helpers
 # A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
 # would end the "$(…)" only, and the run would go on with an empty value.
-rel_public() { # rel_public <url>: what a visitor gets, through Cloudflare; anything but a 200 stops
+rel_public() { # rel_public <url>: what a visitor gets, at the public address; anything but a 200 stops
     local s
     s=$(curl -s -m 15 -w '\n%{http_code}' "$1") || die "không gọi được $1"
     [ "${s##*$'\n'}" = 200 ] || die "$1 trả ${s##*$'\n'}, cần 200"
@@ -101,8 +103,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     s=$(art config:show tenancy.assert 2>&1) || die "config:show lỗi: $(tail -2 <<<"$s")"
     s=$(sed -nE 's/^ *tenancy\.assert[ .]+([a-z]+) *$/\1/p' <<<"$s")
     case "$s" in
-        strict|sample) note "chốt chặn truy vấn ngoài giao dịch đang bật (tenancy.assert = $s)" ;;
-        *) printf 'LƯU Ý chốt chặn truy vấn ngoài giao dịch có thể đang TẮT (tenancy.assert = %s): dòng kiểm nhật ký dưới đây không chứng minh gì. Nhắn AI.\n' "${s:-không đọc được}" ;;
+        strict|sample) note "bộ kiểm giữ dữ liệu giữa các website tách riêng đang bật (tenancy.assert = $s)" ;;
+        *) printf 'LƯU Ý bộ kiểm giữ dữ liệu giữa các website tách riêng có thể đang TẮT (tenancy.assert = %s): dòng kiểm nhật ký dưới đây không chứng minh gì. Nhắn AI.\n' "${s:-không đọc được}" ;;
     esac
     out=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
     n=$(grep -acF -- "$REL_GUARD_MSG" <<<"$out" || true)
@@ -114,8 +116,10 @@ release_smoke() { # after the engine asked every address of PAGES again
     fi
     echo "OK   nhật ký app không có dòng «$REL_GUARD_MSG» từ lúc nạp lại"
 
-    note "chưa kiểm (cần đăng nhập): nhận lời mời, cho thành viên rời website, thêm quyền cho vai trò tự tạo, các màn hình quản trị"
-    echo "     Trong vài giờ tới, AI đếm lại dòng lỗi này (phải bằng số ghi ở bước 0):"
+    note "chưa kiểm: gửi biểu mẫu liên hệ, nhận lời mời, cho thành viên rời website, thêm quyền cho vai trò tự tạo, tải danh sách khách (CSV), tải tệp lên, các màn hình quản trị. Chỗ nào báo lỗi thì nhắn AI"
+    # the whole file, not since the reload: lines of an earlier attempt that "7" cleared stay in it
+    n=$(grep -acF -- "$REL_GUARD_MSG" "$PROD/storage/logs/laravel.log" || true)
+    echo "     Trong vài giờ tới, AI đếm lại dòng lỗi này (lúc này là ${n:-không đọc được}; nhiều hơn là có lỗi mới):"
     echo "       grep -acF '$REL_GUARD_MSG' $PROD/storage/logs/laravel.log"
     echo "     $REL_BACK"
 }
