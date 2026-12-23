@@ -138,8 +138,9 @@ Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt(
 Schedule::command('search:words --rolling=10000')->dailyAt('21:00')->timezone('UTC')->withoutOverlapping(720);
 
 // Check which pages show which form (form_placements, kept by every page save) against the bodies of
-// the next 10,000 page languages of each site that has a form, after where the previous night stopped,
-// and write again the ones that differ (a form made after a page named its key, a missed save).
+// the next 10,000 page languages of each site that has a form, after where the site's last check stopped,
+// and write again the ones that differ (a form made after a page named its key, a missed save). A night
+// checks the sites reached within an hour; the others go first the next night.
 // 21:15 UTC is 04:15 in Vietnam, after the storefront search words.
 Schedule::command('forms:placements --rolling=10000 --minutes=60')->dailyAt('21:15')->timezone('UTC')->withoutOverlapping(720);
 
