@@ -46,7 +46,8 @@ final class Login extends Component
     public string $email = '';
 
     /**
-     * The one-shot confirmation flashed by the step that led here (password reset, email verified),
+     * The one-shot confirmation flashed by the step that led here (password reset, email verified), or
+     * the line that an earlier sign-in was stopped at its second step (PassedFirstStep),
      * kept for the life of this page: the flash is gone by the first re-render (a wrong password), and
      * the notice box would otherwise fall back to another notice's words.
      */
@@ -55,8 +56,9 @@ final class Login extends Component
 
     public function mount(): void
     {
+        $stopped = PassedFirstStep::stopped() ? __('auth.step2_ended') : '';
         $status = session('status');
-        $this->status = is_string($status) ? $status : '';
+        $this->status = is_string($status) ? $status : $stopped;
     }
 
     public string $password = '';

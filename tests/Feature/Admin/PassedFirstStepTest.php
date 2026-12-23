@@ -116,7 +116,9 @@ it('sends the member back to the sign-in page once the step has ended', function
     Livewire::test($app ? TwoFactorChallenge::class : EmailOtpChallenge::class)->assertRedirectContains('/admin/login');
 
     expect(session()->has('2fa.user_id'))->toBeFalse()
-        ->and(session('status'))->toBe(__('auth.step2_ended'));
+        ->and(Livewire::test(Login::class)->get('status'))->toBe(__('auth.step2_ended'))
+        // said once
+        ->and(Livewire::test(Login::class)->get('status'))->toBe('');
 })->with(PF_ENDS)->with(['an app' => true, 'a mailed code' => false]);
 
 it('counts no mailed-code try and keeps the live code once the step has ended', function (string $how): void {
@@ -223,6 +225,29 @@ it('signs in with a passkey on the host it began on', function (): void {
     $this->assertAuthenticatedAs($user);
     expect(session()->has('2fa'))->toBeFalse()
         ->and(session('signed_in_host'))->toBe('a.test');
+});
+
+it('says so on the sign-in page, also when the step ended on a request that stayed on the screen', function (): void {
+    [$user] = pfMember(false);
+    pfPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class);
+    $this->travel(15)->minutes();
+
+    $page->set('code', '12345')->call('verify')->assertNoRedirect();
+    $page->set('code', '123456')->call('verify')->assertRedirectContains('/admin/login');
+
+    Livewire::test(Login::class)->assertSet('status', __('auth.step2_ended'));
+});
+
+it('says so to a member whose app was turned off while they waited', function (): void {
+    [$user] = pfMember(true);
+    pfPassPassword($user);
+    $page = Livewire::test(TwoFactorChallenge::class);
+    $user->fresh()?->forceFill(['two_factor_confirmed_at' => null])->save();
+
+    $page->set('code', '123456')->call('verify')->assertRedirectContains('/admin/login');
+
+    Livewire::test(Login::class)->assertSet('status', __('auth.step2_ended'));
 });
 
 it('starts the time again when the password is typed again', function (): void {

@@ -20,9 +20,13 @@ final class PassedFirstStep
 {
     private const string KEY = '2fa';
 
+    /** Session key: a step was stopped before the second one passed; the sign-in page says so once (stopped()). */
+    private const string STOPPED = 'second_step_stopped';
+
     /** $provider: the Google/Facebook sign-in that was the first step; empty for a password. */
     public static function begin(User $user, string $provider = ''): void
     {
+        self::end();
         session()->put(self::KEY, [
             'user_id' => $user->getAuthIdentifier(),
             'host' => request()->getHost(),
@@ -45,8 +49,7 @@ final class PassedFirstStep
             ? User::find(Cast::int($step['user_id'] ?? null))
             : null;
         if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($step['password'] ?? null))) {
-            self::end();
-            session()->flash('status', __('auth.step2_ended'));
+            self::stop();
 
             return null;
         }
@@ -63,8 +66,21 @@ final class PassedFirstStep
         return $provider;
     }
 
+    /** Ends a step the member did not finish. Kept until the sign-in page shows it, however many requests later. */
+    public static function stop(): void
+    {
+        self::end();
+        session()->put(self::STOPPED, true);
+    }
+
+    /** Whether a step was stopped since the last sign-in page; asking clears it. */
+    public static function stopped(): bool
+    {
+        return session()->pull(self::STOPPED) === true;
+    }
+
     public static function end(): void
     {
-        session()->forget(self::KEY);
+        session()->forget([self::KEY, self::STOPPED]);
     }
 }

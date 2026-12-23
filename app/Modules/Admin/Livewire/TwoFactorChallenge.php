@@ -64,9 +64,11 @@ final class TwoFactorChallenge extends Component
 
         $user = PassedFirstStep::member();
 
-        if ($user === null || $user->two_factor_confirmed_at === null) {
-            PassedFirstStep::end();
-
+        if ($user !== null && $user->two_factor_confirmed_at === null) {
+            PassedFirstStep::stop();
+            $user = null;
+        }
+        if ($user === null) {
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
