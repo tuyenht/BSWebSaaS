@@ -164,6 +164,18 @@ it('takes a row off once when a second request deletes the copy it had read befo
     ebIn(fn () => $words->delete());
     ebIn(fn () => $again->delete());
     expect(ebTotal())->toBe(ebTrue())->toBeGreaterThan(0);
+
+    // of two requests at once the second waits for the row: each read of what a delete takes locks it
+    $last = ebIn(fn (): Entry => ebEntry('Khóa'));
+    $locks = [];
+    DB::listen(function ($query) use (&$locks): void {
+        if (str_contains($query->sql, 'octet_length')) {
+            $locks[] = str_contains($query->sql, 'FOR UPDATE');
+        }
+    });
+    ebIn(fn () => EntryTranslation::query()->where('entry_id', $last->id)->firstOrFail()->delete());
+    ebIn(fn () => $last->forceDelete());
+    expect($locks)->toBe([true, true])->and(ebTotal())->toBe(ebTrue());
 });
 
 it('measures an entry again when its first delete rolled back and its text changed since', function (): void {
