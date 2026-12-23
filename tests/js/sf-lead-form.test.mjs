@@ -186,6 +186,7 @@ test('«Thử lại» puts the banner away and shows the main button sending; th
     failed.hidden = false;
 
     submit('retry');
+    doc.activeElement.blur(); // a browser drops the focus of a button that is hidden, jsdom does not
     assert.deepEqual(state(doc), going);
     assert.equal(failed.hidden, true);
     assert.deepEqual(shown, ['send']);
@@ -195,6 +196,12 @@ test('«Thử lại» puts the banner away and shows the main button sending; th
     mock.timers.tick(30000);
     assert.deepEqual(state(doc), idle);
     assert.equal(failed.hidden, false);
+    assert.equal(doc.activeElement.id, 'retry');
+
+    submit('retry');
+    doc.getElementById('name').focus();
+    mock.timers.tick(30000);
+    assert.equal(doc.activeElement.id, 'name', 'a visitor who went back to a box stays there');
 });
 
 test('the main button pressed under the banner sends without moving the view, and no banner appears where there was none', async () => {
@@ -208,4 +215,7 @@ test('the main button pressed under the banner sends without moving the view, an
     submit('send');
     assert.equal(failed.hidden, true);
     assert.deepEqual(shown, []);
+    mock.timers.tick(30000);
+    assert.equal(failed.hidden, false);
+    assert.notEqual(doc.activeElement.id, 'retry');
 });

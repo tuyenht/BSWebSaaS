@@ -9,10 +9,12 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
 use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Cache\RateLimiter as Limiter;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
@@ -194,17 +196,54 @@ function lsfCount(string $key): int
     return Cast::int(RateLimiter::attempts($key));
 }
 
-it('keeps the lead, its thank-you and its webhook when the consent read after the save fails', function (): void {
+/** Ends the request's own server connection just before the first query $when picks (a database or pooler restart). */
+function lsfDropOn(Closure $when): stdClass
+{
+    $drop = (object) ['done' => false];
+    DB::beforeExecuting(function (string $query, array $bindings, Connection $connection) use ($drop, $when): void {
+        if (! $drop->done && $connection->getName() === 'pgsql' && $when($query)) {
+            $drop->done = true;
+            $pid = Cast::int($connection->scalar('select pg_backend_pid()'));
+            DB::connection('pgsql_admin')->select('select pg_terminate_backend(?)', [$pid]);
+            usleep(300_000);
+        }
+    });
+
+    return $drop;
+}
+
+it('shows the banner, never a thank-you, when the connection drops in a read after the save', function (string $read): void {
     Exceptions::fake();
-    Bus::fake([SendLeadWebhook::class]);
+    Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);
+    lsfThankYou();
+    $drop = lsfDropOn(fn (string $query): bool => str_contains($query, $read));
+
+    $cookies = ['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc; _ga=GA1.1.1234567890.1700000000'];
+    test()->withHeaders($cookies);
+    lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
+
+    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(0);
+    Bus::assertNothingDispatched();
+    expect(lsfPage())->toContain('Chưa gửi được')->toContain('value="Khách Lan"')->not->toContain('lead-form__sent');
+
+    test()->withHeaders($cookies);
+    lsfSend()->assertRedirect('http://a.test/cam-on');
+    expect(lsfLeads())->toBe(1);
+})->with(['the visitor\'s consent' => 'site_integrations', 'the thank-you page' => '"entries"."ulid"']);
+
+it('keeps the lead, its thank-you and its webhook, and grants no consent, when the consent read after the save fails', function (): void {
+    Exceptions::fake();
+    Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);
     $fault = lsfFailOn(1, fn (string $query): bool => str_contains($query, 'site_integrations'));
 
-    test()->withHeaders(['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc']);
+    test()->withHeaders(['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc; _ga=GA1.1.1234567890.1700000000']);
     lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_success')->assertSessionMissing('form_send_failed');
 
     expect($fault->left)->toBe(0)->and(lsfLeads())->toBe(1);
     Exceptions::assertReported(QueryException::class);
     Bus::assertDispatchedTimes(SendLeadWebhook::class, 1);
+    Bus::assertDispatchedTimes(SendLeadConversion::class, 1);
+    Bus::assertDispatched(SendLeadConversion::class, fn (SendLeadConversion $job): bool => ! $job->lead->ads && ! $job->lead->analytics);
 });
 
 it('keeps the lead and falls back to the thank-you card when the thank-you page cannot be read', function (): void {

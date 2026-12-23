@@ -50,8 +50,10 @@ use Throwable;
  * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
  * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
  * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
- * its own savepoint, is reported and falls back (no conversion, the ordinary thank-you card). Should the
- * request's transaction still roll back at its end, the visitor gets the same banner, never a thank-you.
+ * its own savepoint, is reported and falls back (no conversion, the ordinary thank-you card). A database
+ * connection that drops during such a read takes the lead with it: the answer is the same banner. A commit
+ * that fails answers with the server's error page, and the form shows the banner when it is next opened.
+ * Neither ever leaves a thank-you.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
@@ -145,6 +147,8 @@ final readonly class FormSubmissionController
             // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
             return back()->withInput()->with('form_send_failed', true);
         }
+        // the request's own transaction, which holds the lead until its commit
+        $level = DB::transactionLevel();
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
         if ($failures !== null && $refused) {
@@ -167,7 +171,7 @@ final readonly class FormSubmissionController
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {
-            return $this->unlessLost($request, redirect()->to($thankYou, 303));
+            return $this->unlessLost($request, redirect()->to($thankYou, 303), $level);
         }
 
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
@@ -177,22 +181,25 @@ final readonly class FormSubmissionController
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
         $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
-        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back);
+        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back, $level);
     }
 
     /**
-     * $thanks, turned into the «Chưa gửi được» answer if the request's transaction rolls back after all (its
-     * commit failed, or a failed query was swallowed): the lead is gone then, and the session, which is saved
-     * after the transaction, would otherwise show the thank-you card on the next page.
+     * $thanks, turned into the «Chưa gửi được» answer when the lead is gone: the request's transaction (the
+     * $level it was saved at) went with a dropped connection since the save, or rolls back after all (its
+     * commit failed, or a failed query was swallowed). The session is saved after the transaction and would
+     * otherwise show the thank-you card on the next page.
      */
-    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks): RedirectResponse
+    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks, int $level): RedirectResponse
     {
         $form = url()->previous();
-        DB::afterRollBack(static function () use ($request, $thanks, $form): void {
+        $lost = static function () use ($request, $thanks, $form): void {
             $request->session()->forget(['form_success', 'form_success_key', 'form_files_missed']);
             $thanks->setTargetUrl($form)->setStatusCode(302);
             $thanks->withInput()->with('form_send_failed', true);
-        });
+        };
+        // nothing is left to roll back once the connection dropped, so a callback would never run
+        DB::transactionLevel() < $level ? $lost() : DB::afterRollBack($lost);
 
         return $thanks;
     }

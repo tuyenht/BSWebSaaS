@@ -3,6 +3,7 @@
 /*
  * The public pages load neither app.css nor the admin's styles, so a variable only those define is
  * undefined there: the browser drops the whole declaration (a button without its border).
+ * A variable that one storefront file defines counts as defined for all of them.
  */
 
 it('uses no variable in the storefront styles that only the admin defines', function (): void {

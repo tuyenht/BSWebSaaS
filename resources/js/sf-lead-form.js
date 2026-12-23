@@ -60,7 +60,7 @@ window.addEventListener('submit', (e) => {
     const failed = e.target.querySelector(':scope > .lead-form__fail:not([hidden])');
     if (failed) {
         failed.hidden = true;
-        failed.dataset.back = '';
+        failed.dataset.back = failed.contains(e.submitter) ? 'focus' : '';
         if (e.submitter !== send) {
             send.scrollIntoView({ block: 'center' });
         }
@@ -78,6 +78,10 @@ function giveBack(send) {
     const failed = form.querySelector('.lead-form__fail[data-back]');
     if (failed) {
         failed.hidden = false;
+        // «Thử lại» lost the keyboard focus when it was hidden: it has it again, unless the visitor moved on
+        if (failed.dataset.back && document.activeElement === document.body) {
+            failed.querySelector('button').focus();
+        }
         delete failed.dataset.back;
     }
 }

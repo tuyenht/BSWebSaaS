@@ -195,9 +195,14 @@ final readonly class LeadConversions
         }
         // resolved per call: the website and its notices are the request's
         $notices = app(ConsentNotices::class);
+        $level = DB::transactionLevel();
         try {
             $shown = DB::transaction(static fn (): string => $notices->shown($locale, $notices->tools())['version']);
         } catch (Throwable $e) {
+            if (DB::transactionLevel() < $level) {
+                // the connection dropped and the lead with it: there is nothing to tell a tool about
+                throw $e;
+            }
             report($e);
 
             return ConsentCookie::none();
