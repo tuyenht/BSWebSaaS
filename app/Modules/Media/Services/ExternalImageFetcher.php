@@ -19,9 +19,11 @@ use Illuminate\Support\Str;
  * Server-side fetch of an EXTERNAL image URL for the picker's "Ảnh từ URL" source. The admin
  * types an arbitrary URL and the APP fetches it, so it goes through the shared SSRF guard
  * (SafeHttp: http(s) only, no private/reserved IPs, every redirect hop re-validated); the body is
- * taken up to the upload cap and the real type sniffed from magic bytes. The verified bytes land on the SAME `_incoming/` staging as presigned uploads (one R2
- * lifecycle rule covers abandons) with the same ownership cache, so RegisterMediaUpload can
- * finalize an import through the existing hardened pipeline.
+ * taken up to the upload cap, the real type sniffed from magic bytes, and only the picture types
+ * the library takes are let in. The verified bytes land on the SAME `_incoming/` staging as
+ * presigned uploads (swept every hour by media:sweep-staged, with one R2 lifecycle rule behind it)
+ * with the same ownership cache, so RegisterMediaUpload can finalize an import through the
+ * existing hardened pipeline.
  *
  * NOT final on purpose: the tests subclass it to override resolveHostIps() and exercise the
  * DNS-rebind guard (a hostname resolving to a private address) without real DNS.
