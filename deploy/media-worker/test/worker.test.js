@@ -380,8 +380,8 @@ test('a listed width is drawn at that width, any other is refused before a trans
       assert.equal((await get(`/a/library/x-1a2b.jpg?w=${w}`, e, { Accept: 'image/avif' })).status, 200, `w=${w}`);
     }
     assert.deepEqual(drawn, listed);
-    for (const w of [1, 767, 769, 1920, 4096]) {
-      assert.equal((await get(`/a/library/x-1a2b.jpg?w=${w}`, e)).status, 400, `w=${w}`);
+    for (let w = 1; w <= 4096; w++) {
+      if (!listed.includes(w)) assert.equal((await get(`/a/library/x-1a2b.jpg?w=${w}`, e)).status, 400, `w=${w}`);
     }
     assert.deepEqual(drawn, listed);
   } finally {
