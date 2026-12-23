@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Console;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonInterface;
@@ -94,6 +95,7 @@ final class PurgeTrashedEntries extends Command
             return [0, $after];
         }
 
+        EntryBytes::purging($chunk); // what each takes of the storage, in one read
         foreach ($chunk as $entry) {
             $entry->forceDelete();
             $after = $entry->id;
