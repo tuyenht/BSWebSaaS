@@ -4,7 +4,7 @@
 // fails, the copy it keeps of a page for Back, its note of the history entry on screen), so it is checked
 // against Livewire itself here and against a stand-in in admin-nav-loading.test.mjs.
 // Needs the Composer packages (vendor/livewire): without them, as in the CI job for the front end, every test
-// here is skipped. Run it after upgrading Livewire.
+// here is skipped; the CI job for the admin screens has them and runs this file. Run it after upgrading Livewire.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -98,6 +98,9 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
                 await sleep(5);
             }
             assert.equal(page.now(), expected, message);
+            if (expected.startsWith('failed')) {
+                await sleep(60); // what the visitor does next is not of the same moment as our way back
+            }
         },
         // open a page the usual way
         async visit(id) {
@@ -337,6 +340,7 @@ test('a link pressed before the address is back waits for it', options, async ()
 
 test('«Thử lại» after a step back that failed is held by the leave guard, which sees another page', options, async () => {
     const page = await failedStepBack();
+    await page.shows('failed /a /a covered');
     const questions = [];
     page.window.guardLeave({
         dirty: () => true,
@@ -463,6 +467,83 @@ test('Back pressed just as a step back fails: no entry loses its address', optio
         page.close();
     }
 });
+
+// Entries /home · /old · /a and, with `ahead`, /b, on /a. A step of `failing` entries whose page does not come, and the visitor's
+// own step of `own`, pressed just then: before our way back starts, which the browser counts from where the
+// visitor's ends (later) or from where it was asked for.
+async function stepsOfOneMoment(failing, own, ahead, later) {
+    const page = await open();
+    const ids = ahead ? ['#old', '#a', '#b'] : ['#old', '#a'];
+    for (const id of ids) {
+        await page.visit(id);
+    }
+    // nothing kept of any page, as after a reload: every step asks for its page
+    for (let i = 0; i < ids.length; i++) {
+        page.forget();
+        await page.step(-1);
+        if (page.calls.length > ids.length + i) {
+            await page.settle(-1);
+        }
+    }
+    page.forget();
+    await page.step(2);
+    if (page.window.document.documentElement.getAttribute('data-nav-load') === 'busy') {
+        await page.settle(-1);
+    }
+    await page.shows(' /a /a usable');
+    const { history } = page.window;
+    const entry = history.state.bsNav;
+    await page.step(failing);
+    await page.shows(`busy ${page.window.location.pathname} /a usable`);
+    const steps = [];
+    const go = (n) => page.window.History.prototype.go.call(history, n);
+    history.go = (n) => {
+        steps.push(n);
+        if (steps.length === 1) {
+            go(own);
+        }
+        if (later && steps.length === 1) {
+            setTimeout(() => go(n), 5);
+        } else {
+            go(n);
+        }
+    };
+    page.connect(false);
+    await sleep(10);
+    page.connect(true);
+    assert.ok(steps.length > 0, 'our way back has started');
+    await sleep(1300);
+    await page.shows('failed /a /a covered');
+    assert.ok(steps.length <= 2, `one step more at most, not ${steps}`);
+    delete history.go;
+    assert.equal(history.state.bsNav, entry, 'the entry the visitor stood on');
+    await page.press('[data-nvb-stay]');
+    // every entry still has its own address
+    const seen = [];
+    for (const n of ahead ? [1, -1, -1, -1] : [-1, -1]) {
+        const moved = new Promise((resolve) => page.window.addEventListener('popstate', resolve, { once: true, capture: true }));
+        history.go(n);
+        await moved;
+        seen.push(page.window.location.pathname);
+    }
+    assert.deepEqual(seen, ahead ? ['/b', '/a', '/old', '/home'] : ['/old', '/home']);
+    assert.deepEqual(page.problems, []);
+    page.close();
+}
+
+for (const [failing, own, ahead, name] of [
+    [-1, 1, true, 'Back fails, Forward pressed'],
+    [1, -1, true, 'Forward fails, Back pressed'],
+    [-1, -1, true, 'Back fails, Back pressed'],
+    [1, 1, true, 'Forward fails, Forward pressed'],
+    [-2, 1, true, 'two back fail, Forward pressed'],
+    [-2, 1, false, 'two back fail, Forward pressed, no page after this one'],
+]) {
+    test(`two steps of one moment (${name}): the way back ends on the entry it left`, options, async () => {
+        await stepsOfOneMoment(failing, own, ahead, true);
+        await stepsOfOneMoment(failing, own, ahead, false);
+    });
+}
 
 test('entries of two series are never taken for neighbours', options, async () => {
     const [one, two] = [await open(), await open()];
