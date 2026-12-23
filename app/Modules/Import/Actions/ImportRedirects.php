@@ -231,8 +231,9 @@ final readonly class ImportRedirects
 
     /**
      * What is to be said of the new rows whose addresses do not fit this website's live pages, all pages
-     * read in one go: an old address told apart by its query, one that starts with a language the
-     * storefront takes off, one that is a live page here, a lasting redirect to where no page is live. Everything else about a row is RedirectImport's to say.
+     * read in one go: an old address told apart by its query, one the storefront opens as another
+     * language's, one that is a live page here, a lasting redirect to where no page is live. Everything
+     * else about a row is RedirectImport's to say.
      *
      * @param  ImportBatch<ImportedRedirect>  $batch
      * @param  array<int, array{locale: string, address: SourceAddress}>  $new

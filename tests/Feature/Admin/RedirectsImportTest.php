@@ -639,13 +639,13 @@ it('writes nothing when another list took the turn between the preview and the i
     expect(rimpRows(1))->toBe([]);
 });
 
-it('refuses in the dialog a default-language old address the website would cut before looking, keeping such a row listed and removable', function (): void {
+it('refuses in the dialog a default-language old address the website opens as another language’s, keeping such a row listed and removable', function (): void {
     $admin = blockLibraryUser(1, 'admin');
     $old = rimpIn(fn () => Redirect::query()->create(['locale' => 'vi', 'from_path' => '/en/da-luu', 'to_path' => '/moi', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]));
     $refused = ['edFrom' => __('admin.rd.err_from_prefixed')];
 
     rimpIn(function () use ($admin, $old, $refused): void {
-        foreach (['/en/about-us', '/vi/x', '/EN'] as $from) {
+        foreach (['/en/about-us', '/vi/en/about-us', '/EN'] as $from) {
             $page = Livewire::actingAs($admin)->test(Redirects::class)
                 ->call('openAdd')->set('edFrom', $from)->set('edTo', '/moi')->call('save');
             expect($page->errors()->first('edFrom'))->toBe($refused['edFrom'], $from);
@@ -662,7 +662,7 @@ it('refuses in the dialog a default-language old address the website would cut b
     });
     expect(rimpRows(1))->toBe([]);
 
-    // a language visitors cannot open is not cut: the address is looked up as it is
+    // a language visitors cannot open is no language there: the address is looked up as it is
     DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'en')->update(['is_public' => false]);
     rimpIn(function () use ($admin): void {
         app(SiteLocale::class)->forget();
@@ -672,18 +672,18 @@ it('refuses in the dialog a default-language old address the website would cut b
     expect(array_column(rimpRows(1), 'from'))->toBe(['/en/about-us']);
 });
 
-it('skips a file’s default-language row whose old address the website would cut before looking', function (): void {
+it('skips a file’s default-language row whose old address the website opens as another language’s, and takes the default language’s own code off', function (): void {
     $admin = blockLibraryUser(1, 'admin');
     $csv = "vi,/en/about-us,/moi,301\n,/vi/x,/moi,301\nen,/en/about-us,/moi,301\n";
 
     rimpIn(function () use ($admin, $csv): void {
         Livewire::actingAs($admin)->test(Redirects::class)
             ->call('openCsv')->set('csvFile', rimpFile($csv))
-            ->assertSet('csvOkN', 1)->assertSet('csvErrN', 2)
-            ->assertSee(rimpLine(1, __('admin.rd.err_from_prefixed')))->assertSee(rimpLine(2, __('admin.rd.err_from_prefixed')))
+            ->assertSet('csvOkN', 2)->assertSet('csvErrN', 1)
+            ->assertSee(rimpLine(1, __('admin.rd.err_from_prefixed')))
             ->call('importCsv');
     });
 
-    // a row of that language itself is stored without the prefix, as the website looks it up
-    expect(rimpRows(1))->toBe([['from' => '/about-us', 'to' => '/moi', 'code' => 301, 'locale' => 'en']]);
+    // a row's own language code is not stored: the website looks the address up without it
+    expect(rimpRows(1))->toBe([['from' => '/x', 'to' => '/moi', 'code' => 301, 'locale' => 'vi'], ['from' => '/about-us', 'to' => '/moi', 'code' => 301, 'locale' => 'en']]);
 });

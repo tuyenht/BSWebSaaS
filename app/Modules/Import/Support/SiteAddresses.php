@@ -33,9 +33,8 @@ final readonly class SiteAddresses
      */
     public function place(string $locale, string $path): array
     {
-        $default = $this->locales->default();
         $parts = explode('/', ltrim($path, '/'), 2);
-        if ($locale !== $default || ($parts[0] !== $default && ! $this->locales->isPublic($parts[0]))) {
+        if ($locale !== $this->locales->default() || ! $this->locales->isPublic($parts[0])) {
             return [$locale, $path];
         }
 

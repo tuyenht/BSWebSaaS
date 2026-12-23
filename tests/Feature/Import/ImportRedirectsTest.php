@@ -362,12 +362,13 @@ it('waits its turn behind another list for the same website, before it takes any
         ->and($asked[0])->toBe('pg_advisory_xact_lock');
 });
 
-it('refuses an old address that starts with a language the website takes off before it looks', function (string $from): void {
+it('refuses an old address the website opens as another language\'s, and takes the default language\'s own code off', function (): void {
     DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
 
-    expect(imrSaid(imrImport([['', $from, '/moi']], imrMember())))->toBe([['failed', __('import.address_prefixed')]])
-        ->and(imrRows('redirects'))->toBe([]);
-})->with(['another language' => ['/en/about-us'], 'the default language' => ['/vi/x']]);
+    expect(imrSaid(imrImport([['', '/en/about-us', '/moi'], ['', '/vi/en/about-us', '/moi'], ['', '/vi/x', '/moi']], imrMember())))
+        ->toBe([['failed', __('import.address_prefixed')], ['failed', __('import.address_prefixed')], ['created', null]])
+        ->and(array_column(imrRows('redirects'), 'from_path'))->toBe(['/x']);
+});
 
 it('counts the search page as live only while the website has search on', function (): void {
     $admin = imrMember();

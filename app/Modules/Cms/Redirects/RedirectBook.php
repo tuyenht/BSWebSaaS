@@ -36,8 +36,8 @@ use LogicException;
  * the website may ($external: the member holds the right and the website's switch is on), another
  * website's address, stored exactly as SafeLink::externalHttps() gives it. An old address under a
  * path the application's own routes use (sign-in, /admin…: RedirectRules::reservedFrom) is refused.
- * So is an old address of a default-language redirect that starts with the default or a public
- * language: the storefront takes that part off before it looks, so the redirect could never run.
+ * So is an old address of a default-language redirect that starts with another public language: the
+ * storefront opens it as that language's address, so the redirect could never run.
  * Every change that makes, alters or removes a redirect to another website leaves an audit row
  * (who, from, to) in the same transaction: the change does not happen unaudited.
  */
@@ -143,12 +143,9 @@ final class RedirectBook
             $errors['from'] = __('admin.rd.err_from_site');
         } elseif ($this->rules->reservedFrom($from)) {
             $errors['from'] = __('admin.rd.err_from_system');
-        } elseif ($locale === $this->locales->default()) {
-            // the storefront takes a default or public language off the front before it looks the address up
-            $first = explode('/', trim($from, '/'))[0];
-            if ($first === $locale || $this->locales->isPublic($first)) {
-                $errors['from'] = __('admin.rd.err_from_prefixed');
-            }
+        } elseif ($locale === $this->locales->default() && $this->locales->isPublic(explode('/', trim($from, '/'))[0])) {
+            // the default language's own code is off by now (oldPath): the storefront opens this as that language's address
+            $errors['from'] = __('admin.rd.err_from_prefixed');
         }
         if (trim($toRaw) === '') {
             $errors['to'] = __('admin.rd.err_to_empty');
