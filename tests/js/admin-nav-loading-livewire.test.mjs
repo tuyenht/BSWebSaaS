@@ -468,10 +468,11 @@ test('Back pressed just as a step back fails: no entry loses its address', optio
     }
 });
 
-// Entries /home · /old · /a and, with `ahead`, /b, on /a. A step of `failing` entries whose page does not come, and the visitor's
-// own step of `own`, pressed just then: before our way back starts, which the browser counts from where the
-// visitor's ends (later) or from where it was asked for.
-async function stepsOfOneMoment(failing, own, ahead, later) {
+// Entries /home · /old · /a and, with `ahead`, /b, on /a. A step of `failing` entries whose page does not come,
+// and the visitor's own step of `own`, pressed just then. `oursAfter`: how many ms after the visitor's our way
+// back starts (the browser counts it from where the visitor's ended; at 0, from where both were asked for);
+// below 0, the visitor's comes that much after ours.
+async function stepsOfOneMoment(failing, own, ahead, oursAfter) {
     const page = await open();
     const ids = ahead ? ['#old', '#a', '#b'] : ['#old', '#a'];
     for (const id of ids) {
@@ -499,20 +500,23 @@ async function stepsOfOneMoment(failing, own, ahead, later) {
     const go = (n) => page.window.History.prototype.go.call(history, n);
     history.go = (n) => {
         steps.push(n);
-        if (steps.length === 1) {
-            go(own);
-        }
-        if (later && steps.length === 1) {
-            setTimeout(() => go(n), 5);
-        } else {
+        if (steps.length > 1) {
             go(n);
+            return;
+        }
+        const [first, second] = oursAfter < 0 ? [n, own] : [own, n];
+        go(first);
+        if (oursAfter === 0) {
+            go(second);
+        } else {
+            setTimeout(() => go(second), Math.abs(oursAfter));
         }
     };
     page.connect(false);
     await sleep(10);
     page.connect(true);
     assert.ok(steps.length > 0, 'our way back has started');
-    await sleep(1300);
+    await sleep(1500);
     await page.shows('failed /a /a covered');
     assert.ok(steps.length <= 2, `one step more at most, not ${steps}`);
     delete history.go;
@@ -540,8 +544,9 @@ for (const [failing, own, ahead, name] of [
     [-2, 1, false, 'two back fail, Forward pressed, no page after this one'],
 ]) {
     test(`two steps of one moment (${name}): the way back ends on the entry it left`, options, async () => {
-        await stepsOfOneMoment(failing, own, ahead, true);
-        await stepsOfOneMoment(failing, own, ahead, false);
+        for (const oursAfter of [5, 0, -5, -30]) {
+            await stepsOfOneMoment(failing, own, ahead, oursAfter);
+        }
     });
 }
 

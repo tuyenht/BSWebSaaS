@@ -282,6 +282,12 @@ function toHome(entry) {
 // `tries`: how often the browser may still be asked again, should it not say within a second that it is there.
 function goBy(steps, from, tries = 2) {
     way = { steps, to: from + steps };
+    wait(RETURN_MS, tries);
+    window.history.go(steps);
+}
+
+// When no other step comes within `ms`: the way back is over if the browser stands at its end, else it goes on.
+function wait(ms, tries = 2) {
     clearTimeout(returning);
     returning = setTimeout(() => {
         const at = window.history.state;
@@ -291,22 +297,20 @@ function goBy(steps, from, tries = 2) {
         } else {
             goBy(rest, at.bsNav, tries - 1);
         }
-    }, RETURN_MS);
-    window.history.go(steps);
+    }, ms);
 }
 
 // A step seen while our way back is on its way. The visitor's own, pressed just before it, comes first and
 // moves its end by as much: the way back is then finished from there, so that no other entry is taken for ours.
-// The visitor's may also be the one that ends on the entry of the page on screen, with ours still to come: that
-// entry counts as reached once no other step follows.
+// The visitor's may also end on the entry of the page on screen with ours still to come, or come just after ours:
+// that entry counts as reached once no other step follows.
 function onTheWay(entry) {
     const rest = toHome(entry);
     if (rest === null) {
         arrive();
     } else if (rest === 0) {
         way.to = entry.bsNav + way.steps;
-        clearTimeout(returning);
-        returning = setTimeout(arrive, STEP_MS);
+        wait(STEP_MS);
     } else if (entry.bsNav === way.to) {
         goBy(rest, entry.bsNav);
     } else {
