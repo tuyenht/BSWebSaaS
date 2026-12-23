@@ -1014,10 +1014,26 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
+    // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $mailboxWas = config('support.mailbox');
+    try {
+        config(['support.mailbox' => 'support@example.test']);
+        app(UpgradeInvitation::class)->set(true);
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-plan-lock-cta')->not->toContain('wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations-paused.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($upsellWas);
+        config(['support.mailbox' => $mailboxWas]);
+    }
+    enableTrackingIntegrations(1);
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
     expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
     file_put_contents($dir.'/integrations.html', $html);
+    DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
     // the owner sees it; then the same page «Chỉ xem» for the website's admin.
