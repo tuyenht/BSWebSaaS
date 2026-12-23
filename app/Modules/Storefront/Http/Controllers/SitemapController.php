@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\Support\SitemapRoutes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -56,7 +57,7 @@ final readonly class SitemapController
     public function __invoke(Request $request): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
-        if (($whole = $this->plainAddress($request) ?? $this->kept($request)) !== null) {
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request, 0)) !== null) {
             return $whole;
         }
         $max = $this->routes->maxUrls();
@@ -65,7 +66,7 @@ final readonly class SitemapController
         if ($plan === null || count($plan) <= 1) {
             $routes = $this->routes->slice(null, $max + 1);
             if (count($routes) <= $max) {
-                return $this->urlset($request, $routes);
+                return $this->urlset($request, $routes, 0);
             }
 
             // The probe proved more than one file; a one-page plan still cached from when the
@@ -76,7 +77,7 @@ final readonly class SitemapController
             }
             if (count($plan) <= 1) {
                 // The site shrank between the two reads: still one file.
-                return $this->urlset($request, array_slice($routes, 0, $max));
+                return $this->urlset($request, array_slice($routes, 0, $max), 0);
             }
         }
 
@@ -92,11 +93,11 @@ final readonly class SitemapController
     public function page(Request $request, string $page): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
-        if (($whole = $this->plainAddress($request) ?? $this->kept($request)) !== null) {
+        $n = (int) $page;
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request, $n)) !== null) {
             return $whole;
         }
         $plan = $this->routes->plan();
-        $n = (int) $page;
 
         // A site that fits in one file has no numbered pages: /sitemap.xml is all of it.
         abort_if(count($plan) <= 1 || $n < 1 || $n > count($plan), 404);
@@ -106,13 +107,14 @@ final readonly class SitemapController
         $routes = $this->routes->slice($plan[$n - 1], $this->routes->maxUrls(), $plan[$n] ?? null);
         abort_if($routes === [], 404);
 
-        return $this->urlset($request, $routes);
+        return $this->urlset($request, $routes, $n);
     }
 
     /**
      * @param  list<array{path: string, locale: string, lastmod: string|null, image: string|null}>  $routes
+     * @param  int  $file  the n of /sitemap-{n}.xml, 0 for /sitemap.xml
      */
-    private function urlset(Request $request, array $routes): Response
+    private function urlset(Request $request, array $routes, int $file): Response
     {
         $base = $this->base($request);
         $xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="'.self::XMLNS.'" xmlns:image="'.self::XMLNS_IMAGE.'">';
@@ -131,7 +133,7 @@ final readonly class SitemapController
 
         $xml .= '</urlset>';
         if (count($routes) >= Cast::int(config('cms.sitemap.keep_from'), 1000)) {
-            Cache::put($this->keepKey($request), gzencode($xml, 6), Cast::int(config('cms.sitemap.keep_seconds'), 300));
+            Cache::put($this->keepKey($request, $file), gzencode($xml, 6), Cast::int(config('cms.sitemap.keep_seconds'), 300));
         }
 
         return $this->xml($xml);
@@ -143,18 +145,22 @@ final readonly class SitemapController
         return ($request->getQueryString() ?? '') === '' ? null : redirect()->to($request->url(), 301);
     }
 
-    /** The file as it was built within `cms.sitemap.keep_seconds`, when it was long enough to keep. */
-    private function kept(Request $request): ?Response
+    /**
+     * The file as it was built within `cms.sitemap.keep_seconds`, when it was long enough to keep. The edge may
+     * not share it: a publish empties the edge, which then takes a freshly built file only.
+     */
+    private function kept(Request $request, int $file): ?Response
     {
-        $kept = Cache::get($this->keepKey($request));
+        $kept = Cache::get($this->keepKey($request, $file));
         $xml = is_string($kept) ? @gzdecode($kept) : false;
 
-        return is_string($xml) ? $this->xml($xml) : null;
+        return is_string($xml) ? $this->xml($xml, ['Cache-Control' => StorefrontSession::PRIVATE]) : null;
     }
 
-    private function keepKey(Request $request): string
+    /** One key a file, however its address was written: the website, the address its links start with, the file's number. */
+    private function keepKey(Request $request, int $file): string
     {
-        return 'sitemap-file:'.$this->site->id().':'.sha1($request->url());
+        return 'sitemap-file:'.$this->site->id().':'.$file.':'.sha1($this->base($request));
     }
 
     private function base(Request $request): string
@@ -167,8 +173,9 @@ final readonly class SitemapController
         return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
     }
 
-    private function xml(string $xml): Response
+    /** @param  array<string, string>  $headers */
+    private function xml(string $xml, array $headers = []): Response
     {
-        return response($xml, 200, ['Content-Type' => 'application/xml']);
+        return response($xml, 200, ['Content-Type' => 'application/xml', ...$headers]);
     }
 }

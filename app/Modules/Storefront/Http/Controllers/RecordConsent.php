@@ -12,6 +12,7 @@ use App\Modules\Storefront\Tracking\Consent\ConsentRecord;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -40,8 +41,8 @@ use Symfony\Component\HttpFoundation\Response;
  *    still take consent back. The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
  *    within DEDUPE_SECONDS stores nothing; any other is one new row (at most
- *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429, except a withdrawal by a
- *    visitor who has a record), counted in the website's daily
+ *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429, except a choice that
+ *    only takes back what the visitor's latest record grants), counted in the website's daily
  *    tally (ConsentChoiceTally) in the same transaction.
  * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
  * resolves to no website and answers 404 (SetCurrentSite) before this runs.
@@ -168,15 +169,40 @@ final readonly class RecordConsent
     }
 
     /**
-     * Whether the website takes one more record this hour. A visitor who has a record may always take their
-     * consent back: past the ceiling they can grant nothing again, so that is one row each.
+     * Whether the website takes one more record this hour. Past the ceiling only a choice that takes back a group
+     * the visitor's latest record grants, and grants none it does not, is stored: at most one row a group for each
+     * visitor. The first refusal of the hour is written to the log.
      *
      * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
      */
     private function mayStore(int $siteId, array $choice): bool
     {
-        return RateLimiter::hit('consent-rows:'.$siteId, 3600) <= Cast::int(config('storefront.consent_rows_per_site_per_hour'))
-            || (! in_array(true, $choice['choices'], true) && ConsentRecord::query()->where('visitor_key', $choice['visitor_key'])->exists());
+        $ceiling = Cast::int(config('storefront.consent_rows_per_site_per_hour'));
+        $count = RateLimiter::hit('consent-rows:'.$siteId, 3600);
+        if ($count <= $ceiling) {
+            return true;
+        }
+        if ($count === $ceiling + 1) {
+            Log::warning('A website reached its hourly ceiling of consent records; new grants wait for the next hour.', ['site_id' => $siteId, 'ceiling' => $ceiling]);
+        }
+
+        /** @var ConsentRecord|null $latest */
+        $latest = ConsentRecord::query()
+            ->select(['choices'])
+            ->where('visitor_key', $choice['visitor_key'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+        $takesBack = false;
+        foreach (ConsentRecord::GROUPS as $group) {
+            $granted = ($latest->choices[$group] ?? false) === true;
+            if ($choice['choices'][$group] && ! $granted) {
+                return false;
+            }
+            $takesBack = $takesBack || ($granted && ! $choice['choices'][$group]);
+        }
+
+        return $takesBack;
     }
 
     /**

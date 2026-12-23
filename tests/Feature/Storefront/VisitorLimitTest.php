@@ -9,6 +9,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use Tests\Fixtures\StorefrontCards;
 
@@ -69,10 +70,11 @@ it('counts page views per website', function (): void {
     $this->post('http://b.test/_view/'.$ulid(2))->assertNoContent();
 });
 
-it('stores a bounded number of consent choices an hour for a website, and always a withdrawal', function (): void {
+it('stores a bounded number of consent choices an hour for a website, and always what takes a consent back', function (): void {
     enableTrackingIntegrations(1);
     DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => 'v1', 'text' => '{"title":"Một"}', 'created_at' => now()]);
     config(['storefront.consent_rows_per_site_per_hour' => 2]);
+    Log::spy();
     $rows = fn (): int => DB::connection('pgsql_admin')->table('consent_records')->count();
     $none = ['choices' => ['analytics' => false, 'ads' => false, 'functional' => false]];
 
@@ -83,14 +85,23 @@ it('stores a bounded number of consent choices an hour for a website, and always
     limitedConsent(['visitor_key' => 'khach-hang-so-ba-01234567'] + $none, '203.0.113.9')->assertStatus(429);
     expect($rows())->toBe(2);
 
+    // a part taken back, then the rest: one row each
+    limitedConsent(['choices' => ['analytics' => true, 'ads' => false, 'functional' => false]])->assertNoContent();
+    limitedConsent(['choices' => ['analytics' => false, 'ads' => true, 'functional' => false]])->assertStatus(429);
     limitedConsent($none)->assertNoContent();
     limitedConsent($none)->assertNoContent();
+    expect($rows())->toBe(4);
+    // nothing is left to take back: no more rows for this visitor, whatever else differs
+    limitedConsent(['gpc' => true] + $none)->assertStatus(429);
     limitedConsent()->assertStatus(429);
-    expect($rows())->toBe(3);
+    $this->travel(11)->minutes();
+    limitedConsent(['gpc' => true] + $none)->assertStatus(429);
+    expect($rows())->toBe(4);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $context === ['site_id' => 1, 'ceiling' => 2]);
 
     $this->travel(61)->minutes();
     limitedConsent()->assertNoContent();
-    expect($rows())->toBe(4);
+    expect($rows())->toBe(5);
 });
 
 it('counts a news list\'s search with the search page\'s, and asks a visitor past it to wait', function (): void {
@@ -128,12 +139,12 @@ it('sends a sitemap address with a query string to the plain one', function (): 
 it('keeps a long sitemap a few minutes for its own website, and builds a short one each time', function (): void {
     seedHomepage(1, 'Trang A');
     seedHomepage(2, 'Trang B');
-    $ask = function (string $host): array {
+    $ask = function (string $host, string $path = '/sitemap.xml'): array {
         $reads = 0;
         DB::listen(function ($query) use (&$reads): void {
             $reads += str_contains($query->sql, 'greatest(') ? 1 : 0;
         });
-        $xml = test()->get('http://'.$host.'/sitemap.xml')->assertOk()->assertHeader('Content-Type', 'application/xml')->getContent();
+        $xml = test()->get('http://'.$host.$path)->assertOk()->assertHeader('Content-Type', 'application/xml')->getContent();
 
         return [$xml, $reads];
     };
@@ -144,8 +155,13 @@ it('keeps a long sitemap a few minutes for its own website, and builds a short o
     config(['cms.sitemap.keep_from' => 1]);
     expect($ask('a.test'))->toBe([$short, 1])
         ->and($ask('a.test'))->toBe([$short, 0])
+        ->and($ask('a.test:8443'))->toBe([$short, 0])   // one file, however its address is written
+        ->and($ask('a.test', '/%73itemap.xml'))->toBe([$short, 0])
         ->and($ask('b.test')[0])->toContain('<loc>http://b.test/')->not->toContain('a.test');
 
+    // the edge takes a freshly built file only
+    expect(test()->get('http://a.test/sitemap.xml')->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+
     $this->travel(301)->seconds();
-    expect($ask('a.test'))->toBe([$short, 1]);
+    expect(test()->get('http://a.test/sitemap.xml')->headers->get('Cache-Control'))->toContain('s-maxage=');
 });
