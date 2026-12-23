@@ -114,6 +114,9 @@ final class ConsentNoticeSettings extends Component
     /** @var array<string, ConsentNotice> the notices readNewest() read, by language: the words and what names them come from this one read */
     private array $read = [];
 
+    /** @var list<string> the languages that read was for: empty until readNewest() ran in this request */
+    private array $readFor = [];
+
     /** The plain-language line of a publish the website refused for another reason than a conflict. */
     #[Locked]
     public string $failed = '';
@@ -451,7 +454,10 @@ final class ConsentNoticeSettings extends Component
         $live = $this->enabledLangs();
         $multi = count(array_unique([...$this->langs, ...$live])) > 1;
         // the version each enabled language is shown now; a language without one shows the platform's
-        $current = $notices->currentMany($live);
+        // (read once a request: after a publish readNewest() has read the new one)
+        $current = $this->readFor !== [] && array_diff($live, $this->readFor) === []
+            ? array_intersect_key($this->read, array_flip($live))
+            : $notices->currentMany($live);
         $liveVersions = array_values(array_unique(array_map(fn (ConsentNotice $n): string => $n->version, $current)));
         // the newest ones, and any older one a language is still shown
         $all = $notices->versions(self::VERSIONS + 1, $liveVersions);
@@ -751,6 +757,7 @@ final class ConsentNoticeSettings extends Component
         $notices = app(ConsentNotices::class);
         $this->next = $notices->nextVersion();
         $current = $this->read = $notices->currentMany($this->langs);
+        $this->readFor = $this->langs;
         $newest = [];
         foreach ($this->langs as $locale) {
             $newest[$locale] = ConsentNoticeWords::own($locale, isset($current[$locale]) ? $current[$locale]->text : []);
