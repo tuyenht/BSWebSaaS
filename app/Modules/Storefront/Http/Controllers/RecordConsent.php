@@ -38,7 +38,10 @@ use Symfony\Component\HttpFoundation\Response;
  *    website (ConsentNotices::answered()): what its pages of that language show now, words and
  *    tools in use (the platform's version is recorded on first use); or, for a withdrawal (nothing
  *    granted), any earlier notice of that language, so a page opened before a newer notice can
- *    still take consent back. The website's script writes a grant only once this answered 204;
+ *    still take consent back. Under any other version nothing is granted and the answer is 422, yet
+ *    what the choice takes back from the visitor's latest record is stored (takenBack()): that row
+ *    stands under the notice the consent was given for, so the page's own need not be known.
+ *    The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
  *    within DEDUPE_SECONDS stores nothing; any other is one new row (at most
  *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429; what the choice
@@ -87,33 +90,59 @@ final readonly class RecordConsent
         }
 
         $choice = $this->parse($body);
-        $notice = $choice === null ? null : $notices->answered($choice['locale'], $choice['version'], ! in_array(true, $choice['choices'], true));
-        if ($choice === null || $notice === null) {
+        if ($choice === null) {
+            return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $withdrawal = ! in_array(true, $choice['choices'], true);
+        $notice = $notices->answered($choice['locale'], $choice['version'], $withdrawal);
+        if ($notice === null) {
+            // nothing is granted, yet the part taken back holds
+            $this->lockVisitor($site->id(), $choice['visitor_key']);
+            $row = $this->takenBack($choice);
+            if ($row !== null) {
+                $this->store($choice, $row, $tally);
+            }
+
             return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        // one visitor's choices are taken one at a time, so two equal requests sent together store once
-        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
+        $this->lockVisitor($site->id(), $choice['visitor_key']);
         if (! $this->repeatsLatest($choice, $notice->id)) {
             $row = $this->storable($site->id(), $choice, $notice->id);
             if ($row === null) {
                 return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
             }
-            $record = ConsentRecord::query()->create([
-                'visitor_key' => $choice['visitor_key'],
-                'notice_id' => $row['notice_id'],
-                'choices' => $row['choices'],
-                'gpc' => $choice['gpc'],
-                'source' => $row['source'],
-            ]);
-            // counted in the same transaction, so the record and its count commit or roll back together
-            $tally->record($record->id);
+            $this->store($choice, $row, $tally);
             if ($row['choices'] !== $choice['choices']) {
                 return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);   // the group it adds is not granted
             }
         }
 
         return response()->noContent();
+    }
+
+    /** One visitor's choices are taken one at a time, so two equal requests sent together store once. */
+    private function lockVisitor(int $siteId, string $visitorKey): void
+    {
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$siteId.':'.$visitorKey]);
+    }
+
+    /**
+     * Stores the record $row of $choice, counted in the same transaction, so the two commit or roll back together.
+     *
+     * @param  array{visitor_key: string, gpc: bool}  $choice
+     * @param  array{notice_id: int, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}  $row
+     */
+    private function store(array $choice, array $row, ConsentChoiceTally $tally): void
+    {
+        $record = ConsentRecord::query()->create([
+            'visitor_key' => $choice['visitor_key'],
+            'notice_id' => $row['notice_id'],
+            'choices' => $row['choices'],
+            'gpc' => $choice['gpc'],
+            'source' => $row['source'],
+        ]);
+        $tally->record($record->id);
     }
 
     /** The body, read from its stream no further than one byte past MAX_BODY; null when it is longer. */
@@ -174,10 +203,8 @@ final readonly class RecordConsent
 
     /**
      * What to record for $choice, null for no record. Past the website's hourly ceiling only what the choice takes
-     * back from the visitor's latest record is taken, as the website's script does at once whatever the answer: at
-     * most one row a group for each visitor. A choice that also adds a group is recorded as the withdrawal alone,
-     * under the notice the visitor's consent was given for: the group it adds is in force under none. The first
-     * time the ceiling is passed in an hour is written to the log.
+     * back is taken (takenBack()), as the website's script does at once whatever the answer. A choice that adds no
+     * group is then recorded as it was sent. The first time the ceiling is passed in an hour is written to the log.
      *
      * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}  $choice
      * @return array{notice_id: int, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}|null
@@ -193,7 +220,23 @@ final readonly class RecordConsent
         if ($count === $ceiling + 1) {
             Log::warning('A website reached its hourly ceiling of consent records; new grants wait for the next hour.', ['site_id' => $siteId, 'ceiling' => $ceiling]);
         }
+        $taken = $this->takenBack($choice);
 
+        return $taken !== null && $taken['choices'] === $choice['choices'] ? $asked : $taken;
+    }
+
+    /**
+     * The withdrawal inside $choice: what the visitor's latest record still allows once the groups $choice says no
+     * to are gone, under the notice that consent was given for (a group $choice adds is in force under none). Null
+     * when it takes nothing back. A group is taken back once for each grant stored, so the hourly ceiling bounds these
+     * too; withdrawals that began before a grant and waited for its lock may each add a row (created_at is the start of
+     * the transaction), which MAX_ATTEMPTS bounds.
+     *
+     * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
+     * @return array{notice_id: int, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}|null
+     */
+    private function takenBack(array $choice): ?array
+    {
         /** @var ConsentRecord|null $latest */
         $latest = ConsentRecord::query()
             ->select(['notice_id', 'choices'])
@@ -212,11 +255,7 @@ final readonly class RecordConsent
             $choices[$group] = $granted && $choices[$group];
         }
 
-        return match (true) {
-            ! $takesBack => null,
-            $choices === $choice['choices'] => $asked,
-            default => ['notice_id' => $latest->notice_id, 'choices' => $choices, 'source' => 'withdraw'],
-        };
+        return $takesBack ? ['notice_id' => $latest->notice_id, 'choices' => $choices, 'source' => 'withdraw'] : null;
     }
 
     /**

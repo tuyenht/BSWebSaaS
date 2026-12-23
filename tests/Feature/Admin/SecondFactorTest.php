@@ -36,7 +36,7 @@ it('redirects the OTP challenge to login without a pending 2FA session', functio
 
 it('rejects a wrong OTP and stays guest', function (): void {
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(EmailOtpChallenge::class)
         ->set('code', '000000')
@@ -48,7 +48,7 @@ it('rejects a wrong OTP and stays guest', function (): void {
 
 it('locks the OTP challenge out after too many failed attempts', function (): void {
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     // No valid code is outstanding, so every attempt fails; the 6th trips the per-user cap.
     foreach (range(1, 6) as $ignored) {
@@ -123,7 +123,7 @@ it('logs the user in after a valid TOTP code', function (): void {
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     // a browser without passkeys: no offer to make one, straight on
     Livewire::test(TwoFactorChallenge::class)
@@ -143,7 +143,7 @@ it('logs the user in with a single-use recovery code', function (): void {
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
     $recovery = $user->refresh()->two_factor_recovery_codes[0];
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
@@ -162,7 +162,7 @@ it('logs the user in with a recovery code typed in small letters, as the email c
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
     $recovery = $user->refresh()->two_factor_recovery_codes[0];
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
@@ -181,7 +181,7 @@ it('logs the user in with a recovery code issued earlier as 10 small letters and
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
     $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
@@ -201,7 +201,7 @@ it('rejects an invalid TOTP code and stays guest', function (): void {
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('code', '000000')
@@ -217,7 +217,7 @@ it('words a wrong recovery code without the app hint', function (): void {
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('pkSupported', false)
@@ -236,7 +236,7 @@ it('empties the code, drops its error and puts the cursor back after a new code 
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     app(Tenancy::class)->enter(1, function (): void {
         Livewire::test(EmailOtpChallenge::class)
@@ -258,7 +258,7 @@ it('empties the code, drops its error and puts the cursor back after a new code 
 
 it('starts an empty code with the cursor in it when switching to or from a recovery code', function (): void {
     $user = User::factory()->create(['two_factor_secret' => 'JBSWY3DPEHPK3PXP', 'two_factor_confirmed_at' => now()]);
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('code', '000000')
@@ -278,7 +278,7 @@ it('sends no new code while the code is locked, and keeps saying how long to wai
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
         $page = Livewire::test(EmailOtpChallenge::class);
@@ -299,7 +299,7 @@ it('shows "please wait" for a resend too soon as a refusal, not as good news', f
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     app(Tenancy::class)->enter(1, function (): void {
         Livewire::test(EmailOtpChallenge::class)
@@ -319,7 +319,7 @@ it('shows "please wait" for a resend too soon as a refusal, not as good news', f
 
 it('keeps the wait on screen when switching code kind while locked', function (): void {
     $user = User::factory()->create(['two_factor_secret' => 'JBSWY3DPEHPK3PXP', 'two_factor_confirmed_at' => now()]);
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     $page = Livewire::test(TwoFactorChallenge::class);
     foreach (range(1, 6) as $ignored) {
@@ -339,7 +339,7 @@ it('says a resent code in a toast, and words a resend too soon in the language j
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create(['email' => 'hoa@anvinh.vn']);
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     app(Tenancy::class)->enter(1, function (): void {
         $page = Livewire::test(EmailOtpChallenge::class)->call('resend')
@@ -376,7 +376,7 @@ it('accepts an emailed code pasted or typed with spaces in it', function (): voi
 
 it('sends a person with the authenticator app on from the emailed-code step to the app step', function (): void {
     $user = User::factory()->create(['two_factor_secret' => 'JBSWY3DPEHPK3PXP', 'two_factor_confirmed_at' => now()]);
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(EmailOtpChallenge::class)->assertRedirect(route('admin.two-factor.challenge'));
 
@@ -400,7 +400,7 @@ it('never signs a person with the authenticator app on in with an emailed code, 
 
         return (string) $code;
     });
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     $page = Livewire::test(EmailOtpChallenge::class)->assertNoRedirect();
 
     // ...when the account turns the authenticator app on (in another tab, or a crafted request
@@ -451,7 +451,7 @@ it('counts each app code at sign-in before checking it, and refuses the sixth un
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     $seen = [];
     countWhenCodeIsRead('two-factor:last-step:'.$user->id.':', SecondFactorGuesses::key($user), $seen, prefix: true);
 
@@ -475,7 +475,7 @@ it('counts each recovery code at sign-in before checking it, and clears the coun
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
     $recovery = $user->refresh()->two_factor_recovery_codes[0];
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     $key = SecondFactorGuesses::key($user);
     $seen = [];
     // a recovery code is checked on the member's row, read again under a row lock
@@ -497,7 +497,7 @@ it('counts each emailed code before checking it, burns the code on the sixth try
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
     $key = 'email-otp-verify:'.$user->id;
     $seen = [];
     countWhenCodeIsRead('email-otp:'.$user->id, $key, $seen);
@@ -529,7 +529,7 @@ it('counts each emailed code before checking it, burns the code on the sixth try
         // five wrong codes, then the sixth try is refused before the code is looked at, even a
         // right one, and the code is burned
         auth()->logout();
-        session(['2fa.user_id' => $user->getAuthIdentifier()]);
+        stageSecondStep($user);
         app(EmailOtp::class)->invalidate($user);
         $right = $code();
         $seen = [];

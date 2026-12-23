@@ -9,15 +9,14 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Step two of sign-in passed with a passkey instead of a typed code: one more way through the same
- * step, never a way around it. Login has already checked the password (or Google/Facebook) and
- * staged `2fa.user_id`; the member is authenticated here only after one of THEIR passkeys for THIS
- * host signed the challenge this session was given.
+ * step, never a way around it. Login has already checked the password (or Google/Facebook) and the
+ * member waits (PassedFirstStep); they are authenticated here only after one of THEIR passkeys for
+ * THIS host signed the challenge this session was given.
  *
  * The guards are the app-code challenge's (TwoFactorChallenge::verify), kept in step with it:
  * - no staged member → back to sign-in;
@@ -56,7 +55,7 @@ final readonly class PasskeySignIn
      */
     public function options(): ?string
     {
-        $user = $this->staged();
+        $user = PassedFirstStep::member();
         if ($user === null || (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user))) {
             return null;
         }
@@ -66,15 +65,13 @@ final readonly class PasskeySignIn
 
     public function attempt(string $response): PasskeySignInResult
     {
-        $user = $this->staged();
+        $user = PassedFirstStep::member();
         if ($user === null) {
-            session()->forget('2fa.user_id');
-
             return PasskeySignInResult::NotStaged;
         }
 
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            session()->forget('2fa.user_id');
+            PassedFirstStep::end();
 
             return PasskeySignInResult::NotStaged;
         }
@@ -91,8 +88,7 @@ final readonly class PasskeySignIn
         }
 
         RateLimiter::clear(SecondFactorGuesses::key($user));
-        $via = Cast::string(session()->pull('2fa.via'));
-        session()->forget('2fa.user_id');
+        $via = PassedFirstStep::finish();
         Auth::login($user);
         session()->regenerate();
         Audit::record('auth.login.succeeded', [
@@ -111,13 +107,5 @@ final readonly class PasskeySignIn
     public function unknownCredentialId(string $response): ?string
     {
         return $this->passkeys->credentialIdOf($response);
-    }
-
-    private function staged(): ?User
-    {
-        $id = session('2fa.user_id');
-        $user = $id === null ? null : User::find($id);
-
-        return $user instanceof User ? $user : null;
     }
 }
