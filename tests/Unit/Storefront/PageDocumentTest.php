@@ -141,6 +141,11 @@ it('judges the size of a page by the tags that stand open at once', function (st
     'shapes outside a drawing' => [fn (): string => '<svg-x>'.str_repeat('<path/>', 2001).'</svg>', false],
     'drawings opened inside an attribute\'s own sign' => [fn (): string => str_repeat('<svg title="></svg>">', 2001), false],
     'elements in the style of a drawing' => [fn (): string => '<svg><style>'.str_repeat('<g>', 2001).'</style></svg>', false],
+    'shapes whose slash belongs to a value' => [fn (): string => '<svg>'.str_repeat('<path d=M0/>', 20_001).'</svg>', false],
+    'shapes in a paragraph that ended the drawing' => [fn (): string => '<svg><p>'.str_repeat('<path/>', 20_001), false],
+    'shapes in another language inside a drawing' => [fn (): string => '<svg><foreignObject>'.str_repeat('<path/>', 20_001), false],
+    'shapes after a drawing that closed itself' => [fn (): string => '<svg/>'.str_repeat('<path/>', 20_001), false],
+    'text of a title after a drawing left half open' => [fn (): string => '<svg><desc></svg></desc><title>'.str_repeat('<g>', 20_001), false],
     'one drawing of many shapes' => [fn (): string => '<svg>'.str_repeat('<path d="M0 0"/><circle r="2"></circle>', 3000).'</svg>', true],
     'a script with many comparisons' => [fn (): string => '<script>'.str_repeat('i<n;', 5000).'</script>', true],
 ]);

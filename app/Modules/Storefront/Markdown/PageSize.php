@@ -10,8 +10,8 @@ namespace App\Modules\Storefront\Markdown;
  * 0.7 s to parse, and copying 50,000 of them ends the process.
  *
  * The pass only estimates the depth: the parser adds elements nobody wrote (`<table><td>` nests four deep)
- * and ignores some closing tags counted here. So it keeps the parser's work small, while MAX_TAGS bounds
- * whatever it misjudges and PageDocument measures the real depth before it copies anything.
+ * and ignores some closing tags counted here. So what it takes as closed by its spelling alone is counted
+ * too (MAX_DOUBTFUL), and PageDocument measures the real depth before it copies anything.
  */
 final class PageSize
 {
@@ -20,6 +20,9 @@ final class PageSize
 
     /** The most tags that may stand open at once. */
     private const int MAX_OPEN = 2_000;
+
+    /** The most that may stand open once everything taken as closed by its spelling, or as text, is added. */
+    private const int MAX_DOUBTFUL = 20_000;
 
     /** The shapes of a drawing, which close themselves with `/>` there and nowhere else. */
     private const array SHAPES = ['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use'];
@@ -45,26 +48,31 @@ final class PageSize
 
         $open = [];
         $depth = 0;
+        $doubtful = 0;
         $at = 0;
         while (($found = preg_match(self::PART, $html, $part, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $at)) === 1) {
             $at = $part[0][1] + strlen((string) $part[0][0]);
             $name = strtolower((string) $part['name'][0]);
             if ($name === '') {
                 // inside a drawing such an element holds real ones, so what opens in it counts
+                $held = (int) preg_match_all('~<[a-z]~i', (string) $part['held'][0]);
                 if (($open['svg'] ?? 0) + ($open['math'] ?? 0) > 0) {
-                    $depth += (int) preg_match_all('~<[a-z]~i', (string) $part['held'][0]);
+                    $depth += $held;
+                } else {
+                    $doubtful += $held;
                 }
             } elseif ($part['end'][0] === '/') {
                 if (($open[$name] ?? 0) > 0) {
                     $open[$name]--;
                     $depth--;
                 }
-            } elseif (! in_array($name, self::VOID, true)
-                && ! (($open['svg'] ?? 0) > 0 && in_array($name, self::SHAPES, true) && str_ends_with((string) $part[0][0], '/>'))) {
+            } elseif (($open['svg'] ?? 0) > 0 && in_array($name, self::SHAPES, true) && str_ends_with((string) $part[0][0], '/>')) {
+                $doubtful++;
+            } elseif (! in_array($name, self::VOID, true)) {
                 $open[$name] = ($open[$name] ?? 0) + 1;
                 $depth++;
             }
-            if ($depth > self::MAX_OPEN) {
+            if ($depth > self::MAX_OPEN || $depth + $doubtful > self::MAX_DOUBTFUL) {
                 return false;
             }
         }
