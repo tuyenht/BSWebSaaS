@@ -219,9 +219,24 @@ final readonly class TrialRules
         if ($limit >= FeatureRegistry::LIMIT_MAX) {
             return true;
         }
-        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['trial-cap:'.$key.':'.$this->current->id()]);
+        $this->lock($key);
 
         return $count($limit) < $limit;
+    }
+
+    /**
+     * The lock of the cap $key for the current website, held to the end of the transaction (taking it again
+     * is free). With $wait false it is taken only when nobody else holds it; whether it is held now.
+     */
+    public function lock(string $key, bool $wait = true): bool
+    {
+        $name = ['trial-cap:'.$key.':'.$this->current->id()];
+        if (! $wait) {
+            return (bool) DB::scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', $name);
+        }
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', $name);
+
+        return true;
     }
 
     /** A limit's value for the current website, in one query (a site context), else the registry default. */

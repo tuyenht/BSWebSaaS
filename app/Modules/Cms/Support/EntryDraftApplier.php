@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Actions\RecordEntryRevision;
+use App\Modules\Cms\Enums\PageKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
@@ -63,6 +65,7 @@ final readonly class EntryDraftApplier
      *
      * @throws EntryDraftRejectedException content_invalid|category_governed|locale_disabled (strict only)
      * @throws AuthorizationException the new category lies outside the actor's limits (strict only)
+     * @throws EntryCapReachedException the change would make one page more than the plan holds (strict, a person acting)
      * @throws RouteConflictException a new address of live content belongs to other content
      */
     public function apply(Entry $entry, EntryDraft $change, bool $lenient = false, ?User $actor = null): array
@@ -81,6 +84,18 @@ final readonly class EntryDraftApplier
         }
 
         $snapshotShared = array_intersect_key($shared, array_flip(self::SNAPSHOT_SHARED));
+        // a legal text the change makes an ordinary page is one more page of the website's own: over the
+        // plan's number a person's approval is refused, and what no person decides now (content leaving the
+        // website, a scheduled time) goes on with the page's kind left as it is
+        if (array_key_exists('page_kind', $snapshotShared)) {
+            $full = app(PageCap::class)->refusalOfKind($entry, is_string($snapshotShared['page_kind']) ? PageKind::tryFrom($snapshotShared['page_kind']) : null);
+            if ($full !== null) {
+                if (! $lenient && $actor !== null) {
+                    throw new EntryCapReachedException($full);
+                }
+                unset($snapshotShared['page_kind']);
+            }
+        }
         $sharedChanged = false;
         $written = [];
         $applied = [];

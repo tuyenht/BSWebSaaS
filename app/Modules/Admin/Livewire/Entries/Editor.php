@@ -79,6 +79,7 @@ use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
@@ -5059,8 +5060,8 @@ final class Editor extends Component
                     throw $e;
                 }
             }
-            // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
-            $full = app(EntryCap::class)->refusal();
+            // the plan's cap on pages and posts (the free trial's) and on pages: its lock first, held to the request's end
+            $full = app(EntryCap::class)->refusal($this->type, $this->kindChanged() && ! $this->sharedLocked() ? $this->kindPicked() : null);
             if ($full !== null) {
                 if ($filled) {
                     $this->slug = '';
@@ -5141,6 +5142,18 @@ final class Editor extends Component
                 $this->changeRefused('change_stale');
 
                 return null;
+            }
+
+            // a legal text made an ordinary page is one more page of the website's own: refused before anything is
+            // written (a change held back is asked when it is applied, EntryDraftApplier)
+            $full = ! $held && ! $this->sharedLocked() && $this->kindChanged() ? app(PageCap::class)->refusalOfKind($entry, $this->kindPicked()) : null;
+            if ($full !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $full]);
             }
 
             // Ask before writing over someone else's save. Every writer of these values takes the

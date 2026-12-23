@@ -18,6 +18,7 @@ use App\Modules\Catalog\Actions\ChangeProductStatus;
 use App\Modules\Catalog\Actions\FlagProduct;
 use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Exceptions\ProductEditRefused;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Models\ProductTranslationDraft;
@@ -47,6 +48,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -66,6 +68,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Throwable;
 
 /**
  * The catalog product editor — a STRUCTURED form (name/slug/description/summary/category/
@@ -431,7 +434,8 @@ final class Editor extends Component
     private function open(?string $ulid): void
     {
         $this->screen = 'form';
-        if (! $this->entitled()) {
+        // a new product in a plan that takes none: the same card, before anything is typed
+        if (! $this->entitled() || ($ulid === null && ! app(PlanWrites::class)->productsWritable())) {
             $this->screen = 'plan';
 
             return;
@@ -572,6 +576,7 @@ final class Editor extends Component
     {
         abort_if($this->ulid === null, 404);
         abort_unless($this->entitled(), 403);
+        ProductsReadOnlyException::guard();
 
         $back = DB::transaction(function () use ($asDraft): ?Product {
             $product = Product::onlyTrashed()->where('ulid', $this->ulid)->lockForUpdate()->first();
@@ -605,6 +610,23 @@ final class Editor extends Component
         if ($asDraft) {
             $this->dispatch('bs-toast', text: Cast::string(__('catalog.ed.toast_restored')));
         }
+    }
+
+    /**
+     * A write the website's plan does not take, refused outside a save («Khôi phục», «Hoàn tác», «Dịch bằng
+     * AI»): said in words, nothing written, the screen as it was.
+     */
+    public function exception(Throwable $e, callable $stopPropagation): void
+    {
+        if ($e instanceof ProductsReadOnlyException) {
+            $stopPropagation();
+            $this->sayPlanRefusal($e);
+        }
+    }
+
+    private function sayPlanRefusal(ProductsReadOnlyException $refused): void
+    {
+        $this->dispatch('bs-toast', text: $refused->getMessage(), stay: true, close: Cast::string(__('admin.close')));
     }
 
     /** Close the message the member (or its timer) names; a newer message stays. */
@@ -689,7 +711,7 @@ final class Editor extends Component
         $this->screen = 'trash';
         $this->mayRestore = Gate::allows('restore', $product);
         $this->checked = null;
-        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), 'trash');
+        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), app(PlanWrites::class)->productsWritable() ? 'trash' : null);
     }
 
     /**
@@ -1871,6 +1893,18 @@ final class Editor extends Component
      */
     private function commit(bool $quiet): bool
     {
+        try {
+            ProductsReadOnlyException::guard();
+        } catch (ProductsReadOnlyException $refused) {
+            // the plan takes no product write: nothing is written and the form keeps every field as typed;
+            // a draft saving itself says it once, then the save note goes on saying it is not saved
+            if (! $quiet || ! $this->saveFailed) {
+                $this->sayPlanRefusal($refused);
+            }
+            $this->saveFailed = true;
+
+            return false;
+        }
         $wasNew = $this->ulid === null;
         $wasLive = $this->liveUrl !== null;
         $wasStatus = $this->publishFrom ?? $this->status;
@@ -2867,6 +2901,7 @@ final class Editor extends Component
     {
         $this->onTheForm();
         $this->authorizeEdit();
+        ProductsReadOnlyException::guard();   // before any AI word is spent on it
     }
 
     /** «Dịch bằng AI»: the stored product, read once per request (the gate reads it first). */

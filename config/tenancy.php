@@ -124,6 +124,13 @@ return [
     */
     'noindex_platform_subdomains' => (bool) env('NOINDEX_PLATFORM_SUBDOMAINS', false),
 
+    // Whether a website's plan decides what it may write (PlanWrites): on, a website whose plan has no
+    // products (`module.catalog`) adds and changes none, and one at its number of pages (`site.pages_max`)
+    // makes no new page; what it holds is kept. Off, every website writes as before. A code setting, not
+    // the environment. It is turned on only after a release has run `billing:keep-existing-features
+    // --key=module.catalog --key=site.pages_max`, so nobody loses what they used before the keys existed.
+    'writes_by_plan' => false,
+
     'custom_domains' => [
         'target' => env('CUSTOM_DOMAIN_TARGET') ?: env('PLATFORM_HOST', 'platform.bswebsaas.test'),
         'txt_label' => env('CUSTOM_DOMAIN_TXT_LABEL', '_site-verification'),

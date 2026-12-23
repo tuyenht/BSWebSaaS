@@ -3,8 +3,10 @@
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\DuplicateEntry;
+use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\TrialLeadMails;
@@ -214,4 +216,49 @@ it('gives the month\'s last lead email to exactly one of two racing leads, keepi
     // run again once the first has committed: it counts the month's emails used up, and is kept without one
     expect(tclOnApp($lead))->toBe('kept without its email')
         ->and(tclHeld('form_submissions'))->toBe(TCL_CAP + 1);
+});
+
+it('lets exactly one of two racing copies take the last page the plan holds, and never makes a save under a held row wait', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->where('feature_key', 'trial.entries_max')->delete();
+    $admin->table('plan_features')->insert(['plan_id' => (int) $admin->table('sites')->where('id', 1)->value('plan_id'), 'feature_key' => 'site.pages_max', 'value' => json_encode(TCL_CAP)]);
+    app()->forgetScopedInstances();
+    [$source, $legal] = app(Tenancy::class)->enter(1, function (): array {
+        for ($i = 1; $i < TCL_CAP; $i++) {
+            Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        }
+        $source = Entry::query()->orderBy('id')->value('ulid');
+
+        return [$source, Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'page_kind' => PageKind::Legal])->ulid];
+    });
+    $writerId = $this->writerId;
+    $copy = function () use ($source, $writerId): ?string {
+        try {
+            app(DuplicateEntry::class)->handle(Entry::query()->where('ulid', $source)->firstOrFail(), User::query()->findOrFail($writerId));
+        } catch (AuthorizationException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    };
+    $convert = fn (): ?string => app(PageCap::class)->refusalOfKind(Entry::query()->where('ulid', $legal)->lockForUpdate()->firstOrFail(), null);
+
+    // the second copy waits for the first one's lock; a legal text being made an ordinary page is told to try again
+    $tried = null;
+    [$first, $whileOpen] = tclWhileFirstOpen($copy, function () use ($convert, $copy, &$tried): ?string {
+        $tried = $convert();
+
+        return $copy();
+    });
+    expect($first)->toBeNull()
+        ->and($tried)->toBe(__('entries.err_pages_busy'))
+        ->and($whileOpen)->toBe('55P03')
+        ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);
+
+    // once the first has committed both count the plan's number and are refused in plain words
+    $full = __('entries.err_pages_full', ['max' => TCL_CAP]);
+    expect(tclOnApp($copy))->toBe($full)
+        ->and(tclOnApp($convert))->toBe($full)
+        ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);
 });

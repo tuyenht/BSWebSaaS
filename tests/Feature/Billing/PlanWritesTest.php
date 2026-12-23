@@ -1,0 +1,544 @@
+<?php
+
+use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
+use App\Modules\Admin\Livewire\Catalog\Index as ProductIndex;
+use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
+use App\Modules\Admin\Livewire\Entries\Index as EntryIndex;
+use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Catalog\Actions\ChangeProductExpiry;
+use App\Modules\Catalog\Actions\ChangeProductMainCategory;
+use App\Modules\Catalog\Actions\ChangeProductSlug;
+use App\Modules\Catalog\Actions\ChangeProductStatus;
+use App\Modules\Catalog\Actions\FlagProduct;
+use App\Modules\Catalog\Actions\ForceDeleteProducts;
+use App\Modules\Catalog\Actions\RenameProduct;
+use App\Modules\Catalog\Actions\UnpublishExpiredProduct;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ContactPageSetting;
+use App\Modules\Cms\Actions\ApplyEntryDraft;
+use App\Modules\Cms\Actions\CreateEntryDraft;
+use App\Modules\Cms\Actions\DuplicateEntry;
+use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Actions\RecordEntryRevision;
+use App\Modules\Cms\Actions\RestoreEntryRevision;
+use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Enums\PageKind;
+use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryDraftFolder;
+use App\Modules\Cms\Support\PageCap;
+use App\Modules\Identity\Models\User;
+use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
+
+/*
+ * What a website's plan lets it write (PlanWrites), while config('tenancy.writes_by_plan') is on: with no
+ * products in the plan its products are kept, read, moved to the Trash and deleted, and nothing is added,
+ * changed or brought back, whoever asks and from whichever screen; at the plan's number of pages no new
+ * page of its own is written, its Trash counted, and the pages it has stay as they are. Off (as shipped)
+ * every website writes as before and nothing is asked.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy(); // sites 1 (a.test) / 2 (b.test)
+    deleteAllPlans();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs, users restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Storage::fake('r2');
+    Mail::fake();
+    Notification::fake();
+    Cache::flush();
+    config(['tenancy.writes_by_plan' => true]);
+});
+
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    deleteAllPlans();
+});
+
+const PLW_PAGES = 3;
+
+/** @return mixed what $run answers inside website $site, as one new request reads its plan */
+function plwIn(int $site, Closure $run): mixed
+{
+    app()->forgetScopedInstances();
+
+    return app(Tenancy::class)->enter($site, $run);
+}
+
+/**
+ * Website $site on a paid plan of its own granting $grants.
+ *
+ * @param  array<string, bool|int>  $grants
+ */
+function plwPlan(int $site, array $grants): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId([
+        'key' => 'plw-'.$site, 'name' => 'Gói '.$site, 'is_active' => true, 'is_free' => false, 'sort_order' => 0,
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    foreach ($grants as $key => $value) {
+        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
+    $admin->table('sites')->where('id', $site)->update(['plan_id' => $plan]);
+}
+
+function plwMember(int $site = 1): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'plw-'.$site, [
+        'entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'entries.delete.any', 'catalog.view', 'catalog.manage', 'media.view',
+    ]));
+    app(TeamContext::class)->forget();
+
+    return $user->fresh();
+}
+
+/** A product of website 1 in a category of its own. */
+function plwProduct(string $name = 'Đồ gá', string $status = 'draft'): Product
+{
+    return app(Tenancy::class)->enter(1, function () use ($name, $status): Product {
+        $category = plwCategory();
+        $product = Product::query()->create(['status' => $status, 'published_at' => $status === 'published' ? now()->subDay() : null]);
+        $product->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => 'do-ga-'.uniqid()]);
+        $product->assignCategories([$category->id]);
+
+        return $product->fresh();
+    });
+}
+
+function plwCategory(): Taxonomy
+{
+    $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+    $category->translations()->create(['locale' => 'vi', 'name' => 'Nhóm', 'slug' => 'nhom-'.uniqid()]);
+
+    return $category;
+}
+
+/** Everything website 1 stores about its products (past RLS), so "nothing was written" is one comparison. */
+function plwStored(): string
+{
+    $admin = DB::connection('pgsql_admin');
+
+    return json_encode(array_map(
+        static fn (string $table): array => $admin->table($table)->where('site_id', 1)->orderBy($table === 'products' ? 'id' : 'product_id')->get()->all(),
+        ['products', 'product_translations', 'product_taxonomies', 'product_translation_drafts'],
+    ), JSON_THROW_ON_ERROR);
+}
+
+/** A page of the current website. */
+function plwPage(?PageKind $kind = null, string $status = 'draft'): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => $status, 'meta' => [], 'page_kind' => $kind, 'template_override' => PageKind::templateOf($kind)]);
+    $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang-'.uniqid(), 'status' => $status, 'body' => ['blocks' => []]]);
+
+    return $page->fresh();
+}
+
+function plwEntries(int $site = 1): int
+{
+    return DB::connection('pgsql_admin')->table('entries')->where('site_id', $site)->count();
+}
+
+/** The sentence $run is refused with, or null when it goes through. */
+function plwRefusal(Closure $run): ?string
+{
+    try {
+        $run();
+    } catch (EntryCapReachedException|ProductsReadOnlyException $refused) {
+        return $refused->getMessage();
+    }
+
+    return null;
+}
+
+function plwPagesFull(int $max = PLW_PAGES): string
+{
+    return __('entries.err_pages_full', ['max' => $max]);
+}
+
+describe('the switch', function (): void {
+    it('is off as shipped, and is a code setting', function (): void {
+        $shipped = file_get_contents(config_path('tenancy.php'));
+
+        expect($shipped)->toContain("'writes_by_plan' => false,")
+            ->and((require config_path('tenancy.php'))['writes_by_plan'])->toBeFalse();
+    });
+
+    it('asks nothing and refuses nothing while it is off', function (): void {
+        config(['tenancy.writes_by_plan' => false]);
+        plwPlan(1, ['module.catalog' => false, 'site.pages_max' => 1]);
+        $product = plwProduct();
+        $member = plwMember();
+
+        plwIn(1, function () use ($product, $member): void {
+            plwPage();
+            plwPage();
+            $asked = 0;
+            DB::listen(function () use (&$asked): void {
+                $asked++;
+            });
+            expect(app(PlanWrites::class)->productsWritable())->toBeTrue()
+                ->and(app(PlanWrites::class)->pagesMax())->toBeNull()
+                ->and(app(PageCap::class)->refusal())->toBeNull()
+                ->and($asked)->toBe(0);
+            test()->actingAs($member);
+            app(RenameProduct::class)->handle($product, 'Tên mới', 'vi');
+            Livewire::actingAs($member)->test(EntryEditor::class)->set('title', 'Trang nữa')->call('save')->assertHasNoErrors();
+        });
+
+        expect(plwEntries())->toBe(3);
+    });
+});
+
+describe('what the plan answers', function (): void {
+    it('is the website\'s own value before its plan\'s, read once for a request, never another website\'s', function (): void {
+        plwPlan(1, ['module.catalog' => false, 'site.pages_max' => 5]);
+        plwPlan(2, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX]);
+        app()->forgetScopedInstances();
+        $ask = fn (int $site): array => app(Tenancy::class)->enter($site, fn (): array => [app(PlanWrites::class)->productsWritable(), app(PlanWrites::class)->pagesMax()]);
+
+        // two websites answered by one worker, back and forth in one scope
+        expect($ask(1))->toBe([false, 5])->and($ask(2))->toBe([true, null])->and($ask(1))->toBe([false, 5]);
+
+        plwIn(1, function (): void {
+            $asked = [];
+            DB::listen(function ($query) use (&$asked): void {
+                $asked[] = $query->sql;
+            });
+            $plan = app(PlanWrites::class);
+            $plan->productsWritable();
+            $plan->pagesMax();
+            $plan->productsWritable();
+            expect($asked)->toHaveCount(1);
+            SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]);
+            SiteFeature::query()->create(['feature_key' => 'site.pages_max', 'value' => 9]);
+        });
+        // the next request reads the website's own value
+        expect(plwIn(1, fn (): array => [app(PlanWrites::class)->productsWritable(), app(PlanWrites::class)->pagesMax()]))->toBe([true, 9]);
+    });
+
+    it('leaves which modules a website may use as it was', function (): void {
+        enableCatalog(1);
+        plwPlan(1, ['module.catalog' => false]);
+
+        expect(plwIn(1, fn (): array => app(Entitlement::class)->entitledModuleKeys()))->toContain('catalog');
+    });
+
+    it('gives the free trial products, and as many pages as the entries it may hold', function (): void {
+        $this->seed(BillingCatalogSeeder::class);
+        $trial = PlanComposition::derive((int) DB::connection('pgsql_admin')->table('billing_items')->where('code', 'plan.free')->value('id'));
+
+        expect($trial)->toHaveKey('module.catalog', true)
+            ->and($trial['site.pages_max'])->toBeGreaterThanOrEqual($trial['trial.entries_max']);
+    });
+});
+
+describe('products in a plan without them', function (): void {
+    beforeEach(function (): void {
+        enableCatalog(1);
+        plwPlan(1, ['module.catalog' => false]);
+    });
+
+    it('refuses every action that changes a product, for a member, a super_admin and the console alike', function (string $who): void {
+        $product = plwProduct();
+        $member = plwMember();
+        if ($who === 'super_admin') {
+            app(PlatformAccess::class)->onPlatform(fn () => $member->assignRole('super_admin'));
+        }
+        $before = plwStored();
+        $category = app(Tenancy::class)->enter(1, fn (): Taxonomy => plwCategory());
+
+        plwIn(1, function () use ($who, $member, $product, $category): void {
+            if ($who !== 'console') {
+                test()->actingAs($member);
+            }
+            $words = __('catalog.err_plan_read_only');
+            foreach ([
+                'status' => fn () => app(ChangeProductStatus::class)->handle($product, 'published'),
+                'after a publish' => fn () => app(ChangeProductStatus::class)->publishEffects($product),
+                'end time' => fn () => app(ChangeProductExpiry::class)->handle($product, now()->addWeek()),
+                'name' => fn () => app(RenameProduct::class)->handle($product, 'Tên mới', 'vi'),
+                'address' => fn () => app(ChangeProductSlug::class)->handle($product, 'dia-chi-moi', 'vi'),
+                'main category' => fn () => app(ChangeProductMainCategory::class)->handle(new EloquentCollection([$product]), $category),
+                'filing' => fn () => app(ChangeProductMainCategory::class)->file($product, [$category->id], $category, []),
+                'flags' => fn () => app(FlagProduct::class)->handle($product, ['is_featured' => true]),
+                'flags on a form' => fn () => app(FlagProduct::class)->fill($product, ['is_featured' => true]),
+            ] as $write => $run) {
+                expect(plwRefusal($run))->toBe($words, $write);
+            }
+        });
+        expect(plwStored())->toBe($before);
+    })->with(['member', 'super_admin', 'console']);
+
+    it('writes nothing from the list and says the plan\'s words, while the Trash and deleting for good stay open', function (): void {
+        $member = plwMember();
+        $kept = plwProduct('Đồ gá giữ');
+        $gone = plwProduct('Đồ gá bỏ');
+        $binned = plwProduct('Đồ gá trong thùng rác');
+        app(Tenancy::class)->enter(1, fn () => $binned->delete());
+        $before = plwStored();
+        $words = __('catalog.err_plan_read_only');
+        $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
+
+        plwIn(1, function () use ($list, $kept, $binned, $words): void {
+            $category = plwCategory();
+            $list()->assertOk()->assertSee('Đồ gá giữ')->call('setStatus', $kept->ulid, 'published')->assertOk()->assertSet('toastMsg', $words);
+            $list()->call('toggleFlag', $kept->ulid, 'featured', true)->assertSet('toastMsg', $words);
+            $list()->call('restore', $binned->ulid)->assertSet('toastMsg', $words);
+            $list()->call('toggleSelect', [$kept->ulid])->call('bulkPublish')->assertSet('toastMsg', $words);
+            $list()->call('toggleSelect', [$kept->ulid])->call('bulkArchive')->assertSet('toastMsg', $words);
+            $list()->call('toggleSelect', [$kept->ulid])->call('changeCategory', $category->ulid)->assertSet('toastMsg', $words);
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$binned->ulid])->call('bulkRestore')->assertSet('toastMsg', $words);
+            // the two fields edited in place keep what was typed and say it there
+            $list()->call('saveName', $kept->ulid, 'Tên mới')->assertReturned(['ok' => false, 'keep' => true, 'name' => 'Đồ gá giữ', 'error' => $words]);
+            $list()->call('saveSlug', $kept->ulid, 'dia-chi-moi')->assertReturned(['ok' => false, 'keep' => true, 'slug' => 'dia-chi-moi', 'error' => $words]);
+        });
+        expect(plwStored())->toBe($before);
+
+        plwIn(1, function () use ($list, $kept, $gone, $binned): void {
+            // ticking rows is no write: they may still go to the Trash together
+            $list()->call('toggleSelect', [$gone->ulid])->assertSet('selected', [$gone->ulid])
+                ->call('bulkTrash')->assertSet('undoOp', null);   // no «Hoàn tác»: the plan would refuse it
+            expect(Product::query()->where('ulid', $gone->ulid)->exists())->toBeFalse();
+            $list()->call('trash', $kept->ulid)->assertSet('undoOp', null);
+            $list()->call('setTab', 'trash')->call('forceDelete', $binned->ulid);
+            expect(Product::withTrashed()->where('ulid', $binned->ulid)->exists())->toBeFalse();
+        });
+    });
+
+    it('keeps what was typed when the editor\'s save is refused, and still lets the product go to the Trash', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+        $before = plwStored();
+
+        plwIn(1, function () use ($member, $product, $before): void {
+            $words = __('catalog.err_plan_read_only');
+            $open = fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])->assertSet('screen', 'form')->set('name', 'Tên đang gõ');
+            foreach (['save', 'publish', 'autosave'] as $button) {
+                $open()->call($button)
+                    ->assertOk()
+                    ->assertDispatched('bs-toast', text: $words)
+                    ->assertSet('name', 'Tên đang gõ')
+                    ->assertSet('status', 'draft')
+                    ->assertSet('saveFailed', true);
+            }
+            // a draft saving itself says it once
+            $said = $open()->call('autosave')->assertDispatched('bs-toast');
+            $said->call('autosave')->assertNotDispatched('bs-toast');
+            expect(plwStored())->toBe($before);
+
+            $binned = $open()->call('trash')->assertSet('screen', 'trash');
+            $binned->call('restore')->assertDispatched('bs-toast', text: $words)->assertSet('screen', 'trash');
+            expect(Product::onlyTrashed()->where('ulid', $product->ulid)->exists())->toBeTrue();
+        });
+    });
+
+    it('opens no form for a new product', function (): void {
+        $member = plwMember();
+
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)
+            ->assertSet('screen', 'plan')
+            ->assertSee(__('catalog.plan_title')));
+    });
+
+    it('still takes a product down at its end time, and deletes one for good', function (): void {
+        $product = plwProduct(status: 'published');
+        app(Tenancy::class)->enter(1, fn () => $product->forceFill(['expires_at' => now()->subMinute()])->save());
+
+        plwIn(1, function () use ($product): void {
+            expect(app(UnpublishExpiredProduct::class)->handle($product->fresh()))->toBeTrue()
+                ->and($product->fresh()->status)->not->toBe('published');
+            $product->fresh()->delete();
+            expect(app(ForceDeleteProducts::class)->handle(Product::onlyTrashed()->get()))->toBe(1);
+        });
+    });
+
+    it('takes every write again when the website is given products of its own', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+        app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]));
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+                ->set('name', 'Tên mới')->call('save')->assertHasNoErrors();
+            expect($product->fresh()->translationFor('vi')?->name)->toBe('Tên mới');
+        });
+    });
+});
+
+describe('the number of pages', function (): void {
+    beforeEach(function (): void {
+        plwPlan(1, ['site.pages_max' => PLW_PAGES]);
+    });
+
+    it('takes a new page up to the plan\'s number, the Trash counted, and refuses the next on every road', function (int $held, bool $refused): void {
+        $member = plwMember();
+        $source = app(Tenancy::class)->enter(1, function () use ($held): Entry {
+            $pages = array_map(fn (): Entry => plwPage(), range(1, $held));
+            end($pages)->delete();
+
+            return $pages[0];
+        });
+        $words = $refused ? plwPagesFull() : null;
+
+        // the editor's first save: what was typed stays
+        plwIn(1, function () use ($member, $words): void {
+            DB::beginTransaction();
+            $editor = Livewire::actingAs($member)->test(EntryEditor::class)->set('title', 'Trang mới')->call('save')->assertSet('title', 'Trang mới');
+            expect($editor->errors()->first('workflow') ?: null)->toBe($words);
+            DB::rollBack();
+        });
+        // a copy
+        expect(plwRefusal(fn () => plwIn(1, function () use ($source, $member): void {
+            DB::transaction(function () use ($source, $member): void {
+                app(DuplicateEntry::class)->handle($source, $member);
+                Entry::query()->orderByDesc('id')->firstOrFail()->forceDelete();
+            });
+        })))->toBe($words);
+        // the action other callers use
+        expect(plwRefusal(fn () => plwIn(1, fn () => app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang từ nơi khác'), $member))))->toBe($words)
+            ->and(plwEntries())->toBe($refused ? $held : $held + 1);
+    })->with(['one below' => [PLW_PAGES - 1, false], 'at the number' => [PLW_PAGES, true], 'past it' => [PLW_PAGES + 2, true]]);
+
+    it('never counts a post, a legal text, the Home page or the contact page', function (): void {
+        expect([ContactPageSetting::GROUP, ContactPageSetting::KEY])->toBe(['catalog', 'contact_page']);
+        plwIn(1, function (): void {
+            foreach (range(1, PLW_PAGES - 1) as $n) {
+                plwPage();
+            }
+            Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+            plwPage(PageKind::Legal);
+            $home = plwPage(PageKind::Home);
+            DB::table('routes')->insert(['site_id' => 1, 'locale' => 'vi', 'path' => '/', 'entry_id' => $home->id, 'created_at' => now(), 'updated_at' => now()]);
+            $contact = plwPage(PageKind::Contact);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'contact_page', 'value' => ['entry' => $contact->ulid]]);
+            expect(app(PageCap::class)->refusal())->toBeNull();
+
+            // a page only labelled «Trang chủ» or «Liên hệ» is one more page like any other
+            plwPage(PageKind::Contact);
+            expect(app(PageCap::class)->refusal())->toBe(plwPagesFull())
+                ->and(app(PageCap::class)->refusal(PageKind::Contact))->toBe(plwPagesFull())
+                ->and(app(PageCap::class)->refusal(PageKind::Legal))->toBeNull();
+        });
+    });
+
+    it('still takes a new post and a new legal text at the number, and saves the pages it has', function (): void {
+        $member = plwMember();
+        plwIn(1, function () use ($member): void {
+            $pages = array_map(fn (): Entry => plwPage(), range(1, PLW_PAGES + 1));
+            $news = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+            $news->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
+            app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài mới', categoryUlid: $news->ulid), $member);
+            Livewire::actingAs($member)->test(EntryEditor::class)->set('title', 'Điều khoản')->set('pageKind', 'legal')->call('save')->assertHasNoErrors();
+            Livewire::actingAs($member)->test(EntryEditor::class, ['ulid' => $pages[0]->ulid])->set('title', 'Tên đã sửa')->call('save')->assertHasNoErrors();
+            expect($pages[0]->fresh()->translationFor('vi')?->title)->toBe('Tên đã sửa');
+        });
+        expect(plwEntries())->toBe(PLW_PAGES + 3);
+    });
+
+    it('says the plan\'s number when a bulk copy runs out of room', function (): void {
+        $member = plwMember();
+        plwIn(1, function () use ($member): void {
+            $ulids = array_map(fn (): string => plwPage()->ulid, range(1, PLW_PAGES - 1));
+            Livewire::actingAs($member)->test(EntryIndex::class)
+                ->set('selected', $ulids)
+                ->call('bulkDuplicate')
+                ->assertDispatched('bs-toast', text: __('entries.bulk_duplicated', ['count' => 1]).' '.plwPagesFull());
+        });
+        expect(plwEntries())->toBe(PLW_PAGES);
+    });
+
+    it('counts a legal text made an ordinary page as a new page: in the editor, in a version put back, in a held change', function (): void {
+        $member = plwMember();
+        plwIn(1, function () use ($member): void {
+            $page = plwPage(PageKind::About);
+            app(RecordEntryRevision::class)->forLocale($page, $page->translationFor('vi'), RevisionKind::Edit, $member);
+            $version = EntryRevision::query()->where('entry_id', $page->id)->orderByDesc('id')->firstOrFail();
+            $page->forceFill(['page_kind' => PageKind::Legal, 'template_override' => PageKind::templateOf(PageKind::Legal)])->save();
+            app(PublishEntry::class)->handle($page->fresh(), 'vi', $member);
+            foreach (range(1, PLW_PAGES) as $n) {
+                plwPage();
+            }
+
+            // the editor: refused in words, the pick and the text kept on the form
+            $draft = plwPage(PageKind::Legal);
+            Livewire::actingAs($member)->test(EntryEditor::class, ['ulid' => $draft->ulid])
+                ->set('title', 'Tên đang gõ')->set('pageKind', 'about')->call('save')
+                ->assertHasErrors(['workflow' => plwPagesFull()])
+                ->assertSet('title', 'Tên đang gõ')->assertSet('pageKind', 'about');
+            expect($draft->fresh()->page_kind)->toBe(PageKind::Legal)
+                ->and($draft->fresh()->translationFor('vi')?->title)->toBe('Trang');
+
+            // a version put back
+            expect(plwRefusal(fn () => app(RestoreEntryRevision::class)->handle($version->fresh(), $member)))->toBe(plwPagesFull())
+                ->and($page->fresh()->page_kind)->toBe(PageKind::Legal);
+        });
+
+        // a change held back, applied by a person
+        $writer = User::factory()->create();
+        app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'plw-writer', ['entries.view', 'entries.edit.any']));
+        app(TeamContext::class)->forget();
+        plwIn(1, function () use ($writer, $member): void {
+            $live = Entry::query()->where('status', 'published')->firstOrFail();
+            Livewire::actingAs($writer->fresh())->test(EntryEditor::class, ['ulid' => $live->ulid])
+                ->set('title', 'Tên chờ duyệt')->set('pageKind', 'about')->call('save')->assertHasNoErrors();
+            $change = EntryDraft::query()->where('entry_id', $live->id)->firstOrFail();
+            expect(plwRefusal(fn () => app(ApplyEntryDraft::class)->handle($live->fresh(), $member, $change->version())))->toBe(plwPagesFull());
+            Livewire::actingAs($member)->test(EntryEditor::class, ['ulid' => $live->ulid])
+                ->call('askApplyChange')->call('applyChange')->assertHasErrors(['workflow' => plwPagesFull()]);
+            expect(EntryDraft::query()->where('entry_id', $live->id)->exists())->toBeTrue();
+
+            // content leaving the website takes the held words with it, and stays the legal text it is
+            DB::transaction(function () use ($live, $member): void {
+                $live->forceFill(['status' => 'draft'])->save();
+                app(EntryDraftFolder::class)->fold($live->fresh(), $member);
+            });
+            $folded = $live->fresh();
+            expect($folded->page_kind)->toBe(PageKind::Legal)
+                ->and($folded->template_override)->toBe(PageKind::templateOf(PageKind::Legal))
+                ->and($folded->translationFor('vi')?->title)->toBe('Tên chờ duyệt');
+        });
+    });
+
+    it('starts a new website with all the pages of the smallest plan left', function (): void {
+        $site = app(ProvisionSite::class)->handle(new ProvisionSiteData(
+            tenantName: 'Demo', siteName: 'Demo', hostname: 'demo.platform.test',
+            ownerEmail: 'owner@demo.test', ownerName: 'Demo Owner',
+            ownerPassword: 'a-strong-password', locales: ['vi'], modules: ['cms', 'media'],
+        ));
+        plwPlan($site->id, ['site.pages_max' => 1]);
+        expect(plwEntries($site->id))->toBeGreaterThan(1);
+
+        plwIn($site->id, function (): void {
+            expect(app(PageCap::class)->refusal())->toBeNull();
+            plwPage();
+            expect(app(PageCap::class)->refusal())->toBe(plwPagesFull(1));
+        });
+    });
+});
