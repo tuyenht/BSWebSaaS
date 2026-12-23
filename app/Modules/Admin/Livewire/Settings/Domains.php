@@ -24,6 +24,7 @@ use App\Modules\Tenancy\Domains\DomainOverview;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Domains\PointingRecords;
+use App\Modules\Tenancy\Domains\ProbeResults;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
@@ -52,6 +53,10 @@ use Throwable;
  *  - `domains` has no row-level security: every name the browser sends is looked up among the
  *    site's own names, by name (never by id); a name of another site is "not found".
  *  - Livewire's update endpoint passes no route middleware, so each public method checks again.
+ *  - «Kiểm tra» asks DNS on the queue: the press only starts it, the name shows as being checked, and
+ *    the screen asks for the outcome every 2 seconds (finishChecks) for as long as a check of this tab
+ *    runs. The outcome is written then, as the member's own change. Leaving the page meanwhile writes
+ *    nothing: the automatic looks go on, and the name may be checked again after its minute.
  */
 final class Domains extends Component
 {
@@ -59,6 +64,17 @@ final class Domains extends Component
 
     /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
     public const string CHANGED = 'site-domains-changed';
+
+    /**
+     * Checks a website may start in a minute (counted from its first press), all names together. It
+     * bounds one website's share of the `tracking` queue: at most 5 × 20 s of DNS
+     * (CheckDomain::DNS_BUDGET_SECONDS) = 100 of the 120 seconds production's two workers have in
+     * that minute. It keeps no worker free: five of the slowest names pressed together hold both
+     * workers for 40 s and one of them for 20 s more, and websites that check at the same time add
+     * up. Leads and page announcements on that queue wait meanwhile; a check whose turn comes too
+     * late asks nothing (ProbeDomain).
+     */
+    private const int CHECKS_A_MINUTE = 5;
 
     /** The site, when the platform console opened the page; null on the site's own admin. */
     #[Locked]
@@ -106,6 +122,15 @@ final class Domains extends Component
     #[Locked]
     public array $apex = [];
 
+    /**
+     * The checks this tab started and has no outcome of yet, by name: the token of the answers, when
+     * it was pressed (unix time), and how the name stood then (the outcome's sentence depends on it).
+     *
+     * @var array<string, array{token: string, since: int, runs: string, alt: string|null, state: string, altClaim: bool}>
+     */
+    #[Locked]
+    public array $checks = [];
+
     /** When the screen began looking again for a certificate on its way (unix time); null when none is. */
     #[Locked]
     public ?int $pollingSince = null;
@@ -124,6 +149,17 @@ final class Domains extends Component
     #[Locked]
     public bool $toastUndo = false;
 
+    /**
+     * The names the open message says DNS could not be asked about, as shown, each with the name it
+     * belongs to and how that stood then. No name's row shows that DNS was silent, so the next
+     * message is added to these (keepUnasked) instead of taking their place; any other outcome is
+     * how the name stands, which its row says.
+     *
+     * @var array<string, array{name: string, stood: string|null}>
+     */
+    #[Locked]
+    public array $unasked = [];
+
     /** The spelling to run again when the owner undoes a switch. */
     #[Locked]
     public ?string $undoHost = null;
@@ -136,6 +172,9 @@ final class Domains extends Component
 
     /** This request's read of the site's names; every change goes through change(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
+
+    /** Something was said in this request: a certificate that came in does not take its place (noticeChanges). */
+    private bool $told = false;
 
     /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
     private bool $touched = false;
@@ -287,19 +326,58 @@ final class Domains extends Component
 
     // ── Changes to one name ─────────────────────────────────────────────────
 
+    /** Starts a check; finishChecks() writes and tells its outcome. */
     public function check(string $name): void
     {
         $this->withGroup($name, function (DomainGroup $group): void {
-            // Every check asks DNS several times: one a minute per name, whatever its state.
-            if (! RateLimiter::attempt('domain-check:'.$this->siteId().':'.$group->name, 1, fn (): bool => true, 60)) {
+            if (! $this->takeCheckTurn($group->name)) {
+                $unasked = $this->unasked;
                 $this->flash(__('admin.domains_toast_throttle'), 'error');
+                $this->keepUnasked($unasked);
 
                 return;
             }
 
-            $result = $this->change(fn (SiteDomains $d) => $d->check($this->user(), $group->runs, $this->site()));
-            $this->checked($group, $result);
+            $this->checks[$group->name] = [
+                'token' => app(SiteDomains::class)->startCheck($this->user(), $group->runs, $this->site()),
+                'since' => now()->getTimestamp(),
+                'runs' => $group->runs,
+                'alt' => $group->alt,
+                'state' => $group->state,
+                'altClaim' => $group->altClaim,
+            ];
         });
+    }
+
+    /**
+     * The screen's poll while a check of this tab runs: writes the first outcome that is in and says
+     * it — one a look, after the names DNS could not be asked about when that message is still open.
+     * Who may check is asked again first. Someone who no longer may gets nothing written and the
+     * screen as they may see it now: refusing the request instead would leave the old screen polling.
+     */
+    public function finishChecks(): void
+    {
+        $locked = $this->supportActive();
+
+        if (! $this->mayView() || $locked || ! $this->mayManage()) {
+            if ($locked && $this->checks !== [] && $this->mayView()) {
+                $this->flash(__('admin.domains_locked'), 'error');
+            }
+            $this->checks = [];
+
+            return;
+        }
+
+        $unasked = $this->unasked;
+
+        foreach ($this->checks as $name => $check) {
+            if ($this->finishCheck($name, $check)) {
+                $this->keepUnasked(array_diff_key($unasked, [DomainName::display($name) => true, DomainName::display((string) $check['alt']) => true]));
+                break;
+            }
+        }
+
+        $this->announceChange();
     }
 
     public function enableHttps(string $name): void
@@ -423,7 +501,7 @@ final class Domains extends Component
                 $this->flash(__('admin.domains_toast_spelling_set', ['host' => DomainName::display($group->alt)]));
             } elseif ($kind === 'remove') {
                 $this->change(fn (SiteDomains $d) => $d->remove($actor, $group->runs, $site));
-                unset($this->seen[$group->name], $this->panels[$group->name], $this->apex[$group->name]);
+                unset($this->seen[$group->name], $this->panels[$group->name], $this->apex[$group->name], $this->checks[$group->name]);
                 $message = __('admin.domains_toast_removed', ['name' => DomainName::display($group->name)]);
 
                 if ($group->primary) {
@@ -660,6 +738,82 @@ final class Domains extends Component
 
     // ── Results ──────────────────────────────────────────────────────────────
 
+    /**
+     * Every check asks DNS several times: one a minute per name, whatever its state, and
+     * CHECKS_A_MINUTE per website. A press the website's limit refuses leaves the name its turn, and
+     * one the name's own turn refuses costs the website nothing.
+     */
+    private function takeCheckTurn(string $name): bool
+    {
+        $turn = 'domain-check:'.$this->siteId().':'.$name;
+
+        // Counted first, then compared: presses sent at the same moment cannot all read the old count.
+        if (RateLimiter::hit($turn, 60) > 1) {
+            return false;
+        }
+
+        if (RateLimiter::hit('domain-checks:'.$this->siteId(), 60) > self::CHECKS_A_MINUTE) {
+            RateLimiter::clear($turn);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * One running check: true when it ended with something to say, false while its answers are not in.
+     *
+     * @param  array{token: string, since: int, runs: string, alt: string|null, state: string, altClaim: bool}  $check
+     */
+    private function finishCheck(string $name, array $check): bool
+    {
+        $group = $this->find($name);
+
+        if ($group === null) {
+            unset($this->checks[$name]);
+            $this->flash(__('admin.domains_err_not_found'), 'error');
+
+            return true;
+        }
+
+        try {
+            $result = app(SiteDomains::class)->finishCheck($this->user(), $check['runs'], $check['token'], $this->site());
+        } catch (DomainChangeRejectedException $e) {
+            unset($this->checks[$name]);
+            $this->overviewMemo = null;
+            $this->flash($this->rejectionMessage($e->getMessage(), $check['runs']), 'error');
+
+            return true;
+        }
+
+        if ($result !== null) {
+            unset($this->checks[$name]);
+            $this->overviewMemo = null;
+            $this->touched = true;
+            $this->checked(new DomainGroup($name, false, $check['state'], $check['runs'], $check['alt'], false, altClaim: $check['altClaim']), $result);
+
+            return true;
+        }
+
+        if (now()->getTimestamp() - $check['since'] < ProbeResults::WAIT_SECONDS) {
+            return false;
+        }
+
+        unset($this->checks[$name]);
+
+        // Settled meanwhile by another look (or by this one, its reply lost on the way): the row
+        // already says how the name stands, and "could not be asked" would be wrong.
+        if ($group->state !== $check['state']) {
+            return false;
+        }
+
+        $this->flashUnasked([DomainName::display($name) => $name]);
+
+        return true;
+    }
+
+    /** @param  DomainGroup  $before  how the name stood when the check was pressed */
     private function checked(DomainGroup $before, DomainCheck $result): void
     {
         $name = DomainName::display($before->name);
@@ -672,13 +826,20 @@ final class Domains extends Component
 
         // DNS gave no answer: nothing is known about the name, so it is not called "not pointed".
         if ($result->status === 'dns_unknown') {
-            $this->flash(__('admin.domains_toast_dns_unknown', ['name' => $name]), 'error');
+            $this->flashUnasked([$name => $before->name]);
 
             return;
         }
 
         if (! $result->verified()) {
             $this->flash(__('admin.domains_toast_not_pointed', ['name' => $name]), 'error');
+
+            return;
+        }
+
+        // A live name is fine; its other spelling could not be asked about.
+        if ($before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown') {
+            $this->flashUnasked([DomainName::display($before->alt) => $before->name]);
 
             return;
         }
@@ -698,7 +859,6 @@ final class Domains extends Component
             $before->state === 'claim' => __('admin.domains_toast_claim_ok', ['name' => $name]),
             in_array($before->state, ['failing', 'expiring', 'lost'], true) => __('admin.domains_toast_recovered', ['name' => $name]),
             $live && $twinVerified => __('admin.domains_toast_alt_pointed', ['alt' => DomainName::display((string) $before->alt), 'run' => DomainName::display($before->runs)]),
-            $before->state === 'active' && $before->alt !== null && $result->twin?->status === 'dns_unknown' => __('admin.domains_toast_dns_unknown', ['name' => DomainName::display($before->alt)]),
             $before->state === 'active' && $before->alt !== null => __('admin.domains_toast_not_pointed', ['name' => DomainName::display($before->alt)]),
             // HTTPS already on, or failed (its retry is the owner's «Thử lại»): nothing turns on by itself.
             in_array($before->state, ['active', 'https_err'], true) => __('admin.domains_toast_pointed', ['name' => $name]),
@@ -709,12 +869,20 @@ final class Domains extends Component
         $this->flash($message, $twinProof !== null || ($before->state === 'active' && ! $twinVerified) ? 'error' : 'success');
     }
 
-    /** A certificate that was on its way is on now: say so once. */
+    /**
+     * A certificate that was on its way is on now: say so once (of two in one look, the last; every
+     * row shows its own padlock). An outcome told in this same request
+     * goes first.
+     */
     private function noticeChanges(DomainOverview $overview): void
     {
+        $told = $this->told;
+        $unasked = $this->unasked;
+
         foreach ($overview->groups as $group) {
-            if (($this->seen[$group->name] ?? null) === 'issuing' && $group->state === 'active') {
+            if (($this->seen[$group->name] ?? null) === 'issuing' && $group->state === 'active' && ! $told) {
                 $this->flash(__('admin.domains_toast_https_on', ['name' => DomainName::display($group->name)]));
+                $this->keepUnasked($unasked);
             }
 
             $this->seen[$group->name] = $group->state;
@@ -972,7 +1140,8 @@ final class Domains extends Component
     }
 
     /**
-     * Every change goes through here: it drops this request's read of the names, and only a change
+     * Every change made by a press goes through here (a check's outcome does the same in
+     * finishCheck(), only once it is in): it drops this request's read of the names, and only a change
      * that went through (no rejection thrown) is marked for the website page's header.
      *
      * @template T
@@ -1021,12 +1190,51 @@ final class Domains extends Component
 
     private function flash(string $message, string $tone = 'success', bool $undo = false): void
     {
-        $this->fill(['toast' => $message, 'toastTone' => $tone, 'toastUndo' => $undo, 'undoHost' => null, 'toastSeq' => $this->toastSeq + 1]);
+        $this->fill(['toast' => $message, 'toastTone' => $tone, 'toastUndo' => $undo, 'undoHost' => null, 'unasked' => [], 'toastSeq' => $this->toastSeq + 1]);
+        $this->told = true;
+    }
+
+    /**
+     * DNS could not be asked about these names, then $also.
+     *
+     * @param  array<string, string>  $names  as shown => the name it belongs to
+     */
+    private function flashUnasked(array $names, string $also = ''): void
+    {
+        $this->flash(trim(Cast::string(__('admin.domains_toast_dns_unknown', ['name' => implode(', ', array_keys($names))])).' '.$also), 'error');
+        $this->unasked = array_map(fn (string $name): array => ['name' => $name, 'stood' => $this->stands($name)], $names);
+    }
+
+    /**
+     * Says the message just told after the names of the one it replaced: those that still stand as
+     * they did then. One another look verified, lost or found contested since, or one removed, leaves;
+     * a name that still waits stays, for its row looks the same as when DNS was silent.
+     *
+     * @param  array<string, array{name: string, stood: string|null}>  $unasked
+     */
+    private function keepUnasked(array $unasked): void
+    {
+        $still = array_filter($unasked, fn (array $was): bool => $was['stood'] !== null && $this->stands($was['name']) === $was['stood']);
+
+        if ($still !== []) {
+            $this->flashUnasked(
+                array_map(static fn (array $was): string => $was['name'], [...$still, ...$this->unasked]),
+                $this->unasked === [] ? $this->toast : '',
+            );
+        }
+    }
+
+    /** How a name stands, both spellings; null when it is not on the screen. */
+    private function stands(string $name): ?string
+    {
+        $group = $this->find($name);
+
+        return $group === null ? null : implode('|', [$group->state, (int) $group->altVerified, (int) $group->altClaim]);
     }
 
     private function clearToast(): void
     {
-        $this->fill(['toast' => '', 'toastTone' => 'success', 'toastUndo' => false, 'undoHost' => null]);
+        $this->fill(['toast' => '', 'toastTone' => 'success', 'toastUndo' => false, 'undoHost' => null, 'unasked' => []]);
     }
 
     private function notFound(): void

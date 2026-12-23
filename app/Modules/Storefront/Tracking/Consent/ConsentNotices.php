@@ -234,27 +234,28 @@ final class ConsentNotices
     /**
      * The website's own versions (never the platform's), newest first, at most $limit: each label
      * once, with the languages published under it (in code order), when it was published and the
-     * name of the account that published it (null: none recorded, or the account is gone). One
-     * query.
+     * name of the account that published it (null: none recorded, or the account is gone). The
+     * versions named in $also are listed too, however old, in the same order. One query.
      *
+     * @param  list<string>  $also
      * @return list<array{version: string, locales: list<string>, published_at: CarbonImmutable, author: string|null}>
      */
-    public function versions(int $limit): array
+    public function versions(int $limit, array $also = []): array
     {
+        $named = $also === [] ? '' : ' or g.version in ('.implode(',', array_fill(0, count($also), '?')).')';
         $rows = DB::select(
             'select g.version, g.locales, g.published_at, u.name as author
              from (
                  select version, max(id) as last_id, max(created_at) as published_at, max(published_by) as published_by,
-                        json_agg(locale order by locale)::text as locales
+                        json_agg(locale order by locale)::text as locales, row_number() over (order by max(id) desc) as position
                  from consent_notices
                  where site_id = ? and version not like ?
                  group by version
-                 order by max(id) desc
-                 limit ?
              ) g
              left join users u on u.id = g.published_by
+             where g.position <= ?'.$named.'
              order by g.last_id desc',
-            [app(CurrentSite::class)->id(), self::DEFAULT_PREFIX.'%', max(1, $limit)],
+            [app(CurrentSite::class)->id(), self::DEFAULT_PREFIX.'%', max(1, $limit), ...$also],
         );
 
         $versions = [];
