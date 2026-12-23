@@ -10,6 +10,8 @@ use App\Modules\Storefront\Markdown\MarkdownWriter;
 use App\Modules\Storefront\Markdown\PageDocument;
 use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Support\SitemapRoutes;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -38,6 +40,8 @@ final readonly class LlmsTxtController
         private SiteSeo $seo,
         private SiteIdentity $identity,
         private SiteLocale $locales,
+        private SiteDirectory $directory,
+        private CurrentSite $current,
         private PathBuilder $paths,
     ) {}
 
@@ -59,7 +63,7 @@ final readonly class LlmsTxtController
         abort_unless($this->seo->readableByAi(), 404);
 
         $brand = $this->identity->for($locale) ?? [];
-        $name = MarkdownWriter::text(Cast::string($brand['name'] ?? null));
+        $name = MarkdownWriter::text(Cast::string($brand['name'] ?? null) ?: $this->directory->nameOfCurrent($this->current));
         $description = MarkdownWriter::text($this->seo->description(null, $locale) ?? Cast::string($brand['description'] ?? null));
         $say = static fn (string $key, array $with = []): string => trans('storefront.markdown.'.$key, $with, $locale);
         $base = $request->getSchemeAndHttpHost();

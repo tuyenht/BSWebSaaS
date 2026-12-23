@@ -544,7 +544,7 @@ final readonly class MarkdownWriter
     private function mark(string $text): string
     {
         // two bold pieces side by side are one
-        $text = str_replace([self::STRONG_CLOSE.self::STRONG_OPEN, self::EM_CLOSE.self::EM_OPEN], '', $text);
+        $text = (string) preg_replace(['/'.self::STRONG_CLOSE.'( *)'.self::STRONG_OPEN.'/u', '/'.self::EM_CLOSE.'( *)'.self::EM_OPEN.'/u'], '$1', $text);
         foreach ([[self::STRONG_OPEN, self::STRONG_CLOSE, '**'], [self::EM_OPEN, self::EM_CLOSE, '*']] as [$open, $close, $sign]) {
             $any = '[\x{E000}-\x{E003}*]*';
             $text = (string) preg_replace_callback(

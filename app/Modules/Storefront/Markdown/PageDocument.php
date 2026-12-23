@@ -122,8 +122,14 @@ final readonly class PageDocument
     private function takeTitle(Element $main, MarkdownWriter $writer): string
     {
         $heading = $main->querySelector('h1');
-        $title = $heading === null ? '' : $writer->line($heading);
-        $heading?->remove();
+        $title = '';
+        if ($heading !== null) {
+            $whole = MarkdownWriter::text((string) $heading->textContent);
+            // icons and helper words inside it are no part of the title, unless they are all it has
+            $writer->prune($heading);
+            $title = $writer->line($heading) ?: $whole;
+            $heading->remove();
+        }
 
         return $title !== '' ? $title : MarkdownWriter::text((string) $this->document->querySelector('head title')?->textContent);
     }

@@ -111,7 +111,7 @@ final readonly class StorefrontController
         if ($redirectTo !== null) {
             $markdown = $dotted ? $this->markdownAddress($request, $redirectTo, $locale) : null;
             if ($markdown !== null) {
-                return redirect()->to($markdown, 301);
+                return redirect()->away($request->getSchemeAndHttpHost().$markdown, 301);
             }
             // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
             if ($dotted) {
@@ -136,7 +136,7 @@ final readonly class StorefrontController
             // …and `/page.md`, the address many AI tools try for a page's Markdown, leads to that reading.
             $markdown = $moved === null ? $this->markdownAddress($request, $path, $locale) : null;
             if ($markdown !== null) {
-                return redirect()->to($markdown, 301);
+                return redirect()->away($request->getSchemeAndHttpHost().$markdown, 301);
             }
             if ($moved === null) {
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);

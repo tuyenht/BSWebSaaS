@@ -26,12 +26,18 @@ final class PageFormat
     /** The website's index for AI tools, unprefixed (PathBuilder adds a language's prefix). */
     public const string INDEX_PATH = '/llms.txt';
 
-    /** The reading a request asks for, or null (the HTML page). */
+    /**
+     * The reading a request asks for, or null (the HTML page). The address itself has to spell it, not
+     * only the value the framework cleaned up: a shared cache keeps a copy per spelling.
+     */
     public static function of(Request $request): ?string
     {
         $format = $request->query->all()[self::KEY] ?? null;
+        if ($format !== self::MARKDOWN && $format !== self::LLMS) {
+            return null;
+        }
 
-        return $format === self::MARKDOWN || $format === self::LLMS ? $format : null;
+        return in_array(self::KEY.'='.$format, explode('&', (string) $request->server('QUERY_STRING')), true) ? $format : null;
     }
 
     /** $address (absolute, it may carry a query) with the reading added to its query. */
