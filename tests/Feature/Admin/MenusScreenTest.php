@@ -727,6 +727,7 @@ it('keeps the words on the language list button at every width, as the board dra
 });
 
 it('refuses to delete the only menu in plain words', function (): void {
+    app()->setLocale('vi');
     $menu = msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
 
     expect(msCall($this->editor, 'deleteMenu', $menu->ulid, true))->toBe(['ok' => false, 'reason' => 'menu_last', 'message' => 'Website cần ít nhất một trình đơn.']);
@@ -760,6 +761,6 @@ it('draws the expired badge, hidden parent, deep place and last menu states with
         ->assertSee(['Nhãn hết hạn', 'Ẩn theo mục cha'])
         ->assertSee('Nhãn đã hết hạn nên khách không còn thấy — bấm sửa mục để gỡ hoặc đặt hạn mới')
         ->assertSee('Mục cha đang ẩn nên mục này cũng không hiển thị')
-        ->assertSeeHtml(['badgeExpired(r.it)', 'r.underHidden', 'setArea(a, l', 'm.delWhy'])
-        ->assertViewHas('zone', 'Asia/Ho_Chi_Minh');
+        ->assertSeeHtml(['badgeExpired(r.it)', 'r.underHidden', 'setArea(a, l', 'm.delWhy']);
+    msIn(1, fn () => Livewire::actingAs($this->editor->fresh())->test(MenusIndex::class)->assertViewHas('zone', 'Asia/Ho_Chi_Minh'));
 });
