@@ -1555,6 +1555,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     const deep = this.menu?.key === v ? Math.max(fit.deep, deepestLevel(this.items, a.mega)) : fit.deep;
                     if (deep > a.depth) {
                         const name = (this.d.menus.find((m) => m.key === v) || {}).name;
+                        this.askClose(); // a question still open for another place counts as cancelled
                         this.ask = {
                             title: fill(t.deepAskTitle, { name, place: a.label.toLowerCase() }),
                             body: fill(t.deepAskBody, { area: a.label, cap: a.depth, deep, next: a.depth + 1 }),
