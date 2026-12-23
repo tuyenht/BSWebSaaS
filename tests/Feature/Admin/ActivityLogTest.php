@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Activity\Index;
+use App\Modules\Admin\Livewire\Platform\Audit\Index as ConsoleIndex;
 use App\Modules\Admin\Support\AuditCsvExport;
+use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -12,13 +14,18 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\OwnershipProof;
+use App\Modules\Tenancy\Models\Site;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Fixtures\FakeDns;
 
 /*
  * «Nhật ký hoạt động» of a website and its spreadsheet: website A's reader never meets a row, a name or
@@ -438,3 +445,231 @@ it('links the file to the filters in use and prints the guide of the screen, in 
         expect(str_contains($text, $words) || str_contains($text, trim((string) json_encode($words), '"')))->toBeTrue($locale.' '.$key);
     }
 })->with(['vi', 'en', 'ja', 'zh']);
+
+const ACT_FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+
+function actStaff(string $name): User
+{
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => $name]);
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $staff;
+}
+
+/** Runs $act as $user, from an address and a browser of their own; on website $site, or on the console. */
+function actAs(User $user, string $ip, ?int $site, Closure $act): mixed
+{
+    $before = request();
+    auth()->login($user);
+    app()->instance('request', Request::create('http://a.test/admin', server: ['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => ACT_FIREFOX]));
+    try {
+        return $site === null ? $act() : app(Tenancy::class)->enter($site, $act);
+    } finally {
+        app()->instance('request', $before);
+        auth()->logout();
+    }
+}
+
+/**
+ * Asserts that website 1's log holds rows with the given ulids and none of $secrets: on the list, in the
+ * details of each row, among the people offered, to every search, and in the file.
+ *
+ * @param  list<string>  $ulids  newest first
+ * @param  list<string>  $secrets
+ */
+function actHoldsWithout(User $reader, array $ulids, array $secrets): void
+{
+    actScreen($reader, function (Testable $page) use ($ulids, $secrets): void {
+        expect($page->viewData('rows')->pluck('ulid')->all())->toBe($ulids);
+        $people = array_column($page->viewData('peopleChoices'), 'label');
+        foreach ($secrets as $secret) {
+            $page->assertDontSee($secret);
+            expect($people)->not->toContain($secret);
+        }
+        foreach ($ulids as $ulid) {
+            $page->call('openDetail', $ulid)->assertSet('open', $ulid);
+            foreach ($secrets as $secret) {
+                $page->assertDontSee($secret);
+            }
+        }
+        $page->call('closeDetail');
+        foreach ($secrets as $secret) {
+            expect($page->set('q', $secret)->viewData('rows')->count())->toBe(0, 'search: '.$secret);
+        }
+    });
+    $file = actText(actCsv($reader));
+    expect(substr_count($file, "\r\n"))->toBe(1 + count($ulids));
+    foreach ($secrets as $secret) {
+        expect($file)->not->toContain($secret);
+    }
+}
+
+it('tells a website that lost a domain which one and when, and nothing of who has it now', function (): void {
+    config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test']]);
+    Queue::fake();
+    $dns = FakeDns::install()->pointHere('shop.example');
+    [$ownerA, $ownerB] = array_map(function (int $site): User {
+        $owner = User::factory()->create(['name' => $site === 1 ? 'Ngọc Anh' : 'Bùi Văn Bờ']);
+        app(Tenancy::class)->enter($site, fn () => grantRole($owner, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+
+        return $owner;
+    }, [1, 2]);
+    $take = fn (User $owner): Closure => function () use ($owner): void {
+        app(SiteDomains::class)->attach($owner, 'shop.example');
+        expect(app(SiteDomains::class)->check($owner, 'shop.example')->verified())->toBeTrue();
+    };
+
+    actAs($ownerA, '10.1.1.1', 1, $take($ownerA));
+    $dns->txt['_site-verification.shop.example'] = [app(OwnershipProof::class)->recordValue(2, 'shop.example')];
+    actAs($ownerB, '10.66.6.6', 2, $take($ownerB));
+
+    $row = AuditLog::query()->where('site_id', 1)->where('action', 'tenancy.domain.taken_over')->sole();
+    expect($row->getAttribute('actor_id'))->toBe($ownerB->id)->and($row->ip_address)->toBe('10.66.6.6'); // the console keeps it
+    DB::connection('pgsql_admin')->table('audit_logs')->where('site_id', 1)->where('id', '<>', $row->id)->delete();
+
+    $winner = ['Bùi Văn Bờ', $ownerB->email, '10.66.6.6', 'Firefox', (string) $ownerB->ulid, 'Nhận tên miền đang chờ ở website khác'];
+    actHoldsWithout($ownerA, [$row->ulid], $winner);
+    actScreen($ownerA, function (Testable $page) use ($row, $ownerB): void {
+        $page->assertSee('Tên miền đã chuyển sang website khác')->assertSee('shop.example')->assertSee(__('admin.audit.system'));
+        expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh'])
+            ->and($page->set('q', 'da chuyen sang website khac')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid])
+            ->and($page->set('q', '')->set('people', [$ownerB->ulid])->viewData('rows')->count())->toBe(0);
+    });
+    expect(actText(actCsv($ownerA)))->toContain('Tên miền đã chuyển sang website khác', 'shop.example');
+
+    // the console still reads its own words and the person
+    $this->actingAs(actStaff('Phan Nền Tảng'));
+    Livewire::test(ConsoleIndex::class)->assertSee('Nhận tên miền đang chờ ở website khác')->assertSee('Bùi Văn Bờ')->assertSee('10.66.6.6');
+});
+
+it('ties a lost domain to no support session, whoever was signed in where it went', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $bob = actMember(2, 'Bùi Văn Bờ');
+    $staff = actStaff('Phan Hỗ Trợ');
+    $session = (string) Str::ulid();
+    $foreign = ['actor_id' => $bob->id, 'actor_label' => 'bob@b.example', 'impersonator_id' => $staff->id, 'impersonator_label' => 'phan@nen-tang.example',
+        'support_session_ulid' => $session, 'ip_address' => '10.66.6.6', 'user_agent' => ACT_FIREFOX];
+    // written for this website by the system while a member of another one was signed in
+    $primary = actRow('tenancy.domain.primary_changed', 1, ['actor_label' => 'system', 'meta' => ['hostname' => 'con-lai.example']] + $foreign);
+    $lost = actRow('tenancy.domain.taken_over', 1, ['meta' => ['hostname' => 'shop.example']] + $foreign);
+
+    actHoldsWithout($reader, [$lost->ulid, $primary->ulid], ['Bùi Văn Bờ', 'bob@b.example', 'Phan Hỗ Trợ', 'phan@nen-tang.example', '10.66.6.6', 'Firefox', $session]);
+    actScreen($reader, function (Testable $page) use ($session): void {
+        expect($page->viewData('rows')->pluck('impersonator_id')->filter()->all())->toBe([])
+            ->and($page->set('support', true)->viewData('rows')->count())->toBe(0)
+            ->and($page->set('support', false)->set('session', $session)->viewData('rows')->count())->toBe(0);
+    });
+});
+
+it('names the platform, not the person, for what its staff did on the website from the console', function (): void {
+    config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test'], 'admin.brand.name' => 'Nền Tảng Thử']);
+    FakeDns::install();
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('Phan Kỹ Thuật');
+    actAs($staff, '10.77.7.7', null, fn () => app(SiteDomains::class)->attach($staff, 'shop.example', site: Site::query()->findOrFail(1)));
+    $row = AuditLog::query()->where('site_id', 1)->sole();
+    expect($row->getAttribute('actor_id'))->toBe($staff->id)->and($row->ip_address)->toBe('10.77.7.7');
+
+    actHoldsWithout($reader, [$row->ulid], ['Phan Kỹ Thuật', $staff->email, '10.77.7.7', 'Firefox']);
+    actScreen($reader, function (Testable $page) use ($row, $staff): void {
+        $page->assertSee('Nền Tảng Thử');
+        expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh'])
+            ->and($page->set('q', 'nen tang thu')->viewData('rows')->pluck('ulid')->all())->toBe([$row->ulid])
+            ->and($page->set('q', '')->set('people', [$staff->ulid])->viewData('rows')->count())->toBe(0);
+    });
+    expect(actText(actCsv($reader)))->toContain('"Nền Tảng Thử"');
+});
+
+it('still says who from the platform worked on the website in a support session, on its own rows only', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $staff = actStaff('Phan Hỗ Trợ');
+    $session = (string) Str::ulid();
+    $by = ['impersonator_id' => $staff->id, 'impersonator_label' => $staff->email, 'support_session_ulid' => $session, 'ip_address' => '10.88.8.8', 'user_agent' => ACT_FIREFOX];
+    actRow('cms.menu.deleted', 1, ['actor_id' => $staff->id, 'ip_address' => '10.77.7.7', 'meta' => ['name' => 'từ bảng điều khiển']]);
+    $issued = actRow('support.session.issued', 1, ['actor_id' => $staff->id, 'support_session_ulid' => $session, 'ip_address' => '10.88.8.8',
+        'meta' => ['reason' => 'Sửa trình đơn', 'minutes' => 30, 'member' => 'ngoc.anh@a.example']]);
+    $saved = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'meta' => ['name' => 'đầu trang']] + $by);
+
+    actScreen($reader, function (Testable $page) use ($issued, $saved, $staff, $session): void {
+        $page->assertSee('Phan Hỗ Trợ')->assertSee('10.88.8.8')->assertDontSee('10.77.7.7')->assertDontSee('ngoc.anh@a.example');
+        $page->call('openDetail', $issued->ulid)->assertSee('Sửa trình đơn')->assertDontSee('ngoc.anh@a.example');
+        foreach ([['people', [$staff->ulid]], ['session', $session], ['support', true], ['q', 'Phan Hỗ Trợ']] as [$name, $value]) {
+            $empty = is_array($value) ? [] : (is_bool($value) ? false : '');
+            expect($page->set($name, $value)->viewData('rows')->pluck('ulid')->all())->toBe([$saved->ulid, $issued->ulid], $name);
+            $page->set($name, $empty);
+        }
+        expect($page->set('q', 'ngoc.anh@a')->viewData('rows')->count())->toBe(0);
+    });
+    $file = actText(actCsv($reader));
+    expect($file)->toContain('Phan Hỗ Trợ', '10.88.8.8')->not->toContain('10.77.7.7')->not->toContain('ngoc.anh@a.example');
+});
+
+it('calls what the platform did by itself «Hệ thống», with no address and no device, here and on the console', function (string $label): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $row = actRow('tenancy.domain.failing', 1, ['actor_label' => $label, 'ip_address' => '127.0.0.1', 'user_agent' => 'Symfony', 'meta' => ['hostname' => 'shop.example']]);
+    // the page's own links hold the address of the test server, so the row's line and the panel's cell are read
+    $check = function (Testable $page) use ($label, $row): void {
+        $page->assertSee(__('admin.audit.system'))->assertSee('— · '.__('admin.audit.automatic'))->assertDontSee('127.0.0.1 ·')
+            ->assertDontSee('Symfony')->assertDontSee($label)->assertDontSee(__('admin.audit.device_other'))
+            ->call('openDetail', $row->ulid)->assertSet('open', $row->ulid)->assertDontSeeHtml('>127.0.0.1<')->assertDontSee($label)->call('closeDetail');
+    };
+
+    actScreen($reader, function (Testable $page) use ($check, $label): void {
+        $check($page);
+        expect($page->set('q', '127.0.0')->viewData('rows')->count())->toBe(0)
+            ->and($page->set('q', $label)->viewData('rows')->count())->toBe(0);
+    });
+    $line = explode("\r\n", actText(actCsv($reader)))[1];
+    expect(array_slice(str_getcsv($line, "\t", '"', ''), 3))->toBe([__('admin.audit.system'), __('admin.audit.csv_no'), '', __('admin.audit.automatic')]);
+
+    // the file's own rows are a person's
+    DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'activity.%')->delete();
+    $this->actingAs(actStaff('Phan Nền Tảng'));
+    $check(Livewire::test(ConsoleIndex::class));
+})->with(['system', 'scheduler', 'console']);
+
+it('names a chosen person whose rows are older than the people offered', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $old = User::factory()->create(['name' => 'Đỗ Cũ']);
+    actRow('cms.menu.saved', 1, ['actor_id' => $old->id, 'created_at' => now()->subHour()]);
+    $rows = array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'site_id' => 1, 'actor_id' => $reader->id, 'meta' => '{}', 'created_at' => now()], range(1, Index::PEOPLE_SAMPLE));
+    DB::connection('pgsql_admin')->table('audit_logs')->insert($rows);
+
+    actScreen($reader, function (Testable $page) use ($old): void {
+        expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh']);
+        $page->set('people', [$old->ulid])->assertSee(__('admin.audit.chip_person', ['name' => 'Đỗ Cũ']));
+        expect($page->viewData('rows')->count())->toBe(1);
+    });
+});
+
+it('reads the log under the time limit only, the session of an open row included', function (): void {
+    $s = actTwoSites();
+    $row = actRow('cms.menu.saved', 1, ['actor_id' => $s['reader']->id, 'support_session_ulid' => $s['session']]);
+    $bounded = new class extends BoundedRead
+    {
+        public bool $on = false;
+
+        #[Override]
+        public function within(Closure $read, int $milliseconds = 3000): mixed
+        {
+            $this->on = true;
+            try {
+                return parent::within($read, $milliseconds);
+            } finally {
+                $this->on = false;
+            }
+        }
+    };
+    app()->instance(BoundedRead::class, $bounded);
+    $outside = [];
+    $inside = 0;
+    DB::listen(function ($query) use ($bounded, &$outside, &$inside): void {
+        if (str_contains($query->sql, 'site_activity')) {
+            $bounded->on ? $inside++ : $outside[] = $query->sql;
+        }
+    });
+
+    actScreen($s['reader'], fn (Testable $page) => $page->call('openDetail', $row->ulid)->call('showSession')->assertSet('session', $s['session'])->assertSet('open', ''));
+    expect($outside)->toBe([])->and($inside)->toBeGreaterThan(0);
+});

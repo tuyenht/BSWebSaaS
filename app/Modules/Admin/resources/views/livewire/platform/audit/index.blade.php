@@ -150,7 +150,7 @@
             <ul class="m-0 list-none p-0" wire:loading.delay.class="opacity-60">
                 @foreach ($rows as $row)
                     @php
-                        $what = $catalog->label($row->action);
+                        $what = $catalog->label($row->action, $onSite);
                         $who = $entries->who($row);
                         $target = $entries->target($row);
                     @endphp
@@ -178,7 +178,7 @@
                                     <span class="{{ $cell }} w-42.5 @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $site($row) }}</span>
                                 @endunless
                                 <span aria-hidden="true" class="hidden @max-[47.9375rem]:inline">·</span>
-                                <span class="{{ $cell }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $row->ip_address ?? '—' }} · {{ $entries->device($row) }}</span>
+                                <span class="{{ $cell }} hidden w-37.5 @min-[73.8125rem]:block @max-[47.9375rem]:block @max-[47.9375rem]:w-auto @max-[47.9375rem]:max-w-full @max-[47.9375rem]:shrink">{{ $entries->ip($row) ?? '—' }} · {{ $entries->device($row) }}</span>
                             </span>
                             <span class="sr-only">{{ __('admin.audit.open_row') }}</span>
                             <x-bs-admin::icon name="chevron-right" class="size-5 shrink-0 text-text-muted @max-[47.9375rem]:hidden" />
@@ -218,7 +218,7 @@
             $openTarget = $entries->target($openRow);
             $rowSession = (string) $openRow->getAttribute('support_session_ulid');
         @endphp
-        <x-bs-admin::drawer :title="$catalog->label($openRow->action)"
+        <x-bs-admin::drawer :title="$catalog->label($openRow->action, $onSite)"
                             :subtitle="$time($openRow->created_at).($group !== null ? ' · '.$catalog->groupLabel($group) : '')"
                             close="closeDetail" :return-to="'audit-row-'.$openRow->ulid" :close-label="__('admin.audit.detail_close')"
                             wire:key="audit-detail-{{ $openRow->ulid }}">
@@ -233,7 +233,7 @@
                     'd_who' => $entries->who($openRow),
                     'd_site' => $onSite ? null : $site($openRow),
                     'd_target' => $openTarget !== '' ? $openTarget : '—',
-                    'd_ip' => $openRow->ip_address ?? '—',
+                    'd_ip' => $entries->ip($openRow) ?? '—',
                     'd_device' => $entries->device($openRow),
                 ], fn (?string $value): bool => $value !== null) as $key => $value)
                     <dt class="text-text-muted @max-[25rem]:mt-2">{{ __('admin.audit.'.$key) }}</dt>

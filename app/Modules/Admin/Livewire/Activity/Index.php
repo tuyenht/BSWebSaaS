@@ -11,8 +11,8 @@ use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as TableQuery;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -93,7 +93,8 @@ final class Index extends Component
 
     /**
      * A chosen person is named only when one of the rows this website may see is theirs: the ulid of
-     * anyone else gets no name, as an unknown ulid does.
+     * anyone else gets no name, as an unknown ulid does. Someone who is not on the rows already read is
+     * looked for by the indexes on the person, one row each, never through the website's whole log.
      */
     protected function peopleNamed(array $ids): Collection
     {
@@ -102,10 +103,28 @@ final class Index extends Component
         if ($missing === []) {
             return $users;
         }
-        $rowOf = fn (string $column): Builder => $this->filter()->rows()->whereColumn('site_activity.'.$column, 'users.id');
+        $chosen = User::query()->whereIn('ulid', $missing)->get(['id', 'ulid', 'name']);
+        $seen = $chosen->isEmpty() ? [] : [...$this->withRows('actor_id', $chosen), ...$this->withRows('impersonator_id', $chosen)];
 
-        return $users->concat(User::query()->whereIn('ulid', $missing)
-            ->where(fn (Builder $w) => $w->whereExists($rowOf('actor_id'))->orWhereExists($rowOf('impersonator_id')))
-            ->get(['id', 'ulid', 'name']));
+        return $users->concat($chosen->whereIn('id', $seen));
+    }
+
+    /**
+     * Which of these people are named in $column of a row this website may see: one statement that
+     * stops at the first row of each.
+     *
+     * @param  Collection<int, User>  $people
+     * @return list<int>
+     */
+    private function withRows(string $column, Collection $people): array
+    {
+        $first = $people->map(fn (User $user): TableQuery => $this->filter()->rows(fn (TableQuery $stored) => $stored->where($column, $user->getKey()))
+            ->where($column, $user->getKey())->limit(1)->select([$column])->toBase());
+        $query = $first->shift();
+        foreach ($first as $one) {
+            $query?->unionAll($one);
+        }
+
+        return array_values(array_map(Cast::int(...), $query?->pluck($column)->all() ?? []));
     }
 }

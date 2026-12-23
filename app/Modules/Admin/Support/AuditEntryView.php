@@ -19,6 +19,12 @@ use Illuminate\Support\Number;
  */
 final readonly class AuditEntryView
 {
+    /** What the platform writes as the person when it acted by itself; each reads «Hệ thống». */
+    public const array SYSTEM_LABELS = ['console', 'system', 'scheduler'];
+
+    /** The browser name Laravel gives a command's own request, whose address (127.0.0.1) is nobody's either. */
+    public const string COMMAND_AGENT = 'Symfony';
+
     /** The keys that name what the action was done to, the first one present wins. */
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
@@ -73,11 +79,19 @@ final readonly class AuditEntryView
         return $this->person($row->getAttribute('actor_id'), $row->getAttribute('actor_label'));
     }
 
+    /** The address the action came from, or null: none is known, or the platform did it by itself. */
+    public function ip(AuditLog $row): ?string
+    {
+        $ip = Cast::string($row->getAttribute('ip_address'));
+
+        return $ip === '' || $this->ownWork($row) || $row->getAttribute('user_agent') === self::COMMAND_AGENT ? null : $ip;
+    }
+
     /** "Chrome · Windows"; "Tự động" for work the system did by itself; "—" when nothing is known. */
     public function device(AuditLog $row): string
     {
         $agent = Cast::string($row->getAttribute('user_agent'));
-        if ($agent === '') {
+        if ($agent === '' || $agent === self::COMMAND_AGENT || $this->ownWork($row)) {
             return $this->isSystem($row) ? __('admin.audit.automatic') : '—';
         }
 
@@ -185,7 +199,13 @@ final readonly class AuditEntryView
     private function isSystem(AuditLog $row): bool
     {
         return $row->getAttribute('actor_id') === null
-            && in_array($row->getAttribute('actor_label'), [null, '', 'console'], true);
+            && in_array($row->getAttribute('actor_label'), [null, '', ...self::SYSTEM_LABELS], true);
+    }
+
+    /** Written by the platform about its own work: no person, and a label that says so. */
+    private function ownWork(AuditLog $row): bool
+    {
+        return $row->getAttribute('actor_id') === null && in_array($row->getAttribute('actor_label'), self::SYSTEM_LABELS, true);
     }
 
     private function person(mixed $id, mixed $label): string
@@ -196,6 +216,6 @@ final readonly class AuditEntryView
         }
         $label = Cast::string($label);
 
-        return $label === '' || $label === 'console' ? __('admin.audit.system') : $label;
+        return $label === '' || in_array($label, self::SYSTEM_LABELS, true) ? __('admin.audit.system') : $label;
     }
 }

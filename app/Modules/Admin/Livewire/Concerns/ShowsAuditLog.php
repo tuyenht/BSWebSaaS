@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as TableQuery;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -99,6 +100,9 @@ trait ShowsAuditLog
     /** The ulid of the row whose details are open: in the URL, so a link can point at one entry. */
     #[Url]
     public string $open = '';
+
+    /** An action of this request read past the time limit: the screen says so instead of its rows. */
+    private bool $timedOut = false;
 
     public function updated(string $property): void
     {
@@ -191,7 +195,19 @@ trait ShowsAuditLog
     /** "Mọi thao tác của phiên này": the session of the row whose details are open. */
     public function showSession(): void
     {
-        $row = $this->open === '' ? null : $this->filter()->rows()->where('ulid', $this->open)->first(['support_session_ulid']);
+        if ($this->open === '') {
+            return;
+        }
+        try {
+            $row = $this->bounded(fn (): ?AuditLog => $this->filter()->rows()->where('ulid', $this->open)->first(['support_session_ulid']));
+        } catch (QueryException $e) {
+            if (! BoundedRead::timedOut($e)) {
+                throw $e;
+            }
+            $this->timedOut = true;
+
+            return;
+        }
         $session = Cast::string($row?->getAttribute('support_session_ulid'));
         if ($session !== '') {
             $this->session = $session;
@@ -206,15 +222,17 @@ trait ShowsAuditLog
         $this->clean();
         $catalog = app(AuditCatalog::class);
         $failed = null;
+        $nothing = ['rows' => new Collection, 'older' => null, 'newer' => null, 'names' => [], 'siteNames' => [], 'peopleChoices' => [], 'siteChoices' => [], 'openRow' => null, 'reason' => null];
 
         try {
-            $data = $this->bounded(fn (): array => $this->read($catalog));
+            $data = $this->timedOut ? $nothing : $this->bounded(fn (): array => $this->read($catalog));
+            $failed = $this->timedOut ? 'timeout' : null;
         } catch (QueryException $e) {
             if (! BoundedRead::timedOut($e)) {
                 report($e);
             }
             $failed = BoundedRead::timedOut($e) ? 'timeout' : 'error';
-            $data = ['rows' => new Collection, 'older' => null, 'newer' => null, 'names' => [], 'siteNames' => [], 'peopleChoices' => [], 'siteChoices' => [], 'openRow' => null, 'reason' => null];
+            $data = $nothing;
         }
 
         $view = view('admin::livewire.platform.audit.index', $data + [
@@ -287,7 +305,7 @@ trait ShowsAuditLog
         $reason = null;
         $session = Cast::string($open?->getAttribute('support_session_ulid'));
         if ($open !== null && $session !== '') {
-            $issued = $open->action === AuditService::SUPPORT_SESSION_ISSUED ? $open : $this->filter()->rows()
+            $issued = $open->action === AuditService::SUPPORT_SESSION_ISSUED ? $open : $this->filter()->rows(fn (TableQuery $stored) => $stored->where('support_session_ulid', $session))
                 ->where('support_session_ulid', $session)->where('action', AuditService::SUPPORT_SESSION_ISSUED)
                 ->first(['action', 'meta']);
             $reason = Cast::string($issued?->meta['reason'] ?? null) ?: null;

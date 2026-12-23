@@ -194,12 +194,12 @@ final readonly class AuditCsvExport
     {
         return [
             $this->time->forDisplay($row->created_at)?->format('d/m/Y H:i') ?? '',
-            $this->catalog->label($row->action),
+            $this->catalog->label($row->action, $siteNames === null),
             $entries->target($row),
             $entries->who($row),
             Cast::string(__($entries->isSupport($row) ? 'admin.audit.csv_yes' : 'admin.audit.csv_no')),
             ...($siteNames === null ? [] : [$row->site_id === null ? Cast::string(__('admin.audit.no_site')) : ($siteNames[$row->site_id] ?? '—')]),
-            Cast::string($row->getAttribute('ip_address')),
+            $entries->ip($row) ?? '',
             $entries->device($row),
         ];
     }

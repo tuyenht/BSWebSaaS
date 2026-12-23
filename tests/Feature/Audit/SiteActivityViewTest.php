@@ -91,8 +91,8 @@ it('is read only, reads as the log\'s own role and lists no internal column', fu
 
     expect($may('SELECT'))->toBeTrue()
         ->and(array_filter(['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'], $may))->toBe([])
-        ->and(DB::scalar("select pg_get_userbyid(relowner) || ' ' || array_to_string(reloptions, ',') from pg_class where oid = 'public.site_activity'::regclass"))
-        ->toBe('audit_owner security_barrier=true')
+        ->and(DB::scalar("select pg_get_userbyid(relowner) || ' ' || coalesce(array_to_string(reloptions, ','), 'plain') from pg_class where oid = 'public.site_activity'::regclass"))
+        ->toBe('audit_owner plain')
         ->and(DB::scalar("select rolsuper or rolbypassrls or rolcanlogin from pg_roles where rolname = 'audit_owner'"))->toBeFalse()
         ->and(DB::getSchemaBuilder()->getColumnListing('site_activity'))->toEqualCanonicalizing(['id', 'ulid', 'created_at', 'action', 'site_id', 'actor_id',
             'actor_label', 'impersonator_id', 'impersonator_label', 'support_session_ulid', 'ip_address', 'user_agent', 'meta'])
@@ -216,10 +216,48 @@ it('reads the list, a next page and a span of days by the website\'s index, and 
 
     foreach ([$list, $next, $days] as $text) {
         // the website and the time bound the index; nothing reads a whole month
-        expect($text)->toContain('Index Cond: ((site_id = ')->not->toContain('Seq Scan on audit_logs_'.now('UTC')->format('\yY\mm'));
+        expect($text)->toMatch('/audit_logs_y\d{4}m\d{2}_site_id_created_at_idx[^\n]*\n\s*Index Cond: \(+site_id = /')->not->toContain('Seq Scan on audit_logs_'.now('UTC')->format('\yY\mm'));
     }
     expect($next)->toContain('created_at <= ')
         ->and($days)->toContain('created_at >= ')
         ->and($months($list))->toBeGreaterThan(0)
         ->and(substr_count($days, 'audit_logs_y'))->toBeLessThan($all);
+});
+
+it('reads a page of a long log, either way round, and a chunk of its file from the index, never the whole log', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement(<<<'SQL'
+        insert into audit_logs (ulid, action, actor_id, site_id, meta, created_at)
+        select lpad(g::text, 26, '0'), 'cms.menu.saved', 1000000000 + g % 500, 1 + (g % 10 = 0)::int, '{}', now() - g * interval '90 seconds'
+        from generate_series(1, 60000) g
+    SQL);
+    $admin->statement('analyze audit_logs');
+    $catalog = app(AuditCatalog::class);
+    $page = ['id', 'ulid', 'created_at', 'action', 'actor_id', 'actor_label', 'ip_address', 'user_agent', 'meta'];
+
+    foreach (['desc' => 21, 'asc' => 21, 'chunk' => 1000] as $shape => $limit) {
+        $direction = $shape === 'asc' ? 'asc' : 'desc';
+        $read = saOn(1, function () use ($catalog, $page, $direction, $limit): object {
+            $query = saFilter(1)->query($catalog)->orderBy('created_at', $direction)->orderBy('id', $direction)->limit($limit)->select($page);
+            $plan = json_decode((string) DB::scalar('explain (analyze, timing off, format json) '.$query->toSql(), $query->getBindings()), true, flags: JSON_THROW_ON_ERROR);
+            $rows = 0;
+            $sorted = 0;
+            $walk = function (array $node) use (&$walk, &$rows, &$sorted): void {
+                if (str_starts_with((string) ($node['Relation Name'] ?? ''), 'audit_logs')) {
+                    $rows += ($node['Actual Rows'] + ($node['Rows Removed by Filter'] ?? 0)) * $node['Actual Loops'];
+                }
+                if ($node['Node Type'] === 'Sort') {
+                    $sorted = max($sorted, $node['Plans'][0]['Actual Rows']);
+                }
+                array_map($walk, $node['Plans'] ?? []);
+            };
+            $walk($plan[0]['Plan']);
+
+            return (object) ['rows' => $rows, 'sorted' => $sorted];
+        });
+
+        // 54,000 rows are the website's; the index gives them in order, so only the page is read, and at
+        // most the few rows of a month that has just begun are sorted
+        expect($read->sorted)->toBeLessThan($limit * 3, $shape)->and($read->rows)->toBeLessThan($limit * 3, $shape);
+    }
 });

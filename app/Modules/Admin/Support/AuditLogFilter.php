@@ -14,8 +14,10 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as TableQuery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -55,11 +57,14 @@ final readonly class AuditLogFilter
     /** At most this many people or websites can be chosen at once. */
     public const int CHOSEN_MAX = 50;
 
+    /** Written exactly as the partial index for "Chỉ thao tác hỗ trợ" is, so it can serve it. */
+    private const string SUPPORT_ROWS = "(impersonator_id IS NOT NULL OR action LIKE 'support.%')";
+
     /** The details searched: those the screen shows as written text (AuditEntryView). */
     private const string SEARCHED_DETAILS = "concat_ws(' ', meta->>'reason', meta->>'hostname', meta->>'role', meta->>'name', meta->>'member', meta->>'was', meta->>'value')";
 
     /** The details searched on a website's own log, each only on the rows that show it. */
-    private const array SITE_SEARCHED = ['reason', 'hostname', 'role', 'name', 'member', 'was'];
+    private const array SITE_SEARCHED = ['reason', 'hostname', 'role', 'name', 'was'];
 
     /**
      * @param  list<string>  $groups  group keys of AuditCatalog::GROUPS
@@ -167,9 +172,19 @@ final readonly class AuditLogFilter
      * website, its own rows with a code it sees, their details cut to the ones it sees. Whatever
      * reads a row (the list, one row opened, a page's anchor, a support session, the file) starts here.
      *
+     * Who did it is settled here too, in SQL, so no filter, search or list can tell more than the screen says:
+     *   - what someone did on another website (AuditCatalog::SITE_DONE_ELSEWHERE), and what the platform
+     *     wrote as its own work: no person, address, device or support session at all;
+     *   - what the platform's staff did outside a support session: the platform's name, no address and no
+     *     device. A support session's own rows name the staff member, as the website was told it would.
+     *
+     * $narrow may add a condition on the person or the support session as stored, for the indexes on
+     * them: it only spares reading, so the caller asks for the same thing again on the rows it gets.
+     *
+     * @param  (Closure(TableQuery): mixed)|null  $narrow
      * @return Builder<AuditLog>
      */
-    public function rows(): Builder
+    public function rows(?Closure $narrow = null): Builder
     {
         if ($this->siteId === null) {
             return AuditLog::query();
@@ -178,12 +193,32 @@ final readonly class AuditLogFilter
         /** @var Builder<AuditLog> $rows */
         $rows = SiteActivity::query();
         $siteId = $this->siteId;
+        $marks = fn (array $values): string => $values === [] ? 'NULL' : implode(', ', array_fill(0, count($values), '?'));
         $members = DB::table('model_has_roles')->select('model_id')->where('site_id', $siteId)->where('model_type', (new User)->getMorphClass());
 
-        return $rows->where('site_id', $siteId)
-            ->where(fn (Builder $w) => $w
+        $staff = app(PlatformAccess::class)->operatorIds();
+        $nobody = 'action IN ('.$marks(AuditCatalog::SITE_DONE_ELSEWHERE).') OR actor_label IN ('.$marks(AuditEntryView::SYSTEM_LABELS).')';
+        $byStaff = "impersonator_id IS NULL AND action NOT LIKE 'support.%' AND actor_id IN (".$marks($staff).')';
+        $ofNobody = [...AuditCatalog::SITE_DONE_ELSEWHERE, ...AuditEntryView::SYSTEM_LABELS];
+
+        // a plain subquery, which PostgreSQL folds into the query around it: the order, the website and the
+        // time are still read from the indexes
+        $settled = DB::table('site_activity')->select(['id', 'ulid', 'created_at', 'action', 'site_id', 'meta'])
+            ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", [...$ofNobody, ...$staff])
+            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, ...$staff, Cast::string(config('admin.brand.name'))]);
+        foreach (['impersonator_id', 'impersonator_label', 'support_session_ulid'] as $column) {
+            $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);
+        }
+        foreach (['ip_address', 'user_agent'] as $column) {
+            $settled->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) OR user_agent = ? THEN NULL ELSE {$column} END AS {$column}", [...$ofNobody, ...$staff, AuditEntryView::COMMAND_AGENT]);
+        }
+        $settled->where('site_id', $siteId)
+            ->where(fn (TableQuery $w) => $w
                 ->whereIn('action', array_values(array_diff(array_keys(AuditCatalog::SITE_VISIBLE), AuditCatalog::SITE_MEMBERS_ONLY)))
-                ->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::SITE_MEMBERS_ONLY)->whereIn('actor_id', $members)))
+                ->orWhere(fn (TableQuery $o) => $o->whereIn('action', AuditCatalog::SITE_MEMBERS_ONLY)->whereIn('actor_id', $members)))
+            ->when($narrow !== null, fn (TableQuery $w) => $w->where(fn (TableQuery $n) => $narrow === null ? null : $narrow($n)));
+
+        return $rows->fromSub($settled, 'site_activity')->where('site_id', $siteId)
             ->afterQuery(function (mixed $found): void {
                 foreach ($found instanceof Collection ? $found : [] as $row) {
                     if ($row instanceof SiteActivity && array_key_exists('meta', $row->getAttributes())) {
@@ -200,7 +235,11 @@ final readonly class AuditLogFilter
      */
     public function query(AuditCatalog $catalog, bool $skipPeople = false): Builder
     {
-        $query = $this->rows();
+        $people = $skipPeople || $this->people === [] ? null : User::query()->whereIn('ulid', $this->people)->pluck('id')->all();
+        $query = $this->rows(fn (TableQuery $stored) => $stored
+            ->when($people !== null, fn (TableQuery $w) => $w->where(fn (TableQuery $p) => $p->whereIn('actor_id', $people ?? [])->orWhereIn('impersonator_id', $people ?? [])))
+            ->when($this->support, fn (TableQuery $w) => $w->whereRaw(self::SUPPORT_ROWS))
+            ->when($this->session !== '', fn (TableQuery $w) => $w->where('support_session_ulid', $this->session)));
 
         if ($this->groups !== []) {
             $query->whereIn('action', $catalog->codesIn($this->groups));
@@ -212,9 +251,8 @@ final readonly class AuditLogFilter
             $query->where(fn (Builder $w) => $w->whereIn('site_id', $ids)->when($platform, fn (Builder $o) => $o->orWhereNull('site_id')));
         }
 
-        if (! $skipPeople && $this->people !== []) {
-            $ids = User::query()->whereIn('ulid', $this->people)->pluck('id')->all();
-            $query->where(fn (Builder $w) => $w->whereIn('actor_id', $ids)->orWhereIn('impersonator_id', $ids));
+        if ($people !== null) {
+            $query->where(fn (Builder $w) => $w->whereIn('actor_id', $people)->orWhereIn('impersonator_id', $people));
         }
 
         [$start, $end] = $this->period();
@@ -222,8 +260,7 @@ final readonly class AuditLogFilter
             ->when($end !== null, fn (Builder $w) => $w->where('created_at', '<', $end));
 
         if ($this->support) {
-            // written exactly as the partial index for "Chỉ thao tác hỗ trợ" will be, so it can serve it
-            $query->whereRaw("(impersonator_id IS NOT NULL OR action LIKE 'support.%')");
+            $query->whereRaw(self::SUPPORT_ROWS);
         }
 
         if ($this->session !== '') {
@@ -278,15 +315,14 @@ final readonly class AuditLogFilter
         $like = VietnameseFold::like($needle);
         $named = fn () => User::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
         $address = addcslashes(trim($this->q), '\\%_').'%';
-        $codes = array_values(array_intersect($catalog->codesMatching($needle), array_keys(AuditCatalog::SITE_VISIBLE)));
+        $codes = array_values(array_intersect($catalog->codesMatching($needle, onSite: true), array_keys(AuditCatalog::SITE_VISIBLE)));
 
         $query->where(function (Builder $w) use ($like, $named, $address, $codes): void {
             $w->whereIn('actor_id', $named())->orWhereIn('impersonator_id', $named())
                 ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [$address])
                 ->orWhereIn('action', $codes);
             foreach (['actor', 'impersonator'] as $who) {
-                $w->orWhere(fn (Builder $o) => $o->where($who.'_label', '<>', 'console')
-                    ->whereRaw(VietnameseFold::sql($who.'_label').' LIKE ?', [$like])
+                $w->orWhere(fn (Builder $o) => $o->whereRaw(VietnameseFold::sql($who.'_label').' LIKE ?', [$like])
                     ->whereNotExists(User::query()->select('id')->whereColumn('users.id', 'site_activity.'.$who.'_id')->where('name', '<>', '')));
             }
             foreach (self::SITE_SEARCHED as $key) {

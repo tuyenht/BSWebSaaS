@@ -18,12 +18,17 @@ use Illuminate\Support\Facades\DB;
  *     nothing more than the log itself is reachable through it.
  *   - Its one condition is the website of the transaction (`app.current_site_id`), the setting every
  *     row-level policy reads. Unset or empty gives NULL, and so no row at all.
- *   - `security_barrier`: that condition is applied before anything the caller adds, so a function or
- *     an operator in the caller's own WHERE never sees another website's row. The comparisons the
- *     screen pages by (site_id, created_at, id) are leakproof, so they still reach the indexes and
- *     still skip the months outside the dates.
+ *   - Every query of the app names the website a second time (BelongsToSite on SiteActivity, and the
+ *     query AuditLogFilter::rows() builds), so neither the setting nor the code decides alone.
  *   - `app_user` may only SELECT from it: the default privileges give it every right on a new relation,
  *     and a plain view can be written through, so all of them are taken back first.
+ *
+ * Why it is not a `security_barrier` view: a barrier keeps a function in the caller's own WHERE from
+ * seeing a row the view leaves out. The only caller is `app_user`, which may read `audit_logs` itself (the
+ * console's log does), so the barrier would hold back nothing that role cannot already read. Its price
+ * is the order: PostgreSQL then plans the view apart from the ORDER BY … LIMIT around it, so each page, each
+ * chunk of the file and the list of people read and sorted every row of the website (about a second
+ * for a million rows, against about a millisecond from the index on site_id, created_at).
  *
  * The columns are listed one by one: request_id and the audited record's class and database id stay
  * out, and a column added to the log later is not shown until it is added here. The view reads the
@@ -42,7 +47,7 @@ return new class extends Migration
 
         DB::unprepared(<<<'SQL'
             DROP VIEW IF EXISTS public.site_activity;
-            CREATE VIEW public.site_activity WITH (security_barrier = true) AS
+            CREATE VIEW public.site_activity AS
                 SELECT id, ulid, created_at, action, site_id, actor_id, actor_label, impersonator_id, impersonator_label,
                        support_session_ulid, ip_address, user_agent, meta
                 FROM public.audit_logs
