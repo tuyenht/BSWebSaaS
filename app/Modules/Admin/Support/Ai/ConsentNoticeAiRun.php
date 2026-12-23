@@ -22,7 +22,7 @@ use Throwable;
  *
  * The words are held and charged as AiSeoRun's are (AiTask::Translate, one slot per language as a job):
  *  - refused with nothing sent and nothing charged: AI off, nothing to translate, more characters than
- *    the block's fields hold (MAX_CHARS), fewer words left this month than the call sends, paused after
+ *    the block's fields hold (MAX_CHARS), fewer words left (the month's and the paid ones) than the call sends, paused after
  *    repeated failures, every slot taken or the same language already running;
  *  - the source words sent are held (AiGateway::reserve) and the words of the texts that came back
  *    are charged (never more than were held) in a savepoint of the request's transaction; a call that
@@ -134,7 +134,8 @@ final readonly class ConsentNoticeAiRun
             $slot->release();
         });
 
-        return ['texts' => $out, 'failed' => false, 'left' => max(0, $state['limit'] - $used), 'message' => ''];
+        // read after the charge: the allowance or the paid words may have paid it
+        return ['texts' => $out, 'failed' => false, 'left' => $this->quota->state($slot->hold()?->period)['left'], 'message' => ''];
     }
 
     /** Records a call that charged nothing, its hold going with it; best effort, as AiSeoRun's. */

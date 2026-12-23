@@ -101,7 +101,7 @@ it('refuses a month that is not a first day and a negative count', function (str
 it('counts words only while the month stays within its limit, and never passes it', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $quota = app(AiWordQuota::class);
-        expect($quota->state())->toBe(['used' => 0, 'limit' => 20000, 'left' => 20000])
+        expect($quota->state())->toBe(['used' => 0, 'limit' => 20000, 'left' => 20000, 'from_lots' => 0, 'lots_left' => 0])
             ->and($quota->charge(8, 10))->toBe(8)
             ->and($quota->charge(3, 10))->toBeNull() // 11 would pass 10: nothing counted
             ->and($quota->charge(2, 10))->toBe(10)
@@ -151,9 +151,9 @@ it('reads the limit from the customer\'s plan, then config, never from one websi
     app(Tenancy::class)->enter(1, function (): void {
         // the state reads the pooled ledger, so the words are charged there
         awqSettle(100, 400);
-        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
+        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 400, 'left' => 300, 'from_lots' => 0, 'lots_left' => 0]);
     });
-    expect(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
+    expect(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 100, 'limit' => 400, 'left' => 300, 'from_lots' => 0, 'lots_left' => 0]);
 });
 
 it('keeps a website\'s AI words to itself (RLS), and shows none without a website', function (): void {
@@ -185,8 +185,8 @@ it('pools the month of every website of one customer, in the month of Asia/Ho_Ch
     app(Tenancy::class)->enter(2, fn () => awqSettle(25, 100));
 
     // sites 1 and 2 belong to tenant 1: each sees the customer's 55 words
-    expect(app(Tenancy::class)->enter(1, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945])
-        ->and(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945])
+    expect(app(Tenancy::class)->enter(1, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945, 'from_lots' => 0, 'lots_left' => 0])
+        ->and(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945, 'from_lots' => 0, 'lots_left' => 0])
         ->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->where('tenant_id', 1)->value('words_used'))->toBe(55);
 });
 

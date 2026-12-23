@@ -19,7 +19,7 @@ use Throwable;
  * (SeoSource) and gives one Google title and description to preview. Nothing is written to the content.
  *
  *  - Refused with nothing sent and nothing charged: AI off, no title, no text, fewer than `units` words
- *    left this month, paused after repeated failures, every slot taken, or the same item and language
+ *    left (the month's and the paid ones), paused after repeated failures, every slot taken, or the same item and language
  *    ($job) already running.
  *  - The words: `bs-ai.seo_pair.units` are held before the call (AiGateway::reserve) and the words of the
  *    pair that came back are charged, at least MIN_CHARGE and never more than were held, whatever the
@@ -40,7 +40,7 @@ use Throwable;
  *
  * The caller authorizes first. Runs in the current site's tenant context. Holds no state.
  *
- * @phpstan-type State array{used: int, limit: int, left: int}
+ * @phpstan-type State array{used: int, limit: int, left: int, from_lots: int, lots_left: int}
  * @phpstan-type Result array{pair: SeoPair|null, failed: bool, message: string, words: int, state: State|null}
  */
 final readonly class AiSeoRun
@@ -152,7 +152,8 @@ final readonly class AiSeoRun
             $slot->unsettled();
             $slot->release();
         });
-        $state = ['used' => $used, 'limit' => $state['limit'], 'left' => max(0, $state['limit'] - $used)];
+        // read after the charge: the allowance or the paid words may have paid it
+        $state = $this->quota->state($slot->hold()?->period);
 
         return ['pair' => $pair, 'failed' => false, 'words' => $words, 'state' => $state,
             'message' => Cast::string(__('entries.seo_ai.done', ['words' => self::number($words), 'left' => self::number($state['left'])]))];
