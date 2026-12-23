@@ -339,7 +339,7 @@ final class ConsentNoticeSettings extends Component
      * keeps the words typed, now over the newest published ones (the member was told about the colleague's
      * publish); every other part takes the newest words. A part both changed is shown beside the words
      * published for it (compare()), and stands on them once they were on screen (render()): until then
-     * its old base stays, in the draft until the next typed word, so the screen opened again shows the conflict again. The
+     * its old base stays, in the draft until the draft is next kept, so the screen opened again shows the conflict again. The
      * newest version is named: it may be newer than the one the conflict named.
      */
     #[Authorize('settings.manage')]
@@ -454,8 +454,9 @@ final class ConsentNoticeSettings extends Component
         $live = $this->enabledLangs();
         $multi = count(array_unique([...$this->langs, ...$live])) > 1;
         // the version each enabled language is shown now; a language without one shows the platform's
-        // (read once a request: after a publish readNewest() has read the new one)
-        $current = $this->readFor !== [] && array_diff($live, $this->readFor) === []
+        // (read once a request, except while a comparison stands: it says «đang dùng», so it is held against what
+        // is published at this moment)
+        $current = $this->compare === [] && $this->readFor !== [] && array_diff($live, $this->readFor) === []
             ? array_intersect_key($this->read, array_flip($live))
             : $notices->currentMany($live);
         $liveVersions = array_values(array_unique(array_map(fn (ConsentNotice $n): string => $n->version, $current)));
@@ -502,7 +503,7 @@ final class ConsentNoticeSettings extends Component
         $compared = $this->conflict !== null ? [] : $compared;
         if (isset($compared[$this->tab]) && $this->unseen($this->tab)) {
             // its boxes go to the page now: the words typed stand on the colleague's. Not in the draft: an
-            // answer that never arrives must not count as shown. The draft follows at the next typed word.
+            // answer that never arrives must not count as shown. The draft follows when it is next kept.
             foreach ($compared[$this->tab] as $part => $entry) {
                 $this->base[$this->tab][$part] = $entry['words'];
             }
