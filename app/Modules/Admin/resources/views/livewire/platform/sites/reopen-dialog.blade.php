@@ -30,7 +30,7 @@
             @endif
 
             {{-- The error shows once the field is left without a word in it, or after a try so (ResumeIdleSite::saysSomething). --}}
-            <div x-data="{ left: false, get empty() { return ! /[\p{L}\p{N}]/u.test(this.$wire.reason ?? ''); } }" x-effect="if (! isOpen) left = false"
+            <div x-data="{ left: false, get empty() { return ! /(?![\u115F\u1160\u3164\uFFA0])[\p{L}\p{N}]/u.test(this.$wire.reason ?? ''); } }" x-effect="if (! isOpen) left = false"
                  wire:key="wn-reason-{{ $siteUlid }}">
                 <label for="wn-reason" class="mb-1.5 block text-body font-medium text-text-strong">
                     {{ __('admin.psites.reopen_reason') }} <span class="text-danger-text" aria-hidden="true">*</span><span class="sr-only">{{ __('admin.customers_dlg_required') }}</span>

@@ -219,7 +219,6 @@ class ReopenDialog extends Component
         try {
             $actor = AuditLog::query()->where('action', ResumeIdleSite::AUDIT)
                 ->where('site_id', Site::query()->where('ulid', $this->siteUlid)->value('id'))
-                ->whereNotNull('meta->reason')
                 ->orderByDesc('created_at')->orderByDesc('id')->value('actor_id');
 
             return $actor !== null && Cast::int($actor) === Cast::int($staff->getKey());

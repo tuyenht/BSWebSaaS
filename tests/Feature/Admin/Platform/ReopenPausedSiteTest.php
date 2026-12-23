@@ -401,8 +401,15 @@ it('says the website is open when only what follows the opening failed', functio
 
 it('does not claim an opening that its owner made while its own try failed', function (): void {
     rpPause();
-    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    // this staff member had opened it once before
+    $staff = rpStaff();
+    expect(app(ResumeIdleSite::class)->reopenForStaff(1, $staff, 'Khách gọi'))->toBe(ResumeOutcome::Opened);
+    $this->travel(61)->days();
+    rpPause();
+    $dialog = Livewire::actingAs($staff)->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    $this->actingAs(rpMember());
     expect(app(ResumeIdleSite::class)->attempt(1))->toBe(ResumeOutcome::Opened);
+    $this->actingAs($staff);
     DB::listen(function ($query): void {
         if (str_starts_with($query->sql, "update sites set status = 'active'")) {
             throw new RuntimeException('connection lost');
@@ -412,7 +419,7 @@ it('does not claim an opening that its owner made while its own try failed', fun
     $dialog->call('submit')->assertSet('isOpen', false)
         ->assertDispatched('bs-toast', text: '“Tiệm bánh An” đã được mở lại trước đó.');
 
-    expect(rpResumed())->toHaveCount(1);
+    expect(rpResumed())->toHaveCount(2);
 });
 
 it('takes no reason without a word in it, and says so', function (string $spaces): void {
@@ -423,7 +430,16 @@ it('takes no reason without a word in it, and says so', function (string $spaces
 
     expect(rpSite('status'))->toBe('paused')->and(rpResumed())->toBe([])
         ->and(fn () => app(ResumeIdleSite::class)->reopenForStaff(1, rpStaff(), $spaces))->toThrow(InvalidArgumentException::class);
-})->with(['plain' => '   ', 'no-break' => "\u{00A0}\u{00A0}", 'zero width' => "\u{200B}", 'wide' => "\u{3000}", 'signs' => '...']);
+})->with(['plain' => '   ', 'no-break' => "\u{00A0}\u{00A0}", 'zero width' => "\u{200B}", 'wide' => "\u{3000}", 'signs' => '...', 'blank letters' => "\u{3164}\u{115F}\u{1160}\u{FFA0}"]);
+
+it('asks the browser the same about a reason as the server', function (): void {
+    rpPause();
+    Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))
+        ->assertSeeHtml('return ! /(?![\u115F\u1160\u3164\uFFA0])[\p{L}\p{N}]/u.test(this.$wire.reason ?? \'\');');
+
+    expect(array_map(ResumeIdleSite::saysSomething(...), ['Khách gọi', '再開', '7', "\u{3164}a", '…', "\u{3164}"]))
+        ->toBe([true, true, true, true, false, false]);
+});
 
 // ── a website that is not paused ──────────────────────────────────────────────────────────────
 

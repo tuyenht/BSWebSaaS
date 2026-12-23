@@ -55,10 +55,10 @@ final readonly class ResumeIdleSite
         return $this->open($siteId, [], []);
     }
 
-    /** Whether a reason says something: a letter or a digit is in it. The dialog asks the browser the same. */
+    /** Whether a reason says something: a letter or a digit is in it, the blank Hangul fillers aside. The dialog asks the browser the same. */
     public static function saysSomething(string $reason): bool
     {
-        return preg_match('/[\p{L}\p{N}]/u', $reason) === 1;
+        return preg_match('/(?![\x{115F}\x{1160}\x{3164}\x{FFA0}])[\p{L}\p{N}]/u', $reason) === 1;
     }
 
     /** Opens it for a staff member, with their reason on record (trimmed; it says something, REASON_MAX characters at most). */
