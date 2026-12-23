@@ -613,8 +613,8 @@ final class Editor extends Component
     }
 
     /**
-     * A write the website's plan does not take, refused outside a save («Khôi phục», «Hoàn tác», «Dịch bằng
-     * AI»): said in words, nothing written, the screen as it was.
+     * A write the website's plan does not take, refused outside a save («Khôi phục», «Hoàn tác»): said in
+     * words, nothing written, the screen as it was.
      */
     public function exception(Throwable $e, callable $stopPropagation): void
     {
@@ -2902,7 +2902,11 @@ final class Editor extends Component
     {
         $this->onTheForm();
         $this->authorizeEdit();
-        ProductsReadOnlyException::guard();   // before any AI word is spent on it
+    }
+
+    private function aiClosed(): ?string
+    {
+        return app(PlanWrites::class)->productsWritable() ? null : 'catalog.err_plan_read_only';
     }
 
     /** «Dịch bằng AI»: the stored product, read once per request (the gate reads it first). */

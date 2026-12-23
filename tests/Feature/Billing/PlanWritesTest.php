@@ -405,11 +405,10 @@ describe('products in a plan without them', function (): void {
         plwIn(1, function () use ($member, $product, $used): void {
             $open = fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]);
             $open()->call('aiTranslate', 'en')->assertDispatched('bs-toast', text: __('catalog.err_plan_read_only'));
-            // the two the browser calls for an answer, not a page: refused, no answer
+            // the two the browser calls for an answer, not a page: the answer carries the same words
             foreach ([['aiTranslatePlan', ['en']], ['aiTranslatePart', 'en']] as [$call, $with]) {
-                $asked = $open()->call($call, $with);
-                expect($asked->effects['returns'][0] ?? null)->toBeNull($call)
-                    ->and($asked->effects['returnsMeta'][0]['status'] ?? null)->toBe(500, $call);
+                expect($open()->call($call, $with)->effects['returns'][0] ?? null)
+                    ->toMatchArray(['ok' => false, 'message' => __('catalog.err_plan_read_only')], $call);
             }
             expect($used())->toBe(0);
         });

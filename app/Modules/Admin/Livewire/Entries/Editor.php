@@ -6239,6 +6239,12 @@ final class Editor extends Component
         $this->authorizeEditing();
     }
 
+    /** A page or post held can always be changed: the plan limits only new ones. */
+    private function aiClosed(): null
+    {
+        return null;
+    }
+
     /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
     private function aiItem(): AiTranslatable
     {
