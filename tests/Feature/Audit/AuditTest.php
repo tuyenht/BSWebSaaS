@@ -330,10 +330,10 @@ it('keeps one record of a refused try, however its transaction ends', function (
 it('lists every try the app refuses among the records kept after a rollback', function (): void {
     $refusals = [];
     foreach (File::allFiles(app_path('Modules')) as $file) {
-        preg_match_all("/Audit::record\\('((?:auth|identity)\\.[a-z0-9_.]+(?:throttled|locked|denied|login\\.failed|captcha_failed))'/", $file->getContents(), $found);
+        preg_match_all("/Audit::record\\('((?:auth|identity)\\.[a-z0-9_.]*(?:throttled|locked|denied|login\\.failed|captcha_failed))'/", $file->getContents(), $found);
         array_push($refusals, ...$found[1]);
     }
 
-    expect($refusals)->not->toBeEmpty()
+    expect($refusals)->toContain('auth.login.failed', 'auth.2fa.locked', 'identity.email.change_locked')
         ->and(array_values(array_diff($refusals, AuditService::REFUSALS)))->toBe([]);
 });
