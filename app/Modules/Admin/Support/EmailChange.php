@@ -245,6 +245,9 @@ final class EmailChange
                 DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
                     ->whereIn('email', [$old, $new])
                     ->delete();
+                // The old address's right to undo this change, stored with it. Nobody is given the
+                // token yet: there is no page to open it on (EmailChangeReversals).
+                app(EmailChangeReversals::class)->issue($user, $old, $new);
 
                 return self::CHANGED;
             });
@@ -297,6 +300,12 @@ final class EmailChange
         if (is_array($value) && hash_equals(Cast::string($value['sid'] ?? null), hash('sha256', $sessionId))) {
             Cache::forget($this->key($user));
         }
+    }
+
+    /** Drop whatever change is pending for the account, whichever browser session began it. */
+    public function drop(User $user): void
+    {
+        Cache::forget($this->key($user));
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -160,6 +161,12 @@ it('changes the email after the password, a code to the current address and a co
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toBe(['fields' => ['email']])
         ->and(json_encode($rows[0]))->not->toContain($new);
+
+    // the old address's right to undo the change is stored with it
+    $reversal = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($reversal->old_email)->toBe($old)
+        ->and($reversal->new_email)->toBe($new)
+        ->and($reversal->used_at)->toBeNull();
 });
 
 it('masks the new address in the notice to the old one and says how to reach support', function (): void {
@@ -323,7 +330,8 @@ it('refuses at the last step an address another account took meanwhile', functio
     });
 
     expect(User::query()->where('email', $new)->count())->toBe(1)
-        ->and($user->fresh()->email)->not->toBe($new);
+        ->and($user->fresh()->email)->not->toBe($new)
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
 // ── the codes ─────────────────────────────────────────────────────────

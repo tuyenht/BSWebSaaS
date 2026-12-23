@@ -6,6 +6,8 @@ namespace App\Modules\Identity\Passkeys;
 
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use ParagonIE\ConstantTime\Base64UrlSafe;
@@ -294,6 +296,12 @@ final readonly class PasskeyService
         $passkey?->delete();
 
         return $passkey;
+    }
+
+    /** Removes the member's passkeys added at $since or later, on every host. Returns how many. */
+    public function removeAddedSince(User $user, CarbonInterface $since): int
+    {
+        return Cast::int(Passkey::query()->where('user_id', $user->id)->where('created_at', '>=', $since)->delete());
     }
 
     /** @return list<PublicKeyCredentialDescriptor> */

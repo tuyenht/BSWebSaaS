@@ -1,0 +1,253 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
+use Illuminate\Auth\Passwords\PasswordBroker;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
+use LogicException;
+use Throwable;
+
+/**
+ * «It was not me» for a changed sign-in email: for TTL_HOURS after a change, whoever holds that
+ * change's token can take the account back to the address it had before, once.
+ *
+ * Who calls what: EmailChange::confirm() calls issue() with every change. The token it gets is not
+ * handed to anyone yet, as no page exists to open it; find() is for that page when it opens (it only
+ * reads) and use() for the press of its button (never for opening a link: mail scanners open links).
+ * `email-reversals:prune` calls purge().
+ *
+ * The token is 256 random bits, given out once by issue() and stored only as its SHA-256, by which it
+ * is looked up in one indexed read. A wrong, used or expired token and one whose account is gone are
+ * the same null.
+ *
+ * Locks are taken in one order everywhere: the member's row first (as a change of email, a new
+ * passkey, a recovery code and a password reset do), then the request's row, then reset tokens. A
+ * second use of the same token waits on the member and then finds the request used.
+ *
+ * Holds no request state (Octane).
+ */
+final readonly class EmailChangeReversals
+{
+    /** How long after the change the previous address may take the account back. */
+    public const int TTL_HOURS = 72;
+
+    /** Days an expired request is kept before the daily purge removes it. */
+    public const int KEEP_DAYS = 7;
+
+    public function __construct(
+        private PasskeyService $passkeys,
+        private SignedInDevices $devices,
+        private EmailOtp $signInCodes,
+        private EmailChange $emailChanges,
+    ) {}
+
+    /**
+     * A request for the change of $user from $oldEmail to $newEmail, made in the transaction that
+     * makes the change (which holds the member's row lock), so neither is ever stored without the
+     * other. Returns the plain token, this once.
+     */
+    public function issue(User $user, string $oldEmail, string $newEmail): string
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('A reversal request is made in the transaction that changes the email.');
+        }
+
+        $token = bin2hex(random_bytes(32));
+        $changedAt = now();
+        EmailChangeReversal::query()->create([
+            'user_id' => $user->id,
+            'old_email' => $oldEmail,
+            'new_email' => $newEmail,
+            'token_hash' => self::hash($token),
+            'changed_at' => $changedAt,
+            'expires_at' => $changedAt->copy()->addHours(self::TTL_HOURS),
+        ]);
+
+        return $token;
+    }
+
+    /** The request $token still opens, or null (never why). Reads only. */
+    public function find(#[\SensitiveParameter] string $token): ?EmailChangeReversal
+    {
+        return $this->usable($token)->first();
+    }
+
+    /**
+     * Take the account back, in one transaction. Null, with nothing done, when find() would say null
+     * or another use came first. Otherwise, whatever becomes of the address:
+     *
+     *  - the password stops working: it becomes the hash of random characters nobody sees, made by
+     *    the configured hasher like any other;
+     *  - every session of the account ends, a support session included (on record), and the remember
+     *    token changes. The new password hash alone signs every one of them out at its next request,
+     *    so trouble in the device index never holds the rest back;
+     *  - passkeys added since the change go, older ones stay. One added in the very second of the
+     *    change counts as added since (times are kept to the second);
+     *  - the authenticator app and the recovery codes go, whenever they were set up: moving the app to
+     *    another phone and making new recovery codes both leave two_factor_confirmed_at as it was, so
+     *    nothing stored tells an old one from one replaced since, and a change made with the app on
+     *    was passed with that very app or one of those codes. Sign-in then asks for a code mailed to
+     *    the account's address;
+     *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
+     *  - this request is used, and so are those of the account's LATER changes: their «old» address is
+     *    one the account was moved to after this change, and must not take it back again. Requests of
+     *    earlier changes keep working until they expire.
+     *
+     * The address goes back unless another account holds it now (the unique users.email decides, so an
+     * account taking it at this very moment is caught too). Only when it went back is a password reset
+     * token made for it, for the step that sets a new password.
+     */
+    public function use(#[\SensitiveParameter] string $token): ?EmailReversalResult
+    {
+        $found = $this->find($token);
+        if ($found === null) {
+            return null;
+        }
+        // hashed before any lock: it is slow on purpose
+        $password = Hash::make(Str::random(64));
+
+        return DB::transaction(function () use ($token, $found, $password): ?EmailReversalResult {
+            $user = User::query()->whereKey($found->user_id)->lockForUpdate()->first();
+            $request = $user instanceof User ? $this->usable($token)->lockForUpdate()->first() : null;
+            if (! $user instanceof User || $request === null) {
+                return null;
+            }
+
+            EmailChangeReversal::query()
+                ->where('user_id', $user->id)
+                ->where('id', '>=', $request->id)
+                ->whereNull('used_at')
+                ->update(['used_at' => now()]);
+
+            $previousEmail = $user->email;
+            $hadApp = $user->two_factor_confirmed_at !== null;
+            // counted while the index still knows the password those devices signed in with
+            $ended = $this->endSessions($user);
+
+            $user->forceFill([
+                'password' => $password,
+                'two_factor_secret' => null,
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+            ]);
+            $user->setRememberToken(Str::random(60));
+            $user->save();
+            $passkeys = $this->passkeys->removeAddedSince($user, $request->changed_at);
+
+            $outcome = $this->giveBack($user, $request->old_email)
+                ? EmailReversalOutcome::Restored
+                : EmailReversalOutcome::AddressTaken;
+
+            // Only the addresses this account had and has: another one may belong to someone else now.
+            DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
+                ->whereIn('email', [$previousEmail, $user->email])
+                ->delete();
+            $this->dropCodes($user);
+            // again once this is committed, for a request that made one in between
+            DB::afterCommit(fn () => $this->dropCodes($user));
+
+            Audit::record('identity.email.reversed', [
+                'actor_id' => $user->id,
+                'actor_label' => $user->email,
+                'meta' => [
+                    'outcome' => $outcome->value,
+                    'passkeys_removed' => $passkeys,
+                    'authenticator_removed' => $hadApp,
+                    'devices_signed_out' => $ended,
+                ],
+            ]);
+
+            return new EmailReversalResult(
+                $outcome,
+                $user,
+                $previousEmail,
+                $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
+            );
+        });
+    }
+
+    /** Remove the requests that expired more than KEEP_DAYS ago, used or not. Returns how many. */
+    public function purge(): int
+    {
+        return Cast::int(EmailChangeReversal::query()->where('expires_at', '<', now()->subDays(self::KEEP_DAYS))->delete());
+    }
+
+    /**
+     * @return Builder<EmailChangeReversal>
+     */
+    private function usable(#[\SensitiveParameter] string $token): Builder
+    {
+        return EmailChangeReversal::query()
+            ->where('token_hash', self::hash($token))
+            ->whereNull('used_at')
+            ->where('expires_at', '>', now());
+    }
+
+    private static function hash(#[\SensitiveParameter] string $token): string
+    {
+        return hash('sha256', $token);
+    }
+
+    /** The address back to $email; false, changing nothing, when another account holds it. */
+    private function giveBack(User $user, string $email): bool
+    {
+        try {
+            // its own savepoint: a refused address must not undo what was already done
+            DB::transaction(static fn (): bool => $user->forceFill(['email' => $email, 'email_verified_at' => now()])->save());
+
+            return true;
+        } catch (UniqueConstraintViolationException) {
+            $user->refresh();
+
+            return false;
+        }
+    }
+
+    /**
+     * End every session the device index knows, the asking browser's own included. How many of the
+     * member's devices that was; null when the index could not be read (reported).
+     */
+    private function endSessions(User $user): ?int
+    {
+        try {
+            // in its own savepoint, so a failed statement there does not abort the rest
+            return DB::transaction(fn (): int => $this->devices->signOutOthers($user, '')['members']);
+        } catch (Throwable $e) {
+            if (ConcurrencyError::is($e)) {
+                throw $e;
+            }
+            report($e);
+
+            return null;
+        }
+    }
+
+    private function dropCodes(User $user): void
+    {
+        $this->signInCodes->invalidate($user);
+        $this->emailChanges->drop($user);
+    }
+
+    private function resetToken(User $user): string
+    {
+        $broker = Password::broker();
+        if (! $broker instanceof PasswordBroker) {
+            throw new LogicException('The reset broker is not a token password broker.');
+        }
+
+        return $broker->createToken($user);
+    }
+}

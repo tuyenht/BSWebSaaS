@@ -1,0 +1,570 @@
+<?php
+
+use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\EmailReversalResult;
+use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSessions;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\Passkey;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\TwoFactor\TwoFactorService;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Passwords\PasswordBroker;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Hashing\HashManager;
+use Illuminate\Redis\RedisManager;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Str;
+
+/*
+ * Undoing a sign-in email change that was not the member's: for 72 hours the token made with the
+ * change takes the account back to its earlier address, once. Everything whoever changed it could
+ * still sign in with stops working at that moment (password, sessions, sign-in codes, reset links,
+ * the authenticator app, passkeys added since), even when the earlier address cannot be given back
+ * because another account holds it now. The token is stored as a hash only, and a token that opens
+ * nothing never says why.
+ */
+
+beforeEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs restart identity');
+    seedTenancy();
+    forgetMonitoringKeys('signed_in_device');
+    Notification::fake();
+    $this->freezeSecond();
+});
+
+afterEach(function (): void {
+    forgetMonitoringKeys('signed_in_device');
+});
+
+function erReversals(): EmailChangeReversals
+{
+    return app(EmailChangeReversals::class);
+}
+
+function erAddress(): string
+{
+    return 'er-'.Str::lower(Str::random(12)).'@example.test';
+}
+
+/** A member with the password «old-password-123». */
+function erMember(array $attributes = []): User
+{
+    $user = User::factory()->create(['email' => erAddress(), 'password' => Hash::make('old-password-123'), ...$attributes]);
+    RateLimiter::clear('email-otp-send:'.$user->id);
+
+    return $user->refresh();
+}
+
+/** Moves $user to $to as a confirmed change does; the plain token of its reversal request. */
+function erChange(User $user, string $to): string
+{
+    return DB::transaction(function () use ($user, $to): string {
+        $from = $user->email;
+        $user->forceFill(['email' => $to])->save();
+
+        return erReversals()->issue($user, $from, $to);
+    });
+}
+
+function erPasskey(User $user, CarbonImmutable $at, string $host = 'www.example.test'): Passkey
+{
+    return Passkey::query()->forceCreate([
+        'user_id' => $user->id, 'rp_id' => $host, 'credential_id' => Str::random(40), 'credential' => [], 'name' => 'Máy của tôi',
+        'created_at' => $at, 'updated_at' => $at,
+    ]);
+}
+
+/**
+ * Another browser of $user: its session is in the store and in the device index.
+ *
+ * @param  array{site_id: int, session_ulid: string|null}|null  $support
+ */
+function erDevice(User $user, ?array $support = null): string
+{
+    $sid = Str::random(40);
+    app('session.store')->getHandler()->write($sid, 'a:0:{}');
+    app(SignedInDevices::class)->record($user, $sid, 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0', 1, $support);
+
+    return $sid;
+}
+
+function erSessionLives(string $sid): bool
+{
+    return app('session.store')->getHandler()->read($sid) !== '';
+}
+
+function erResetBroker(): PasswordBroker
+{
+    $broker = Password::broker();
+    assert($broker instanceof PasswordBroker);
+
+    return $broker;
+}
+
+/** @return list<object> */
+function erAuditRows(User $user): array
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'identity.email.reversed')->where('actor_id', $user->id)->get()->all();
+}
+
+/** The member's row as stored, column by column. */
+function erStored(User $user): array
+{
+    return (array) DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->first();
+}
+
+// ── the request ──────────────────────────────────────────────────────────────
+
+it('stores the token as a hash only, for 72 hours from the change', function (): void {
+    $user = erMember();
+    $old = $user->email;
+    $new = erAddress();
+    $token = erChange($user, $new);
+
+    $row = (array) DB::connection('pgsql_admin')->table('email_change_reversals')->where('user_id', $user->id)->sole();
+
+    expect($token)->toMatch('/\A[0-9a-f]{64}\z/')
+        ->and($row['token_hash'])->toBe(hash('sha256', $token))
+        ->and(json_encode($row))->not->toContain($token)
+        ->and($row['old_email'])->toBe($old)
+        ->and($row['new_email'])->toBe($new)
+        ->and($row['used_at'])->toBeNull()
+        ->and(CarbonImmutable::parse($row['changed_at'])->equalTo(now()))->toBeTrue()
+        ->and(CarbonImmutable::parse($row['expires_at'])->equalTo(now()->addHours(72)))->toBeTrue()
+        ->and(erReversals()->find($token)?->toArray())->not->toHaveKeys(['token_hash', 'old_email', 'new_email']);
+});
+
+it('makes no request outside the transaction that changes the email', function (): void {
+    $user = erMember();
+
+    expect(fn () => erReversals()->issue($user, $user->email, erAddress()))->toThrow(LogicException::class)
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('gives the same null for a token that is wrong, used, expired or of a deleted account', function (string $case): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    expect(erReversals()->find($token)?->user_id)->toBe($user->id);
+
+    $asked = match ($case) {
+        'wrong' => str_repeat('0', 64),
+        'the stored hash' => hash('sha256', $token),
+        'empty' => '',
+        'broken bytes' => "\xFF\x00'",
+        default => $token,
+    };
+    match ($case) {
+        'used' => erReversals()->use($token),
+        'expired' => $this->travel(72)->hours(),
+        'deleted account' => DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->delete(),
+        default => null,
+    };
+    $before = DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->first();
+
+    expect(erReversals()->find($asked))->toBeNull()
+        ->and(erReversals()->use($asked))->toBeNull()
+        ->and(DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->first())->toEqual($before);
+})->with(['wrong', 'the stored hash', 'empty', 'broken bytes', 'used', 'expired', 'deleted account']);
+
+it('holds until the last second of the 72 hours, and reading it does not use it', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    $this->travel(72 * 3600 - 1)->seconds();
+
+    expect(erReversals()->find($token))->not->toBeNull()
+        ->and(erReversals()->find($token))->not->toBeNull()
+        ->and(erReversals()->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored);
+});
+
+// ── taking the account back ──────────────────────────────────────────────────
+
+it('gives the earlier address back and ends the password, with a reset token for that address', function (): void {
+    $user = erMember();
+    $old = $user->email;
+    $new = erAddress();
+    $token = erChange($user, $new);
+    $user->forceFill(['password' => Hash::make('someone-elses-123')])->save();
+    $user->setRememberToken('remembered');
+    $user->save();
+    DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update(['email_verified_at' => null]);
+
+    $result = erReversals()->use($token);
+
+    $fresh = $user->fresh();
+    expect($result)->toBeInstanceOf(EmailReversalResult::class)
+        ->and($result->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($result->user->id)->toBe($user->id)
+        ->and($result->previousEmail)->toBe($new)
+        ->and($fresh->email)->toBe($old)
+        ->and($fresh->email_verified_at)->not->toBeNull()
+        ->and(Hash::check('someone-elses-123', $fresh->password))->toBeFalse()
+        ->and(Hash::check('old-password-123', $fresh->password))->toBeFalse()
+        ->and(Hash::check('', $fresh->password))->toBeFalse()
+        // a real peppered Argon2id hash: the member can still be asked for a password, and set a new one
+        ->and($fresh->password)->toMatch('/\A[0-9a-f]{8}:\$argon2id\$/')
+        ->and($fresh->remember_token)->not->toBe('remembered')->not->toBeEmpty();
+
+    // the token opens the ordinary reset step, for the earlier address
+    expect(erResetBroker()->tokenExists($fresh, (string) $result->resetToken))->toBeTrue();
+    $status = erResetBroker()->reset(
+        ['email' => $old, 'password' => 'brand-new-456', 'token' => $result->resetToken],
+        fn (User $member, string $password) => $member->forceFill(['password' => $password])->save(),
+    );
+    expect($status)->toBe(Password::PASSWORD_RESET)
+        ->and(Hash::check('brand-new-456', $user->fresh()->password))->toBeTrue();
+    // telling the other address is the page's step: nothing is mailed or queued here
+    Notification::assertNothingSent();
+});
+
+it('makes the new password from random characters, other ones every time', function (): void {
+    $tokens = [erChange(erMember(), erAddress()), erChange(erMember(), erAddress())];
+    $hasher = new class(app('hash'))
+    {
+        /** @var list<string> */
+        public array $made = [];
+
+        public function __construct(private readonly HashManager $real) {}
+
+        public function make(string $value): string
+        {
+            $this->made[] = $value;
+
+            return $this->real->make($value);
+        }
+
+        public function __call(string $method, array $arguments): mixed
+        {
+            return $this->real->{$method}(...$arguments);
+        }
+    };
+    erResetBroker(); // made now, with the real hasher: only the passwords go through the one below
+    Hash::swap($hasher);
+    array_map(fn (string $token) => erReversals()->use($token), $tokens);
+
+    expect($hasher->made)->toHaveCount(2)
+        ->and($hasher->made[0])->toMatch('/\A[A-Za-z0-9]{64}\z/')
+        ->and($hasher->made[1])->not->toBe($hasher->made[0]);
+});
+
+it('removes the passkeys added since the change, on every host, and keeps the older ones', function (): void {
+    $user = erMember();
+    $other = erMember();
+    $now = CarbonImmutable::now();
+    $older = erPasskey($user, $now->subSecond());
+    $token = erChange($user, erAddress());
+    $sameSecond = erPasskey($user, $now);
+    $newer = erPasskey($user, $now->addMinute());
+    $elsewhere = erPasskey($user, $now->addMinute(), 'shop.example.test');
+    $others = erPasskey($other, $now->addMinute());
+    $this->travel(5)->minutes();
+
+    erReversals()->use($token);
+
+    expect(Passkey::query()->whereKey([$older->id, $sameSecond->id, $newer->id, $elsewhere->id, $others->id])->orderBy('id')->pluck('id')->all())
+        ->toBe([$older->id, $others->id]);
+});
+
+it('removes the authenticator app and its recovery codes, set up before or since', function (bool $before): void {
+    $user = erMember();
+    $enable = function () use ($user): void {
+        $service = app(TwoFactorService::class);
+        $secret = $service->generateSecret();
+        expect($service->enable($user, $secret, totpCode($secret, -1)))->toBeTrue();
+    };
+    $before && $enable();
+    $token = erChange($user, erAddress());
+    $before || $enable();
+
+    erReversals()->use($token);
+
+    $row = erStored($user);
+    expect($row['two_factor_secret'])->toBeNull()
+        ->and($row['two_factor_recovery_codes'])->toBeNull()
+        ->and($row['two_factor_confirmed_at'])->toBeNull()
+        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['authenticator_removed'])->toBeTrue();
+})->with(['before the change' => true, 'since the change' => false]);
+
+it('ends every session of the account, the asking browser\'s and a support session included', function (): void {
+    $user = erMember();
+    $other = erMember();
+    $token = erChange($user, erAddress());
+    $staff = User::factory()->create();
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => $staff->id, 'impersonator_label' => SupportSession::staffLabel($staff), 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    session()->setId(Str::random(40));
+    app('session.store')->getHandler()->write(session()->getId(), 'a:0:{}');
+    app(SignedInDevices::class)->record($user, session()->getId(), 'Chrome/131.0', 1);
+    $sessions = [session()->getId(), erDevice($user), erDevice($user), erDevice($user, ['site_id' => 1, 'session_ulid' => $code])];
+    $others = erDevice($other);
+
+    erReversals()->use($token);
+
+    expect(array_map(erSessionLives(...), $sessions))->toBe([false, false, false, false])
+        ->and(erSessionLives($others))->toBeTrue()
+        // a request in flight that writes its session back is still signed out at the next one
+        ->and(array_map(fn (string $sid): bool => app(SignedInDevices::class)->ended($user->id, SignedInDevices::keyOf($sid)), $sessions))->toBe([true, true, true, true])
+        ->and(AuditLog::query()->where('action', SupportSessions::ENDED)->where('support_session_ulid', $code)->count())->toBe(1)
+        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['devices_signed_out'])->toBe(3);
+});
+
+it('takes the account back even when the device index cannot be read', function (): void {
+    Exceptions::fake();
+    $user = erMember();
+    $old = $user->email;
+    $token = erChange($user, erAddress());
+    $config = config('database.redis');
+    $flaky = new class(app(), Arr::pull($config, 'client', 'phpredis'), $config) extends RedisManager
+    {
+        public function __call($method, $parameters)
+        {
+            if (strtolower($method) === 'zremrangebyscore') {
+                throw new RuntimeException('Valkey went away');
+            }
+
+            return parent::__call($method, $parameters);
+        }
+    };
+    $real = app('redis');
+    app()->instance('redis', $flaky);
+    Redis::clearResolvedInstance('redis');
+    try {
+        $result = erReversals()->use($token);
+    } finally {
+        app()->instance('redis', $real);
+        Redis::clearResolvedInstance('redis');
+    }
+
+    expect($result?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($user->fresh()->email)->toBe($old)
+        ->and(Hash::check('old-password-123', $user->fresh()->password))->toBeFalse()
+        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['devices_signed_out'])->toBeNull();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Valkey went away');
+});
+
+it('drops the sign-in code, the reset links and the email change still waiting', function (): void {
+    $user = erMember();
+    $new = erAddress();
+    $token = erChange($user, $new);
+    $oldLink = erResetBroker()->createToken($user);
+    expect(app(EmailOtp::class)->send($user))->toBeTrue()
+        ->and(Cache::has('email-otp:'.$user->id))->toBeTrue();
+    app(EmailChange::class)->begin($user, 'a-session', erAddress());
+    expect(app(EmailChange::class)->newAddress($user, 'a-session'))->not->toBeNull();
+
+    $result = erReversals()->use($token);
+
+    expect(Cache::has('email-otp:'.$user->id))->toBeFalse()
+        ->and(Cache::has('email-change:'.$user->id))->toBeFalse()
+        ->and(erResetBroker()->tokenExists($user->fresh(), $oldLink))->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
+        ->and($result?->resetToken)->not->toBe($oldLink);
+});
+
+it('drops a code made while the use was not committed yet', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    DB::transaction(function () use ($user, $token): void {
+        erReversals()->use($token);
+        Cache::put('email-otp:'.$user->id, ['hash' => 'x', 'sent_at' => time()], 600);
+        Cache::put('email-change:'.$user->id, ['sid' => 'x'], 600);
+    });
+
+    expect(Cache::has('email-otp:'.$user->id))->toBeFalse()
+        ->and(Cache::has('email-change:'.$user->id))->toBeFalse();
+});
+
+it('undoes everything and keeps the token when a step fails', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    $newer = erPasskey($user, CarbonImmutable::now()->addMinute());
+    $stored = erStored($user);
+    User::updating(function (User $member): void {
+        if ($member->isDirty('email')) {
+            throw new RuntimeException('stopped half way');
+        }
+    });
+
+    expect(fn () => erReversals()->use($token))->toThrow(RuntimeException::class, 'stopped half way')
+        ->and(erStored($user))->toBe($stored)
+        ->and(Passkey::query()->whereKey($newer->id)->exists())->toBeTrue()
+        ->and(erReversals()->find($token))->not->toBeNull()
+        ->and(erAuditRows($user))->toBe([]);
+});
+
+// ── the earlier address belongs to another account now ───────────────────────
+
+it('blocks the account but leaves the address when another account holds the earlier one', function (): void {
+    $user = erMember();
+    $old = $user->email;
+    $new = erAddress();
+    $token = erChange($user, $new);
+    $newer = erPasskey($user, CarbonImmutable::now()->addMinute());
+    $device = erDevice($user);
+    $ownLink = erResetBroker()->createToken($user);
+    $holder = erMember(['email' => $old]);
+    $holderLink = erResetBroker()->createToken($holder);
+    $holderStored = erStored($holder);
+
+    $result = erReversals()->use($token);
+
+    $fresh = $user->fresh();
+    expect($result?->outcome)->toBe(EmailReversalOutcome::AddressTaken)
+        ->and($result->resetToken)->toBeNull()
+        ->and($result->previousEmail)->toBe($new)
+        ->and($result->user->email)->toBe($new)
+        ->and($fresh->email)->toBe($new)
+        ->and(Hash::check('old-password-123', $fresh->password))->toBeFalse()
+        ->and(Passkey::query()->whereKey($newer->id)->exists())->toBeFalse()
+        ->and(erSessionLives($device))->toBeFalse()
+        ->and(erResetBroker()->tokenExists($fresh, $ownLink))->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
+        ->and(erReversals()->find($token))->toBeNull()
+        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['outcome'])->toBe('address_taken')
+        // the account that holds the address is not touched, its own reset link included
+        ->and(erStored($holder))->toBe($holderStored)
+        ->and(erResetBroker()->tokenExists($holder->fresh(), $holderLink))->toBeTrue();
+});
+
+// ── once, and across several changes ─────────────────────────────────────────
+
+it('works once: a second use changes nothing', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    erReversals()->use($token);
+    $stored = erStored($user);
+    $links = DB::table('password_reset_tokens')->where('email', $user->fresh()->email)->get()->all();
+
+    expect(erReversals()->use($token))->toBeNull()
+        ->and(erStored($user))->toBe($stored)
+        ->and(DB::table('password_reset_tokens')->where('email', $user->fresh()->email)->get()->all())->toEqual($links)
+        ->and(erAuditRows($user))->toHaveCount(1);
+});
+
+it('ends the requests of later changes, which would take the account back to where it was moved', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    $toFirst = erChange($user, erAddress());
+    $toSecond = erChange($user, erAddress()); // its «old» address is the one the first change moved to
+    $other = erMember();
+    $others = erChange($other, erAddress());
+
+    expect(erReversals()->use($toFirst)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and(erReversals()->use($toSecond))->toBeNull()
+        ->and($user->fresh()->email)->toBe($first)
+        ->and(erReversals()->find($others))->not->toBeNull();
+});
+
+it('keeps the request of an earlier change, which still gives back its own address', function (): void {
+    $user = erMember();
+    $first = $user->email;
+    $second = erAddress();
+    $toFirst = erChange($user, $second);
+    $toSecond = erChange($user, erAddress());
+
+    expect(erReversals()->use($toSecond)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($user->fresh()->email)->toBe($second)
+        ->and(erReversals()->use($toFirst)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($user->fresh()->email)->toBe($first);
+});
+
+it('leaves every other account as it was', function (): void {
+    $user = erMember();
+    $other = erMember();
+    app(EmailOtp::class)->send($other);
+    $link = erResetBroker()->createToken($other);
+    $stored = erStored($other);
+
+    erReversals()->use(erChange($user, erAddress()));
+
+    expect(erStored($other))->toBe($stored)
+        ->and(Cache::has('email-otp:'.$other->id))->toBeTrue()
+        ->and(erResetBroker()->tokenExists($other->fresh(), $link))->toBeTrue();
+});
+
+// ── the record ───────────────────────────────────────────────────────────────
+
+it('leaves one audit row, with no token, hash or new password in it', function (): void {
+    $user = erMember();
+    $old = $user->email;
+    $new = erAddress();
+    $token = erChange($user, $new);
+    erPasskey($user, CarbonImmutable::now()->addMinute());
+    erDevice($user);
+    Queue::fake();
+
+    $result = erReversals()->use($token);
+
+    $rows = erAuditRows($user);
+    $text = (string) json_encode($rows);
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0]->actor_label)->toBe($old)
+        ->and(json_decode((string) $rows[0]->meta, true))->toMatchArray([
+            'outcome' => 'restored', 'passkeys_removed' => 1, 'authenticator_removed' => false, 'devices_signed_out' => 1,
+        ])
+        ->and($text)->not->toContain($token)->not->toContain(hash('sha256', $token))
+        ->and($text)->not->toContain((string) $result?->resetToken)->not->toContain($new);
+    Queue::assertNothingPushed();
+});
+
+it('sends the same number of statements however many passkeys, devices and requests there are', function (): void {
+    $count = function (int $size): int {
+        $user = erMember();
+        $token = erChange($user, erAddress());
+        foreach (range(1, $size) as $i) {
+            erChange($user, erAddress());
+            erPasskey($user, CarbonImmutable::now()->addMinutes($i));
+            erDevice($user);
+        }
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(erReversals()->use($token))->not->toBeNull();
+        $statements = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $statements;
+    };
+
+    $one = $count(1);
+    expect($count(6))->toBe($one)->and($one)->toBeLessThanOrEqual(12);
+});
+
+// ── the purge ────────────────────────────────────────────────────────────────
+
+it('removes a request seven days after it expired, used or not, every day', function (): void {
+    $keep = erChange(erMember(), erAddress());
+    $gone = erMember();
+    erChange($gone, erAddress());
+    $used = erMember();
+    erReversals()->use(erChange($used, erAddress()));
+    $edge = EmailChangeReversal::query()->where('token_hash', hash('sha256', $keep))->sole();
+    DB::connection('pgsql_admin')->table('email_change_reversals')->where('id', $edge->id)->update(['expires_at' => $edge->expires_at->addSecond()]);
+    $this->travelTo(now()->addHours(72)->addDays(7)->addSecond());
+
+    $this->artisan('email-reversals:prune')->expectsOutputToContain('Removed 2 expired')->assertSuccessful();
+    expect(EmailChangeReversal::query()->pluck('id')->all())->toBe([$edge->id]);
+    $this->artisan('email-reversals:prune')->expectsOutputToContain('Removed 0 expired')->assertSuccessful();
+
+    $events = array_filter(app(Schedule::class)->events(), fn ($event): bool => str_contains((string) $event->command, 'email-reversals:prune'));
+    expect($events)->toHaveCount(1)
+        ->and(array_values($events)[0]->expression)->toBe('50 3 * * *')
+        ->and(array_values($events)[0]->withoutOverlapping)->toBeTrue();
+});
