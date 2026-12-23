@@ -5,7 +5,9 @@ namespace App\Modules\Admin\Livewire\Platform\Sites;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
@@ -29,6 +31,8 @@ use Livewire\Component;
  * the website on each render. Gated by platform.sites.view, re-checked in boot() (livewire/update
  * skips the route middleware). `sites`, `tenants`, `plans`, `site_types` and `domains` are
  * platform-wide tables (D6): no tenant context is entered.
+ *
+ * A paused free trial says since when and why, with «Mở lại» (ReopenDialog) for who may change websites.
  *
  * An unknown ulid answers 404 with the design's "not found" card inside the console.
  */
@@ -66,6 +70,16 @@ final class Detail extends Component
     #[On('site-domains-changed')]
     public function domainsChanged(): void {}
 
+    /**
+     * «Mở lại» changed the website, or found it changed (ReopenDialog): the render reads it again. The button
+     * goes with its alert, so the focus goes to the website's name.
+     */
+    #[On(ReopenDialog::CHANGED)]
+    public function siteChanged(): void
+    {
+        $this->js("if (! document.activeElement || document.activeElement === document.body) document.getElementById('ws-title')?.focus()");
+    }
+
     public function updatedTab(): void
     {
         $this->clean();
@@ -80,7 +94,7 @@ final class Detail extends Component
 
         $site = Site::query()
             ->where('ulid', $this->ulid)
-            ->select(['id', 'ulid', 'code', 'tenant_id', 'plan_id', 'site_type_id', 'name', 'status', 'created_at'])
+            ->select(['id', 'ulid', 'code', 'tenant_id', 'plan_id', 'site_type_id', 'name', 'status', 'last_admin_seen_at', 'created_at'])
             ->with([
                 'tenant' => fn (BelongsTo $q) => $q->withTrashed()->select(['id', 'ulid', 'name', 'plan_id']),
                 'siteType' => fn (BelongsTo $q) => $q->select(['id', 'key', 'label']),
@@ -101,6 +115,10 @@ final class Detail extends Component
             'canOpenCustomers' => $permissions->canOpenCustomers($user),
             'canImpersonate' => $permissions->canImpersonate($user),
             'roleStrip' => $permissions->roleStrip($user),
+            // when and why it was paused, read only for a paused website; the lock on «Mở lại» (the board's manageWhy)
+            'pause' => $site->status === 'paused' ? app(PauseReason::class)->latest(Cast::int($site->getKey())) : null,
+            'manageLock' => $site->status === 'paused' ? $permissions->manageLock($user) : null,
+            'canManage' => $permissions->canManage($user),
         ]);
         $view->title($site->name);
 

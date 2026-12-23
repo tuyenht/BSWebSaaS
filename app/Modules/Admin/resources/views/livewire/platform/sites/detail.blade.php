@@ -33,7 +33,7 @@
 
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div class="min-w-0 flex-[1_1_20rem]">
-            <h1 class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $site->name }}</h1>
+            <h1 id="ws-title" tabindex="-1" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $site->name }}</h1>
             <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 <x-bs-admin::status-pill :status="$site->status">{{ __('admin.psites.status_'.$site->status) }}</x-bs-admin::status-pill>
                 <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
@@ -52,11 +52,22 @@
                     <x-bs-admin::icon name="ri-user-shared" class="size-4" />{{ __('admin.support.start_title') }}
                 </x-bs-admin::button>
             @endif
-            @if ($canOpenCustomers && $customer !== null)
+            @if (($canOpenCustomers && $customer !== null) || $site->status === 'paused')
                 <x-bs-admin::list.actions head :name="$site->name" :label="__('admin.psites.more_for', ['name' => $site->name])" :title="__('admin.psites.row_menu_title', ['name' => $site->name])">
                     <x-slot:menu>
                         <p class="list-mh m-0" aria-hidden="true">{{ __('admin.psites.row_menu_title', ['name' => $site->name]) }}</p>
-                        <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
+                        @if ($canOpenCustomers && $customer !== null)
+                            <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
+                        @endif
+                        @if ($site->status === 'paused')
+                            @if ($canOpenCustomers && $customer !== null)<x-bs-admin::list.menu-sep />@endif
+                            @if ($manageLock !== null)
+                                <x-bs-admin::list.menu-item icon="ri-play-circle" :why="$manageLock">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                            @else
+                                <x-bs-admin::list.menu-item icon="ri-play-circle"
+                                    x-on:click="$dispatch('open-site-reopen', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.psites.reopen') }}</x-bs-admin::list.menu-item>
+                            @endif
+                        @endif
                     </x-slot:menu>
                 </x-bs-admin::list.actions>
             @endif
@@ -65,6 +76,40 @@
 
     @if ($site->status === 'suspended')
         <x-bs-admin::alert color="warning" icon="ri-pause-circle" role="status">{{ __('admin.psites.suspended_alert') }}</x-bs-admin::alert>
+    @elseif ($site->status === 'paused')
+        @php
+            // since when and why as its pause recorded them: «nobody opened it» only when that was the reason, and
+            // the last visit only when it came before the pause
+            $day = fn ($at): ?string => $siteTime->forDisplay($at)?->locale(app()->getLocale())->isoFormat('L');
+            $seen = $pause?->idleDays !== null && $site->last_admin_seen_at?->lessThanOrEqualTo($pause->at) ? $day($site->last_admin_seen_at) : null;
+            $pausedLine = match (true) {
+                $pause === null => __('admin.psites.paused_alert'),
+                $pause->idleDays === null => __('admin.psites.paused_alert_since', ['date' => $day($pause->at)]),
+                $seen === null => __('admin.psites.paused_alert_idle', ['date' => $day($pause->at), 'days' => $pause->idleDays]),
+                default => __('admin.psites.paused_alert_idle_seen', ['date' => $day($pause->at), 'days' => $pause->idleDays, 'seen' => $seen]),
+            };
+        @endphp
+        <div class="flex flex-col gap-2">
+            <x-bs-admin::alert color="info" icon="ri-zzz" role="status">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    {{-- the part between [[ and ]] is the board's bold words --}}
+                    <span class="min-w-0 flex-[1_1_16.25rem] [overflow-wrap:anywhere]">{!! str_replace(['[[', ']]'], ['<b class="font-semibold">', '</b>'], e($pausedLine)) !!} {{ __('admin.psites.paused_alert_next') }}</span>
+                    @if ($manageLock !== null)
+                        <x-bs-admin::button size="sm" variant="outline" color="primary" aria-disabled="true" aria-describedby="ws-manage-lock">
+                            <x-bs-admin::icon name="ri-play-circle" class="size-4" />{{ __('admin.psites.reopen') }}
+                        </x-bs-admin::button>
+                    @else
+                        <x-bs-admin::button size="sm" variant="outline" color="primary"
+                            x-on:click="$dispatch('open-site-reopen', { ulid: {{ Js::from($site->ulid) }} })">
+                            <x-bs-admin::icon name="ri-play-circle" class="size-4" />{{ __('admin.psites.reopen') }}
+                        </x-bs-admin::button>
+                    @endif
+                </div>
+            </x-bs-admin::alert>
+            @if ($manageLock !== null)
+                <p id="ws-manage-lock" class="{{ $why }}"><x-bs-admin::icon name="ri-lock" class="mt-0.5 size-4 shrink-0" /><span>{{ $manageLock }}</span></p>
+            @endif
+        </div>
     @endif
 
     {{-- A refused switch puts focus back on the open tab: the arrow keys (count-tabs) move focus before they click --}}
@@ -134,5 +179,9 @@
     </div>
     @if ($canImpersonate)
         <livewire:admin.platform.support.start-dialog />
+    @endif
+    {{-- there whatever the status, so the dialog that just opened the website closes in its own time --}}
+    @if ($canManage)
+        <livewire:admin.platform.sites.reopen-dialog />
     @endif
 </div>

@@ -27,23 +27,29 @@ final readonly class PauseReason
      */
     public function idleDays(int $siteId): ?int
     {
+        return $this->latest($siteId)?->idleDays;
+    }
+
+    /** The newest pause of website $siteId on record; null when none is, or it cannot be read (reported). */
+    public function latest(int $siteId): ?PauseRecord
+    {
         try {
             $pause = DB::transaction(static fn (): ?AuditLog => AuditLog::query()
                 ->where('site_id', $siteId)
                 ->whereIn('action', [PauseIdleTrialSites::AUDIT, TrialSiteGuard::AUDIT])
                 ->orderByDesc('created_at')->orderByDesc('id')
-                ->first(['action', 'meta']));
+                ->first(['action', 'meta', 'created_at']));
         } catch (QueryException $e) {
             report($e);
 
             return null;
         }
 
-        if ($pause?->action !== PauseIdleTrialSites::AUDIT) {
+        if ($pause === null || $pause->created_at === null) {
             return null;
         }
-        $days = Cast::int($pause->meta['days'] ?? config('trial.idle_pause_days'));
+        $days = $pause->action === PauseIdleTrialSites::AUDIT ? Cast::int($pause->meta['days'] ?? config('trial.idle_pause_days')) : 0;
 
-        return $days < 1 ? null : $days;
+        return new PauseRecord($pause->created_at, $days < 1 ? null : $days);
     }
 }
