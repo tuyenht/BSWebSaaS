@@ -8587,6 +8587,8 @@
     "dash.tr_chip_full": "Full",
     "dash.tr_text_near": "Once it is full you cannot add anything new; what you have still shows as usual. Upgrade your plan to keep adding without a break.",
     "dash.tr_text_full": "Nothing new can be added where it is full. What you have still shows as usual and can still be edited. Upgrade your plan, or delete some for good from the Trash, to add more.",
+    "dash.tr_text_near_own": "Once it is full you cannot add anything new; what you have still shows as usual. To make room, delete what you do not need for good from the Trash.",
+    "dash.tr_text_full_own": "Nothing new can be added where it is full. What you have still shows as usual and can still be edited. To add more, delete what you do not need for good from the Trash.",
     "dash.tr_entries": "Pages and posts",
     "dash.tr_storage": "Image and file storage",
     "dash.tr_value": ":used / :limit",

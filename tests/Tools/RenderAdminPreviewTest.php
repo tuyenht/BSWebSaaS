@@ -471,6 +471,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
     $upsellWas = app(UpgradeInvitation::class)->isOn();
     $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['trial.products_max' => 30, 'media.storage_mb' => 300] as $key => $value) {
+        $admin->table('plan_features')->insert(['plan_id' => $trialPlan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
     $extra = [];
     try {
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);

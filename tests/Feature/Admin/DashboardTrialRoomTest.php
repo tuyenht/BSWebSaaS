@@ -31,6 +31,7 @@ beforeEach(function (): void {
     // the platform's upgrade switch is a global row no truncate clears
     DB::connection('pgsql_admin')->statement("delete from platform_settings where group_name = 'plans'");
     enableCatalog(1);
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'media', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     config(['support.mailbox' => 'hotro@example.test']);
 });
 
@@ -140,7 +141,7 @@ it('says «sắp đầy» from exactly 80 %, with every meter the member may see
         ->and(dtrStates($card))->toBe(array_replace(['entries' => 'ok', 'products' => 'ok', 'storage' => 'ok'], [$meter => 'warn']));
 })->with(['entries', 'products', 'storage']);
 
-it('says «đã đầy» when one meter is full, and never more than the cap or 100 %', function (): void {
+it('says «đã đầy» when one meter is full, with what is held past the cap as it is and the bar at 100 %', function (): void {
     dtrPlan();
     dtrRows(Entry::class, 12); // kept from a time without a cap
     dtrRows(Product::class, 8);
@@ -152,9 +153,8 @@ it('says «đã đầy» when one meter is full, and never more than the cap or 
         ->toContain(__('dash.tr_title_full'))
         ->toContain(__('dash.tr_text_full'))
         ->toContain(__('dash.tr_row_full'))
-        ->toContain('10 / 10')
+        ->toContain('12 / 10<')
         ->toContain('12 / 10 MB')
-        ->not->toContain('12 / 10<')
         ->not->toContain('aria-valuenow="120"')
         ->and(dtrStates($card))->toBe(['entries' => 'full', 'products' => 'warn', 'storage' => 'full']);
 });
@@ -178,7 +178,7 @@ it('counts the Trash, and reads full exactly when the next page or product is re
     'products' => [Product::class, ProductCap::class, 'products'],
 ]);
 
-it('reads the storage full when the library takes no more, and not before', function (): void {
+it('reads the storage full once the library takes no file of a tenth of a megabyte more', function (): void {
     dtrPlan();
     dtrStored(9.9);
     $member = dtrMember();
@@ -238,6 +238,23 @@ it('leaves products out while the website has no catalog', function (): void {
     expect(array_keys(dtrStates(dtrCard(dtrMember()))))->toBe(['entries', 'storage']);
 });
 
+it('leaves the storage out while it has no limit, or the website has no library', function (): void {
+    dtrPlan();
+    dtrStored(10);
+    dtrRows(Entry::class, 8);
+    $member = dtrMember();
+    expect(array_keys(dtrStates(dtrCard($member))))->toBe(['entries', 'products', 'storage']);
+
+    dtrOverride('media.storage_mb', FeatureRegistry::LIMIT_MAX);
+    app()->forgetInstance(Entitlement::class);
+    expect(array_keys(dtrStates(dtrCard($member))))->toBe(['entries', 'products']);
+
+    dtrOverride('media.storage_mb', 10);
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'media')->delete();
+    app()->forgetInstance(Entitlement::class);
+    expect(array_keys(dtrStates(dtrCard($member))))->toBe(['entries', 'products']);
+});
+
 it('shows nothing to a member whose only near-full meter is hidden', function (): void {
     dtrPlan();
     dtrRows(Product::class, 10);
@@ -262,6 +279,19 @@ it('offers the plans to whoever runs the settings only while the platform invite
         ->toContain('mailto:hotro@example.test')->not->toContain(__('dash.tr_ask'))
         ->and(dtrCard($editor))->toContain(__('dash.tr_ask'))->not->toContain('data-plan-lock-cta');
 });
+
+it('says nothing of an upgrade to whoever runs the settings when none can be asked for', function (bool $invites, string $mailbox): void {
+    dtrPlan();
+    dtrRows(Entry::class, 8);
+    $owner = dtrMember(['settings.manage', 'entries.view']);
+    app(UpgradeInvitation::class)->set($invites);
+    config(['support.mailbox' => $mailbox]);
+
+    expect(dtrCard($owner))->toContain(__('dash.tr_text_near_own'))->not->toContain('data-plan-lock-cta');
+
+    dtrRows(Entry::class, 2);
+    expect(dtrCard($owner))->toContain(__('dash.tr_text_full_own'))->not->toContain('data-plan-lock-cta');
+})->with(['no invitations' => [false, 'hotro@example.test'], 'no support mailbox' => [true, '']]);
 
 it('hides the card and keeps the page when its read fails', function (string $fragment): void {
     dtrPlan();

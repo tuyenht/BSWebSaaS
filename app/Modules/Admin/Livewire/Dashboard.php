@@ -119,7 +119,7 @@ final class Dashboard extends Component
         // The free trial's meters this member may see; what they need from the website rides its read.
         $roomEntries = $user->can('entries.view');
         $roomProducts = $user->can('catalog.view') && in_array('catalog', $modules, true);
-        $roomStorage = $user->can('media.view') || $user->can('settings.manage');
+        $roomStorage = in_array('media', $modules, true) && ($user->can('media.view') || $user->can('settings.manage'));
         $trialRoom = $roomEntries || $roomProducts || $roomStorage ? app(TrialRoom::class) : null;
         $site = $this->site($trialRoom?->expressions() ?? []);
 
@@ -168,7 +168,7 @@ final class Dashboard extends Component
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
 
         // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
-        $room = $trialRoom !== null && $site instanceof Site
+        $room = $trialRoom !== null && $site?->getAttribute(TrialRoom::ON_TRIAL) === true
             ? $this->read(fn (): ?array => $trialRoom->card($site->getAttributes(), $roomEntries, $roomProducts, $roomStorage, app()->getLocale()))['data']
             : null;
 

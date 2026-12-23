@@ -142,6 +142,8 @@
     @if ($room !== null)
         @php
             $roomWord = $room['full'] ? 'full' : 'near';
+            // Who runs the website but is offered no plan now is told only what they can do themselves.
+            $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
             $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
@@ -151,7 +153,7 @@
                 <span class="{{ $chip }} {{ $tones[$room['full'] ? 'danger' : 'warn'] }}"><x-bs-admin::icon name="ri-error-warning" class="size-ic-sm" />{{ __('dash.tr_chip_'.$roomWord) }}</span>
             </div>
             <div class="flex min-w-0 flex-col items-start gap-3 p-4">
-                <p class="m-0 leading-[1.55]">{{ __('dash.tr_text_'.$roomWord) }}</p>
+                <p class="m-0 leading-[1.55]">{{ __('dash.tr_text_'.$roomWord.$roomWay) }}</p>
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php

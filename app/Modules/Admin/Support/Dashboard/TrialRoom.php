@@ -22,13 +22,16 @@ use Illuminate\Support\Number;
  */
 final readonly class TrialRoom
 {
-    private const string ON_TRIAL = 'room_on_trial';
+    public const string ON_TRIAL = 'room_on_trial';
 
     private const string ENTRIES_CAP = 'room_entries_cap';
 
     private const string PRODUCTS_CAP = 'room_products_cap';
 
     private const int MB = 1048576;
+
+    /** How far a meter counts rows; from here on it reads «10.000+». */
+    public const int COUNTED = 10000;
 
     public function __construct(
         private TrialRules $trial,
@@ -66,13 +69,13 @@ final readonly class TrialRoom
         if ($entries) {
             $cap = $this->trial->limitFrom($read[self::ENTRIES_CAP] ?? null, TrialRules::ENTRIES);
             if ($cap < FeatureRegistry::LIMIT_MAX) {
-                $rows[] = $this->count('entries', $this->entries->held($cap), $cap, $locale);
+                $rows[] = $this->count('entries', $this->entries->held(max($cap, self::COUNTED)), $cap, $locale);
             }
         }
         if ($products) {
             $cap = $this->trial->limitFrom($read[self::PRODUCTS_CAP] ?? null, TrialRules::PRODUCTS);
             if ($cap < FeatureRegistry::LIMIT_MAX) {
-                $rows[] = $this->count('products', $this->products->held($cap), $cap, $locale);
+                $rows[] = $this->count('products', $this->products->held(max($cap, self::COUNTED)), $cap, $locale);
             }
         }
         if ($storage) {
@@ -90,7 +93,8 @@ final readonly class TrialRoom
     }
 
     /**
-     * A meter of rows; a cap of 0 is full.
+     * A meter of rows; a cap of 0 is full. What a website holds past its cap shows as it is, so each
+     * row deleted for good is seen to count.
      *
      * @return array{key: string, state: 'ok'|'warn'|'full', pct: int, used: string, limit: string, left: string}
      */
@@ -103,7 +107,7 @@ final readonly class TrialRoom
             'key' => $key,
             'state' => $full ? 'full' : ($held * 100 >= $cap * MediaStorage::WARN_AT ? 'warn' : 'ok'),
             'pct' => $full ? 100 : intdiv($held * 100, $cap),
-            'used' => $number($held),
+            'used' => $number($held).($held >= max($cap, self::COUNTED) ? '+' : ''),
             'limit' => $number($cap),
             'left' => $number(max(0, $cap - $held)),
         ];

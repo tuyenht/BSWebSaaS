@@ -8587,6 +8587,8 @@
     "dash.tr_chip_full": "Đã đầy",
     "dash.tr_text_near": "Khi đầy, bạn không thêm mới được nữa; nội dung đang có vẫn hiện bình thường. Nâng gói để thêm tiếp mà không bị ngắt quãng.",
     "dash.tr_text_full": "Mục đã đầy không thêm mới được. Nội dung đang có vẫn hiện bình thường và vẫn sửa được. Nâng gói, hoặc xóa vĩnh viễn bớt trong Thùng rác, để thêm tiếp.",
+    "dash.tr_text_near_own": "Khi đầy, bạn không thêm mới được nữa; nội dung đang có vẫn hiện bình thường. Để có thêm chỗ, hãy xóa vĩnh viễn những mục không cần trong Thùng rác.",
+    "dash.tr_text_full_own": "Mục đã đầy không thêm mới được. Nội dung đang có vẫn hiện bình thường và vẫn sửa được. Để thêm tiếp, hãy xóa vĩnh viễn những mục không cần trong Thùng rác.",
     "dash.tr_entries": "Trang và bài viết",
     "dash.tr_storage": "Dung lượng ảnh và tệp",
     "dash.tr_value": ":used / :limit",
