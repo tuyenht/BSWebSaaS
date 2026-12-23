@@ -33,7 +33,7 @@ final readonly class DueSites
     public function ids(string $what, CarbonInterface $at): array
     {
         $ids = [];
-        foreach ($this->db->connection()->select('select public.sites_with_due_content(?, ?::timestamptz) as id', [$what, $at->utc()->format('Y-m-d H:i:s.uP')]) as $row) {
+        foreach ($this->db->connection()->select('select public.sites_with_due_content(?, ?::timestamptz) as id', [$what, $at->avoidMutation()->utc()->format('Y-m-d H:i:s.uP')]) as $row) {
             if ($row instanceof \stdClass && is_numeric($row->id)) {
                 $ids[] = (int) $row->id;
             }
