@@ -10785,7 +10785,7 @@
     "guide.audit.filter_t": "Lọc",
     "guide.audit.filter": "Bấm [[@]] để lọc theo người làm, website, loại việc và thời gian.",
     "guide.audit.support_t": "Chỉ phiên hỗ trợ",
-    "guide.audit.support": "Bấm [[@]] để chỉ xem các việc làm trong lúc nhân viên đăng nhập hỗ trợ vào website của khách.",
+    "guide.audit.support": "Bấm [[@]] để chỉ xem các việc làm trong lúc nhân viên đăng nhập hỗ trợ vào website của khách. Nếu nút mở ra một bảng, tích «Chỉ thao tác hỗ trợ» trong đó.",
     "guide.audit.q1": "Tìm việc của một người?",
     "guide.audit.a1": "Gõ tên vào ô tìm, hoặc bấm \"Lọc\" và chọn người đó.",
     "guide.audit.q2": "Xem mọi việc trong một phiên hỗ trợ?",

@@ -2036,6 +2036,19 @@
         }
     }
 
+    /* «Cột» on the members screen: a column turned off (data-hide) leaves the table with its header,
+       cells and track, and so does its copy under the name. Only from 900, where the menu is: the
+       narrower forms always show every field. */
+    @container list (width >= 56.25rem) {
+        .list-rows[data-cols='people'][data-hide~='email'] [data-col='email'],
+        .list-rows[data-cols='people'][data-hide~='status'] .list-c-st,
+        .list-rows[data-cols='invites'][data-hide~='roles'] .list-c-f1,
+        .list-rows[data-cols='invites'][data-hide~='by'] [data-col='by'],
+        .list-rows[data-cols='invites'][data-hide~='sent'] .list-c-f2 {
+            display: none;
+        }
+    }
+
     /* A facts list whose card keeps its row buttons (list kind="facts" card-acts; boards 15 «Biểu mẫu»,
        22 «Lời mời», 28 «Thư viện khối»). Below 768 a card reads: [name … status] at the top (the
        status pill drops under the name when the two do not fit), the card line (or the facts the
