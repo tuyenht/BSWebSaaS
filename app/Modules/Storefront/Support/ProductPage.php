@@ -109,7 +109,8 @@ final readonly class ProductPage
             'summary' => trim((string) $translation->summary),
             'featured' => $product->is_featured,
             'bestseller' => $product->is_bestseller,
-            'quote' => $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY))),
+            // the header has already looked it up on a website with no menu
+            'quote' => $chrome['headerQuote'] ?? $this->products->quoteLink($locale, ContactPageSetting::ulid($this->settings->get(ContactPageSetting::GROUP, ContactPageSetting::KEY))),
             'contact' => ProductDetail::contact(is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null),
         ];
         $extra['related'] = $category !== null ? $this->products->related($product, $category, $locale) : [];

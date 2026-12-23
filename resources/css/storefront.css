@@ -974,8 +974,13 @@ html:has(.sf-header--sticky) {
    wraps them under the logo when they do not fit beside it (a narrow phone, a long number). */
 .sf-bar__inner--nomenu {
     flex-wrap: wrap;
+    justify-content: flex-end; /* a row that wrapped stays at the bar's end, the search button there or not */
     row-gap: 0.25rem;
     padding-block: 0.5rem; /* two rows never touch the bar's edges */
+}
+
+.sf-bar__inner--nomenu .sf-bar__brand {
+    margin-right: auto;
 }
 
 .sf-bar__contact {
@@ -1042,7 +1047,8 @@ html:has(.sf-header--sticky) {
 /* the phone bottom bar (under 768px) carries the call, so the header copy steps aside there only */
 @media (max-width: 767.98px) {
     .sf-bar__call--hasbar,
-    .sf-bar__phone--hasbar {
+    .sf-bar__phone--hasbar,
+    .sf-bar__quote--hasbar {
         display: none;
     }
 }
