@@ -50,7 +50,12 @@ function newestPostPlans(Closure $read): array
     return $plans;
 }
 
-/** @return array{0: Taxonomy, 1: list<Entry>} a category with six published posts, a minute apart, the oldest first */
+/**
+ * A category with six published posts, a minute apart, the oldest first, and one without a time, which
+ * comes after all of them.
+ *
+ * @return array{0: Taxonomy, 1: list<Entry>}
+ */
 function newestPostSet(): array
 {
     $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
@@ -62,6 +67,9 @@ function newestPostSet(): array
         $post->assignCategories([$category->id]);
         $posts[] = $post;
     }
+    $undated = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => null]);
+    $undated->translations()->create(['locale' => 'vi', 'title' => 'Bài không ngày', 'slug' => 'bai-khong-ngay', 'status' => 'published']);
+    $undated->assignCategories([$category->id]);
 
     return [$category, $posts];
 }

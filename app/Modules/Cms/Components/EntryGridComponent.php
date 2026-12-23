@@ -341,7 +341,7 @@ final readonly class EntryGridComponent implements Component
             ->where('entries.status', 'published')
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
-            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc, entries.id desc) as tab_rank');
+            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');
 
         $ranked = [];
         foreach (DB::query()->fromSub($posts, 'ranked')->where('tab_rank', '<=', $rows)->orderBy('taxonomy_id')->orderBy('tab_rank')->get(['entry_id', 'taxonomy_id']) as $row) {
