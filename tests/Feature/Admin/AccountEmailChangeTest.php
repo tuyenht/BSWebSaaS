@@ -476,13 +476,25 @@ it('mails only one code when two presses reach the last place of a cap together'
         RateLimiter::hit($key, 1800);
     }
     // the other press takes the last place right after this one saw it free
-    RateLimiter::swap(new class($key) extends CacheRateLimiter
+    $counted = [];
+    RateLimiter::swap(new class($key, $counted) extends CacheRateLimiter
     {
         private bool $taken = false;
 
-        public function __construct(private readonly string $watched)
+        /** @param  list<string>  $counted */
+        public function __construct(private readonly string $watched, private array &$counted)
         {
             parent::__construct(Cache::store(Cast::string(config('cache.limiter')) ?: null));
+        }
+
+        #[Override]
+        public function increment($key, $decaySeconds = 60, $amount = 1): int
+        {
+            if (str_starts_with((string) $key, 'email-change-send') && $amount > 0) {
+                $this->counted[] = (string) $key;
+            }
+
+            return parent::increment($key, $decaySeconds, $amount);
         }
 
         #[Override]
@@ -504,7 +516,10 @@ it('mails only one code when two presses reach the last place of a cap together'
 
     expect(emCodeMails($user->email))->toBe([])
         ->and(emAudit('identity.email.code_throttled', $user))->toHaveCount(1);
-    // what the refused press counted is given back, on every cap
+    // the press stops at the number that refused it: the ones after it were never counted
+    $order = array_map(fn (string $each): string => emCap($each, $user, null)[0], ['account', 'ip', 'address']);
+    expect(array_slice($counted, 1))->toBe(array_slice($order, 0, (int) array_search($key, $order, true) + 1));
+    // what it counted is given back
     foreach (['account', 'ip', 'address'] as $each) {
         [$eachKey, $eachMax] = emCap($each, $user, null);
         expect((int) RateLimiter::attempts($eachKey))->toBe($each === $cap ? $eachMax : 0);
