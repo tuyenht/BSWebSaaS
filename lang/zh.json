@@ -3099,6 +3099,7 @@
     "leads.spam_unread_band_both": "垃圾信息中有 :n 条联系需要查看（:held 条因同时联系过多而暂留，:bot 条由过滤器归入）— 请勿漏掉客户。",
     "leads.spam_unread_band_held": "垃圾信息中有 :n 条联系需要查看（:held 条因同时联系过多而暂留）— 请勿漏掉客户。",
     "leads.held_band": "因网站同时收到过多联系，过去一小时暂留了 :n 条。它们不是垃圾信息 — 请逐条打开并点击“移到收件箱”。",
+    "leads.held_band_view": "因网站同时收到过多联系，过去一小时暂留了 :n 条。它们不是垃圾信息 — 请网站管理员将它们移到收件箱，否则将在 :days 天后自动清除。",
     "leads.spam_unread_go": "查看垃圾信息",
     "leads.spam_unread_title": ":n 条垃圾信息尚未查看",
     "leads.spam_unread_menu": ":n 条未查看",

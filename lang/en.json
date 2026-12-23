@@ -3099,6 +3099,7 @@
     "leads.spam_unread_band_both": ":n leads in Spam need a look (:held held because too many came in at once, :bot by the filter) — don’t miss a customer.",
     "leads.spam_unread_band_held": ":n leads in Spam need a look (:held held because too many came in at once) — don’t miss a customer.",
     "leads.held_band": ":n leads were held in the past hour because the website received too many at once. They are not spam — open each one and press «Move to inbox».",
+    "leads.held_band_view": ":n leads were held in the past hour because the website received too many at once. They are not spam — ask a website manager to move them to the inbox, or they are removed after :days days.",
     "leads.spam_unread_go": "View Spam",
     "leads.spam_unread_title": ":n spam not looked at yet",
     "leads.spam_unread_menu": ":n not looked at",
