@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Cms\Actions\OpenLegalDocumentSection;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -202,5 +204,51 @@ it('runs for one website only when asked, and refuses an unknown one', function 
     expect(Artisan::call('cms:open-legal-documents', ['--site' => 2]))->toBe(0)
         ->and(array_sum(olsRows(1)))->toBe(0)
         ->and(olsKinds(2))->toBe(OLS_KINDS)
-        ->and(Artisan::call('cms:open-legal-documents', ['--site' => 99]))->toBe(1);
+        ->and(array_map(fn (int|string $id): int => Artisan::call('cms:open-legal-documents', ['--site' => $id]), [99, '1.9', '1e0', 'abc', '']))->toBe([2, 2, 2, 2, 2])
+        ->and(array_sum(olsRows(1)))->toBe(0);
+});
+
+it('writes nothing when another run opened the section while this one waited for the category lock', function (): void {
+    olsSwitch(1);
+    $category = app(Tenancy::class)->enter(1, fn (): int => Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0])->id);
+    $before = olsRows(1);
+
+    $opened = false;
+    DB::listen(function ($query) use (&$opened, $category): void {
+        if (! $opened && str_contains($query->sql, 'pg_advisory_xact_lock')) {
+            $opened = true;
+            DB::connection('pgsql_admin')->table('content_sections')->insert([
+                'site_id' => 1, 'key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category,
+                'permission_prefix' => 'entries', 'sort_order' => 5, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+    });
+
+    expect(olsOpen(1))->toBeFalse()
+        ->and($opened)->toBeTrue()
+        ->and(olsRows(1))->toBe([...$before, 'content_sections' => 1]);
+});
+
+it('waits for a website that has no language yet', function (): void {
+    olsSwitch(1);
+    DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->delete();
+
+    expect(olsOpen(1))->toBeFalse()->and(array_sum(olsRows(1)))->toBe(0);
+});
+
+it('leaves an address that a redirect sends on, or that a page not yet published is written for', function (): void {
+    olsSwitch(1);
+    app(Tenancy::class)->enter(1, function (): void {
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/van-ban', 'to_path' => '/gioi-thieu', 'status_code' => 301]);
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Thông báo', 'slug' => 'thong-bao', 'status' => 'draft']);
+    });
+
+    expect(olsOpen(1))->toBeTrue();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $paths = SiteRoute::query()->whereNotNull('taxonomy_id')->pluck('path')->all();
+
+        expect($paths)->toContain('/van-ban-2', '/thong-bao-2', '/luat')->not->toContain('/van-ban', '/thong-bao');
+    });
 });

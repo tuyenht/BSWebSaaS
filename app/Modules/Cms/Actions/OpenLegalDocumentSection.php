@@ -8,6 +8,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Actions\Taxonomies\Concerns\EditsTaxonomyTree;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -28,7 +30,10 @@ use Illuminate\Support\Facades\DB;
  * Everything is written once, when the section is created. A website that has the section is left as
  * it is: a category delete leaves no trace, so kinds that staff deleted or renamed cannot be told
  * from kinds never made, and they must not come back. A category already at the section's address is
- * never taken over; the new ones get the next free address.
+ * never taken over, and with nobody there to choose, neither is one that a redirect sends on or that
+ * a page not yet published is written for; the new ones get the next free address.
+ *
+ * The new categories have public pages at once, in the sitemap too.
  *
  * A system action with nobody to ask (no permission check). Runs inside the tenant context.
  */
@@ -43,7 +48,7 @@ final readonly class OpenLegalDocumentSection
     /** The language a name is taken from when the website's language has none. */
     private const string SOURCE_LOCALE = 'vi';
 
-    private const string NAME_KEY = 'legal_documents.section_name';
+    private const string NAME_KEY = 'section.legal_documents';
 
     /** The ready-made kinds, in the order they are listed: legal_documents.kind.{kind}. */
     private const array KINDS = [
@@ -64,7 +69,8 @@ final readonly class OpenLegalDocumentSection
     /** Whether handle() would write something for the current website. Reads only. */
     public function needed(): bool
     {
-        return $this->section->enabled() && ! $this->sections->exists(LegalDocumentSection::KEY);
+        // a website still being set up has no language yet, so nothing to name a category in
+        return $this->section->enabled() && $this->siteLocales->enabled() !== [] && ! $this->sections->exists(LegalDocumentSection::KEY);
     }
 
     /**
@@ -116,9 +122,11 @@ final readonly class OpenLegalDocumentSection
             $name = $this->name($nameKey, $locale);
             $names[$locale] = $name;
             // A name that cannot be read into Latin letters correctly (kanji) takes its address from the Vietnamese one.
-            if (Slugger::needsManualInput($name, $locale)) {
-                $slugs[$locale] = $this->freeSlugFrom($this->name($nameKey, self::SOURCE_LOCALE), $locale, $taxonomy->id);
-            }
+            $from = Slugger::needsManualInput($name, $locale) ? $this->name($nameKey, self::SOURCE_LOCALE) : $name;
+            $slugs[$locale] = $this->freeSlugFrom($from, $locale, $taxonomy->id, static fn (string $slug): array => [
+                ...Slugger::takenAmong(Redirect::query()->where('locale', $locale), 'from_path', $slug, '/'),
+                ...Slugger::takenAmong(EntryTranslation::query()->where('locale', $locale), 'slug', $slug),
+            ]);
         }
         $this->saveTranslations($taxonomy, $this->translations(new TaxonomyData($names, $slugs), [], $enabled, $taxonomy->id), $this->routes);
 

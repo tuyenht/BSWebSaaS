@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Console;
 
 use App\Modules\Cms\Actions\OpenLegalDocumentSection;
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +13,9 @@ use Throwable;
 
 /**
  * Creates the «Văn bản» section and its ready-made kinds (OpenLegalDocumentSection) on every website
- * whose plan includes it and that does not have it yet. Safe to re-run; not scheduled.
+ * whose plan includes it and that does not have it yet. Safe to re-run. Not scheduled, and to be run
+ * only once the section's admin screens and its public pages are live: the section appears in the admin
+ * menu and its categories on the website the moment they are created.
  *
  * One website at a time, each in its own tenant transaction, so a website that fails is rolled back
  * whole, logged and skipped; the others are still done and the command then exits non-zero.
@@ -35,12 +36,14 @@ final class OpenLegalDocumentSections extends Command
         $only = $this->option('site');
 
         if ($only !== null) {
-            $only = Cast::int($only);
+            // a mistyped id must never open the section on another website
+            $raw = (string) $only; // an int when called from code (Artisan::call)
+            $only = ctype_digit($raw) ? (int) $raw : 0;
             // sites is platform-wide (D6)
-            if (! DB::table('sites')->where('id', $only)->exists()) {
-                $this->error('No website with this id.');
+            if ($only === 0 || ! DB::table('sites')->where('id', $only)->exists()) {
+                $this->error("No website with the id {$raw}.");
 
-                return self::FAILURE;
+                return self::INVALID;
             }
         }
 
