@@ -376,3 +376,60 @@ it('keeps the product editor\'s AI open on a plan with no AI words while a lot p
     TextTranslationAgent::assertPromptedTimes(1);
     expect(apwLotLeft($lot))->toBe(0)->and(apwBook()['used'])->toBe($words);
 });
+
+it('says after a charge what the ledger keeps, the allowance paying before the lots, without reading again', function (int $limit, int $used, int $fromLots, int $lot, int $charge): void {
+    aiWordsPlan($limit);
+    apwMonth($used, $fromLots);
+    apwLot($lot);
+
+    app(Tenancy::class)->enter(1, function () use ($charge): void {
+        $quota = app(AiWordQuota::class);
+        $before = $quota->state();
+        $gateway = app(AiGateway::class);
+        $slot = $gateway->acquire(AiTask::Translate, 1, 'apw-charge');
+        expect($slot)->not->toBeNull()
+            ->and($gateway->reserve($slot, $charge, $before['limit']))->toBeTrue();
+        $slot->begin();
+        $now = $gateway->settle($slot, 'ok', $charge);
+        $slot->release();
+
+        expect($now)->toBe($before['used'] + $charge);
+        $said = null;
+        expect(countQueries(function () use (&$said, $before, $now): void {
+            $said = AiWordQuota::charged($before, (int) $now);
+        }))->toBe(0)
+            ->and($said)->toBe($quota->state())
+            ->and($said['left'])->toBe($before['left'] - $charge);
+    });
+})->with([
+    'the allowance pays all' => [100, 40, 0, 500, 30],
+    'split between the allowance and the lot' => [100, 90, 0, 500, 30],
+    'the lot pays all' => [100, 100, 0, 500, 30],
+    'the lot to its last word' => [100, 100, 0, 30, 30],
+    'the allowance was raised after a lot paid' => [300, 250, 150, 350, 250],
+    'the allowance was lowered under what it paid' => [100, 150, 0, 500, 30],
+    'a plan with no AI words' => [0, 470, 470, 30, 10],
+]);
+
+it('marks the words as few at a fifth of what the month had, the paid ones counted', function (int $limit, int $used, int $fromLots, int $lot, bool $low): void {
+    aiWordsPlan($limit);
+    apwMonth($used, $fromLots);
+    if ($lot > 0) {
+        apwLot($lot);
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($low): void {
+        apwEnglish();
+        $product = Product::query()->create(['status' => 'draft', 'price' => 1250000, 'stock' => 12, 'sku' => 'AV-LOW']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Mũi khoan hợp kim', 'slug' => 'mui-khoan-low', 'summary' => 'Khoan thép nhanh']);
+
+        expect(Livewire::actingAs($this->member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'vi'])->get('aiBar')['low'])->toBe($low);
+    });
+})->with([
+    'no lot, a fifth left' => [100, 80, 0, 0, true],
+    'no lot, more than a fifth left' => [100, 79, 0, 0, false],
+    'the allowance spent, a full lot' => [100, 100, 0, 500, false],
+    'the allowance spent, the lot nearly spent' => [100, 550, 450, 50, true],
+    'a plan with no AI words, a full lot' => [0, 0, 0, 500, false],
+    'a plan with no AI words, the lot nearly spent' => [0, 497, 497, 3, true],
+]);

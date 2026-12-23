@@ -52,7 +52,8 @@ use Throwable;
  * ones other than its default, and refuses while the form holds unsaved changes (AI translates the
  * SAVED source). Without the provider's key the button is drawn disabled with the reason and the
  * endpoints refuse. An editor that draws the plan's lock (aiLockable(): the product editor, board 09)
- * shows «Dịch — đang khóa» while its plan gives no AI words, and its endpoints refuse then too. Used by
+ * shows «Dịch — đang khóa» while its plan gives no AI words and no paid lot is live, and its endpoints
+ * refuse then too. Used by
  * the content editor (Entries\Editor) and the product editor (Catalog\Editor), whose properties
  * (`ulid`, `locale`, `multiLocale`) and hooks below it reads.
  *
@@ -367,7 +368,8 @@ trait TranslatesWithAi
                 'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
                 'left' => $left,
             ])),
-            'low' => $state['left'] <= 0 || $state['limit'] >= $state['left'] * 5,
+            // few: a fifth or less of what the month had, the paid words counted
+            'low' => $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5,
         ];
     }
 
@@ -419,6 +421,6 @@ trait TranslatesWithAi
     /** Read the language bar (and the AI button) again after a version was written. */
     abstract private function aiRefreshBar(): void;
 
-    /** Whether the editor draws the plan's lock while its plan gives no AI words (board 09). */
+    /** Whether the editor draws the plan's lock while its plan gives no AI words and no paid lot is live (board 09). */
     abstract private function aiLockable(): bool;
 }

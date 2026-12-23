@@ -432,8 +432,7 @@ final readonly class AiTranslationRun
         $key = $item->markKey(app(CurrentSite::class)->id(), $to);
         DB::afterCommit(static fn () => self::putMark($key, $from, $lines));
 
-        // read after the charge: the allowance or the paid words may have paid it
-        $remaining = $this->quota->state($slot->hold()?->period)['left'];
+        $remaining = AiWordQuota::charged($state, $charged)['left'];
 
         return [
             'ok' => true,

@@ -2890,7 +2890,7 @@ final class Editor extends Component
         $this->readLangBar($this->checked ??= $this->resolveOrFail(Cast::string($this->ulid)));
     }
 
-    /** Board 09 draws «Dịch — đang khóa» while the plan gives no AI words. */
+    /** Board 09 draws «Dịch — đang khóa» while the plan gives no AI words and no paid lot is live. */
     private function aiLockable(): bool
     {
         return true;

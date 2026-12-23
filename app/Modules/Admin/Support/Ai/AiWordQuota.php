@@ -81,6 +81,30 @@ final readonly class AiWordQuota
     }
 
     /**
+     * $state once the ledger answered that the month's use is now $used: the allowance pays first, then
+     * the lots, as the ledger does. Computed, never read again: a paid call's answer must not depend on
+     * one more query.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state  read before the call
+     * @return array{used: int, limit: int, left: int, from_lots: int, lots_left: int}
+     */
+    public static function charged(array $state, int $used): array
+    {
+        $room = max(0, $state['limit'] - ($state['used'] - $state['from_lots']));
+        $byLots = min($state['lots_left'], max(0, $used - $state['used'] - $room));
+        $fromLots = $state['from_lots'] + $byLots;
+        $lotsLeft = $state['lots_left'] - $byLots;
+
+        return [
+            'used' => $used,
+            'limit' => $state['limit'],
+            'left' => max(0, $state['limit'] - ($used - $fromLots)) + $lotsLeft,
+            'from_lots' => $fromLots,
+            'lots_left' => $lotsLeft,
+        ];
+    }
+
+    /**
      * Count $words against this month, only while the month's total stays within $limit: the new total,
      * or null when it would go past (nothing is counted then). $period names the month (period(), read
      * once by a caller that later refunds, so a call crossing the month's midnight charges and refunds

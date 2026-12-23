@@ -152,8 +152,7 @@ final readonly class AiSeoRun
             $slot->unsettled();
             $slot->release();
         });
-        // read after the charge: the allowance or the paid words may have paid it
-        $state = $this->quota->state($slot->hold()?->period);
+        $state = AiWordQuota::charged($state, $used);
 
         return ['pair' => $pair, 'failed' => false, 'words' => $words, 'state' => $state,
             'message' => Cast::string(__('entries.seo_ai.done', ['words' => self::number($words), 'left' => self::number($state['left'])]))];

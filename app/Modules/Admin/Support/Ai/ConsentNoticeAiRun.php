@@ -134,8 +134,7 @@ final readonly class ConsentNoticeAiRun
             $slot->release();
         });
 
-        // read after the charge: the allowance or the paid words may have paid it
-        return ['texts' => $out, 'failed' => false, 'left' => $this->quota->state($slot->hold()?->period)['left'], 'message' => ''];
+        return ['texts' => $out, 'failed' => false, 'left' => AiWordQuota::charged($state, $used)['left'], 'message' => ''];
     }
 
     /** Records a call that charged nothing, its hold going with it; best effort, as AiSeoRun's. */
