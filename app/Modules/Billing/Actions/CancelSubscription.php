@@ -26,8 +26,8 @@ use Throwable;
  * A website's running plan set to stop when its paid period ends («Huỷ gia hạn»), or set to go on again:
  * the customer (who may pay for the website: CustomerBilling `pay`) or staff (platform.billing.manage),
  * never in a support session. The customer: an active plan only, and not set to stop while its commitment
- * runs past this period (committed), as SchedulePlanChange refuses a smaller plan: the price it pays was
- * given for the whole commitment. Staff: whatever the commitment, and a past due plan too (its period
+ * runs past this period (committed), as SchedulePlanChange refuses a smaller plan: the commitment holds
+ * whatever the plan pays now, a move up at full price included. Staff: whatever the commitment, and a past due plan too (its period
  * over and unpaid), set to stop only, which the next period roll ends (RollPeriod) without waiting for the
  * day the plan would end unpaid: a day promised is taken back in the same UPDATE. Setting a past due plan to
  * go on is refused (plan_past_due): it goes on only once the renewal for the period it owes is paid.

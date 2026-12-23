@@ -571,7 +571,7 @@ it('names on every renewal pass a plan that runs past due with no day promised, 
     }
 })->with([OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
 
-it('goes on with the renewal pass, and says so, when a plan with nothing to pay cannot be read while it is named', function (): void {
+it('counts a plan with nothing to pay as failed, and ends the renewal pass with its totals, when it cannot be read while it is named', function (): void {
     $sub = ureRunning();
     ureAge($sub, '5 days 1 minute');
     ureRenewsForNothing($sub);
