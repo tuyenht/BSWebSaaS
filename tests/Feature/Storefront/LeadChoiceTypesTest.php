@@ -100,7 +100,7 @@ it('refuses an answer that does not fit its type, saying what is wrong, and keep
     'no slot' => [['slot' => ''], 'slot', 'Vui lòng chọn Khung giờ.'],
     'no day' => [['day' => ''], 'day', 'Vui lòng điền Ngày hẹn.'],
     'more picks than the form allows' => [['need' => ['sang', 'chieu', 'toi']], 'need', 'Bạn chỉ được chọn tối đa 2 mục.'],
-    'one pick twice' => [['need' => ['sang', 'sang']], 'need.1', 'Lựa chọn không hợp lệ, vui lòng chọn lại.'],
+    'one pick twice' => [['need' => ['sang', 'sang']], 'need.0', 'Lựa chọn không hợp lệ, vui lòng chọn lại.'],
     'a pick the form does not offer' => [['need' => ['dem']], 'need.0', 'Lựa chọn không hợp lệ, vui lòng chọn lại.'],
     'one word for several picks' => [['need' => 'sang'], 'need', 'Lựa chọn không hợp lệ, vui lòng chọn lại.'],
 ]);

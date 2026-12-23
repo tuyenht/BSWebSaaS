@@ -999,3 +999,12 @@ it('takes a person\'s name in any script, and refuses markup, addresses, digits 
     'Japanese with an ideographic variation selector' => ["葛\u{E0100}城 太郎", true],
     'traditional Mongolian with the vowel separator' => ["ᠨᠠᠷ\u{180E}ᠠ ᠪᠠᠶᠠᠷ", true],
 ]);
+
+it('fills step 1 in again after a refusal with its own fields only, each cut to a bounded length', function (): void {
+    suStart('khong-phai-email', ['name' => str_repeat('ễ', 5000), 'x' => str_repeat('a', 5000)])->assertSessionHasErrors(['name', 'email']);
+
+    $old = app('session')->driver()->get('_old_input');
+    expect($old)->not->toHaveKeys(['x', 'password'])
+        ->and(mb_strlen($old['name']))->toBe(508)
+        ->and($old['email'])->toBe('khong-phai-email');
+});
