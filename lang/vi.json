@@ -4623,7 +4623,7 @@
     "entries.err_status_forbidden": "Bạn không có quyền đổi trạng thái nội dung này.",
     "entries.err_schedule_in_past": "Lên lịch cần một thời điểm trong tương lai.",
     "entries.err_create_forbidden": "Bạn không có quyền tạo nội dung.",
-    "entries.err_pages_full": "Gói hiện tại cho tối đa :max trang riêng, tính cả Thùng rác (không tính Trang chủ, trang Liên hệ và trang pháp lý) — đã dùng hết. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói để thêm trang.",
+    "entries.err_pages_full": "Gói hiện tại cho tối đa :max trang riêng, tính cả Thùng rác (không tính Trang chủ, trang Liên hệ và :legal trang pháp lý đầu tiên) — đã dùng hết. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói để thêm trang.",
     "entries.err_pages_busy": "Có người khác đang thêm trang cùng lúc nên chưa lưu được. Vui lòng thử lại sau ít giây.",
     "entries.err_cap_full": "Gói hiện tại cho tối đa :max trang và bài viết, tính cả Thùng rác — đã dùng hết. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói để viết thêm.",
     "entries.err_publish_forbidden": "Bạn không có quyền đăng hoặc gửi duyệt nội dung này.",

@@ -261,7 +261,7 @@ it('lets exactly one of two racing copies take the last page the plan holds, and
         ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);
 
     // once the first has committed both count the plan's number and are refused in plain words
-    $full = __('entries.err_pages_full', ['max' => TCL_CAP]);
+    $full = __('entries.err_pages_full', ['max' => TCL_CAP, 'legal' => PageCap::LEGAL_FREE]);
     expect(tclOnApp($copy))->toBe($full)
         ->and(tclOnApp($convert))->toBe($full)
         ->and(tclHeld('entries'))->toBe(TCL_CAP + 1);

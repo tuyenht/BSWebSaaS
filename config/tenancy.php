@@ -130,7 +130,8 @@ return [
     // the environment. It is turned on only after a release has run `billing:keep-existing-features
     // --key=module.catalog --key=site.pages_max`, so nobody loses what they used before the keys existed,
     // and `site:link-contact-page` has run for every website whose linked contact page was deleted for good:
-    // the one made again (published, at /lien-he) counts as a page of its own until then.
+    // the one made again (published, at /lien-he) counts as a page of its own until then. A content pack's
+    // dry run does not ask the plan: over it, the load itself is refused and rolled back.
     'writes_by_plan' => false,
 
     'custom_domains' => [

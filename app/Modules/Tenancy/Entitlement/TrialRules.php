@@ -223,10 +223,11 @@ final readonly class TrialRules
     /**
      * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS, FORM_LEADS) on the current website. Call it in
      * the transaction that writes the row, before the write. A website without a cap (every plan but the
-     * trial) costs one query and waits for nobody. A capped one takes the cap's lock for the website,
-     * held to the end of the transaction, so two saves cannot both take the last place, then counts the
-     * rows it holds: $count is given the cap and need not count past it. Take the lock before any other
-     * lock the write takes (the page tree's, PageRules::lock).
+     * trial) costs one query and waits for nobody here; a plan with a number of pages takes the lock of
+     * ENTRIES for each new page (Cms's PageCap). A capped one takes the cap's lock for the website, held to
+     * the end of the transaction, so two saves cannot both take the last place, then counts the rows it
+     * holds: $count is given the cap and need not count past it. Take the lock before any other lock the
+     * write takes (the page tree's, PageRules::lock).
      *
      * @param  Closure(int): int  $count
      */

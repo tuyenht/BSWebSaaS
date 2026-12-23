@@ -186,7 +186,7 @@ function plwRefusal(Closure $run): ?string
 
 function plwPagesFull(int $max = PLW_PAGES): string
 {
-    return __('entries.err_pages_full', ['max' => $max]);
+    return __('entries.err_pages_full', ['max' => $max, 'legal' => PageCap::LEGAL_FREE]);
 }
 
 describe('the switch', function (): void {
@@ -527,6 +527,29 @@ describe('the number of pages', function (): void {
             $other = plwPage();
             $at($other, 'en');
             expect(app(PageCap::class)->refusal())->toBe(plwPagesFull());
+        });
+    });
+
+    it('leaves out a set number of legal texts, and counts the ones past it like other pages', function (): void {
+        $member = plwMember();
+        plwIn(1, function () use ($member): void {
+            $legal = array_map(fn (): Entry => plwPage(PageKind::Legal), range(1, PageCap::LEGAL_FREE));
+            foreach (range(1, PLW_PAGES - 1) as $n) {
+                plwPage();
+            }
+            $cap = app(PageCap::class);
+            // one place left: a legal text past the free ones takes it like any page
+            expect($cap->refusal())->toBeNull()->and($cap->refusal(PageKind::Legal))->toBeNull();
+            $legal[] = plwPage(PageKind::Legal);
+            expect($cap->refusal())->toBe(plwPagesFull())->and($cap->refusal(PageKind::Legal))->toBe(plwPagesFull());
+            Livewire::actingAs($member)->test(EntryEditor::class)->set('title', 'Điều khoản')->set('pageKind', 'legal')->call('save')
+                ->assertHasErrors('workflow')->assertSee(plwPagesFull());
+
+            // one that counts already keeps its place as another kind; a free one would need a place of its own
+            expect($cap->refusalOfKind($legal[0], null))->toBeNull();
+            $legal[10]->forceDelete();
+            plwPage();
+            expect($cap->refusalOfKind($legal[0], null))->toBe(plwPagesFull())->and($cap->refusal(PageKind::Legal))->toBe(plwPagesFull());
         });
     });
 

@@ -24,7 +24,8 @@ final readonly class EntryCap
 
     /**
      * Why one more entry of $type (a page: of kind $kind) may not be written (the cap reached, or for a page the
-     * plan's number of pages, PageCap), or null when it fits. Takes the cap's lock on a capped website (TrialRules::hasRoom()).
+     * plan's number of pages, PageCap), or null when it fits. Takes the cap's lock on a capped website
+     * (TrialRules::hasRoom()), and for a page on one whose plan has a number of pages.
      */
     public function refusal(string $type, ?PageKind $kind = null): ?string
     {

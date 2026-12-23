@@ -4623,7 +4623,7 @@
     "entries.err_status_forbidden": "You don't have permission to change the status of this content.",
     "entries.err_schedule_in_past": "A schedule needs a time in the future.",
     "entries.err_create_forbidden": "You don't have permission to create content.",
-    "entries.err_pages_full": "Your plan allows up to :max pages of your own, Trash included (the home page, the contact page and legal pages do not count) — all used. Delete some for good from the Trash, or upgrade your plan to add more.",
+    "entries.err_pages_full": "Your plan allows up to :max pages of your own, Trash included (the home page, the contact page and the first :legal legal pages do not count) — all used. Delete some for good from the Trash, or upgrade your plan to add more.",
     "entries.err_pages_busy": "Someone else is adding a page right now, so nothing was saved. Please try again in a few seconds.",
     "entries.err_cap_full": "Your plan allows up to :max pages and posts, Trash included — all used. Delete some for good from the Trash, or upgrade your plan to add more.",
     "entries.err_publish_forbidden": "You don't have permission to publish this content or submit it for review.",
