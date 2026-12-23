@@ -6,9 +6,12 @@ namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\SitemapRoutes;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -27,6 +30,9 @@ use Symfony\Component\HttpFoundation\Response;
  * Query Budget, but N+1 is still avoided: one query per file, the checks being correlated
  * subqueries rather than id lists loaded into PHP.
  *
+ * A long file (`cms.sitemap.keep_from`) is kept a few minutes, so a client asking again and again reads the
+ * kept copy; an address with a query string is sent to the plain one, which the edge can keep.
+ *
  * A site whose search settings hide it from Google, or turn the sitemap off, has none: every
  * sitemap address answers 404 (SiteSeo, read without a new query).
  */
@@ -44,11 +50,15 @@ final readonly class SitemapController
         private SitemapRoutes $routes,
         private SiteSeo $seo,
         private MediaUrlResolver $media,
+        private CurrentSite $site,
     ) {}
 
     public function __invoke(Request $request): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request)) !== null) {
+            return $whole;
+        }
         $max = $this->routes->maxUrls();
         $plan = $this->routes->cachedPlan();
 
@@ -82,6 +92,9 @@ final readonly class SitemapController
     public function page(Request $request, string $page): Response
     {
         abort_unless($this->seo->sitemapOn(), 404);
+        if (($whole = $this->plainAddress($request) ?? $this->kept($request)) !== null) {
+            return $whole;
+        }
         $plan = $this->routes->plan();
         $n = (int) $page;
 
@@ -116,7 +129,32 @@ final readonly class SitemapController
             $xml .= '</url>';
         }
 
-        return $this->xml($xml.'</urlset>');
+        $xml .= '</urlset>';
+        if (count($routes) >= Cast::int(config('cms.sitemap.keep_from'), 1000)) {
+            Cache::put($this->keepKey($request), gzencode($xml, 6), Cast::int(config('cms.sitemap.keep_seconds'), 300));
+        }
+
+        return $this->xml($xml);
+    }
+
+    /** A sitemap has one address: with a query string, which no edge keeps, it answers with that address. */
+    private function plainAddress(Request $request): ?Response
+    {
+        return ($request->getQueryString() ?? '') === '' ? null : redirect()->to($request->url(), 301);
+    }
+
+    /** The file as it was built within `cms.sitemap.keep_seconds`, when it was long enough to keep. */
+    private function kept(Request $request): ?Response
+    {
+        $kept = Cache::get($this->keepKey($request));
+        $xml = is_string($kept) ? @gzdecode($kept) : false;
+
+        return is_string($xml) ? $this->xml($xml) : null;
+    }
+
+    private function keepKey(Request $request): string
+    {
+        return 'sitemap-file:'.$this->site->id().':'.sha1($request->url());
     }
 
     private function base(Request $request): string

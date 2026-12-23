@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\Consent\ConsentRecord;
@@ -37,7 +39,9 @@ use Symfony\Component\HttpFoundation\Response;
  *    granted), any earlier notice of that language, so a page opened before a newer notice can
  *    still take consent back. The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
- *    within DEDUPE_SECONDS stores nothing; any other is one new row, counted in the website's daily
+ *    within DEDUPE_SECONDS stores nothing; any other is one new row (at most
+ *    `storefront.consent_rows_per_site_per_hour` a website an hour: past it 429, except a withdrawal by a
+ *    visitor who has a record), counted in the website's daily
  *    tally (ConsentChoiceTally) in the same transaction.
  * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
  * resolves to no website and answers 404 (SetCurrentSite) before this runs.
@@ -47,13 +51,11 @@ final readonly class RecordConsent
     /** Where the website's script sends a choice. */
     public const string PATH = '/_consent';
 
-    /** Choices one address may send to one website in DECAY_SECONDS (mobile carriers put many visitors behind one address). */
+    /** Choices one visitor may send to one website a minute (VisitorLimit; mobile carriers put many visitors behind one address). */
     public const int MAX_ATTEMPTS = 30;
 
-    /** Choices one address may send across every website in DECAY_SECONDS (one host header per website is free to pick). */
+    /** Choices one known address may send across every website a minute (one host header per website is free to pick). */
     public const int MAX_ATTEMPTS_PER_ADDRESS = 90;
-
-    private const int DECAY_SECONDS = 60;
 
     /** Longest body read: the fields above with room to spare. */
     public const int MAX_BODY = 1024;
@@ -68,18 +70,9 @@ final readonly class RecordConsent
     /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
     public function __invoke(Request $request, CurrentSite $site, ConsentNotices $notices, ConsentChoiceTally $tally): Response
     {
-        $address = $request->ip() ?? 'unknown';
-        $throttles = [
-            'consent-ip:'.$address => self::MAX_ATTEMPTS_PER_ADDRESS,
-            'consent:'.$site->id().':'.$address => self::MAX_ATTEMPTS,
-        ];
-        foreach ($throttles as $key => $max) {
-            if (RateLimiter::tooManyAttempts($key, $max)) {
-                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
-            }
-        }
-        foreach (array_keys($throttles) as $key) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
+        if (VisitorLimit::waitEverywhere($request, 'consent-ip:', self::MAX_ATTEMPTS_PER_ADDRESS) > 0
+            || VisitorLimit::wait($request, 'consent:'.$site->id().':', self::MAX_ATTEMPTS) > 0) {
+            return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
         }
 
         $fetchSite = $request->headers->get('Sec-Fetch-Site');
@@ -101,6 +94,9 @@ final readonly class RecordConsent
         // one visitor's choices are taken one at a time, so two equal requests sent together store once
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
+            if (! $this->mayStore($site->id(), $choice)) {
+                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
+            }
             $record = ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],
                 'notice_id' => $notice->id,
@@ -169,6 +165,18 @@ final readonly class RecordConsent
 
         /** @var array{analytics: bool, ads: bool, functional: bool} $canonical */
         return ['visitor_key' => $key, 'locale' => $locale, 'version' => $version, 'choices' => $canonical, 'gpc' => $gpc, 'source' => $source];
+    }
+
+    /**
+     * Whether the website takes one more record this hour. A visitor who has a record may always take their
+     * consent back: past the ceiling they can grant nothing again, so that is one row each.
+     *
+     * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
+     */
+    private function mayStore(int $siteId, array $choice): bool
+    {
+        return RateLimiter::hit('consent-rows:'.$siteId, 3600) <= Cast::int(config('storefront.consent_rows_per_site_per_hour'))
+            || (! in_array(true, $choice['choices'], true) && ConsentRecord::query()->where('visitor_key', $choice['visitor_key'])->exists());
     }
 
     /**
