@@ -86,6 +86,7 @@ final class EdgeCachePurges
         private readonly CurrentSite $current,
         private readonly EdgeCache $edge,
         private readonly EdgeCachePause $pause,
+        private readonly EdgePurgeLine $line,
     ) {}
 
     /**
@@ -143,7 +144,7 @@ final class EdgeCachePurges
 
         DB::afterCommit(function () use ($siteId): void {
             unset($this->marked[$siteId]);
-            PurgeSiteEdgeCache::dispatch($siteId);
+            $this->line->queue($siteId);
         });
     }
 

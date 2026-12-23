@@ -15,6 +15,10 @@ use Illuminate\Queue\InteractsWithQueue;
  * Cloudflare call for up to 100 names (EdgeHostBatches fills them). Queued by `storefront:purge-edge`
  * and by a change to a plan's grants. Only names inside the platform's zone go; a refusal is pursued
  * as RetriesHostPurge says.
+ *
+ * It shares the pace of the purge line (EdgePurgePace) and leaves some of it unused, so a sweep over
+ * every website never holds back the purges of the sites' own edits. Without a token it queues
+ * itself again for later instead of using up a try.
  */
 final class PurgeEdgeHosts implements ShouldQueue
 {
@@ -23,11 +27,32 @@ final class PurgeEdgeHosts implements ShouldQueue
     use Queueable;
     use RetriesHostPurge;
 
+    /** Tokens a sweep leaves for the purge line. */
+    private const int LEAVE = 5;
+
+    /** Tries made before this job was queued again to wait for the pace (a default, so jobs queued earlier still load). */
+    public int $earlierTries = 0;
+
     /** @param list<string> $hosts */
     public function __construct(public readonly array $hosts) {}
 
-    public function handle(EdgeCache $edge): void
+    public function handle(EdgeCache $edge, EdgePurgePace $pace): void
     {
-        $this->purgeOrRetry($edge, PurgeSiteEdgeCache::inZone($this->hosts));
+        $hosts = PurgeSiteEdgeCache::inZone($this->hosts);
+        if ($hosts === []) {
+            return;
+        }
+
+        $wait = $pace->take(1, self::LEAVE);
+        // a synchronous queue cannot hold a job back, so there the call goes now
+        if ($wait > 0 && $this->job?->getConnectionName() !== 'sync') {
+            $again = new self($this->hosts);
+            $again->earlierTries = $this->earlierTries + $this->attempts() - 1;
+            dispatch($again->delay((int) ceil($wait / 1000)));
+
+            return;
+        }
+
+        $this->purgeOrRetry($edge, $hosts);
     }
 }

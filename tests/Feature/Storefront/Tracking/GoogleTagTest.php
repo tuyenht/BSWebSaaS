@@ -5,7 +5,7 @@ use App\Modules\Admin\Support\Settings\ResetSettingsSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\PreviewMode;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -394,7 +394,7 @@ it('prints only a well-formed id, even from a hand-edited row', function (): voi
 
 it('purges the website’s pages from the edge when a tool is saved', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]);
     $admin = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
@@ -402,7 +402,7 @@ it('purges the website’s pages from the edge when a tool is saved', function (
         app(SiteIntegrations::class)->save('ga4', true, 'G-AAAA1111');
     });
 
-    expect(Bus::dispatched(PurgeSiteEdgeCache::class)->map->siteId->values()->all())->toBe([1]);
+    expect(edgeLineSites())->toBe([1]);
 });
 
 it('skips the read of tools for a website whose tracking setting was never saved', function (): void {

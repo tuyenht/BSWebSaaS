@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * at the edge, settling for the homes would leave every other page stale until it expires. After
  * the last try the refusal is logged as an error and reported (EdgePurgeRefused), naming the hosts still stale.
  *
- * For a job that uses InteractsWithQueue.
+ * For a job that uses InteractsWithQueue and counts `$earlierTries`.
  */
 trait RetriesHostPurge
 {
@@ -35,7 +35,7 @@ trait RetriesHostPurge
 
         $edge->purgeUrls(array_map(static fn (string $host): string => 'https://'.$host.'/', $hosts));
 
-        $attempt = $this->attempts();
+        $attempt = $this->earlierTries + $this->attempts();
         if ($attempt < $this->tries) {
             // a little spread, so refused batches do not all come back in the same second
             $this->release(self::RETRY_STEP * $attempt + random_int(0, intdiv(self::RETRY_STEP, 2)));

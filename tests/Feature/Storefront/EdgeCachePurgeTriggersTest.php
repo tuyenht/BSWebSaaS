@@ -2,9 +2,10 @@
 
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeHosts;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\CheckDomain;
@@ -40,7 +41,7 @@ beforeEach(function (): void {
     Cache::flush();
     Notification::fake();
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class, PurgePlanEdgeCache::class, PurgeEdgeHosts::class]);
+    Bus::fake([PurgeEdgeLine::class, PurgePlanEdgeCache::class, PurgeEdgeHosts::class]);
     // site 1's own domain, live with HTTPS on, in both spellings; the one without www runs
     DB::connection('pgsql_admin')->table('domains')->insert([
         ['site_id' => 1, 'hostname' => 'congty-an.vn', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()],
@@ -48,15 +49,17 @@ beforeEach(function (): void {
     ]);
 });
 
-/** @return list<array{0: int, 1: list<string>}> each queued site purge: the site, the hosts it no longer has */
+/**
+ * What waits in the purge line, a website per row with the hosts that wait beside it (the changes
+ * here that name hosts change one website).
+ *
+ * @return list<array{0: int, 1: list<string>}>
+ */
 function sitePurgesQueued(): array
 {
-    return Bus::dispatched(PurgeSiteEdgeCache::class)->map(function (PurgeSiteEdgeCache $job): array {
-        $also = $job->alsoHosts;
-        sort($also);
+    $hosts = array_values(EdgePurgeLine::split(edgeLineMembers())['hosts']);
 
-        return [$job->siteId, $also];
-    })->values()->all();
+    return array_map(fn (int $site): array => [$site, $hosts], edgeLineSites());
 }
 
 it('purges the site once a change to where its pages answer commits, never before', function (Closure $change, array $gone): void {
@@ -135,8 +138,9 @@ it('purges every website of a customer moved to another plan, after the move com
     app(ChangeCustomerPlan::class)->handle($customer->refresh(), $plan, 'Khách nâng gói');
     expect(sitePurgesQueued())->toBe([[1, []], [2, []]]);
 
+    forgetEdgePurgeLine();
     app(ChangeCustomerPlan::class)->handle($customer, $plan, 'Bấm lại lần nữa'); // already on it
-    expect(sitePurgesQueued())->toBe([[1, []], [2, []]]);
+    expect(sitePurgesQueued())->toBe([]);
 });
 
 it('purges every website on a plan whose grants change, 30 host names a call, and none on another plan', function (): void {

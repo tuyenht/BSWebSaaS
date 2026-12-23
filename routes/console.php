@@ -233,3 +233,8 @@ Schedule::command('monitoring:worker-quota')->hourly()->withoutOverlapping(10);
 Schedule::command('monitoring:heartbeat')
     ->everyFiveMinutes()
     ->when(fn (): bool => filled(config('monitoring.heartbeat_url')));
+
+// Website purges wait in one line for the edge cache (EdgePurgeLine). A worker killed mid-job or a
+// job that never ran leaves them there: queue one when something waits, and say so when it has
+// waited too long.
+Schedule::command('storefront:purge-edge-waiting')->everyMinute()->withoutOverlapping(5);

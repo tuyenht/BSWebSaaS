@@ -13,15 +13,17 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\EdgePurgeRefused;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
-use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -399,71 +401,62 @@ it('leaves a route\'s own edge rules uncut by the midnight or the zone', functio
     expect($this->get('/_edge-probe-late')->headers->get('Cache-Control'))->toBe('max-age=0, public, s-maxage=600, stale-while-revalidate=3');
 });
 
-it('purges the homes at once when the edge refuses a host purge, then tries the hosts again later, a minute more each time', function (): void {
+it('purges the homes once when the edge refuses a host purge, and keeps the website waiting, a minute more each time', function (): void {
     $edge = edgeCacheRecorder(hostsAccepted: false);
+    Bus::fake([PurgeEdgeLine::class]);
     Log::spy();
+    app(EdgePurgeLine::class)->add(1);
 
-    $first = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $first->handle($edge, app(SiteDirectory::class));
-    $first->assertReleased();
-    expect($first->job->releaseDelay)->toBeGreaterThanOrEqual(60)->toBeLessThanOrEqual(90);
+    runEdgeLine();
+    Bus::assertDispatched(PurgeEdgeLine::class, fn (PurgeEdgeLine $job): bool => $job->delay === 60);
 
-    $third = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $third->job->attempts = 3;
-    $third->handle($edge, app(SiteDirectory::class));
-    $third->assertReleased();
-    expect($third->job->releaseDelay)->toBeGreaterThanOrEqual(180)->toBeLessThanOrEqual(210);
+    $this->travel(61)->seconds();
+    runEdgeLine();
+    Bus::assertDispatched(PurgeEdgeLine::class, fn (PurgeEdgeLine $job): bool => $job->delay === 120);
 
-    expect($first->tries)->toBe(5)
-        ->and($edge->calls)->toBe([['hosts', ['a.test']], ['urls', ['https://a.test/']], ['hosts', ['a.test']], ['urls', ['https://a.test/']]]);
+    expect($edge->calls)->toBe([['hosts', ['a.test']], ['urls', ['https://a.test/']], ['hosts', ['a.test']]])
+        ->and(edgeLineSites())->toBe([1]);
     Log::shouldNotHaveReceived('error');
 });
 
-it('logs an error naming the site and its hosts when the last try is still refused', function (): void {
-    $edge = edgeCacheRecorder(hostsAccepted: false);
+it('logs an error naming the hosts, and reports it, when a purge has waited more than ten minutes', function (): void {
+    edgeCacheRecorder(hostsAccepted: false);
+    Bus::fake([PurgeEdgeLine::class]);
     Exceptions::fake(); // the report would add a log line of its own
     Log::spy();
+    app(EdgePurgeLine::class)->add(1);
 
-    $last = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $last->job->attempts = 5;
-    $last->handle($edge, app(SiteDirectory::class));
+    $this->travel(9)->minutes();
+    runEdgeLine();
+    Log::shouldNotHaveReceived('error');
+    Exceptions::assertReportedCount(0);
 
-    $last->assertNotReleased();
-    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['site_id'] === 1 && $context['hosts'] === ['a.test']);
-});
-
-it('reports the refusal to the exception reporting after the last try, and the job still ends', function (): void {
-    Exceptions::fake();
-    $edge = edgeCacheRecorder(hostsAccepted: false);
-
-    $last = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $last->job->attempts = 5;
-    $last->handle($edge, app(SiteDirectory::class));
-
-    $last->assertNotReleased();
+    $this->travel(2)->minutes();
+    runEdgeLine();
+    runEdgeLine();
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['hosts'] === ['a.test']);
     Exceptions::assertReported(fn (EdgePurgeRefused $e): bool => $e->hosts === ['a.test'] && str_contains($e->getMessage(), 'a.test'));
-
-    $early = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $early->handle($edge, app(SiteDirectory::class));
     Exceptions::assertReportedCount(1);
 });
 
 it('settles once the host purge goes through', function (): void {
     $edge = edgeCacheRecorder();
+    Bus::fake([PurgeEdgeLine::class]);
+    app(EdgePurgeLine::class)->add(1);
 
-    $job = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $job->handle($edge, app(SiteDirectory::class));
+    runEdgeLine();
 
-    $job->assertNotReleased();
-    expect($edge->calls)->toBe([['hosts', ['a.test']]]);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect($edge->calls)->toBe([['hosts', ['a.test']]])->and(edgeLineMembers())->toBe([]);
 });
 
-it('purges the hosts a site no longer has with its own, and never merges such a purge with a plain one', function (): void {
+it('purges the hosts a site no longer has with its own, and never merges such a job with a plain one', function (): void {
     $edge = edgeCacheRecorder();
 
-    (new PurgeSiteEdgeCache(1, ['cu.a.test', 'congty-cu.vn']))->handle($edge, app(SiteDirectory::class));
+    (new PurgeSiteEdgeCache(1, ['cu.a.test', 'congty-cu.vn']))->handle(app(EdgePurgeLine::class));
 
-    expect($edge->calls)->toBe([['hosts', ['a.test', 'cu.a.test']]])
+    expect($edge->calls)->toHaveCount(1)
+        ->and($edge->calls[0][1])->toEqualCanonicalizing(['a.test', 'cu.a.test'])
         ->and((new PurgeSiteEdgeCache(1))->uniqueId())->toBe('1')
         ->and((new PurgeSiteEdgeCache(1, ['cu.a.test']))->uniqueId())->not->toBe('1')->toStartWith('1:')
         ->and((new PurgeSiteEdgeCache(1, ['x.test', 'CU.a.test']))->uniqueId())->toBe((new PurgeSiteEdgeCache(1, ['cu.a.test', 'x.test']))->uniqueId())

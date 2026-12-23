@@ -15,9 +15,14 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
+use App\Modules\Storefront\EdgeCache\EdgePurgePace;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -731,6 +736,7 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
             return true;
         }
     };
+    forgetEdgePurgeLine();
     app()->instance(EdgeCache::class, $fake);
     app()->forgetInstance(EdgeCachePurges::class); // built with the null driver during the seeding
     config(['tenancy.base_domains' => ['test']]);   // a.test / b.test sit in the purged zone
@@ -815,4 +821,45 @@ function jpegOf40x20(?int $orientation = null): string
     $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
 
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+}
+
+/** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */
+function forgetEdgePurgeLine(): void
+{
+    Redis::del(EdgePurgePace::KEY, ...EdgePurgeLine::KEYS);
+}
+
+/**
+ * What waits in the purge line, sorted: `s:<website id>` and `h:<host name>`. Reads only.
+ *
+ * @return list<string>
+ */
+function edgeLineMembers(): array
+{
+    $members = array_keys(app(EdgePurgeLine::class)->take(10_000));
+    sort($members);
+
+    return $members;
+}
+
+/** @return list<int> the websites waiting in the purge line */
+function edgeLineSites(): array
+{
+    $sites = array_values(EdgePurgeLine::split(edgeLineMembers())['sites']);
+    sort($sites);
+
+    return $sites;
+}
+
+/** A queued run of the purge line starts: its one-job lock goes, as it does on a worker. */
+function releaseEdgeLineLock(): void
+{
+    (new UniqueLock(Cache::driver()))->release(new PurgeEdgeLine);
+}
+
+/** One run of the purge line's job. */
+function runEdgeLine(): void
+{
+    releaseEdgeLineLock();
+    app()->call([new PurgeEdgeLine, 'handle']);
 }

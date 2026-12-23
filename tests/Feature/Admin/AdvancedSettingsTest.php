@@ -5,14 +5,12 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
-use Illuminate\Bus\UniqueLock;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Authorize;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -88,17 +86,18 @@ it('lets the owner turn maintenance on with words and a reopen time, stored in U
 
 it('purges the website’s pages from the edge when maintenance is switched, and records it', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]); // the websites stay in the line, to be read
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id')); // the audit log outlives a test
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance')->call('save')->assertHasNoErrors());
-    expect(Bus::dispatched(PurgeSiteEdgeCache::class)->map->siteId->values()->all())->toBe([1]);
+    expect(edgeLineSites())->toBe([1]);
+    Bus::assertDispatched(PurgeEdgeLine::class);
 
-    // the waiting purge starts (its one-per-site lock goes, as on the worker): the next switch queues another
-    (new UniqueLock(Cache::driver()))->release(new PurgeSiteEdgeCache(1));
+    // the waiting purge is done with: the next switch puts the website in the line again
+    forgetEdgePurgeLine();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleMaintenance')->call('save')->assertHasNoErrors());
-    expect(Bus::dispatched(PurgeSiteEdgeCache::class)->map->siteId->values()->all())->toBe([1, 1])
+    expect(edgeLineSites())->toBe([1])
         ->and(advStored()['on'])->toBeFalse()
         ->and(app(Tenancy::class)->enter(1, fn () => AuditLog::query()->where('id', '>', $auditBefore)->orderBy('id')->pluck('action')->filter(fn (string $a): bool => str_starts_with($a, 'settings.maintenance.'))->values()->all()))
         ->toBe(['settings.maintenance.on', 'settings.maintenance.off']);
@@ -293,7 +292,7 @@ it('puts settings.manage on every action, not only in boot()', function (string 
 it('asks the owner to confirm the first save that turns code on, then saves it, purges and records it without the code', function (): void {
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-11-22 03:00:00', 'UTC'));
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]); // the websites stay in the line, to be read
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
     $code = '<script>window.dataLayer = []; /* secret-ish provider key 1234 */</script>';
@@ -317,7 +316,7 @@ it('asks the owner to confirm the first save that turns code on, then saves it, 
             ->assertSee('Tôi hiểu. Mã này do tôi tự thêm và tôi chịu trách nhiệm về nó.');
     });
     expect(advStored(1, 'embed_code'))->toBeNull()
-        ->and(Bus::dispatched(PurgeSiteEdgeCache::class))->toHaveCount(0);
+        ->and(edgeLineSites())->toBe([]);
 
     app(Tenancy::class)->enter(1, function () use ($owner, $code): void {
         Livewire::actingAs($owner)->test(AdvancedSettings::class)
@@ -340,7 +339,7 @@ it('asks the owner to confirm the first save that turns code on, then saves it, 
         ->and(advStored(2, 'embed_code'))->toBeNull()
         // the maintenance part did not change, so it was not written
         ->and(advStored())->toBeNull()
-        ->and(Bus::dispatched(PurgeSiteEdgeCache::class)->map->siteId->values()->all())->toBe([1]);
+        ->and(edgeLineSites())->toBe([1]);
 
     $rows = advCodeAudits($auditBefore);
     expect($rows)->toHaveCount(1)
@@ -352,7 +351,7 @@ it('asks the owner to confirm the first save that turns code on, then saves it, 
 
 it('never asks again once the first enable was confirmed, and keeps the code when switched off', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]); // the websites stay in the line, to be read
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'embed_code', 'value' => [
@@ -373,7 +372,7 @@ it('never asks again once the first enable was confirmed, and keeps the code whe
 
     expect(advStored(1, 'embed_code'))->toEqual(['on' => true, 'code' => ['head' => '<meta name="x" content="y">', 'body_top' => '', 'body_end' => '', 'foot' => '<script>a()</script>'], 'acknowledged_at' => '2026-11-01T00:00:00Z', 'acknowledged_by' => $owner->id])
         ->and(array_column(advCodeAudits($auditBefore), 'action'))->toBe(['settings.embed_code.off', 'settings.embed_code.on'])
-        ->and(Bus::dispatched(PurgeSiteEdgeCache::class))->not->toHaveCount(0);
+        ->and(edgeLineSites())->toBe([1]);
 });
 
 it('needs no confirmation to keep code switched off, and keeps it for later', function (): void {

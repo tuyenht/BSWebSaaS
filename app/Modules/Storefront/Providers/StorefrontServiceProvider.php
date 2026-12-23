@@ -11,6 +11,7 @@ use App\Modules\Storefront\Console\FlushContactClicks;
 use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
+use App\Modules\Storefront\Console\PurgeEdgeWaiting;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
 use App\Modules\Storefront\Console\ReconcileConsentChoices;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
@@ -78,7 +79,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.
