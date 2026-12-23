@@ -64,6 +64,13 @@ final class DomainName
         'ci', 'db', 'ftp', 'git', 'horizon', 'logs', 'metrics', 'monitor', 'sftp', 'ssh', 'status', 'vpn',
         // Money and support
         'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'support',
+        // The same services by their Vietnamese names, with and without hyphens: a page there reads as
+        // the platform's own
+        'dang-nhap', 'dangnhap', 'dang-ky', 'dangky', 'tai-khoan', 'taikhoan', 'mat-khau', 'matkhau',
+        'quan-tri', 'quantri', 'he-thong', 'hethong', 'xac-minh', 'xacminh', 'xac-thuc', 'xacthuc',
+        'bao-mat', 'baomat', 'thanh-toan', 'thanhtoan', 'hoa-don', 'hoadon', 'nap-tien', 'naptien',
+        'hoan-tien', 'hoantien', 'gia-han', 'giahan', 'ho-tro', 'hotro', 'tro-giup', 'trogiup',
+        'huong-dan', 'huongdan', 'cham-soc-khach-hang', 'chamsockhachhang', 'cskh', 'tong-dai', 'tongdai',
     ];
 
     /**
@@ -146,7 +153,7 @@ final class DomainName
 
     /**
      * The label of a `{label}.{base}` name when that label is kept for the platform's own services
-     * (`tenancy.reserved_labels`), else null — so a refusal can name it.
+     * (`tenancy.reserved_labels`) or is a platform base's own name, else null — so a refusal can name it.
      */
     public static function reservedLabel(string $host): ?string
     {
@@ -158,7 +165,11 @@ final class DomainName
 
         $added = config('tenancy.reserved_labels');
 
-        return in_array($label, self::RESERVED_LABELS, true) || (is_array($added) && in_array($label, $added, true))
+        // a base's own name (`example.example.com`) is the platform's brand
+        $brands = array_map(fn (string $base): string => explode('.', $base)[0], self::bases());
+
+        return in_array($label, self::RESERVED_LABELS, true) || in_array($label, $brands, true)
+            || (is_array($added) && in_array($label, $added, true))
             ? $label
             : null;
     }

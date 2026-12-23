@@ -94,6 +94,24 @@ it('is scheduled at 08:00 Vietnam time while the app clock stays UTC', function 
         ->and($event?->timezone)->toBe('Asia/Ho_Chi_Minh');
 });
 
+it('deletes the failed jobs older than 30 days every night, and only those', function (): void {
+    $event = monitoringScheduled('queue:prune-failed');
+    expect($event)->not->toBeNull()
+        ->and($event?->expression)->toBe('50 3 * * *')
+        ->and($event?->timezone)->toBe('UTC')
+        ->and($event?->withoutOverlapping)->toBeTrue();
+    foreach (['old' => now()->subDays(31), 'kept' => now()->subDays(29)] as $queue => $at) {
+        DB::connection('pgsql_admin')->table('failed_jobs')->insert([
+            'uuid' => (string) Str::uuid(), 'connection' => 'redis', 'queue' => $queue, 'payload' => '{}', 'exception' => 'x', 'failed_at' => $at,
+        ]);
+    }
+
+    // the command exactly as it is scheduled
+    $this->artisan((string) Str::after((string) $event?->command, "'artisan' "))->assertSuccessful();
+
+    expect(DB::connection('pgsql_admin')->table('failed_jobs')->pluck('queue')->all())->toBe(['kept']);
+});
+
 it('counts the day from 08:00 to 08:00 Vietnam time', function (): void {
     $window = app(DayWindow::class);
 

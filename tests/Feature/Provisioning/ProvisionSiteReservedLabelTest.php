@@ -79,6 +79,10 @@ it('refuses a new site on a reserved label in any spelling, writing nothing', fu
     'api on the second base' => 'api.second.test',
     'upper case with a trailing dot' => 'https://ADMIN.Platform.Test./',
     'the tracking collector (ADR-22)' => 'sgtm.platform.test',
+    'sign-in in Vietnamese' => 'dang-nhap.platform.test',
+    'payment in Vietnamese' => 'thanh-toan.platform.test',
+    'support in Vietnamese, without the hyphen' => 'hotro.platform.test',
+    'the name of a platform base itself' => 'second.platform.test',
 ]);
 
 it('names the refused label in the exception', function (): void {
@@ -105,6 +109,8 @@ it('matches the whole label only, so look-alike slugs still start a site', funct
     'my-admin.platform.test',
     'admin1.platform.test',
     'shop.platform.test',
+    'noi-that-ho-tro.platform.test',
+    'second-shop.platform.test',
 ]);
 
 it('adds labels from the env without dropping the defaults', function (): void {

@@ -3,11 +3,13 @@
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMailSurge;
 use App\Modules\Signup\Support\SignupRefusal;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
@@ -539,4 +541,29 @@ it('refuses a sixth check of one code uncompared, and a new code starts with fiv
     expect($signups->sendCode($token, '203.0.113.7'))->toBeNull()
         ->and($signups->triesLeft($token))->toBe(5)
         ->and($signups->verify($token, signupLastCode()))->toBeInstanceOf(PendingSignup::class);
+});
+
+it('tells the staff each time an hour\'s codes reach the alert number, whoever asks, and still sends it', function (): void {
+    Exceptions::fake();
+    config(['signup.mail_alert_per_hour' => 2]);
+    $signups = app(PendingSignups::class);
+    $send = fn (string $email, string $ip): ?SignupRefusal => $signups->sendCode(signupStart($email, $ip), $ip);
+
+    expect($send('binh@example.vn', '203.0.113.7'))->toBeNull();
+    Exceptions::assertNotReported(SignupMailSurge::class);
+
+    // a request that is refused mails nothing and does not count
+    expect($send('binh@example.vn', '203.0.113.8'))->toBe(SignupRefusal::ResendTooSoon);
+    Exceptions::assertNotReported(SignupMailSurge::class);
+
+    foreach (['chi', 'dung', 'em'] as $i => $name) {
+        expect($send("{$name}@example.vn", '203.0.113.'.(9 + $i)))->toBeNull();
+    }
+    Exceptions::assertReportedCount(2);
+    Exceptions::assertReported(fn (SignupMailSurge $e): bool => $e->mailed === 4 && ! str_contains($e->getMessage(), '@'));
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 4);
+
+    $this->travel(61)->minutes();
+    expect($send('gia@example.vn', '203.0.113.7'))->toBeNull();
+    Exceptions::assertReportedCount(2);
 });

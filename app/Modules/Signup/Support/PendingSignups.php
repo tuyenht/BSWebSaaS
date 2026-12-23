@@ -36,9 +36,12 @@ use SensitiveParameter;
  *  - each network address may start config(signup.per_ip_per_hour) sign-ups an hour, have
  *    config(signup.mails_per_ip_per_hour) codes mailed an hour, and send
  *    config(signup.posts_per_ip_per_minute) form posts a minute (mayPost()): an IPv4 address counts
- *    alone, an IPv6 address by its /64 (what one line or one machine is given). The mail cap is what
- *    stops one address from spending someone else's five codes a day by starting sign-ups for their
- *    email;
+ *    alone, an IPv6 address by its /64 (what one line or one machine is given). The mail cap keeps
+ *    one address from mailing many people; it does not keep it from using up the five codes a day of
+ *    one email it names, which the five-a-day rule allows;
+ *  - every config(signup.mail_alert_per_hour) codes mailed in one hour, over all networks and people,
+ *    are reported to the staff (SignupMailSurge) and still sent: these codes leave through the same
+ *    outbox as the sign-in codes and password links of every website;
  *  - each code takes at most 5 checks of its own (a count kept beside it and dropped with it), so
  *    however the person's count lapses and restarts while a code is out, no code is guessed at more
  *    than five times.
@@ -149,6 +152,11 @@ final class PendingSignups
         }
         if ($this->limiter()->hit('signup:mail-day:'.$person, 86400) > self::MAILS_PER_DAY) {
             return SignupRefusal::DailyMailCap;
+        }
+
+        $mailed = $this->limiter()->hit('signup:mail-all', 3600);
+        if ($mailed % $this->mailAlertPerHour() === 0) {
+            report(new SignupMailSurge($mailed));
         }
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
@@ -523,6 +531,11 @@ final class PendingSignups
     private function perIpPerHour(): int
     {
         return max(1, Cast::int(config('signup.per_ip_per_hour'), 10));
+    }
+
+    private function mailAlertPerHour(): int
+    {
+        return max(1, Cast::int(config('signup.mail_alert_per_hour'), 100));
     }
 
     private function mailsPerIpPerHour(): int

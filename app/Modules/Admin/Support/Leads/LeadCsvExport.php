@@ -30,8 +30,8 @@ use Illuminate\Support\Facades\DB;
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
  * without a time (none is written so today) comes first, by its code. A file takes MAX_SECONDS at
- * most, its first read included: past it no further lead is written, no read may run longer than the
- * time left (read()), and the file ends with its «unfinished» line.
+ * most, its first read included: past it no further lead is written, no statement may run longer than
+ * the time left when its read began (read()), and the file ends with its «unfinished» line.
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.

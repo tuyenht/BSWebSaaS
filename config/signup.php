@@ -18,6 +18,10 @@
 | day, wrong codes before the lock, checks per code) are fixed in code
 | (App\Modules\Signup\Support\PendingSignups): they are the signed rules of the sign-up board.
 |
+| mail_alert_per_hour — after how many codes mailed in one hour, all networks together, the staff get an
+| error notice (and again at each multiple of it). Nothing is refused: the codes share the outbox of the
+| sign-in codes and password links of every website, so someone should look.
+|
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
 |
@@ -43,6 +47,8 @@ return [
     'per_ip_per_hour' => (int) env('SIGNUP_PER_IP_PER_HOUR', 10),
 
     'mails_per_ip_per_hour' => (int) env('SIGNUP_MAILS_PER_IP_PER_HOUR', 20),
+
+    'mail_alert_per_hour' => (int) env('SIGNUP_MAIL_ALERT_PER_HOUR', 100),
 
     'posts_per_ip_per_minute' => (int) env('SIGNUP_POSTS_PER_IP_PER_MINUTE', 20),
 
