@@ -312,7 +312,7 @@ it('says what a move into a section with an approval workflow does by the post\'
             ->assertSet('moveSection', 'tuyen-dung')
             ->assertSee(__('entries.move.'.$line, ['section' => 'Tuyen Dung']))
             ->assertSee(__('entries.move.'.$button));
-        foreach (['line_review_public', 'line_review_draft', 'line_review_archived'] as $other) {
+        foreach (['line_review_public', 'line_review_scheduled', 'line_review_pending', 'line_review_draft', 'line_review_archived', 'line_review_private'] as $other) {
             if ($other !== $line) {
                 expect($editor->html())->not->toContain(__('entries.move.'.$other, ['section' => 'Tuyen Dung']));
             }
@@ -321,8 +321,47 @@ it('says what a move into a section with an approval workflow does by the post\'
 })->with([
     'a draft is sent for review' => ['draft', 'line_review_draft', 'btn_go_review'],
     'a published post is sent for review and taken off the website' => ['published', 'line_review_public', 'btn_go_review'],
+    'a scheduled post loses its time and is sent for review' => ['scheduled', 'line_review_scheduled', 'btn_go_review'],
+    'a waiting post is sent for review again' => ['pending', 'line_review_pending', 'btn_go_review'],
     'an archived post stays archived' => ['archived', 'line_review_archived', 'btn_go_archived'],
+    'a post left private stays private' => ['private', 'line_review_private', 'btn_go_archived'],
 ]);
+
+it('says no other section can take the post, not that the member may not move it, when only the targets are closed to them', function (): void {
+    // no right to send for review: the only other section runs an approval workflow, so it takes nothing from this member
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('tuyen-dung', 2);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSeeHtml('data-move-ask')
+            ->call('askMove')
+            ->assertSet('moveWhy', __('entries.move.err_no_target'))
+            ->assertSee(__('entries.move.err_no_target'))
+            ->assertSeeHtml('data-move-close')
+            ->assertDontSeeHtml('data-move-go')
+            ->assertDontSeeHtml('entry-move-section');
+    });
+});
+
+it('says the member may not move the post when the right itself is missing', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    // a post that is on the website moves only with the right to publish it
+    $member = emdMember('entries.view', 'entries.create', 'entries.edit.any');
+    $post = emdPost($events);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->whereKey($post->id)->update(['status' => 'published']));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveWhy', __('entries.move.err_forbidden'))
+            ->assertSeeHtml('data-move-refusal');
+    });
+});
 
 it('draws the dialog from what it read when it opened: a section change reads only the picked section\'s workflow, however many sections there are', function (): void {
     $events = emdCategory('su-kien', emdSection('tin-tuc'));

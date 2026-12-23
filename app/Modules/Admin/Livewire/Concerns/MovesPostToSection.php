@@ -73,7 +73,9 @@ trait MovesPostToSection
      * and moveCategory goes back to that section's first category when it is none of its): the sections to pick,
      * the picked one's categories, whether the post's address stays (both sections build addresses the same way),
      * and, when the picked section runs an approval workflow, what the move does to the post by its stored status
-     * (public: sent for review and taken off the website · draft: sent for review · archived: stays archived).
+     * (public: sent for review and taken off the website · scheduled: its time dropped and sent for review ·
+     * pending: sent for review again, by the new section's workflow · draft: sent for review · archived and the
+     * retired private: left as they are, nothing sent).
      * Null when nothing is on offer. Reads the offer kept when the dialog opened and one workflow, the picked
      * section's; the move itself judges everything again.
      *
@@ -102,9 +104,12 @@ trait MovesPostToSection
         $flat = $pattern($from) === $pattern($picked['key'])
             && ($pattern($from) === PermalinkConfig::DEFAULT_PATTERN || ($pattern($from) === 'base' && $permalinks->base((string) $from) === $permalinks->base($picked['key'])));
         $review = app(WorkflowEngine::class)->activeFor($picked['key']) === null ? null : match ($this->moveOffer['status'] ?? '') {
-            EntryStatus::Published->value, EntryStatus::Scheduled->value, EntryStatus::Pending->value => 'public',
+            EntryStatus::Published->value => 'public',
+            EntryStatus::Scheduled->value => 'scheduled',
+            EntryStatus::Pending->value => 'pending',
             EntryStatus::Draft->value => 'draft',
             EntryStatus::Archived->value => 'archived',
+            EntryStatus::Private->value => 'private',
             default => null,
         };
 
