@@ -35,6 +35,13 @@ it('writes one element as its Markdown', function (string $html, string $markdow
     'emphasis a reader would print as asterisks' => ['<p><strong>Giá:</strong>100</p>', 'Giá:100'],
     'inline code' => ['<p>Lệnh <code>a `b` *c*</code></p>', 'Lệnh ``a `b` *c*``'],
     'a block of code' => ["<pre><code class=\"language-php\">if (\$a) {\n    ```x\n}</code></pre>", "````php\nif (\$a) {\n    ```x\n}\n````"],
+    'a block of code with drawn line breaks' => ['<pre>a<br>b<br/>c</pre>', "```\na\nb\nc\n```"],
+    'inline code and a link label with a line break' => ['<p><code>a<br>b</code></p>', '`a b`'],
+    'an exclamation mark right before a link' => ['<p>Mua ngay!<a href="/x">Xem</a> Nhanh! <a href="/x">Xem</a></p>', 'Mua ngay\![Xem](https://an.test/x) Nhanh! [Xem](https://an.test/x)'],
+    'an exclamation mark in another element before a link' => ['<p><span>Mua!</span><a href="/x">Xem!</a><a href="/y">Y</a></p>', 'Mua\![Xem!](https://an.test/x)[Y](https://an.test/y)'],
+    'an exclamation mark before a picture, and emphasis that ends in one' => ['<p>Đẹp!<img src="/a.webp" alt="A"> <b>Chào!</b> bạn <b>Mua!</b>ngay</p>', 'Đẹp!![A](https://an.test/a.webp) **Chào!** bạn Mua!ngay'],
+    'a tag or a character name written in pieces' => ['<p>a&lt;<span>b&gt;</span> &amp;<span>lt;</span></p>', 'a\<b> \&lt;'],
+    'the number of posts after a category' => ['<a href="/tin"><span class="slot-categories__name">Tin công ty</span><span class="slot-categories__count">2<span class="sr-only"> bài viết</span></span></a>', '[Tin công ty (2)](https://an.test/tin)'],
     'a rule' => ['<p>A</p><hr><p>B</p>', "A\n\n---\n\nB"],
     'a quote' => ['<blockquote><p>Một</p><p>Hai</p></blockquote>', "> Một\n>\n> Hai"],
     'nested lists' => ['<ul><li>Một<ol start="3"><li>Ba</li><li>Bốn</li></ol></li><li><p>Hai</p><p>thêm</p></li><li></li></ul>', "- Một\n  3. Ba\n  4. Bốn\n- Hai\n\n  thêm"],
@@ -96,6 +103,20 @@ it('reads no page without a canonical address, with a noindex, or without conten
     'noindex' => ['<link rel="canonical" href="https://an.test/x"><meta name="robots" content="NOINDEX,follow">', '<main>x</main>'],
     'none' => ['<link rel="canonical" href="https://an.test/x"><meta name="robots" content="none">', '<main>x</main>'],
     'no main' => ['<link rel="canonical" href="https://an.test/x">', '<div>x</div>'],
+]);
+
+it('reads no page nested or filled past what the process can take', function (string $inside, bool $read): void {
+    $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="https://an.test/x"></head><body><main>'.$inside.'</main></body></html>');
+
+    expect($page !== null)->toBe($read);
+})->with([
+    'as deep as allowed' => [fn (): string => str_repeat('<div>', 256).'x'.str_repeat('</div>', 256), true],
+    'one deeper, after a shallow part' => [fn (): string => '<p>x</p>'.str_repeat('<div>', 257).'x'.str_repeat('</div>', 257), false],
+    'deep in the middle' => [fn (): string => '<ul><li>x</li></ul>'.str_repeat('<div>', 300).'x'.str_repeat('</div>', 300).'<p>x</p>', false],
+    'five thousand levels' => [fn (): string => str_repeat('<div>', 5000).'x'.str_repeat('</div>', 5000), false],
+    'fifty thousand levels' => [fn (): string => str_repeat('<div>', 50_000).'x'.str_repeat('</div>', 50_000), false],
+    'fifty thousand open tags' => [fn (): string => str_repeat('<b>', 50_000).'x', false],
+    'five thousand parts side by side' => [fn (): string => str_repeat('<p>x</p>', 5000), true],
 ]);
 
 it('adds the reading to an address that may carry a query', function (): void {

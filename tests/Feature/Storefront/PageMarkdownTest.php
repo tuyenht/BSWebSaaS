@@ -7,7 +7,6 @@ use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Provisioning\Actions\SeedMeasurementSite;
 use App\Modules\Shared\Support\PreviewMode;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Markdown\PageDocument;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -18,7 +17,6 @@ use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -118,14 +116,44 @@ it('lists at most two hundred links, each address once', function (): void {
     expect(substr_count((string) $page?->links(), "\n- ["))->toBe(200)->and($page?->links())->not->toContain('Lại');
 });
 
+it('prints the description once when the line under the title repeats it, and keeps the same words in the content', function (string $main, string $body): void {
+    $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="https://an.test/x"><meta name="description" content="Tóm tắt &amp; giá"></head><body><main>'.$main.'</main></body></html>');
+    $text = (string) $page?->markdown();
+
+    expect($text)->toStartWith("# T\n\n> Tóm tắt & giá\n\n")
+        ->and(implode("\n\n", array_slice(explode("\n\n", rtrim($text)), 3)))->toBe($body);
+})->with([
+    'the lead' => ['<header><h1>T</h1><p>Tóm tắt  &amp; giá</p></header><p>Thân</p>', 'Thân'],
+    'the lead, then the content repeating it' => ['<header><h1>T</h1><p>Tóm tắt &amp; giá</p></header><div><p>Tóm tắt &amp; giá</p></div>', 'Tóm tắt & giá'],
+    'the content alone' => ['<h1>T</h1><div><p>Tóm tắt &amp; giá</p></div>', 'Tóm tắt & giá'],
+    'other words' => ['<h1>T</h1><p>Tóm tắt &amp; giá mới</p>', 'Tóm tắt & giá mới'],
+]);
+
+it('leaves the side column and the previous and next posts to the list of links', function (): void {
+    $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="https://an.test/x"></head><body><main><h1>T</h1><p>Thân</p><nav class="post-nav"><a href="/truoc"><span class="post-nav__label">Trước</span><span class="post-nav__title">Tên</span></a><a href="/sau"><div>Sau</div><div>Tên</div></a></nav>'
+        .'<aside class="post-aside"><h2>Chuyên mục</h2><a href="/tin">Tin<br>mới</a></aside><section class="post-related"><h2>Liên quan</h2></section></main></body></html>');
+
+    expect($page?->markdown())->toContain('Thân')->toContain('## Liên quan')->not->toContain('Trước')->not->toContain('Chuyên mục')->not->toContain('/tin')
+        ->and($page?->links())->toContain('[Trước Tên](https://an.test/truoc)')->toContain('[Sau Tên](https://an.test/sau)')->toContain('[Tin mới](https://an.test/tin)');
+});
+
+it('reads a page as deep as is allowed to its last word', function (string $open, string $close, int $times): void {
+    $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="https://an.test/x"></head><body><main><h1>T</h1>'.str_repeat($open, $times).'đáy <a href="/b">B</a>'.str_repeat($close, $times).'</main></body></html>');
+
+    expect($page?->markdown())->toContain('đáy')->and($page?->links())->toContain('- [B](https://an.test/b)');
+})->with([['<div>', '</div>', 255], ['<b>', '</b>', 255], ['<ul><li>', '</li></ul>', 127], ['<blockquote>', '</blockquote>', 255]]);
+
 it('reads a post out: its title once, where it is, and its links absolute', function (): void {
     pmSite();
     $text = pmGet('/tin-tuc/tin-so-3?format=markdown')->assertOk()->getContent();
 
     expect($text)->toStartWith("# Tin số 3\n\n> Tóm tắt.\n\nNguồn: <".PM_HOST.'/tin-tuc/tin-so-3>')
-        ->toContain('('.PM_HOST.'/tin-tuc/tin-so-2)')
+        // the line under the title is the description, printed above; other posts are only the related ones
+        ->toContain("\n## Bài viết liên quan\n")->not->toContain('Chuyên mục')
         ->not->toContain('<div')->not->toContain('](/')
-        ->and(preg_match_all('/^# /m', $text))->toBe(1);
+        ->and(substr_count($text, 'Tóm tắt.'))->toBe(1)
+        ->and(preg_match_all('/^# /m', $text))->toBe(1)
+        ->and(pmGet('/tin-tuc/tin-so-3?format=llms')->assertOk()->getContent())->toContain('Tin số 2]('.PM_HOST.'/tin-tuc/tin-so-2)');
 });
 
 it('reads a page of blocks out with its prices, and customer text stays text', function (): void {
@@ -196,7 +224,17 @@ it('leaves any other format the HTML page, kept out of the shared cache', functi
 
     expect($response->headers->get('Content-Type'))->toStartWith('text/html')
         ->and($response->headers->get('Cache-Control'))->toContain('no-store')->not->toContain('s-maxage');
-})->with(['format=abc', 'format=', 'format=Markdown', 'format=markdown%20', 'format=%6Darkdown', 'format[]=markdown', 'format[a]=llms']);
+})->with(['format=abc', 'format=', 'format=Markdown', 'format=markdown%20', 'format=%6Darkdown', 'format[]=markdown', 'format[a]=llms',
+    'format=x&format=markdown', 'format=markdown&format=markdown', 'format[]=x&format=markdown', '%20format=x&format=markdown', '%66ormat=markdown', 'format=markdown&', '&&format=llms', 'page=1&page=1&format=markdown']);
+
+it('keeps a reading of a page with an end time only until then, like the page', function (string $format): void {
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    $siteId = pmSite();
+    app(Tenancy::class)->enter($siteId, fn () => Entry::query()->findOrFail(SiteRoute::query()->where('path', '/tin-tuc/tin-so-3')->value('entry_id'))
+        ->forceFill(['expires_at' => now()->addSeconds(90)])->save());
+
+    expect(pmGet('/tin-tuc/tin-so-3'.$format)->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=90')->not->toContain('stale-while-revalidate=60');
+})->with(['', '?format=markdown', '?format=llms']);
 
 it('keeps a reading private when the address carries another key or the visitor a session', function (): void {
     pmSite();
@@ -222,11 +260,15 @@ it('never turns a page that shows what this visitor just did', function (): void
 
 it('is purged with the website\'s pages: the purge names the host, which every reading shares', function (): void {
     $siteId = pmSite();
-    edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
-    app(Tenancy::class)->enter($siteId, fn () => Entry::query()->where('type', 'post')->firstOrFail()->translations()->firstOrFail()->update(['title' => 'Tên mới']));
+    $edge = edgeCacheRecorder();
+    $reading = PM_HOST.'/tin-tuc/tin-so-3?format=markdown';
+    expect(pmGet($reading)->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=')->and($edge->calls)->toBe([]);
 
-    Bus::assertDispatched(PurgeSiteEdgeCache::class, static fn (PurgeSiteEdgeCache $job): bool => $job->siteId === $siteId);
+    app(Tenancy::class)->enter($siteId, fn () => Entry::query()->findOrFail(SiteRoute::query()->where('path', '/tin-tuc/tin-so-3')->value('entry_id'))
+        ->translations()->firstOrFail()->update(['title' => 'Tên mới']));
+
+    expect($edge->calls)->toBe([['hosts', [parse_url($reading, PHP_URL_HOST)]]])
+        ->and(pmGet($reading)->assertOk()->getContent())->toStartWith('# Tên mới');
 });
 
 it('gives no reading of an entry a visitor cannot open', function (Closure $hide): void {
@@ -237,7 +279,8 @@ it('gives no reading of an entry a visitor cannot open', function (Closure $hide
     });
 
     pmHidden('/tin-tuc/tin-so-3');
-    pmGet('/tin-tuc/tin-so-3.md')->assertStatus(301);
+    // no redirect either: it would tell that the entry exists
+    pmGet('/tin-tuc/tin-so-3.md')->assertNotFound();
     // a list drops it when the page does (the scheduler takes an ended post out within the minute)
     expect(str_contains((string) pmGet('/tin-tuc?format=llms')->getContent(), '/tin-so-3)'))->toBe(str_contains((string) pmGet('/tin-tuc')->getContent(), '/tin-so-3"'));
 })->with([
@@ -271,6 +314,7 @@ it('gives none while the website is hidden from search engines or closed to AI t
     pmHidden('/bao-gia');
     pmHidden('/do-ga-kiem');
     pmGet('/llms.txt')->assertNotFound();
+    pmGet('/bao-gia.md')->assertNotFound();
 })->with([
     'hidden' => [['indexable' => false]], 'closed to AI' => [['indexable' => true, 'ai_bots' => false]],
 ]);
@@ -351,13 +395,52 @@ it('sends the short spellings to the one address', function (string $asked, stri
     ['/bao-gia?format=md', '/bao-gia?format=markdown'], ['/?format=md', '/?format=markdown'], ['/tin-tuc?page=2&format=md', '/tin-tuc?page=2&format=markdown'],
 ]);
 
-it('never leaves the website through a short spelling', function (string $asked): void {
+it('never leaves the website through a short spelling', function (string $asked, ?string $target): void {
     pmSite();
-    $response = pmGet($asked);
-    $target = (string) $response->headers->get('Location');
+    // the address as a client may send it: the test client itself would read `//evil.test` as another host
+    $response = (function () use ($asked): TestResponse {
+        pmFresh();
 
-    expect($target === '' || str_starts_with($target, PM_HOST.'/'))->toBeTrue($target);
-})->with(['//evil.test/x.md', '//evil.test?format=md', '/%2F%2Fevil.test/x.md', '/%5Cevil.test.md', '/https:/evil.test.md', '//evil.test/%2e%2e?format=md']);
+        return test()->call('GET', PM_HOST.$asked);
+    })();
+
+    if ($target === null) {
+        $response->assertNotFound();
+        expect($response->headers->get('Location'))->toBeNull();
+    } else {
+        $response->assertStatus(301);
+        expect($response->headers->get('Location'))->toBe(PM_HOST.$target);
+    }
+})->with([
+    ['//evil.test/x.md', null], ['/%2F%2Fevil.test/x.md', null], ['/%5Cevil.test.md', null], ['/https:/evil.test.md', null],
+    ['//evil.test?format=md', '/evil.test?format=markdown'], ['//evil.test/%2e%2e?format=md', '/evil.test/%2e%2e?format=markdown'],
+]);
+
+it('answers a `.md` address of no page of the website with the plain 404, and one look for that page', function (): void {
+    pmSite();
+    $queries = function (string $path): array {
+        pmGet($path)->assertNotFound();
+        pmFresh();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(test()->get(PM_HOST.$path)->assertNotFound()->getContent())->toContain('class="error-page"')->not->toContain('sf-404');
+        DB::disableQueryLog();
+
+        return array_column(DB::getQueryLog(), 'query');
+    };
+    $scanner = $queries('/wp-login.php');
+
+    foreach (['/readme.md', '/changelog.md', '/docs/readme.md'] as $path) {
+        $asked = $queries($path);
+        $more = array_values(array_filter($asked, static fn (string $query): bool => str_contains($query, 'from "routes"')));
+
+        expect($more)->toHaveCount(1)
+            ->and(count(array_filter($asked, static fn (string $query): bool => ! str_contains($query, 'current_setting'))))
+            ->toBe(count(array_filter($scanner, static fn (string $query): bool => ! str_contains($query, 'current_setting'))) + 1);
+    }
+    // the prefix of the default language before such an address answers the same
+    pmGet('/vi/readme.md')->assertNotFound();
+});
 
 it('gives way to a redirect the website stored for that very address', function (): void {
     $siteId = pmSite();
@@ -405,7 +488,9 @@ function pmVisible(string $html): Element
 {
     $main = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8')->querySelector('main');
     assert($main !== null);
-    $gone = 'script,style,template,noscript,svg,form,button,dialog,iframe,[hidden]:not(.sf-slide__media),.sr-only,.sf-crumbs,.post-share,.post-toc,.sf-doc__toc';
+    $gone = 'script,style,template,noscript,svg,form,button,dialog,iframe,[hidden]:not(.sf-slide__media),.sr-only,.sf-crumbs,.post-share,.post-toc,.sf-doc__toc,'
+        // beside the content: only ?format=llms lists their links
+        .'.post-aside,.post-nav';
     foreach (iterator_to_array($main->querySelectorAll($gone)) as $part) {
         if ($part->parentNode !== null) {
             $part->parentNode->removeChild($part);
@@ -438,6 +523,14 @@ it('says everything the page shows, as often as the page shows it', function (st
     $main = pmVisible($html);
     $title = pmWords((string) $main->querySelector('h1')?->textContent);
     expect(pmWords($opening[1] ?? ''))->toBe($title);
+
+    // the line under the title stands once, as the description above the content
+    $description = pmWords((string) HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8')->querySelector('meta[name="description"]')?->getAttribute('content'));
+    $lead = array_find(iterator_to_array($main->querySelector('h1')?->parentElement->children ?? []), static fn (Element $part): bool => $part->localName === 'p' && $description !== '' && pmWords((string) $part->textContent) === $description);
+    if ($lead !== null) {
+        expect($lines)->toContain('> '.$description);
+        $lead->remove();
+    }
 
     $missing = [];
     $headings = [];

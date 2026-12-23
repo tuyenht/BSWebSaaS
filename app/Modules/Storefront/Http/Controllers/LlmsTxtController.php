@@ -21,8 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * /llms.txt (llmstxt.org): one language of the website in one short text for AI tools — its name and
  * description, how to read any page as Markdown, then its main pages, its categories, the newest posts
- * and products, and the sitemap. Lists only what a visitor can open (SitemapRoutes), each list bounded
- * and read in one query. The default language is unprefixed, every other public one has its own under
+ * and products, and the sitemap. Lists only what a visitor can open (SitemapRoutes::overview), each list
+ * bounded and read in one query. The default language is unprefixed, every other public one has its own under
  * /{locale}, like every address of the website.
  *
  * A website hidden from search engines, or closed to AI tools, has none (SiteSeo::readableByAi).
@@ -73,12 +73,7 @@ final readonly class LlmsTxtController
         }
         $blocks[] = self::say($locale, 'how', ['markdown' => '`?format='.PageFormat::MARKDOWN.'`', 'llms' => '`?format='.PageFormat::LLMS.'`']);
 
-        foreach ([
-            'pages' => $this->routes->pages($locale, self::GROUP),
-            'categories' => $this->routes->categories($locale, self::GROUP),
-            'posts' => $this->routes->newestPosts($locale, self::NEWEST),
-            'products' => $this->routes->newestProducts($locale, self::NEWEST),
-        ] as $group => $links) {
+        foreach ($this->routes->overview($locale, self::GROUP, self::NEWEST) as $group => $links) {
             if ($links !== []) {
                 $blocks[] = '## '.self::say($locale, $group);
                 $blocks[] = implode("\n", array_map(fn (array $link): string => '- ['.MarkdownWriter::text($link['title']).']('.$base.$this->paths->publicUrl($link['path'], $locale).')', $links));

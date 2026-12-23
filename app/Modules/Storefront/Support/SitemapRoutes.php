@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -17,7 +18,7 @@ use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -57,6 +58,9 @@ final readonly class SitemapRoutes
      * again keeps its publish date and its content mark; only the rows' own save times show it is back.
      */
     private const string SAVED = 'greatest(t.content_changed_at, t.updated_at, o.published_at, o.updated_at)';
+
+    /** The most rows of one table a list of overview() starts from. */
+    private const int EXAMINE = 1000;
 
     public function __construct(
         private SiteLocale $locales,
@@ -165,87 +169,119 @@ final readonly class SitemapRoutes
     }
 
     /**
-     * The website's information pages in $locale with their titles: the home page, then the shortest
-     * addresses first. At most $limit; the same rules as the sitemap's, and none past its end time.
+     * What /llms.txt lists of $locale, each entry an address a visitor can open (the sitemap's rules, and
+     * nothing past its end time) with its title: at most $group information pages (the home page, then the
+     * shortest addresses) and categories (the top ones first, no tag), at most $newest posts and products.
      *
-     * @return list<array{path: string, title: string}>
+     * Each list first takes at most EXAMINE candidates from its own table, in the order of an index, and only
+     * then looks up their addresses and words: a website of a million posts with five of them in English costs
+     * the English list EXAMINE rows, never a million. Such a list may miss older entries and be short.
+     *
+     * @return array{pages: list<array{path: string, title: string}>, categories: list<array{path: string, title: string}>, posts: list<array{path: string, title: string}>, products: list<array{path: string, title: string}>}
      */
-    public function pages(string $locale, int $limit): array
+    public function overview(string $locale, int $group, int $newest): array
     {
-        return $this->titled($this->visibleEntries('page', $locale)->orderByRaw('length(routes.path), routes.path')->limit($limit), 'words.title');
+        $this->withoutJit();
+
+        return [
+            'pages' => $this->pages($locale, $group),
+            'categories' => $this->categories($locale, $group),
+            'posts' => $this->newestPosts($locale, $newest),
+            'products' => $this->newestProducts($locale, $newest),
+        ];
     }
 
     /**
-     * The newest posts in $locale with their titles, read along the index of the news lists.
+     * The candidates are the top pages in the website's own order and the pages under another one, each along
+     * its index (type and parent are literals, as the partial index names them).
      *
      * @return list<array{path: string, title: string}>
      */
-    public function newestPosts(string $locale, int $limit): array
+    private function pages(string $locale, int $limit): array
     {
-        return $this->titled($this->visibleEntries('post', $locale)->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit($limit), 'words.title');
+        $candidates = $this->openEntries()->whereRaw("entries.type = 'page'")->whereNull('entries.parent_id')
+            ->orderBy('entries.position')->orderBy('entries.id')->limit(self::EXAMINE)->select('entries.id')->toBase()
+            ->unionAll($this->openEntries()->whereRaw("entries.type = 'page'")->whereNotNull('entries.parent_id')
+                ->orderBy('entries.parent_id')->limit(self::EXAMINE)->select('entries.id')->toBase());
+
+        return $this->titled($candidates, $this->entryIn($locale), 'length(named.path), named.path', $limit);
     }
 
-    /**
-     * The newest products in $locale with their names, read along the index of the product lists.
-     *
-     * @return list<array{path: string, title: string}>
-     */
-    public function newestProducts(string $locale, int $limit): array
+    /** @return list<array{path: string, title: string}> read along the index of the news lists */
+    private function newestPosts(string $locale, int $limit): array
     {
-        $products = Product::query()
+        $candidates = $this->openEntries()->whereRaw("entries.type = 'post'")
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at'])->toBase();
+
+        return $this->titled($candidates, $this->entryIn($locale), 'candidates.published_at DESC NULLS LAST, candidates.id DESC', $limit);
+    }
+
+    /** @return list<array{path: string, title: string}> read along the index of the product lists */
+    private function newestProducts(string $locale, int $limit): array
+    {
+        $candidates = Product::query()
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
-            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'products.site_id')->on('routes.product_id', '=', 'products.id')->where('routes.locale', $locale))
-            ->join('product_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'products.site_id')->on('words.product_id', '=', 'products.id')->where('words.locale', $locale))
-            ->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')
-            ->limit($limit);
+            ->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')->limit(self::EXAMINE)->select(['products.id', 'products.published_at'])->toBase();
 
-        return $this->titled($products, 'words.name');
+        $named = $this->named($locale)->whereColumn('routes.product_id', 'candidates.id')
+            ->join('product_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.product_id', '=', 'routes.product_id')->where('words.locale', $locale))
+            ->selectRaw('words.name as title');
+
+        return $this->titled($candidates, $named, 'candidates.published_at DESC NULLS FIRST, candidates.id DESC', $limit);
     }
 
-    /**
-     * The website's categories in $locale with their names, the top ones first; tags are left out.
-     *
-     * @return list<array{path: string, title: string}>
-     */
-    public function categories(string $locale, int $limit): array
+    /** @return list<array{path: string, title: string}> */
+    private function categories(string $locale, int $limit): array
     {
-        $categories = Taxonomy::query()
-            ->where('taxonomies.vocabulary', '!=', Taxonomy::TAG)
-            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'taxonomies.site_id')->on('routes.taxonomy_id', '=', 'taxonomies.id')->where('routes.locale', $locale))
-            ->join('taxonomy_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'taxonomies.site_id')->on('words.taxonomy_id', '=', 'taxonomies.id')->where('words.locale', $locale))
-            ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')
-            ->limit($limit);
+        // the two kinds of category by name, so the index leaves the tags (there may be very many) unread
+        $candidates = Taxonomy::query()->whereIn('taxonomies.vocabulary', CategoryScopes::AXES)
+            ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')->limit(self::EXAMINE)
+            ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level')->toBase();
 
-        return $this->titled($categories, 'words.name');
+        $named = $this->named($locale)->whereColumn('routes.taxonomy_id', 'candidates.id')
+            ->join('taxonomy_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.taxonomy_id', '=', 'routes.taxonomy_id')->where('words.locale', $locale))
+            ->selectRaw('words.name as title');
+
+        return $this->titled($candidates, $named, 'candidates.level, candidates.position, candidates.id', $limit);
     }
 
-    /**
-     * Entries of $type a visitor can open in $locale, joined to their address and their words there.
-     *
-     * @return Builder<Entry>
-     */
-    private function visibleEntries(string $type, string $locale): Builder
+    /** @return Builder<Entry> entries a visitor can open, whatever the language */
+    private function openEntries(): Builder
     {
         return Entry::query()
-            ->where('entries.type', $type)
             ->where('entries.status', 'published')
             ->whereNotIn('entries.ulid', $this->thankYou->all())
-            ->where(fn (Builder $query) => $query->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()))
-            ->join('routes', fn (JoinClause $join) => $join->on('routes.site_id', '=', 'entries.site_id')->on('routes.entry_id', '=', 'entries.id')->where('routes.locale', $locale))
-            ->join('entry_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'entries.site_id')->on('words.entry_id', '=', 'entries.id')->where('words.locale', $locale)->where('words.status', 'published'));
+            ->where(fn (Builder $query) => $query->whereNull('entries.expires_at')->orWhere('entries.expires_at', '>', now()));
+    }
+
+    /** @return Builder<SiteRoute> the address and title in $locale of one candidate entry, written and published in it */
+    private function entryIn(string $locale): Builder
+    {
+        return $this->named($locale)->whereColumn('routes.entry_id', 'candidates.id')
+            ->join('entry_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.entry_id', '=', 'routes.entry_id')->where('words.locale', $locale)->where('words.status', 'published'))
+            ->selectRaw('words.title as title');
+    }
+
+    /** @return Builder<SiteRoute> one address in $locale */
+    private function named(string $locale): Builder
+    {
+        return SiteRoute::query()->where('routes.locale', $locale)->select('routes.path')->orderBy('routes.id')->limit(1);
     }
 
     /**
-     * @template TModel of Model
+     * The first $limit of $candidates that have an address and a title, $named, looked up one candidate at a
+     * time (lateral): as a plain join the planner may read the address index of every website from end to end
+     * to meet a thousand rows.
      *
-     * @param  Builder<TModel>  $query
-     * @param  literal-string  $title
+     * @param  Builder<SiteRoute>  $named
+     * @param  literal-string  $order
      * @return list<array{path: string, title: string}>
      */
-    private function titled(Builder $query, string $title): array
+    private function titled(QueryBuilder $candidates, Builder $named, string $order, int $limit): array
     {
-        return array_values($query->toBase()->select(['routes.path', $title.' as title'])->get()
+        return array_values(DB::query()->fromSub($candidates, 'candidates')->joinLateral($named->toBase(), 'named')
+            ->orderByRaw($order)->limit($limit)->get(['named.path', 'named.title'])
             ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'title' => Cast::string($row->title)])
             ->all());
     }

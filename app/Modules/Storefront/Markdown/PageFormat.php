@@ -29,7 +29,8 @@ final class PageFormat
 
     /**
      * The reading a request asks for, or null (the HTML page). The address itself has to spell it, not
-     * only the value the framework cleaned up: a shared cache keeps a copy per spelling.
+     * only the value the framework cleaned up, and every key stands in it once (PHP keeps the last of
+     * `format=x&format=markdown`): a shared cache keeps a copy per spelling.
      */
     public static function of(Request $request): ?string
     {
@@ -38,7 +39,9 @@ final class PageFormat
             return null;
         }
 
-        return in_array(self::KEY.'='.$format, explode('&', Cast::string($request->server('QUERY_STRING'))), true) ? $format : null;
+        $pairs = explode('&', Cast::string($request->server('QUERY_STRING')));
+
+        return in_array(self::KEY.'='.$format, $pairs, true) && count($pairs) === count($request->query->all()) ? $format : null;
     }
 
     /** $address (absolute, it may carry a query) with the reading added to its query. */

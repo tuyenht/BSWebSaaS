@@ -712,8 +712,8 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
-// public language under its prefix, like the search page's addresses. Before the IndexNow key's route,
-// whose pattern is any name ending in .txt.
+// public language under its prefix, like the search page's addresses. Before the catch-all page route,
+// which refuses any address with a dot in it.
 Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)

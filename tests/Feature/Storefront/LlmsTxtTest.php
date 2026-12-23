@@ -160,6 +160,37 @@ it('asks the database at most eight questions of its own, however much the websi
         ->and(substr_count($text, '/hang-'))->toBe(20);
 });
 
+it('starts a language\'s lists from the newest thousand items, however few of them that language has', function (): void {
+    $siteId = llmsSite(posts: 1, products: 1);
+    app(Tenancy::class)->enter($siteId, function () use ($siteId): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        // 1,200 posts, a day newer each; English words for the newest and for one past the newest thousand
+        DB::statement("insert into entries (ulid, site_id, type, status, published_at, created_at, updated_at)
+            select 'LLMS'||lpad(n::text, 22, '0'), ?, 'post', 'published', timestamptz '2020-01-01' + n * interval '1 day', now(), now() from generate_series(1, 1200) n", [$siteId]);
+        foreach ([[1200, 'newest'], [100, 'old']] as [$n, $slug]) {
+            $entry = Entry::query()->where('ulid', 'LLMS'.str_pad((string) $n, 22, '0', STR_PAD_LEFT))->firstOrFail();
+            $entry->translations()->create(['locale' => 'en', 'title' => $slug, 'slug' => $slug, 'status' => 'published', 'body' => ['blocks' => []]]);
+            SiteRoute::query()->create(['locale' => 'en', 'path' => '/'.$slug, 'entry_id' => $entry->id]);
+        }
+    });
+    Cache::flush();
+
+    expect(llmsGet('/en/llms.txt')->assertOk()->getContent())->toContain('/en/newest)')->not->toContain('/en/old)');
+});
+
+it('lists the pages under another page with the top ones, the home page first', function (): void {
+    $siteId = llmsSite();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $parent = StorefrontCards::page('/gioi-thieu-chung', 'Giới thiệu', []);
+        StorefrontCards::page('/gioi-thieu-chung/doi-ngu', 'Đội ngũ', [])->forceFill(['parent_id' => $parent->id])->save();
+    });
+    Cache::flush();
+    $text = (string) llmsGet()->assertOk()->getContent();
+
+    expect($text)->toMatch('~## Trang chính\n\n- \[[^\]]+\]\('.preg_quote(LLMS_HOST, '~').'/\)\n~')
+        ->and(strpos($text, '/gioi-thieu-chung)'))->toBeLessThan((int) strpos($text, '/gioi-thieu-chung/doi-ngu)'));
+});
+
 it('has one text per public language, and one address for each', function (): void {
     $siteId = llmsSite();
     app(Tenancy::class)->enter($siteId, function (): void {

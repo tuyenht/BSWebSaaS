@@ -45,6 +45,12 @@ final readonly class MarkdownWriter
 
     private const string EM_CLOSE = "\u{E003}";
 
+    /** A `!` that ends a piece of text: before a link it is escaped, as `![` would make the link a picture (finish()). */
+    private const string BANG = "\u{E004}";
+
+    /** The number of posts the theme prints after a category's name. */
+    private const string COUNT = '.slot-categories__count';
+
     /** The widest table row kept: a cell may claim any colspan. */
     private const int MAX_COLUMNS = 100;
 
@@ -63,14 +69,25 @@ final readonly class MarkdownWriter
                 self::take($drawn);
             }
         }
-        foreach (iterator_to_array($root->querySelectorAll(self::DROPPED)) as $dropped) {
-            self::take($dropped);
+        self::drop($root, self::DROPPED);
+        foreach (iterator_to_array($root->querySelectorAll(self::COUNT)) as $count) {
+            // set apart from the name as the page's own drawing does: "News (2)", never "News 2"
+            self::drop($count, self::HELPER_TEXT);
+            $count->textContent = ' ('.self::squash($count->textContent).')';
         }
         foreach (iterator_to_array($root->querySelectorAll(self::HELPER_TEXT)) as $helper) {
             // a note in brackets ("(opens in a new tab)") is about the browser, never part of a link's name
             if (! $keepHelperText || str_starts_with(self::squash($helper->textContent), '(')) {
                 self::take($helper);
             }
+        }
+    }
+
+    /** Takes every part $selector names out of $root. */
+    public static function drop(Element $root, string $selector): void
+    {
+        foreach (iterator_to_array($root->querySelectorAll($selector)) as $part) {
+            self::take($part);
         }
     }
 
@@ -96,7 +113,7 @@ final readonly class MarkdownWriter
 
                 continue;
             }
-            $run .= $this->gap($previous, $node).$this->inline($node);
+            $run .= self::gap($previous, $node).$this->inline($node);
             $previous = $node;
         }
 
@@ -117,9 +134,30 @@ final readonly class MarkdownWriter
     /** What a link is called: its words, else its label. */
     public function linkName(Element $link): string
     {
-        $name = self::text((string) $link->textContent);
+        $name = self::text(self::words($link, apart: true));
 
         return $name !== '' ? $name : self::text((string) ($link->getAttribute('aria-label') ?? $link->querySelector('img[alt]')?->getAttribute('alt')));
+    }
+
+    /**
+     * The words of $node as they stand in the page, a line break kept as one (textContent would join the two
+     * lines). $apart also sets apart what the page draws apart with nothing between: blocks, the theme's named parts.
+     */
+    public static function words(?Node $node, bool $apart = false): string
+    {
+        $words = '';
+        $previous = null;
+        foreach ($node->childNodes ?? [] as $child) {
+            $around = $apart && $child instanceof Element && in_array($child->localName, self::BLOCKS, true) ? ' ' : '';
+            $words .= ($apart ? self::gap($previous, $child) : '').$around.match (true) {
+                $child instanceof Text => $child->data,
+                $child instanceof Element => $child->localName === 'br' ? "\n" : self::words($child, $apart),
+                default => '',
+            }.$around;
+            $previous = $child;
+        }
+
+        return $words;
     }
 
     /** Plain words as one line of Markdown text. */
@@ -288,7 +326,7 @@ final readonly class MarkdownWriter
     /** @return list<string> code kept as it is, in a fence longer than any it holds */
     private function code(Element $element): array
     {
-        $code = trim(str_replace(["\r\n", "\r"], "\n", (string) $element->textContent), "\n");
+        $code = trim(str_replace(["\r\n", "\r"], "\n", self::words($element)), "\n");
         if (trim($code) === '') {
             return [];
         }
@@ -423,7 +461,7 @@ final readonly class MarkdownWriter
         $text = '';
         $previous = null;
         foreach ($element->childNodes as $node) {
-            $text .= $this->gap($previous, $node).$this->inline($node);
+            $text .= self::gap($previous, $node).$this->inline($node);
             $previous = $node;
         }
 
@@ -434,7 +472,7 @@ final readonly class MarkdownWriter
      * The space the page's layout draws between two parts written with nothing between them (a label and
      * its value). Only between the theme's own named parts: words an editor styled in pieces stay whole.
      */
-    private function gap(?Node $before, Node $node): string
+    private static function gap(?Node $before, Node $node): string
     {
         $part = static fn (?Node $node): bool => $node instanceof Element && str_contains($node->className, '__');
 
@@ -444,7 +482,9 @@ final readonly class MarkdownWriter
     private function inline(Node $node): string
     {
         if ($node instanceof Text) {
-            return self::escape(self::plain($node->data));
+            $text = self::escape(self::plain($node->data));
+
+            return str_ends_with($text, '!') ? substr($text, 0, -1).self::BANG : $text;
         }
         if (! $node instanceof Element) {
             return '';
@@ -477,7 +517,7 @@ final readonly class MarkdownWriter
 
     private function inlineCode(Element $element): string
     {
-        $code = self::squash((string) $element->textContent);
+        $code = self::squash(self::words($element));
         if ($code === '') {
             return '';
         }
@@ -514,7 +554,7 @@ final readonly class MarkdownWriter
                 $words = self::text((string) $picture->getAttribute('alt'));
                 if ($words === '') {
                     // a card leaves its photo unnamed because its heading says what it is
-                    $words = self::text((string) $picture->closest('.sf-card')?->querySelector(self::HEADINGS)?->textContent);
+                    $words = self::text(self::words($picture->closest('.sf-card')?->querySelector(self::HEADINGS)));
                 }
 
                 return '!['.$words.']('.$url.')';
@@ -538,12 +578,12 @@ final readonly class MarkdownWriter
         return $url === null ? '' : ' ['.($name !== '' ? $name : 'Video').']('.$url.') ';
     }
 
-    /** One finished run of text: spaces joined, emphasis marked, line breaks kept. */
+    /** One finished run of text: spaces joined, emphasis marked, line breaks kept, no `!` turning a link into a picture. */
     private function finish(string $run): string
     {
         $run = (string) preg_replace('/ *\n[ \n]*/', "\n", (string) preg_replace('/ {2,}/', ' ', $run));
 
-        return $this->mark(trim($run));
+        return str_replace([self::BANG.'[', self::BANG], ['\\![', '!'], $this->mark(trim($run)));
     }
 
     /**
@@ -559,8 +599,8 @@ final readonly class MarkdownWriter
             $text = (string) preg_replace_callback(
                 '/(?<before>[^\x{E000}-\x{E003}*]?)(?<lead>'.$any.')'.$open.'(?<words>[^'.$open.$close.']+)'.$close.'(?='.$any.'(?<after>[^\x{E000}-\x{E003}*]?))/u',
                 static function (array $match) use ($sign): string {
-                    $words = trim($match['words'], "*\u{E002}\u{E003}\u{E000}\u{E001}");
-                    $free = static fn (string $near, string $edge): bool => $near === '' || preg_match('/^[\s\p{P}\p{S}]/u', $near) === 1 || preg_match('/^[\p{P}\p{S}]/u', $edge) !== 1;
+                    $words = (string) preg_replace('/^[*\x{E000}-\x{E003}]+|[*\x{E000}-\x{E003}]+$/u', '', $match['words']);
+                    $free = static fn (string $near, string $edge): bool => $near === '' || preg_match('/^[\s\p{P}\p{S}\x{E004}]/u', $near) === 1 || preg_match('/^[\p{P}\p{S}\x{E004}]/u', $edge) !== 1;
                     $kept = $words !== '' && $free($match['before'], mb_substr($words, 0, 1)) && $free($match['after'], mb_substr($words, -1));
 
                     return $match['before'].$match['lead'].($kept ? $sign.$match['words'].$sign : $match['words']);
@@ -572,11 +612,14 @@ final readonly class MarkdownWriter
         return str_replace([self::STRONG_OPEN, self::STRONG_CLOSE, self::EM_OPEN, self::EM_CLOSE], '', $text);
     }
 
-    /** Text with the characters Markdown reads as marks escaped (a line's start is paragraph()'s). */
+    /**
+     * Text with the characters Markdown reads as marks escaped (a line's start is paragraph()'s). A `<` or `&`
+     * that ends a piece of text is escaped too: the next piece could complete a tag or a character name.
+     */
     private static function escape(string $text): string
     {
         return (string) preg_replace(
-            ['/[\\\\`*\[\]~]/', '/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/u', '/<(?=[a-z\/!?])/i', '/&(?=#?\w+;)/'],
+            ['/[\\\\`*\[\]~]/', '/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/u', '/<(?=[a-z\/!?]|\z)/i', '/&(?=#?\w+;|\z)/'],
             ['\\\\$0', '\\\\_', '\\<', '\\&'],
             $text,
         );
@@ -585,7 +628,7 @@ final readonly class MarkdownWriter
     /** Text as the page shows it: runs of white space are one space, invisible and private characters go. */
     private static function plain(string $text): string
     {
-        return (string) preg_replace(['/[\x{AD}\x{200B}\x{2060}\x{FEFF}\x{E000}-\x{E003}]|(?![\t\n\f\r])\p{Cc}/u', '/[\s\x{A0}]+/u'], ['', ' '], $text);
+        return (string) preg_replace(['/[\x{AD}\x{200B}\x{2060}\x{FEFF}\x{E000}-\x{E004}]|(?![\t\n\f\r])\p{Cc}/u', '/[\s\x{A0}]+/u'], ['', ' '], $text);
     }
 
     private static function squash(?string $text): string

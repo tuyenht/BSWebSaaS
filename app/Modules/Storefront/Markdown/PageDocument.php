@@ -17,6 +17,18 @@ final readonly class PageDocument
     /** Links one page's `llms` reading lists at most. */
     public const int MAX_LINKS = 200;
 
+    /**
+     * The most start tags a page may hold, and the deepest its content may nest; a page past either has no
+     * reading. Measured in PHP 8.5: copying 50,000 nested elements ends the process, 20,000 are parsed in
+     * under a second. The measurement website's pages hold 240 to 650 tags, 8 to 15 deep.
+     */
+    private const int MAX_TAGS = 20_000;
+
+    private const int MAX_DEPTH = 256;
+
+    /** What a page shows beside its content: links to other pages, which only the `llms` reading lists. */
+    private const string BESIDE = '.post-aside, .post-nav';
+
     private function __construct(
         private HTMLDocument $document,
         private Element $main,
@@ -24,16 +36,17 @@ final readonly class PageDocument
         public string $language,
     ) {}
 
-    /** The page, or null when it has no canonical address, is kept out of search, or has no content part. */
+    /** The page, or null when it has no canonical address, is kept out of search, has no content part, or is too big or too deep to read. */
     public static function read(string $html): ?self
     {
-        if (trim($html) === '') {
+        // counted before the parser runs: no element nests deeper than the tags there are
+        if (trim($html) === '' || preg_match_all('/<[a-z]/i', $html) > self::MAX_TAGS) {
             return null;
         }
         $document = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8');
         $canonical = trim((string) $document->querySelector('head link[rel="canonical"]')?->getAttribute('href'));
         $main = $document->querySelector('main');
-        if ($main === null || PageFormat::origin($canonical) === '') {
+        if ($main === null || PageFormat::origin($canonical) === '' || self::tooDeep($main)) {
             return null;
         }
         foreach ($document->querySelectorAll('meta[name="robots"]') as $robots) {
@@ -53,6 +66,8 @@ final readonly class PageDocument
     {
         $writer = new MarkdownWriter($this->canonical);
         $main = $this->content();
+        MarkdownWriter::drop($main, self::BESIDE);
+        $this->takeLead($main);
         $title = $this->takeTitle($main, $writer);
         $writer->prune($main);
 
@@ -124,7 +139,7 @@ final readonly class PageDocument
         $heading = $main->querySelector('h1');
         $title = '';
         if ($heading !== null) {
-            $whole = MarkdownWriter::text((string) $heading->textContent);
+            $whole = MarkdownWriter::text(MarkdownWriter::words($heading));
             // icons and helper words inside it are no part of the title, unless they are all it has
             $writer->prune($heading);
             $title = $writer->line($heading) ?: $whole;
@@ -134,10 +149,56 @@ final readonly class PageDocument
         return $title !== '' ? $title : MarkdownWriter::text((string) $this->document->querySelector('head title')?->textContent);
     }
 
+    /**
+     * Takes out the line under the title when it is the description word for word: the document prints that
+     * once, in its `>` line. The same words further down belong to the content and stay.
+     */
+    private function takeLead(Element $main): void
+    {
+        $description = $this->description();
+        foreach ($main->querySelector('h1')?->parentElement->children ?? [] as $part) {
+            if ($description !== '' && $part->localName === 'p' && MarkdownWriter::text(MarkdownWriter::words($part)) === $description) {
+                $part->remove();
+
+                return;
+            }
+        }
+    }
+
+    /** Whether something in $root nests deeper than MAX_DEPTH: read step by step, never by a function calling itself. */
+    private static function tooDeep(Element $root): bool
+    {
+        $depth = 0;
+        $at = $root;
+        while (true) {
+            if ($at->firstElementChild !== null) {
+                $at = $at->firstElementChild;
+                if (++$depth > self::MAX_DEPTH) {
+                    return true;
+                }
+
+                continue;
+            }
+            while ($at !== $root && $at->nextElementSibling === null) {
+                $at = $at->parentElement ?? $root;
+                $depth--;
+            }
+            if ($at === $root) {
+                return false;
+            }
+            $at = $at->nextElementSibling ?? $root;
+        }
+    }
+
+    private function description(): string
+    {
+        return MarkdownWriter::text((string) $this->document->querySelector('head meta[name="description"]')?->getAttribute('content'));
+    }
+
     /** @return list<string> */
     private function opening(string $title): array
     {
-        $description = MarkdownWriter::text((string) $this->document->querySelector('head meta[name="description"]')?->getAttribute('content'));
+        $description = $this->description();
 
         return ['# '.$title, ...($description === '' ? [] : ['> '.MarkdownWriter::lineStart($description)])];
     }
