@@ -7,6 +7,7 @@ use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\StorageCard;
+use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Models\Entry;
@@ -115,7 +116,12 @@ final class Dashboard extends Component
         $user = $this->actor();
         $reader = app(DashboardReader::class);
         $modules = app(Entitlement::class)->entitledModuleKeys();
-        $site = Site::query()->whereKey(app(CurrentSite::class)->id())->first(['id', 'ulid', 'name']);
+        // The free trial's meters this member may see; what they need from the website rides its read.
+        $roomEntries = $user->can('entries.view');
+        $roomProducts = $user->can('catalog.view') && in_array('catalog', $modules, true);
+        $roomStorage = in_array('media', $modules, true) && ($user->can('media.view') || $user->can('settings.manage'));
+        $trialRoom = $roomEntries || $roomProducts || $roomStorage ? app(TrialRoom::class) : null;
+        $site = $this->site($trialRoom?->expressions() ?? []);
 
         $canDomains = $user->can('domains.manage');
         $canLeads = $user->can('forms.view') && in_array('contacts', $modules, true);
@@ -161,6 +167,11 @@ final class Dashboard extends Component
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
 
+        // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
+        $room = $trialRoom !== null && $site?->getAttribute(TrialRoom::ON_TRIAL) === true
+            ? $this->read(fn (): ?array => $trialRoom->card($site->getAttributes(), $roomEntries, $roomProducts, $roomStorage, app()->getLocale()))['data']
+            : null;
+
         // The guide's role box names the website's approval flows, on the first draw only (the guide part
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
@@ -170,6 +181,9 @@ final class Dashboard extends Component
 
         $view = view('admin::livewire.dashboard', [
             'siteName' => $site instanceof Site ? $site->name : '',
+            'room' => $room,
+            'roomManage' => $room !== null && $user->can('settings.manage'),
+            'roomOffer' => $room !== null && $user->can('settings.manage') && $this->invites(),
             'todo' => $todo,
             'domains' => $groups !== null ? $reader->domainProblems($groups) : [],
             'start' => $start,
@@ -195,6 +209,34 @@ final class Dashboard extends Component
         $view->title(__('admin.dashboard'));
 
         return $view;
+    }
+
+    /**
+     * The website's row, with the extra columns asked for read in the same statement. Those are read in a
+     * savepoint: when they fail, the row is read again without them and the page stands.
+     *
+     * @param  array<string, array{0: string, 1: list<int|string>}>  $also  column => the SQL and its bindings
+     */
+    private function site(array $also): ?Site
+    {
+        $query = static fn () => Site::query()->whereKey(app(CurrentSite::class)->id())->select(['id', 'ulid', 'name']);
+        if ($also !== []) {
+            $read = $this->read(function () use ($query, $also): ?Site {
+                $site = $query();
+                foreach ($also as $column => [$sql, $bindings]) {
+                    /** @var literal-string $raw built from the constants of TrialRoom::expressions(); the values go in the bindings */
+                    $raw = "({$sql}) as {$column}";
+                    $site->selectRaw($raw, $bindings);
+                }
+
+                return $site->first();
+            });
+            if ($read['ok']) {
+                return $read['data'];
+            }
+        }
+
+        return $query()->first();
     }
 
     /**

@@ -7,6 +7,7 @@ namespace App\Modules\Forms\Jobs;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadBytes;
 use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Shared\Support\Cast;
@@ -206,6 +207,7 @@ final class DeleteLargeForm implements ShouldQueue
             );
             $ids = array_values($rows->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
             app(LeadCounts::class)->removing($ids);
+            app(LeadBytes::class)->removing($ids);
             FormSubmission::query()->where('form_id', $this->formId)->whereIn('id', $ids)->toBase()->delete();
 
             return [Cast::string($last->created_at), Cast::int($last->id)];
@@ -233,6 +235,7 @@ final class DeleteLargeForm implements ShouldQueue
                 );
             }
             app(LeadCounts::class)->removingForm($this->formId);
+            app(LeadBytes::class)->removingForm($this->formId);
             $row->delete(); // the last leads and the fields through ON DELETE CASCADE
 
             return true;

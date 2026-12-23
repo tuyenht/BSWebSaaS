@@ -78,6 +78,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
@@ -267,7 +268,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
         app('auth')->forgetGuards();
         app('livewire')->flushState();
-        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        stageSecondStep($member, ADMIN_PREVIEW_HOST);
+        $html = (string) $this->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(__('auth.step2_pk_use'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
@@ -470,6 +472,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $sitePlan = $admin->table('sites')->where('id', 1)->value('plan_id');
     $upsellWas = app(UpgradeInvitation::class)->isOn();
     $trialPlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-trial-strip', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['trial.products_max' => 30, 'media.storage_mb' => 300] as $key => $value) {
+        $admin->table('plan_features')->insert(['plan_id' => $trialPlan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
     $extra = [];
     try {
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $trialPlan]);
@@ -487,8 +492,17 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 ->and($html)->toContain($title, 'data-plan-lock-cta');
             file_put_contents($dir.'/'.$name.'.html', $html);
         }
+        // The trial card on "Tổng quan" (board 02): pages and posts near their limit, then none left.
+        $held = app(Tenancy::class)->enter(1, fn (): int => app(EntryCap::class)->held(100000));
+        foreach (['dashboard-trial-near' => [intdiv($held * 10, 9) + 1, 'warn'], 'dashboard-trial-full' => [$held, 'full']] as $name => [$cap, $state]) {
+            $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.entries_max'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+            $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+            expect(preg_match('/data-meter="entries" data-k="'.$state.'"/', $html))->toBe(1)
+                ->and($html)->toContain('data-meter="products"', 'data-meter="storage"', 'data-plan-lock-cta');
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
     } finally {
-        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+        $admin->table('site_features')->where('site_id', 1)->whereIn('feature_key', ['trial.form_submissions_monthly', 'trial.entries_max'])->delete();
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
         $admin->table('plans')->where('id', $trialPlan)->delete();
         app(UpgradeInvitation::class)->set($upsellWas);
@@ -958,6 +972,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/search'.$query)->assertOk()->getContent());
     }
 
+    // The same page on the console: a customer and a website (found by its domain, with its status), and its start.
+    foreach (['search-platform' => '?q=preview', 'search-platform-start' => ''] as $name => $query) {
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/search'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+        if ($query !== '') {
+            expect($html)->toContain('ksg-customers-', 'ksg-sites-', __('admin.search_page.site_active'));
+        }
+    }
+
     // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
     // the console's note in place of the notification table. Drawn for staff who have not turned the
     // authenticator app on yet: the page they land on, under the board's warning.
@@ -1014,10 +1038,29 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
-    file_put_contents($dir.'/integrations.html', $html);
+    // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $mailboxWas = config('support.mailbox');
+    try {
+        config(['support.mailbox' => 'support@example.test']);
+        app(UpgradeInvitation::class)->set(true);
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-plan-lock-cta')->not->toContain('wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations-paused.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($upsellWas);
+        config(['support.mailbox' => $mailboxWas]);
+    }
+    enableTrackingIntegrations(1);
+    try {
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations.html', $html);
+    } finally {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
+    }
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
     // the owner sees it; then the same page «Chỉ xem» for the website's admin.
@@ -2372,5 +2415,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 230);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 235);
 });
