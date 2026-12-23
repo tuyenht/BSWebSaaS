@@ -6,10 +6,8 @@ namespace App\Modules\Media\Console;
 
 use App\Modules\Media\Support\MediaKey;
 use Illuminate\Console\Command;
-use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use LogicException;
 
 /**
  * Deletes the uploads that were sent to the staging folder and never became a library file: a browser
@@ -40,9 +38,6 @@ final class SweepStagedUploads extends Command
     {
         MediaKey::assertConfigured();
         $disk = Storage::disk(MediaKey::disk());
-        if (! $disk instanceof FilesystemAdapter) {
-            throw new LogicException('Media storage must be a Flysystem-backed disk to list the staged uploads.');
-        }
 
         $before = now()->getTimestamp() - self::GRACE_SECONDS;
         $deleted = 0;
