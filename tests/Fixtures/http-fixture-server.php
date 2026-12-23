@@ -5,7 +5,7 @@
  * child process by LocalServer. It listens on one free port on every IPv4 address (so 127.0.0.1, 127.0.0.2… can be
  * told apart), on a TLS port, on [::1] where the machine has IPv6, and on a unix socket; prints the
  * ports as JSON on its first line; writes one JSON line per request to <dir>/requests.log and stops
- * after two minutes or when its parent closes its input.
+ * when its parent closes its input, or after half an hour.
  *
  *   php http-fixture-server.php <dir>      <dir>/server.pem: certificate and key of the TLS port
  *
@@ -37,9 +37,10 @@ fflush(STDOUT);
 stream_set_blocking(STDIN, false);
 
 $servers = array_values(array_filter([$tcp, $tls, $unix, $v6]));
-$until = time() + 1800;    // it stops with its input; this only ends one left behind
+$until = time() + 1800;
 
 while (time() < $until && ! feof(STDIN)) {
+    fread(STDIN, 1);    // feof() sees a closed input only after a read
     $read = $servers;
     $write = $except = null;
     if (@stream_select($read, $write, $except, 0, 100000) < 1) {

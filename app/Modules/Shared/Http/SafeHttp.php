@@ -6,10 +6,10 @@ namespace App\Modules\Shared\Http;
 
 use Closure;
 use ErrorException;
+use GuzzleHttp\Psr7\Exception\MalformedUriException;
 use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
-use InvalidArgumentException;
 
 /**
  * The SSRF choke point for every request the APP makes to an address it does not own (an image
@@ -75,7 +75,7 @@ class SafeHttp
                 // A timeout, a refused connection or an answer cut short is the address's problem,
                 // not a server error.
                 throw new SafeHttpException('fetch_unreachable');
-            } catch (InvalidArgumentException) {
+            } catch (MalformedUriException) {
                 throw new SafeHttpException('url_invalid');    // an address no request can be written for
             }
 
