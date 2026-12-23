@@ -7,23 +7,15 @@ namespace App\Modules\Admin\Support\Sites;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Media\Support\MediaStorage;
-use App\Modules\Rbac\Models\Role;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\KeepSiteFeatures;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
-use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
-use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
-use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
-use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\DB;
 
 /**
  * What one website gets of each feature (design 04, «Tính năng»), read-only: what its plan gives,
@@ -39,7 +31,7 @@ use Illuminate\Support\Facades\DB;
  * (`sites.max`, as ProvisionSite counts them: SiteLimit), the website's own domain
  * names (a name and its www. spelling count once, as AttachDomain does), switched-on languages, the
  * media library's stored size, the content types with approval switched on, and the roles the website
- * made itself. Any other feature has no usage figure (null).
+ * made itself (SiteUsage). Any other feature has no usage figure (null).
  *
  * A website's own value comes with its note: the reason it was given, who gave it (their name; null for
  * the platform itself or an account that is gone) and when (the row's updated_at), read with the values.
@@ -50,8 +42,6 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class SiteFeatureRows
 {
-    private const int MB = 1048576;
-
     public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
 
     /**
@@ -69,14 +59,10 @@ final readonly class SiteFeatureRows
         $pooled = array_values(array_filter(array_keys(FeatureRegistry::listed()), fn (string $key): bool => FeatureRegistry::pooled($key) !== null));
 
         [$read, $bytes] = $this->tenancy->enter($siteId, function () use ($siteId, $pooled): array {
-            $query = DB::query()
-                ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_object_agg(feature_key, value), '{}'::json)"), 'own')
+            $query = SiteUsage::query($siteId)
                 ->selectSub(SiteFeature::query()->leftJoin('users as u', 'u.id', '=', 'site_features.set_by')->selectRaw(
                     "coalesce(json_object_agg(site_features.feature_key, json_build_object('reason', site_features.reason, 'by', u.name, 'at', site_features.updated_at)), '{}'::json)"
-                ), 'notes')
-                ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
-                ->selectSub($this->approvalTypes(), 'workflows')
-                ->selectSub(Role::query()->where('site_id', $siteId)->where('is_system', false)->selectRaw('count(*)'), 'roles');
+                ), 'notes');
             foreach ($pooled as $i => $key) {
                 [$sql, $bindings] = app(Entitlement::class)->featureValueExpression($key);
                 /** @var literal-string $select Entitlement's own SQL, every value in it bound */
@@ -91,27 +77,20 @@ final readonly class SiteFeatureRows
             $pool[$key] = app(Entitlement::class)->valueFrom($read->{'pooled_'.$i} ?? null, $key);
         }
 
-        $own = json_decode(Cast::string($read->own ?? null, '{}'), true);
-        $own = is_array($own) ? $own : [];
+        $own = SiteUsage::own($read);
         $notes = json_decode(Cast::string($read->notes ?? null, '{}'), true);
         $notes = is_array($notes) ? $notes : [];
         $hosts = $site->domains()->where('kind', 'custom')->pluck('hostname')->all();
 
         $used = [
             'sites.max' => app(SiteLimit::class)->counted(Cast::int($site->tenant_id)),
-            'custom_domains.max' => count(array_unique(array_map(fn (mixed $host): string => DomainName::pairKey(Cast::string($host)), $hosts))),
-            'locales.max' => Cast::int($read->locales ?? null),
-            'media.storage_mb' => (int) round(max(0, $bytes) / self::MB),
-            'workflow.editorial' => Cast::int($read->workflows ?? null),
-            'rbac.custom_roles' => Cast::int($read->roles ?? null),
+            'custom_domains.max' => SiteUsage::domainNames($hosts),
+            ...SiteUsage::used($read, $bytes),
         ];
 
         // Languages bought for this website and the ones given to it add to the language limit
         // (Entitlement::localeLimit), so its usage is over only past the three together.
-        [$extra, $gift] = array_map(
-            static fn (string $key): int => (int) (array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : FeatureRegistry::default($key)),
-            [Entitlement::LOCALES_EXTRA, Entitlement::LOCALES_GIFT],
-        );
+        [$extra, $gift] = SiteUsage::addedLocales($own);
 
         $rows = [];
         foreach (FeatureRegistry::listed() as $key => $feature) {
@@ -195,26 +174,5 @@ final readonly class SiteFeatureRows
             'rbac.custom_roles' => $n > 0 ? __('admin.psites.feat_usage_roles', ['n' => $num]) : __('admin.psites.feat_usage_none'),
             default => $num,
         };
-    }
-
-    /**
-     * The website's content types whose approval is switched on, as «Quy trình duyệt» counts them: a
-     * post section with its category (products excepted) whose workflow is on, with a template this
-     * build offers.
-     *
-     * @return EloquentBuilder<ContentSection>
-     */
-    private function approvalTypes(): EloquentBuilder
-    {
-        return ContentSection::query()
-            ->where('entry_type', 'post')
-            ->whereNotNull('taxonomy_id')
-            ->where('key', '!=', 'products')
-            ->whereExists(fn (Builder $q): Builder => $q->selectRaw('1')->from('workflows')
-                ->whereColumn('workflows.site_id', 'content_sections.site_id')
-                ->whereColumn('workflows.applies_to_type', 'content_sections.key')
-                ->where('workflows.is_active', true)
-                ->whereIn('workflows.template', WorkflowTemplateRegistry::keys()))
-            ->selectRaw('count(*)');
     }
 }

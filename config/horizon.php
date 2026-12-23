@@ -235,14 +235,14 @@ return [
             'nice' => 0,
         ],
 
-        // `tracking`: a website's leads sent to its tracking tools (SendLeadConversion) and to its own
-        // webhook (SendLeadWebhook), and its changed pages sent to search engines (AnnounceSitePages), on
-        // a supervisor of their own, so a receiver or a nameserver a website chose that answers slowly
-        // only holds these workers, never the mail on `default`. Few processes, as the host is short of
-        // memory (a worker holds about 90 MB). The timeout covers the longest try of any of them (30 s for
-        // a lead: the webhook's lookup, about 20 s, and its 5 s POST; 38 s for an announcement) and stays
-        // below the queue's retry_after (90 s, config/queue.php), so a job is never handed out again while
-        // its first try still runs. Retries come from the jobs' own $tries.
+        // `tracking`: a website's leads sent to its tracking tools (SendLeadConversion) and to its own webhook
+        // (SendLeadWebhook), its changed pages sent to search engines (AnnounceSitePages), and the DNS lookups
+        // of a domain check by hand (ProbeDomain), on a supervisor of their own, so a receiver or a nameserver
+        // a website chose that answers slowly only holds these workers, never the mail on `default`. Few
+        // processes, as the host is short of memory (a worker holds about 90 MB). The timeout covers the
+        // longest try of any of them (30 s for a lead: the webhook's lookup, about 20 s, and its 5 s POST; 38 s
+        // for an announcement) and stays below the queue's retry_after (90 s, config/queue.php), so a job is
+        // never handed out again while its first try still runs. Retries come from the jobs' own $tries.
         'supervisor-tracking' => [
             'connection' => 'redis',
             'queue' => ['tracking'],

@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
-use App\Modules\Cms\Models\Entry;
-use App\Modules\Cms\Models\EntryTranslation;
-use App\Modules\Cms\Routing\PathBuilder;
-use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Storefront\Tracking\Consent\ConsentBanner;
+use App\Modules\Storefront\Tracking\Consent\ConsentPreviewHome;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -31,6 +28,7 @@ final readonly class ConsentNoticePreviewController
     public function __construct(
         private EntryPreviewPage $pages,
         private SiteLocale $locales,
+        private ConsentPreviewHome $home,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -38,13 +36,7 @@ final readonly class ConsentNoticePreviewController
         $locale = $request->query('locale', $this->locales->default());
         abort_unless(is_string($locale) && $this->locales->isEnabled($locale), 404);
 
-        // the Home page: the page whose link in this language is the root
-        $entry = Entry::query()
-            ->where('type', 'page')
-            ->whereIn('id', EntryTranslation::query()->select('entry_id')->where('locale', $locale)->whereIn('slug', [PathBuilder::HOME_SLUG, '']))
-            ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
-            ->orderBy('id')
-            ->first();
+        $entry = $this->home->find($locale);
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
         abort_if($translation === null, 404);

@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\HttpsRetries;
+use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\UnsecuredDomains;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
@@ -93,6 +94,16 @@ function httpsReason(Closure $run): ?string
     }
 
     return null;
+}
+
+/** Site $siteId attaches the name another site has and proves it: the other site loses it. */
+function takeOver(int $siteId, string $host, FakeDns $dns): void
+{
+    $dns->txt['_site-verification.'.$host] = [app(OwnershipProof::class)->recordValue($siteId, $host)];
+    httpsOnSite($siteId, function () use ($host): void {
+        app(AttachDomain::class)->handle($host);
+        app(CheckDomain::class)->handle($host);
+    });
 }
 
 /** Stands in for the web server: answers what the test says a certificate request does. */
@@ -699,6 +710,60 @@ it('holds the name from the first failed try, so another site taking it over wai
 
     $job->assertReleased();
     expect(IssueDomainCertificate::heldUntil('shop.example'))->toBeGreaterThanOrEqual(now()->getTimestamp() + 3500);
+
+    // Another site proves the name is its own; the five minutes between requests are long past.
+    RateLimiter::clear('domain-https:shop.example');
+    takeOver(2, 'shop.example', $this->dns);
+
+    expect(httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe('too_many_attempts')
+        ->and(httpsRow('shop.example')->ssl_status)->toBeNull();
+    Queue::assertPushed(IssueDomainCertificate::class, 1);   // the first site's
+});
+
+it('holds the name while the first try still runs, so a takeover meanwhile starts no try of its own', function (?string $outcome, ?string $second): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    RateLimiter::clear('domain-https:shop.example');   // a slow queue ran the first try more than five minutes later
+    $seen = new stdClass;
+    app()->instance(DomainProvisioner::class, new class($outcome, $seen, $this->dns) implements DomainProvisioner
+    {
+        public function __construct(private ?string $outcome, private stdClass $seen, private FakeDns $dns) {}
+
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            takeOver(2, $host, $this->dns);
+            $this->seen->during = httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle($host)));
+
+            return $this->outcome;
+        }
+    });
+
+    app()->call([certificateJob(1), 'handle']);
+
+    expect($seen->during)->toBe('too_many_attempts')
+        ->and(httpsReason(fn () => httpsOnSite(2, fn () => app(EnableHttps::class)->handle('shop.example'))))->toBe($second);
+})->with([
+    'it fails: held for the hour' => ['certificate_not_issued', 'too_many_attempts'],
+    'it gets the certificate: nothing failed, nothing is held' => [null, null],
+]);
+
+it('keeps the name held when the first try broke before it could answer', function (): void {
+    $this->freezeTime();
+    liveDomain(1, 'shop.example', $this->dns);
+    httpsOnSite(1, fn () => app(EnableHttps::class)->handle('shop.example'));
+    app()->instance(DomainProvisioner::class, new class implements DomainProvisioner
+    {
+        #[Override]
+        public function ensureCertificate(string $host): ?string
+        {
+            throw new RuntimeException('killed');
+        }
+    });
+
+    expect(fn () => app()->call([certificateJob(1), 'handle']))->toThrow(RuntimeException::class, 'killed');
+    expect(EnableHttps::waitSeconds('shop.example'))->toBe(3600);
 });
 
 it('stays quiet when an automatic retry fails again', function (): void {
