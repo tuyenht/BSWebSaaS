@@ -178,6 +178,40 @@ it('lists a language\'s few old posts on a website with thousands of newer ones,
     expect(llmsGet('/en/llms.txt')->assertOk()->getContent())->toMatch('~/en/newest\)\n[^\n]*/en/old\)~');
 });
 
+it('reads at most a thousand rows of each table a list starts from', function (): void {
+    llmsSite();
+    llmsGet();
+    llmsFresh();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    test()->get(LLMS_HOST.'/llms.txt')->assertOk();
+    DB::disableQueryLog();
+    $reads = [];
+    foreach (array_column(DB::getQueryLog(), 'query') as $query) {
+        if (str_contains($query, 'as "candidates"')) {
+            preg_match('/from "(entries|taxonomies|products)".*?(?:type = \'(\w+)\'|$)/', $query, $list);
+            $reads[$list[2] ?? $list[1]] = substr_count($query, 'limit 1000');
+        }
+    }
+
+    // pages: the top ones, those under another page, those with words in the language
+    expect($reads)->toBe(['page' => 3, 'taxonomies' => 1, 'post' => 2, 'products' => 2]);
+});
+
+it('is kept by the edge no longer than the first end time among the items it lists', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    $siteId = llmsSite();
+    $kept = fn (): string => (string) llmsGet()->assertOk()->headers->get('Cache-Control');
+    expect($kept())->toContain('stale-while-revalidate=60');
+
+    app(Tenancy::class)->enter($siteId, function (): void {
+        Product::query()->findOrFail(SiteRoute::query()->where('path', '/hang-1')->value('product_id'))->forceFill(['expires_at' => now()->addSeconds(90)])->save();
+        Entry::query()->findOrFail(SiteRoute::query()->where('path', '/tin-tuc/tin-1')->value('entry_id'))->forceFill(['expires_at' => now()->addSeconds(200)])->save();
+    });
+
+    expect($kept())->toContain('s-maxage=90')->toContain('stale-while-revalidate=0');
+});
+
 it('lists the pages under another page with the top ones, the home page first', function (): void {
     $siteId = llmsSite();
     app(Tenancy::class)->enter($siteId, function (): void {
@@ -194,8 +228,9 @@ it('lists the pages under another page with the top ones, the home page first', 
 it('has one address: with a query string it answers with the plain one', function (): void {
     llmsSite();
 
-    llmsGet('/llms.txt?x=1')->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
-    llmsGet('/llms.txt?format=markdown')->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
+    foreach (['x=1', 'format=markdown', '=1', '&&'] as $query) {
+        llmsGet('/llms.txt?'.$query)->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
+    }
 });
 
 it('has one text per public language, and one address for each', function (): void {
@@ -214,6 +249,9 @@ it('has one text per public language, and one address for each', function (): vo
         ->and($response->headers->get('Content-Language'))->toBe('en')
         ->and(llmsGet()->getContent())->not->toContain('About us');
     llmsGet('/vi/llms.txt')->assertStatus(301)->assertRedirect(LLMS_HOST.'/llms.txt');
+    foreach (['/EN/llms.txt', '/En/llms.txt', '/en/llms.txt?=1'] as $spelling) {
+        llmsGet($spelling)->assertStatus(301)->assertRedirect(LLMS_HOST.'/en/llms.txt');
+    }
     llmsGet('/ja/llms.txt')->assertNotFound();
     llmsGet('/xx/llms.txt')->assertNotFound();
 });

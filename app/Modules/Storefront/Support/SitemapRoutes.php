@@ -172,15 +172,19 @@ final readonly class SitemapRoutes
 
     /**
      * What /llms.txt lists of $locale, each entry an address a visitor can open (the sitemap's rules, and
-     * nothing past its end time) with its title: at most $group information pages (the home page, then the
-     * shortest addresses) and categories (the top ones first, no tag), at most $newest posts and products.
+     * nothing past its end time) with its title and the end time set for it (`ends`): at most $group information
+     * pages (the home page, then the shortest addresses) and categories (the top ones first, no tag), at most
+     * $newest posts and products.
      *
-     * Each list first takes its candidates from two bounded reads along an index, and only then looks up their
-     * addresses and words: at most EXAMINE of its own table in the list's order, and at most EXAMINE that have
+     * Pages, posts and products first take their candidates from bounded reads, and only then look up their
+     * addresses and words: at most EXAMINE of the table in the list's order, and at most EXAMINE items that have
      * words in $locale. So a website of a million posts with five old ones in English still lists those five, for
-     * a few thousand rows. Only a language with more than EXAMINE items, none of them among the newest, may miss some.
+     * a few thousand rows (more only where the planner rates one scan cheaper than a thousand lookups). The second read has no order of its own (no index of the words has one by date), so a
+     * language with more than EXAMINE items, too few of them among the first EXAMINE of the website, gets the
+     * newest of those read, not the newest it has. Categories take one read, the first EXAMINE after sorting all of
+     * the website's: one of them deeper down than that is not listed, whatever its language.
      *
-     * @return array{pages: list<array{path: string, title: string}>, categories: list<array{path: string, title: string}>, posts: list<array{path: string, title: string}>, products: list<array{path: string, title: string}>}
+     * @return array{pages: list<array{path: string, title: string, ends: string|null}>, categories: list<array{path: string, title: string, ends: string|null}>, posts: list<array{path: string, title: string, ends: string|null}>, products: list<array{path: string, title: string, ends: string|null}>}
      */
     public function overview(string $locale, int $group, int $newest): array
     {
@@ -198,38 +202,38 @@ final readonly class SitemapRoutes
      * The candidates are the top pages in the website's own order and the pages under another one, each along
      * its index (type and parent are literals, as the partial index names them).
      *
-     * @return list<array{path: string, title: string}>
+     * @return list<array{path: string, title: string, ends: string|null}>
      */
     private function pages(string $locale, int $limit): array
     {
         $candidates = $this->openEntries()->whereRaw("entries.type = 'page'")->whereNull('entries.parent_id')
-            ->orderBy('entries.position')->orderBy('entries.id')->limit(self::EXAMINE)->select('entries.id')->toBase()
+            ->orderBy('entries.position')->orderBy('entries.id')->limit(self::EXAMINE)->select(['entries.id', 'entries.expires_at'])->toBase()
             ->unionAll($this->openEntries()->whereRaw("entries.type = 'page'")->whereNotNull('entries.parent_id')
-                ->orderBy('entries.parent_id')->limit(self::EXAMINE)->select('entries.id')->toBase())
+                ->orderBy('entries.parent_id')->limit(self::EXAMINE)->select(['entries.id', 'entries.expires_at'])->toBase())
             ->union($this->openEntries()->whereRaw("entries.type = 'page'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
-                ->select('entries.id')->toBase());
+                ->select(['entries.id', 'entries.expires_at'])->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'length(named.path), named.path', $limit);
     }
 
-    /** @return list<array{path: string, title: string}> read along the index of the news lists */
+    /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the news lists */
     private function newestPosts(string $locale, int $limit): array
     {
         $candidates = $this->openEntries()->whereRaw("entries.type = 'post'")
-            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at'])->toBase()
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase()
             ->union($this->openEntries()->whereRaw("entries.type = 'post'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
-                ->select(['entries.id', 'entries.published_at'])->toBase());
+                ->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'candidates.published_at DESC NULLS LAST, candidates.id DESC', $limit);
     }
 
-    /** @return list<array{path: string, title: string}> read along the index of the product lists */
+    /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the product lists */
     private function newestProducts(string $locale, int $limit): array
     {
         $open = Product::query()
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
-            ->select(['products.id', 'products.published_at']);
+            ->select(['products.id', 'products.published_at', 'products.expires_at']);
         $candidates = $open->clone()->orderByRaw('products.published_at DESC NULLS FIRST, products.id DESC')->limit(self::EXAMINE)->toBase()
             ->union($open->whereIn('products.id', $this->writtenIn(ProductTranslation::query(), 'product_id', $locale))->toBase());
 
@@ -240,13 +244,13 @@ final readonly class SitemapRoutes
         return $this->titled($candidates, $named, 'candidates.published_at DESC NULLS FIRST, candidates.id DESC', $limit);
     }
 
-    /** @return list<array{path: string, title: string}> */
+    /** @return list<array{path: string, title: string, ends: string|null}> */
     private function categories(string $locale, int $limit): array
     {
         // the two kinds of category by name, so the index leaves the tags (there may be very many) unread
         $candidates = Taxonomy::query()->whereIn('taxonomies.vocabulary', CategoryScopes::AXES)
             ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')->limit(self::EXAMINE)
-            ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level')->toBase();
+            ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level, null::timestamptz as expires_at')->toBase();
 
         $named = $this->named($locale)->whereColumn('routes.taxonomy_id', 'candidates.id')
             ->join('taxonomy_translations as words', fn (JoinClause $join) => $join->on('words.site_id', '=', 'routes.site_id')->on('words.taxonomy_id', '=', 'routes.taxonomy_id')->where('words.locale', $locale))
@@ -256,7 +260,8 @@ final readonly class SitemapRoutes
     }
 
     /**
-     * At most EXAMINE items with words in $locale, whichever the index gives first.
+     * At most EXAMINE items with words in $locale (drafts too, and every type of entry), whichever the index
+     * gives first: in the order of the words, not of the dates.
      *
      * @template TWords of EntryTranslation|ProductTranslation
      *
@@ -298,13 +303,13 @@ final readonly class SitemapRoutes
      *
      * @param  Builder<SiteRoute>  $named
      * @param  literal-string  $order
-     * @return list<array{path: string, title: string}>
+     * @return list<array{path: string, title: string, ends: string|null}>
      */
     private function titled(QueryBuilder $candidates, Builder $named, string $order, int $limit): array
     {
         return array_values(DB::query()->fromSub($candidates, 'candidates')->joinLateral($named->toBase(), 'named')
-            ->orderByRaw($order)->limit($limit)->get(['named.path', 'named.title'])
-            ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'title' => Cast::string($row->title)])
+            ->orderByRaw($order)->limit($limit)->get(['named.path', 'named.title', 'candidates.expires_at'])
+            ->map(fn (object $row): array => ['path' => Cast::string($row->path), 'title' => Cast::string($row->title), 'ends' => is_string($row->expires_at) ? $row->expires_at : null])
             ->all());
     }
 

@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -22,8 +23,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Who may keep a public page. A finished 200 to GET or HEAD, for a visitor with no session, outside
  * a preview, with no cookie on the way out and a query string made of `storefront.edge_cache.query_allow`
- * keys only, is the same bytes for every visitor of that address: the edge may keep it for
- * `s_maxage` seconds (browsers always ask again), and serve it a while longer while it refetches.
+ * keys only (each spelled plainly and once: RawQuery), is the same bytes for every visitor of that
+ * address: the edge may keep it for `s_maxage` seconds (browsers always ask again), and serve it a while
+ * longer while it refetches.
  * Anything else that reaches here — a 404, a redirect, any other key, a page the controller already
  * marked private — answers `private, no-store`, so no shared cache ever stores it.
  *
@@ -124,7 +126,7 @@ final readonly class EdgeCacheHeaders
             && $headers->get('Cache-Control') === self::UNSET
             && $headers->getCookies() === []
             && $this->cookies->getQueuedCookies() === []
-            && array_diff(array_map('strval', array_keys($request->query->all())), $queryAllow) === [];
+            && RawQuery::holdsOnly($request, $queryAllow);
     }
 
     /** Whether the proxy headers name another host, port or path prefix than Host itself. */

@@ -18,16 +18,16 @@ final readonly class PageDocument
     public const int MAX_LINKS = 200;
 
     /**
-     * The most start tags a page may hold, and the deepest its content may nest; a page past either has no
-     * reading. Measured in PHP 8.5: copying 50,000 nested elements ends the process, 20,000 are parsed in
-     * under a second. The measurement website's pages hold 240 to 650 tags, 8 to 15 deep.
+     * The deepest the content may nest; a page past it has no reading, as one too big for PageSize. The
+     * measurement website's pages are 8 to 15 deep.
      */
-    private const int MAX_TAGS = 20_000;
-
     private const int MAX_DEPTH = 256;
 
-    /** What a page shows beside its content: links to other pages, which only the `llms` reading lists. */
-    private const string BESIDE = '.post-aside, .post-nav';
+    /**
+     * The ways to other pages that stand beside the content, each with its heading: only the `llms` reading
+     * lists them. Any other block of the side column (a text, questions, a file) is content and stays.
+     */
+    private const string BESIDE = '.post-nav, .post-aside .post-toc, .post-aside .slot-categories, .post-aside .slot-recent';
 
     private function __construct(
         private HTMLDocument $document,
@@ -39,8 +39,7 @@ final readonly class PageDocument
     /** The page, or null when it has no canonical address, is kept out of search, has no content part, or is too big or too deep to read. */
     public static function read(string $html): ?self
     {
-        // counted before the parser runs: no element nests deeper than the tags there are
-        if (trim($html) === '' || preg_match_all('/<[a-z]/i', $html) > self::MAX_TAGS) {
+        if (trim($html) === '' || ! PageSize::fits($html)) {
             return null;
         }
         $document = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8');

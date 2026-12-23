@@ -298,6 +298,10 @@ final readonly class MarkdownWriter
     {
         $lines = [];
         foreach ($list->querySelectorAll('dt, dd') as $part) {
+            if ($part->parentElement?->closest('dl')?->isSameNode($list) !== true) {
+                // of a list inside this one, which stands in the line of the part around it
+                continue;
+            }
             $term = $part->localName === 'dt';
             $words = $term ? $this->oneLine($this->emphasis($part, self::STRONG_OPEN, self::STRONG_CLOSE)) : $this->line($part);
             if ($words === '') {
@@ -429,8 +433,8 @@ final readonly class MarkdownWriter
         $at = array_key_first($headings) ?? array_key_first($words) ?? 0;
         $block = $blocks[$at] ?? '';
         preg_match('/^(#{2,6} )?(.*)$/s', $block, $parts);
-        // a link never holds another one
-        if (preg_match('/(?<!!)\[[^\]]*\]\(/', $block) !== 1) {
+        // a link never holds another one; typed brackets (escaped) and pictures are none
+        if (preg_match('/(?:\\\\.|!\[)(*SKIP)(*FAIL)|\[(?:\\\\.|[^\]\\\\])*\]\(/s', $block) !== 1) {
             $blocks[$at] = ($parts[1] ?? '').'['.preg_replace('/ *\n */', ' ', $parts[2] ?? '').']('.$url.')';
         }
 

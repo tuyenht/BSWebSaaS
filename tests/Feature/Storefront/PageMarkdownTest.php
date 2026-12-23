@@ -9,6 +9,7 @@ use App\Modules\Provisioning\Actions\SeedMeasurementSite;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Markdown\PageDocument;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -131,7 +132,7 @@ it('prints the description once when the line under the title repeats it, and ke
 
 it('leaves the side column and the previous and next posts to the list of links', function (): void {
     $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="https://an.test/x"></head><body><main><h1>T</h1><p>Thân</p><nav class="post-nav"><a href="/truoc"><span class="post-nav__label">Trước</span><span class="post-nav__title">Tên</span></a><a href="/sau"><div>Sau</div><div>Tên</div></a></nav>'
-        .'<aside class="post-aside"><h2>Chuyên mục</h2><a href="/tin">Tin<br>mới</a></aside><section class="post-related"><h2>Liên quan</h2></section></main></body></html>');
+        .'<aside class="post-aside"><section class="slot-categories"><h2>Chuyên mục</h2><a href="/tin">Tin<br>mới</a></section></aside><section class="post-related"><h2>Liên quan</h2></section></main></body></html>');
 
     expect($page?->markdown())->toContain('Thân')->toContain('## Liên quan')->not->toContain('Trước')->not->toContain('Chuyên mục')->not->toContain('/tin')
         ->and($page?->links())->toContain('[Trước Tên](https://an.test/truoc)')->toContain('[Sau Tên](https://an.test/sau)')->toContain('[Tin mới](https://an.test/tin)');
@@ -226,6 +227,29 @@ it('leaves any other format the HTML page, kept out of the shared cache', functi
         ->and($response->headers->get('Cache-Control'))->toContain('no-store')->not->toContain('s-maxage');
 })->with(['format=abc', 'format=', 'format=Markdown', 'format=markdown%20', 'format=%6Darkdown', 'format[]=markdown', 'format[a]=llms',
     'format=x&format=markdown', 'format=markdown&format=markdown', 'format[]=x&format=markdown', '%20format=x&format=markdown', '%66ormat=markdown', 'format=markdown&', '&&format=llms', 'page=1&page=1&format=markdown']);
+
+it('reads the query string as the server hands it over', function (string $query, ?string $format): void {
+    $server = (array) Request::create(PM_HOST.'/bao-gia?'.$query)->server->all();
+    parse_str($query, $values);
+
+    expect(PageFormat::of(new Request($values, server: ['QUERY_STRING' => $query] + $server)))->toBe($format)
+        // none handed over: no telling how the address is spelled
+        ->and(PageFormat::of(new Request($values, server: array_diff_key($server, ['QUERY_STRING' => '']))))->toBeNull();
+})->with([
+    'first' => ['format=markdown&page=2', 'markdown'], 'last' => ['utm_source=zalo&page=2&format=llms', 'llms'],
+    'beside a plus and a coded character' => ['utm_campaign=th%C3%A9p+t%E1%BA%A5m&utm_source=a%26b&format=markdown', 'markdown'],
+    'its own value coded' => ['page=2&format=mark%64own', null], 'its own value after a plus' => ['format=+markdown', null], 'an empty pair' => ['format=markdown&&page=2', null],
+]);
+
+it('drops the ways to other pages beside the content, and keeps the other blocks there', function (): void {
+    $list = fn (string $class, string $name): string => '<section class="'.$class.'"><h2>'.$name.'</h2><ul><li><a href="/'.$class.'">Mục '.$name.'</a></li></ul></section>';
+    $page = PageDocument::read('<html lang="vi"><head><link rel="canonical" href="'.PM_HOST.'/x"></head><body><main><h1>Bài</h1><p>Nội dung</p>'.$list('slot-categories', 'Trong bài')
+        .'<nav class="post-nav"><a href="/truoc">Bài trước</a></nav><aside class="post-aside"><nav class="post-toc"><p>Mục lục</p></nav><div class="post-aside__blocks">'
+        .$list('slot-categories', 'Danh mục').'<h2>Tài liệu</h2><p><a href="https://tep.test/a.pdf">Hồ sơ năng lực</a></p>'.$list('slot-recent', 'Bài mới').'</div></aside></main></body></html>');
+
+    expect($page?->markdown())->toEndWith("\n\nNội dung\n\n## Trong bài\n\n- [Mục Trong bài](".PM_HOST."/slot-categories)\n\n## Tài liệu\n\n[Hồ sơ năng lực](https://tep.test/a.pdf)\n")
+        ->and($page?->links())->toContain('/truoc)')->toContain('/slot-recent)');
+});
 
 it('keeps a reading of a page with an end time only until then, like the page', function (string $format): void {
     $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
@@ -490,8 +514,8 @@ function pmVisible(string $html): Element
     $main = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8')->querySelector('main');
     assert($main !== null);
     $gone = 'script,style,template,noscript,svg,form,button,dialog,iframe,[hidden]:not(.sf-slide__media),.sr-only,.sf-crumbs,.post-share,.post-toc,.sf-doc__toc,'
-        // beside the content: only ?format=llms lists their links
-        .'.post-aside,.post-nav';
+        // ways to other pages beside the content: only ?format=llms lists them
+        .'.post-nav,.post-aside .slot-categories,.post-aside .slot-recent';
     foreach (iterator_to_array($main->querySelectorAll($gone)) as $part) {
         if ($part->parentNode !== null) {
             $part->parentNode->removeChild($part);

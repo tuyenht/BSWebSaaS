@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Markdown;
 
-use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Support\RawQuery;
 use Illuminate\Http\Request;
 
 /**
@@ -39,7 +39,7 @@ final class PageFormat
             return null;
         }
 
-        $pairs = explode('&', Cast::string($request->server('QUERY_STRING')));
+        $pairs = RawQuery::pairs($request);
 
         return in_array(self::KEY.'='.$format, $pairs, true) && count($pairs) === count($request->query->all()) ? $format : null;
     }
