@@ -2,6 +2,7 @@
     use App\Modules\Admin\Livewire\Platform\Plans\Edit;
     use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
     use App\Modules\Admin\Support\Plans\PlanFeatureText;
+    use App\Modules\Admin\Support\Plans\PlanImpact;
     use App\Modules\Tenancy\Registry\FeatureRegistry;
     use Illuminate\Support\Js;
 
@@ -96,6 +97,8 @@
                             $isLimit = PlanFeatureText::isLimit($key);
                             $wide = PlanFeatureText::wholeCustomer($key);
                             $default = FeatureRegistry::default($key);
+                            // what is said about the row belongs to its control: the wrong number, else whom the new value touches
+                            $describedBy = match (true) { isset($numErrors[$key]) => $fid.'-e', isset($impact[$key]) => $fid.'-w', default => '' };
                         @endphp
                         <div wire:key="{{ $fid }}" class="grid gap-3 border-b border-border px-4 py-3 last:border-b-0 min-[720px]:grid-cols-[minmax(0,1fr)_auto]">
                             <div class="min-w-0">
@@ -112,11 +115,11 @@
                                     <div class="flex items-center gap-2">
                                         <input type="text" inputmode="numeric" class="field {{ $input }} max-w-40" aria-labelledby="{{ $fid }}-l"
                                                wire:model.live.debounce.400ms="features.{{ $field }}" placeholder="{{ PlanFeatureText::number((int) $default) }}"
-                                               aria-invalid="{{ isset($numErrors[$key]) ? 'true' : 'false' }}" @if (isset($numErrors[$key])) aria-describedby="{{ $fid }}-e" @endif>
+                                               aria-invalid="{{ isset($numErrors[$key]) ? 'true' : 'false' }}" @if ($describedBy !== '') aria-describedby="{{ $describedBy }}" @endif>
                                         <span class="whitespace-nowrap text-body text-text-muted">{{ PlanFeatureText::unit($key) }}</span>
                                     </div>
                                 @else
-                                    <div class="inline-flex flex-wrap rounded border border-border-input" role="radiogroup" aria-labelledby="{{ $fid }}-l">
+                                    <div class="inline-flex flex-wrap rounded border border-border-input" role="radiogroup" aria-labelledby="{{ $fid }}-l" @if ($describedBy !== '') aria-describedby="{{ $describedBy }}" @endif>
                                         @foreach (['' => __('admin.plans_default'), 'on' => __('admin.plans_yes'), 'off' => __('admin.plans_no')] as $choice => $choiceLabel)
                                             <button type="button" role="radio" aria-checked="{{ $value === $choice ? 'true' : 'false' }}"
                                                     class="hit-area min-h-control px-3 text-body text-text not-first:border-s not-first:border-border-input aria-checked:bg-primary-soft aria-checked:font-semibold aria-checked:text-primary-text any-pointer-coarse:min-h-hit"
@@ -135,7 +138,11 @@
                                 <p id="{{ $fid }}-e" class="{{ $err }} min-[720px]:col-span-2"><x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ $numErrors[$key] }}</p>
                             @endif
                             @if (isset($impact[$key]))
-                                <x-bs-admin::alert color="warning" icon="ri-error-warning" role="status" class="min-w-0 min-[720px]:col-span-2"><span class="[overflow-wrap:anywhere]">{{ $impact[$key] }}</span></x-bs-admin::alert>
+                                <x-bs-admin::alert :id="$fid.'-w'" color="warning" icon="ri-error-warning" role="none" class="min-w-0 min-[720px]:col-span-2"><span class="[overflow-wrap:anywhere]">{{ $impact[$key] }}</span></x-bs-admin::alert>
+                            @endif
+                            {{-- in the page before there is anything to say, so a screen reader hears the warning when it appears --}}
+                            @if (in_array($key, PlanImpact::FEATURES, true))
+                                <x-bs-admin::sr-live :id="$fid.'-live'">{{ $impact[$key] ?? '' }}</x-bs-admin::sr-live>
                             @endif
                         </div>
                     @endforeach
@@ -173,9 +180,10 @@
                                 <p class="{{ $sub }}">{{ __('admin.plans_price_year', ['price' => PricingIndex::money($price['price'] * $price['yearly']), 'm' => $price['yearly']]) }}</p>
                             @endif
                         @else
-                            <p class="{{ $sub }}">{{ __('admin.plans_price_'.$price['state']) }}</p>
+                            <p class="{{ $sub }}">{{ $price['state'] === 'composed' ? __('admin.pricing_err_composition_plan') : __('admin.plans_price_'.$price['state']) }}</p>
                         @endif
-                        @if ($canPricing)
+                        {{-- the pricing screen does not list the custom plan: nothing to open there --}}
+                        @if ($canPricing && $price['state'] !== 'composed')
                             <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('platform.pricing.index', ['tab' => 'prices'])">
                                 <x-bs-admin::icon name="ri-price-tag-3" :class="$glyph" /><span>{{ __('admin.plans_price_go_'.$price['state']) }}</span>
                             </x-bs-admin::button>

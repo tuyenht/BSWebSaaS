@@ -75,7 +75,7 @@ final class Edit extends Component
     #[Locked]
     public string $error = '';
 
-    /** How many customers are on the plan (counted on mount and after a save). */
+    /** How many customers are on the plan, one of their websites carrying it included (counted on mount and after a save). */
     #[Locked]
     public int $customers = 0;
 
@@ -91,7 +91,7 @@ final class Edit extends Component
     {
         $this->features = array_fill_keys(array_map(self::field(...), array_keys(FeatureRegistry::onPlans())), '');
         if ($key !== null && app(PlanAccess::class)->plans(auth()->user())) {
-            $plan = strlen($key) <= 64 ? Plan::query()->where('key', $key)->first() : null;
+            $plan = strlen($key) <= 64 ? self::read($key) : null;
             abort_if($plan === null, 404);
             $this->opened = $plan;
             $this->planKey = $plan->key;
@@ -160,7 +160,7 @@ final class Edit extends Component
         $canPlans = app(PlanAccess::class)->plans($user);
         $this->clean();
 
-        $plan = $this->opened ?? ($this->planKey !== null ? Plan::query()->where('key', $this->planKey)->first() : null);
+        $plan = $this->opened ?? ($this->planKey !== null ? self::read($this->planKey) : null);
         $numErrors = $this->numberErrors();
         $view = view('admin::livewire.platform.plans.edit', [
             'canPlans' => $canPlans,
@@ -181,17 +181,30 @@ final class Edit extends Component
         return $view;
     }
 
+    /** The plan of that key and, in the same statement, whether it is the custom plan (`is_composition`). */
+    private static function read(string $key): ?Plan
+    {
+        return Plan::query()->select('plans.*')
+            ->selectSub(DB::table('billing_items')->select('is_composition')->whereColumn('billing_items.plan_id', 'plans.id'), 'is_composition')
+            ->where('plans.key', $key)->first();
+    }
+
     /**
      * What «Giá bán» says: the price in force now, or why there is none (`free`, `none`: no price yet,
-     * `new`: the plan is not saved yet).
+     * `new`: the plan is not saved yet, `composed`: the custom plan, priced by the features each customer
+     * chooses, so it never has a price of its own nor a place to set one).
      *
-     * @return array{state: 'priced'|'free'|'none'|'new', price: int, yearly: ?int}
+     * @return array{state: 'priced'|'free'|'none'|'new'|'composed', price: int, yearly: ?int}
      */
     private static function priceCard(?Plan $plan): array
     {
         $price = null;
-        $state = $plan === null ? 'new' : 'free';
-        if ($plan !== null && $plan->getAttribute('is_free') !== true) {
+        $state = match (true) {
+            $plan === null => 'new',
+            $plan->getAttribute('is_composition') === true => 'composed',
+            default => 'free',
+        };
+        if ($plan !== null && $state === 'free' && $plan->getAttribute('is_free') !== true) {
             $price = PricingBoard::planPrice($plan->id);
             $state = $price === null ? 'none' : 'priced';
         }
@@ -378,14 +391,14 @@ final class Edit extends Component
         return $n;
     }
 
-    /** @return 'ok'|'off'|'new' */
+    /** @return 'ok'|'off'|'new' as the list tells them (PlanCatalog::plans()): a plan with customers was given out */
     private function status(?Plan $plan): string
     {
         if ($this->sold) {
             return 'ok';
         }
 
-        return $plan !== null && ((Cast::arr($plan->meta)['sold_once'] ?? false) === true) ? 'off' : 'new';
+        return $plan !== null && ($this->customers > 0 || (Cast::arr($plan->meta)['sold_once'] ?? false) === true) ? 'off' : 'new';
     }
 
     private function operator(): User

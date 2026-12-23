@@ -31,9 +31,11 @@ use Illuminate\Support\Facades\DB;
  * `tenants`, `sites`, `domains` and `subscriptions` are platform-wide, so the customers over `sites.max` and
  * the websites over `custom_domains.max` are found in one statement each, whatever the plan's size. The other
  * usage and the websites' own values live in tenant tables (RLS): each website is read inside its own
- * tenant context, one at a time, so at most $maxWebsites of them are read for one feature. Past that the
- * feature gets no line: a part of the count is never shown as the whole. For `custom_domains.max` only the
- * websites already found over the new limit are read (for their own value).
+ * tenant context, one at a time, so at most $maxWebsites of them are read for one feature. For
+ * `custom_domains.max` only the websites already found over the new limit are read (for their own value),
+ * and the same most applies to them. Past it the feature gets no line: a part of the count is never shown
+ * as the whole. So no line means «nobody, or too many to count», and never proves that nobody is touched;
+ * only for `sites.max` does it mean nobody.
  *
  * A website's reading stays in the platform cache for CACHE_SECONDS under the plan and the website, so
  * typing in the table does not repeat it; which websites are on the plan is asked each time.
@@ -64,7 +66,8 @@ final readonly class PlanImpact
     public function __construct(private Tenancy $tenancy, private int $maxWebsites = self::MAX_WEBSITES) {}
 
     /**
-     * The line of each lowered feature that touches someone. Nothing is read when nothing was lowered.
+     * The line of each lowered feature that touches someone. Nothing is read when nothing was lowered. A
+     * feature left out touches nobody, or (all but `sites.max`) more websites than can be read.
      *
      * @param  array<string, bool|int>  $lowered  feature → its new, lower value (false for a switch turned off)
      * @return array<string, string> feature → the sentence
@@ -198,7 +201,7 @@ final readonly class PlanImpact
 
     /**
      * What each website uses and which features it has its own value for: from the cache, else read inside
-     * the website's own tenant context.
+     * the website's own tenant context and stored at once, so a request cut short keeps what it read.
      *
      * @param  list<int>  $siteIds
      * @return array<int, Reading>
@@ -215,7 +218,6 @@ final readonly class PlanImpact
         $stored = Cache::many(array_values($keys));
 
         $readings = [];
-        $fresh = [];
         foreach ($keys as $id => $key) {
             $reading = $stored[$key] ?? null;
             if (is_array($reading)) {
@@ -226,11 +228,9 @@ final readonly class PlanImpact
                     'used' => self::counts(Cast::arr($reading['used'] ?? [])),
                 ];
             } else {
-                $readings[$id] = $fresh[$key] = $this->read($id);
+                $readings[$id] = $this->read($id);
+                Cache::put($key, $readings[$id], self::CACHE_SECONDS);
             }
-        }
-        if ($fresh !== []) {
-            Cache::putMany($fresh, self::CACHE_SECONDS);
         }
 
         return $readings;
