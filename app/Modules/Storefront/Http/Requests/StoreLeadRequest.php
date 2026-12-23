@@ -8,7 +8,6 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
-use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\UploadedFile;
@@ -28,19 +27,16 @@ use Illuminate\Validation\ValidationException;
  * it (PHP drops the whole body): the visitor gets their form back with one plain message.
  *
  * A refused send, here or in the controller, goes back to the form with what was typed. Only the form's
- * own answers are ever kept for that, each within its field's length (keptInput()); past MAX_POSTS sends
- * a minute from one address nothing typed is kept any more, only the message saying to wait.
+ * own answers are ever kept for that, each within its field's length (keptInput()); past MAX_KEPT sends
+ * a minute from one address, over every form, the send goes on but nothing typed is kept for its refusal.
  */
 final class StoreLeadRequest extends FormRequest
 {
     /**
-     * Sends per form and address a minute, refused ones included: well above what the controller accepts
-     * (MAX_SENDS), as a visitor who corrects their form sends it again.
+     * Sends a minute from one address, over every form of every website, whose typed answers are kept in case
+     * they are refused: above what one form accepts from an address (the controller's MAX_SENDS).
      */
-    private const int MAX_POSTS = 60;
-
-    /** The same bound where the sender's address is unknown: this many times the sends the form takes a minute. */
-    private const int POSTS_PER_SEND = 3;
+    private const int MAX_KEPT = 30;
 
     /** The rules of a form with no input field rows (at most its consent box): the original contact form. */
     private const array LEGACY_RULES = [
@@ -81,13 +77,13 @@ final class StoreLeadRequest extends FormRequest
         // error redirect and the controller's withInput() flash that one, not this copy, which keeps the
         // whole post for the validator. The posted form's key rides along, so the page shows a failed send
         // on that form only; never a stored field (not in rules()).
-        $form = $this->leadForm();
-        $wait = $form === null ? 0 : $this->secondsToWait($form);
-        request()->query->replace();
-        request()->replace(['lead_form' => $form === null ? '' : $form->key, ...($wait > 0 ? [] : $this->keptInput())]);
-        if ($wait > 0) {
-            throw ValidationException::withMessages(['form' => __('forms.rate_limited', ['seconds' => $wait])]);
+        // A JSON body is one object shared by both requests: this copy takes its own first.
+        if ($this->isJson()) {
+            $this->setJson(clone $this->json());
         }
+        $form = $this->leadForm();
+        request()->query->replace();
+        request()->replace(['lead_form' => $form === null ? '' : $form->key, ...($this->mayKeep() ? $this->keptInput() : [])]);
 
         $limit = self::postLimit();
         if ($limit > 0 && Cast::int($this->server('CONTENT_LENGTH')) > $limit) {
@@ -314,18 +310,12 @@ final class StoreLeadRequest extends FormRequest
     }
 
     /**
-     * Seconds until this address may send the form again, 0 while it may. Every send counts, before it is
-     * read. An address that is unknown (a customer domain behind the customer's own Cloudflare) shares one
-     * bound with every other such send to the form, as in the controller.
+     * Whether this send is within MAX_KEPT for its address; every send counts, before it is read. Visitors behind
+     * a customer's own Cloudflare share its address here: past the bound they lose only the refill.
      */
-    private function secondsToWait(Form $form): int
+    private function mayKeep(): bool
     {
-        $address = (string) $this->ip();
-        $unknown = ! TurnstileHosts::covers($this->getHost()) && ClientAddress::isCloudflareEdge($address);
-        $posts = 'lead-posts:'.($unknown ? Cast::int($form->site_id).'|'.$form->id : $form->id.'|'.ClientAddress::bucket($address));
-        $max = $unknown ? self::POSTS_PER_SEND * Cast::int(config('forms.lead_ceilings.address_unknown_per_form_per_minute')) : self::MAX_POSTS;
-
-        return RateLimiter::hit($posts, 60) > $max ? max(1, RateLimiter::availableIn($posts)) : 0;
+        return RateLimiter::hit('lead-kept:'.ClientAddress::bucket((string) $this->ip()), 60) <= self::MAX_KEPT;
     }
 
     /** Whether the form has no input field rows (at most its consent box), so it takes the original contact fields. */

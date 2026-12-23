@@ -11,7 +11,7 @@ use Illuminate\Testing\TestResponse;
 /*
  * What a refused send of a website's form keeps for the visitor: the form's own answers, each within its
  * field's length, and nothing else that came with the post. The error messages stay as few as the form's
- * fields and choices, and past a bound of sends a minute nothing typed is kept.
+ * fields and choices, and past a bound of sends a minute from one address nothing typed is kept.
  */
 
 beforeEach(function (): void {
@@ -89,27 +89,49 @@ it('still keeps a whole lead, with every answer as it was sent', function (): vo
     expect($data['note'])->toBe(str_repeat('ộ', 5000))->and($data['need'])->toBe(['han', 'cnc'])->and($data)->not->toHaveKey('x');
 });
 
-it('stops keeping what was typed past sixty sends a minute from one address, refused ones counted', function (): void {
-    foreach (range(1, 60) as $i) {
+it('stops keeping what was typed past thirty sends a minute from one address, over every form, and still takes the send', function (): void {
+    foreach (range(1, 15) as $i) {
         keptSend(['name' => '', 'note' => 'Lần '.$i]);
+        keptSend(['name' => '', 'message' => 'Lời '.$i], 'lien-he');
     }
-    expect(session('_old_input')['note'])->toBe('Lần 60');
+    expect(session('_old_input'))->toBe(['lead_form' => 'lien-he', 'message' => 'Lời 15']);
 
-    keptSend(['name' => 'Khách A', 'note' => 'Lần 61'])->assertSessionHasErrors(['form' => __('forms.rate_limited', ['seconds' => 60], 'vi')]);
-    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia'])->and(keptLeads())->toBe(0);
-
-    // another address is not held back
-    keptSend(['name' => 'Khách B'], ip: '203.0.113.21')->assertSessionHasNoErrors();
+    keptSend(['name' => '', 'note' => 'Lần 16'])->assertSessionHasErrors('name');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia']);
+    keptSend(['name' => 'Khách A', 'note' => 'Lần 17'])->assertSessionHasNoErrors();
     expect(keptLeads())->toBe(1);
+
+    // another address keeps its own
+    keptSend(['name' => '', 'note' => 'Nơi khác'], ip: '203.0.113.21')->assertSessionHasErrors('name');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'note' => 'Nơi khác']);
 });
 
-it('shares the bound between senders whose address is unknown, three times the sends the form takes a minute', function (): void {
-    config(['forms.lead_ceilings.address_unknown_per_form_per_minute' => 1]);
-    foreach (range(1, 3) as $i) {
-        keptSend(['name' => '', 'note' => 'Lần '.$i], ip: '104.16.0.'.$i);
+it('keeps the same answers when the form took too many sends', function (): void {
+    foreach (range(1, 20) as $i) {
+        keptSend(['name' => 'Khách '.$i]);
     }
-    expect(session('_old_input')['note'])->toBe('Lần 3');
+    keptSend(['name' => 'Khách 21', 'x' => 'thừa'])->assertSessionHasErrors('form');
 
-    keptSend(['name' => '', 'note' => 'Lần 4'], ip: '104.16.0.4')->assertSessionHasErrors('form');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'name' => 'Khách 21'])->and(keptLeads())->toBe(20);
+});
+
+it('reads a JSON body whole and keeps only the form\'s own answers of it', function (): void {
+    $json = static fn (array $data): TestResponse => test()->withServerVariables(['REMOTE_ADDR' => '203.0.113.20'])->from('http://a.test/bao-gia')
+        ->call('POST', 'http://a.test/forms/bao-gia', [], [], [], ['CONTENT_TYPE' => 'application/json'], (string) json_encode($data));
+
+    $json(['name' => 'Khách A', 'need' => ['lạ'], 'x' => 'thừa', '_error_bag' => 'khac'])->assertRedirect('http://a.test/bao-gia')->assertSessionHasErrors('need.0');
+    expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia', 'name' => 'Khách A', 'need' => []])
+        ->and(session('errors')->getBags())->toHaveKeys(['default'])->not->toHaveKey('khac');
+
+    // the honeypot of the body is still read
+    $json(['name' => 'Máy', 'company_website' => 'https://spam.test'])->assertSessionHasNoErrors();
+    expect(app(Tenancy::class)->enter(1, fn (): ?string => FormSubmission::query()->sole()->status))->toBe('spam');
+});
+
+it('keeps nothing of a send to a form that is not there, and only the form of a send over the size limit', function (): void {
+    keptSend(['name' => 'Khách A', 'x' => 'thừa'], 'khong-co')->assertNotFound()->assertSessionMissing('_old_input');
+
+    test()->withServerVariables(['REMOTE_ADDR' => '203.0.113.20', 'CONTENT_LENGTH' => (string) (10 * 1024 ** 3)])
+        ->from('http://a.test/bao-gia')->post('http://a.test/forms/bao-gia', ['x' => 'thừa'])->assertSessionHasErrors('form');
     expect(session('_old_input'))->toBe(['lead_form' => 'bao-gia']);
 });
