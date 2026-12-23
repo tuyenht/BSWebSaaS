@@ -20,8 +20,10 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -55,7 +57,8 @@ use Throwable;
  *
  * Tenancy: inside a request whose site is resolved, the page reads only what the admin frame reads
  * already (menu, roles of this site), on "Phiên đã hết hạn" the site's zone and day format, and on a paused
- * website why it was paused, in the request's own tenant transaction. With no site (the
+ * website why it was paused and, for its customer's owner, how many websites their plan allows, in the
+ * request's own tenant transaction. With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
  * tenant table: everything comes from config and the session.
  */
@@ -261,14 +264,14 @@ final class AdminErrorPages
             ]);
         }
 
+        $siteId = app(CurrentSite::class)->id();
         $line = match ($refusal) {
-            PausedRefusal::OwnerOtherTrial => __('errors.paused.other_owner'),
-            PausedRefusal::AdminOtherTrial => __('errors.paused.other_admin'),
+            PausedRefusal::OwnerOverLimit => self::overLimitLine($siteId),
             PausedRefusal::OwnerTrialUsed => __('errors.paused.used_owner'),
-            PausedRefusal::AdminTrialUsed => __('errors.paused.used_admin'),
+            PausedRefusal::Admin => __('errors.paused.admin'),
             PausedRefusal::Member => __('errors.paused.member'),
         };
-        $days = app(PauseReason::class)->idleDays(app(CurrentSite::class)->id());
+        $days = app(PauseReason::class)->idleDays($siteId);
         if ($days !== null) {
             $line = __('errors.paused.because_idle', ['days' => $days, 'rest' => $line]);
         }
@@ -285,6 +288,23 @@ final class AdminErrorPages
             'icon' => 'ri-zzz', 'inShell' => true,
             'card' => ['next' => __($upgrade !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade] + $card,
         ]);
+    }
+
+    /**
+     * What the customer's owner reads when their other unpaid websites take every place: with the number their
+     * plan allows (SiteLimit), read in a savepoint. When it cannot be read, or the plan allows none, the line
+     * any other admin reads, which is true as well.
+     */
+    private static function overLimitLine(int $siteId): string
+    {
+        try {
+            $max = DB::transaction(static fn (): int => app(SiteLimit::class)->max(Cast::int(Site::query()->whereKey($siteId)->value('tenant_id'))));
+        } catch (QueryException $e) {
+            report($e);
+            $max = 0;
+        }
+
+        return $max < 1 ? __('errors.paused.admin') : __('errors.paused.other_owner', ['max' => $max]);
     }
 
     /** Whether the platform invites upgrades, read in a savepoint: when it cannot be read, no plan is offered. */

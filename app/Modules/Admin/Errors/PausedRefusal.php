@@ -13,17 +13,14 @@ use Illuminate\Http\Request;
  */
 enum PausedRefusal
 {
-    /** The owner: another trial website of theirs is open. */
-    case OwnerOtherTrial;
+    /** The customer's owner: their other unpaid websites take every place of the limit. */
+    case OwnerOverLimit;
 
-    /** An admin: another trial website of the owner is open. */
-    case AdminOtherTrial;
-
-    /** The owner: their trial went to another website. */
+    /** The customer's owner: their trial went to another website. */
     case OwnerTrialUsed;
 
-    /** An admin: the owner's trial went to another website. */
-    case AdminTrialUsed;
+    /** Any other owner or admin of the website, for either reason: which one is the customer's owner's alone to read. */
+    case Admin;
 
     /** The owner or an admin: opening it failed, or could not be judged. */
     case NotReopened;

@@ -19,29 +19,31 @@ use Illuminate\Support\Facades\DB;
 final readonly class PauseReason
 {
     /**
-     * After how many days without a visit website $siteId was paused as idle (config `trial.idle_pause_days`);
-     * null when its newest pause has another reason, none is on record, or it cannot be read (reported), so a
+     * After how many days without a visit website $siteId was paused as idle: the days its pause recorded,
+     * else, for a pause that recorded none, the days of the rule now (config `trial.idle_pause_days`). Null
+     * when its newest pause has another reason, none is on record, or it cannot be read (reported), so a
      * screen says «nobody opened it» only when that is known. Read in a savepoint: a failure leaves the
      * caller's transaction usable.
      */
     public function idleDays(int $siteId): ?int
     {
-        $days = Cast::int(config('trial.idle_pause_days'));
-        if ($days < 1) {
-            return null;
-        }
         try {
-            $action = DB::transaction(static fn (): mixed => AuditLog::query()
+            $pause = DB::transaction(static fn (): ?AuditLog => AuditLog::query()
                 ->where('site_id', $siteId)
                 ->whereIn('action', [PauseIdleTrialSites::AUDIT, TrialSiteGuard::AUDIT])
                 ->orderByDesc('created_at')->orderByDesc('id')
-                ->value('action'));
+                ->first(['action', 'meta']));
         } catch (QueryException $e) {
             report($e);
 
             return null;
         }
 
-        return $action === PauseIdleTrialSites::AUDIT ? $days : null;
+        if ($pause?->action !== PauseIdleTrialSites::AUDIT) {
+            return null;
+        }
+        $days = Cast::int($pause->meta['days'] ?? config('trial.idle_pause_days'));
+
+        return $days < 1 ? null : $days;
     }
 }

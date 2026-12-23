@@ -13,8 +13,8 @@ enum ResumeOutcome
     /** It was open already: another request opened it first. */
     case AlreadyOpen;
 
-    /** Refused: another trial website of the customer is open (TrialSiteGuard::OVER_LIMIT). */
-    case OtherTrialOpen;
+    /** Refused: the customer's other unpaid websites take every place of its limit (TrialSiteGuard::OVER_LIMIT). */
+    case OverLimit;
 
     /** Refused: the owner's trial went to another website (TrialSiteGuard::CLAIMED). */
     case TrialUsed;

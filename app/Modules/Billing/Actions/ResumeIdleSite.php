@@ -47,7 +47,7 @@ final readonly class ResumeIdleSite
             $trial = $this->guard->judge($siteId, 'paused');
             if ($trial !== null && $trial['trial'] !== TrialSiteGuard::OPEN) {
                 return match ($trial['trial']) {
-                    TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OtherTrialOpen,
+                    TrialSiteGuard::OVER_LIMIT => ResumeOutcome::OverLimit,
                     TrialSiteGuard::CLAIMED => ResumeOutcome::TrialUsed,
                     TrialSiteGuard::UNCHECKED => ResumeOutcome::Unchecked,
                     default => throw new LogicException("Unknown trial verdict {$trial['trial']}."),

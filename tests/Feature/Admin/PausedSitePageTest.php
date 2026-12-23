@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Admin\Support\UpgradeInvitation;
@@ -30,7 +31,8 @@ use Livewire\Livewire;
 
 /*
  * What a paused free-trial website tells the member who comes to its admin and does not open it:
- *  - its owner or an admin, while another trial is open or the trial was used elsewhere: that, and how to go on;
+ *  - its customer's owner, while their other unpaid websites take every place or their trial was used
+ *    elsewhere: that, and how to go on; another owner or admin: only that the trial does not open it;
  *  - its owner or an admin, when opening it failed or could not be judged: «Thử lại»;
  *  - any other member: who can open it;
  *  - platform staff and a support session, and a website staff suspended: the plain page, as before.
@@ -119,6 +121,14 @@ function pzPausedEnded(): void
     expect(DB::transaction(fn (): bool => app(TrialSiteGuard::class)->pause(1, TrialSiteGuard::OVER_LIMIT)))->toBeTrue();
 }
 
+/** $user is the owner of customer T1: the person the trial is judged for. */
+function pzCustomerOf(User $user): User
+{
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $user->id]);
+
+    return $user;
+}
+
 /** The owner's trial went to a website of another customer. */
 function pzTrialUsedElsewhere(User $owner): void
 {
@@ -149,18 +159,18 @@ function pzIdle(string $rest): string
     return e(__('errors.paused.because_idle', ['days' => 60, 'rest' => $rest]));
 }
 
-// ── another trial ─────────────────────────────────────────────────────────────────────────────
+// ── the trial does not open it ────────────────────────────────────────────────────────────────
 
-it('tells the owner or an admin that another trial website is open, and how this one opens again', function (string $role, string $line): void {
+it('tells the customer\'s owner that another unpaid website of theirs takes the place, and how this one opens again', function (string $role): void {
     pzTrial();
     pzPausedIdle();
     app(UpgradeInvitation::class)->set(true);
 
-    $html = (string) $this->actingAs(pzMember($role))->get('http://a.test/admin/content')->assertForbidden()
+    $html = (string) $this->actingAs(pzCustomerOf(pzMember($role)))->get('http://a.test/admin/content')->assertForbidden()
         ->assertHeader('Cache-Control', 'no-store, private')->getContent();
 
     $card = pzCard($html, 'paused-trial');
-    expect($card)->toContain(e(__('errors.paused.title')), pzIdle(__($line)), e(__('errors.paused.plan')))
+    expect($card)->toContain(e(__('errors.paused.title')), pzIdle('Bạn đang có website khác chưa trả phí, mà mỗi người chỉ được 1 website dùng thử cùng lúc.'), e(__('errors.paused.plan')))
         ->toContain('data-plan-lock-cta', 'href="mailto:help@example.test"', 'href="tel:0900000111"', e(__('errors.paused.call', ['phone' => '0900 000 111'])))
         ->not->toContain('data-te-action')
         ->and(pzMain($card))->toBe(1)
@@ -168,26 +178,47 @@ it('tells the owner or an admin that another trial website is open, and how this
         ->and($html)->toContain('<title>'.e(__('errors.paused.title')), 'bsSession(')   // in the admin frame, titled
         ->not->toContain('data-te-page="suspended"')
         ->and(pzStatus())->toBe('paused');
-})->with([
-    'owner' => ['owner', 'errors.paused.other_owner'],
-    'admin' => ['admin', 'errors.paused.other_admin'],
-]);
+})->with(['owner', 'admin']);                                                    // the person counts, not the role
 
-it('tells the owner or an admin that the trial was used on another website', function (string $role, string $line): void {
+it('says how many trial websites the customer\'s plan allows, and no number when it allows none', function (int $max): void {
     pzTrial();
     pzPausedIdle();
-    $owner = pzMember('owner');
-    pzTrialUsedElsewhere($owner);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->insert(['plan_id' => $admin->table('tenants')->where('id', 1)->value('plan_id'), 'feature_key' => 'sites.max', 'value' => json_encode($max)]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 1, 'code' => 'cccccc', 'name' => 'C', 'status' => 'suspended', 'created_at' => now(), 'updated_at' => now()]);
+
+    $card = pzCard((string) $this->actingAs(pzCustomerOf(pzMember('owner')))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-trial');
+
+    expect($card)->toContain(pzIdle($max === 0 ? __('errors.paused.admin') : __('errors.paused.other_owner', ['max' => 2])));
+})->with(['two' => 2, 'none' => 0]);
+
+it('tells an owner or admin who is not the customer\'s owner only that the trial does not open it', function (string $role, bool $used): void {
+    pzTrial();
+    pzPausedIdle();
+    $customer = pzMember('owner');
+    $used ? pzTrialUsedElsewhere($customer) : pzCustomerOf($customer);
     app(UpgradeInvitation::class)->set(true);
 
-    $html = (string) $this->actingAs($role === 'owner' ? $owner : pzMember('admin'))->get('http://a.test/admin')->assertForbidden()->getContent();
+    $html = (string) $this->actingAs(pzMember($role))->get('http://a.test/admin')->assertForbidden()->getContent();
 
     $card = pzCard($html, 'paused-trial');
-    expect($card)->toContain(pzIdle(__($line)))->and(pzMain($card))->toBe(1)->and(pzStatus())->toBe('paused');
-})->with([
-    'owner' => ['owner', 'errors.paused.used_owner'],
-    'admin' => ['admin', 'errors.paused.used_admin'],
-]);
+    expect($card)->toContain(pzIdle('Website này chưa mở lại được ở gói dùng thử.'), e(__('errors.paused.plan')), 'data-plan-lock-cta')
+        ->not->toContain('Bạn')->not->toContain('hủ website')->not->toContain('website khác')
+        ->and(pzStatus())->toBe('paused');
+})->with(['owner', 'admin'])->with(['another website takes the place' => false, 'trial used elsewhere' => true]);
+
+it('tells the customer\'s owner that their trial was used on another website', function (string $role): void {
+    pzTrial();
+    pzPausedIdle();
+    $customer = pzMember($role);
+    pzTrialUsedElsewhere($customer);
+    app(UpgradeInvitation::class)->set(true);
+
+    $html = (string) $this->actingAs($customer)->get('http://a.test/admin')->assertForbidden()->getContent();
+
+    $card = pzCard($html, 'paused-trial');
+    expect($card)->toContain(pzIdle(__('errors.paused.used_owner')))->and(pzMain($card))->toBe(1)->and(pzStatus())->toBe('paused');
+})->with(['owner', 'admin']);
 
 it('offers no plan while the platform invites no upgrade, and names the support desk instead', function (): void {
     pzTrial();
@@ -208,19 +239,42 @@ it('leaves the sixty days out when the website was paused for another reason, or
     }
     $case === 'nothing on record' ? pzSite(1, ['status' => 'paused']) : pzPausedEnded();
 
-    $card = pzCard((string) $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-trial');
+    $card = pzCard((string) $this->actingAs(pzCustomerOf(pzMember('owner')))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-trial');
 
-    expect($card)->toContain('>'.e(__('errors.paused.other_owner')).'</p>');           // the whole line: nothing before it
+    expect($card)->toContain('>'.e(__('errors.paused.other_owner', ['max' => 1])).'</p>');           // the whole line: nothing before it
 })->with(['plan ended', 'idle before, plan ended since', 'nothing on record']);
 
-it('takes the number of days from the rule, not from the words', function (): void {
+it('takes the number of days from the pause on record, and from the rule only when none is recorded', function (bool $recorded, int $rule, ?int $days): void {
     config(['trial.idle_pause_days' => 45]);
     pzTrial();
     pzPausedIdle();
+    if (! $recorded) {
+        DB::connection('pgsql_admin')->table('audit_logs')->where('action', PauseIdleTrialSites::AUDIT)->update(['meta' => '{}']);
+    }
+    config(['trial.idle_pause_days' => $rule]);                                  // the rule changed since
 
+    expect(app(PauseReason::class)->idleDays(1))->toBe($days);
+    if ($days === null) {
+        return;
+    }
     $this->actingAs(pzMember('editor'))->get('http://a.test/admin')->assertForbidden()
-        ->assertSee(__('errors.paused.because_idle', ['days' => 45, 'rest' => __('errors.paused.member')]));
-});
+        ->assertSee(__('errors.paused.because_idle', ['days' => $days, 'rest' => __('errors.paused.member')]));
+})->with([
+    'recorded, the rule shorter now' => [true, 30, 45],
+    'recorded, the rule off now' => [true, 0, 45],
+    'none recorded' => [false, 30, 30],
+    'none recorded, the rule off now' => [false, 0, null],
+]);
+
+it('promises no other member that a sign-in opens the website, whatever it was paused for', function (string $case): void {
+    pzTrial();
+    $case === 'idle' ? pzPausedIdle() : pzPausedEnded();
+
+    $card = pzCard((string) $this->actingAs(pzMember('editor'))->get('http://a.test/admin')->assertForbidden()->getContent(), 'paused-member');
+
+    expect($card)->toContain('Hãy nhờ chủ website hoặc người có vai trò Quản trị đăng nhập để mở lại hoặc xem cách mở lại. Bài viết của bạn vẫn còn nguyên.')
+        ->not->toContain('mở lại ngay');
+})->with(['idle', 'plan ended']);
 
 // ── another member ────────────────────────────────────────────────────────────────────────────
 
@@ -323,6 +377,32 @@ it('offers «Thử lại» when opening the website fails or cannot be judged, r
         expect(pzStatus())->toBe('active');
     }
 })->with(['no claim key', 'refused claim key', 'the record cannot be written']);
+
+it('gives a Livewire update and a JSON caller the fault itself when opening the website fails', function (string $caller): void {
+    pzSite(1, ['status' => 'paused']);
+    $owner = pzMember('owner');
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        $logged[] = $log->level;
+    });
+    $broken = true;
+    DB::connection()->beforeExecuting(function (string $sql, array $bindings, $connection) use (&$broken): void {
+        if ($broken && str_starts_with($sql, 'insert into "audit_logs"')) {
+            $broken = false;
+            $connection->getPdo()->exec('select 1/0');
+        }
+    });
+    $this->actingAs($owner);
+
+    $answer = $caller === 'json' ? $this->getJson('http://a.test/admin') : $this->get('http://a.test/admin', ['X-Livewire' => '1']);
+
+    $html = (string) $answer->assertStatus(500)->getContent();
+    expect($broken)->toBeFalse()
+        ->and($html)->not->toContain('data-te-page="paused')->not->toContain('data-te-page="suspended"')
+        ->and(array_count_values($logged)['error'] ?? 0)->toBeGreaterThan(0)
+        ->and(pzStatus())->toBe('paused')
+        ->and(session()->has('admin.site_reopened'))->toBeFalse();
+})->with(['livewire', 'json']);
 
 // ── unchanged ─────────────────────────────────────────────────────────────────────────────────
 
@@ -435,6 +515,15 @@ it('keeps the line through a menu warm-up, whose answer the browser drops', func
     $this->get('http://a.test/admin', ['X-Bs-Nav-Warm' => '1'])->assertOk()->assertHeaderMissing('X-Bs-Nav-Warm');
 });
 
+it('leaves a warm-up of another website alone while the line waits', function (): void {
+    $owner = pzMember('owner', 2, pzMember('owner'));
+    pzSite(1, ['status' => 'paused']);
+    $this->actingAs($owner)->get('http://a.test/admin/content')->assertOk();
+
+    $this->get('http://b.test/admin', ['X-Bs-Nav-Warm' => '1'])->assertOk()->assertHeaderMissing('X-Bs-Nav-Warm');
+    $this->get('http://a.test/admin', ['X-Bs-Nav-Warm' => '1'])->assertOk()->assertHeader('X-Bs-Nav-Warm', 'skip');
+});
+
 it('puts the line away with «Đã hiểu», for a signed-in member only', function (): void {
     $owner = pzMember('owner');
     session()->put('admin.site_reopened.1', true);
@@ -453,16 +542,19 @@ it('puts the line away with «Đã hiểu», for a signed-in member only', funct
 // ── what it costs ─────────────────────────────────────────────────────────────────────────────
 
 it('asks nothing more of the database on a website that is open', function (): void {
-    $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertOk();
-    $asked = [];
-    DB::listen(function ($query) use (&$asked): void {
-        $asked[] = $query->sql;
+    $this->actingAs(pzMember('owner'))->get('http://a.test/admin')->assertOk();   // the caches fill
+    $reasons = 0;
+    DB::listen(function ($query) use (&$reasons): void {
+        $reasons += str_contains($query->sql, 'audit_logs') ? 1 : 0;
     });
+    $asked = fn (): int => countQueries(fn () => $this->get('http://a.test/admin')->assertOk());
 
-    $this->get('http://a.test/admin')->assertOk();
+    $with = $asked();
+    $this->withoutMiddleware(ResumePausedSite::class);
+    $without = $asked();
 
-    expect($asked)->not->toBeEmpty()
-        ->and(array_values(array_filter($asked, fn (string $sql): bool => str_contains($sql, 'audit_logs') || str_contains($sql, 'model_has_roles" as "m"') || str_contains($sql, 'for no key update'))))->toBe([]);
+    expect($with)->toBe($without)->toBeGreaterThan(0)
+        ->and($reasons)->toBe(0);                                                // «Tổng quan» itself: why it was paused is read only after opening one
 });
 
 it('reads why a website was paused in one statement, on the index of its own rows', function (): void {

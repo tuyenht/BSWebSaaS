@@ -11,7 +11,6 @@ use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
@@ -31,7 +30,8 @@ use Throwable;
  * (ResumeIdleSite, audited) and goes on to the page, and its «Tổng quan» says so once (SiteReopenedNotice).
  *
  * Everyone else gets the same 403 as before (SiteNotActive) and the website stays paused; so do the owner
- * and an admin when ResumeIdleSite refuses or fails (a failure is reported, its savepoint rolled back). The
+ * and an admin when ResumeIdleSite refuses, or fails on a page they opened (reported, its savepoint rolled
+ * back; a Livewire update and a caller that wants JSON get the fault itself, as any other). The
  * reason goes with the request (PausedRefusal) for the page that says it; platform staff and a support
  * session (staff signed in as a member) carry none and get the plain «Website đang tạm ngưng» page.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
@@ -63,7 +63,7 @@ final readonly class ResumePausedSite
         }
 
         $siteId = $this->current->id();
-        $refusal = $this->open($user, $siteId);
+        $refusal = $this->open($request, $user, $siteId);
         if ($refusal instanceof PausedRefusal) {
             $refusal->writeTo($request);
         }
@@ -76,16 +76,18 @@ final readonly class ResumePausedSite
     }
 
     /** Opens the website for its owner or an admin: null once it is open, else why not (false: no reason to say). */
-    private function open(User $user, int $siteId): PausedRefusal|false|null
+    private function open(Request $request, User $user, int $siteId): PausedRefusal|false|null
     {
-        $roles = $this->reopeningRoles($user, $siteId);
-        if ($roles === []) {
+        if (! $this->ownerOrAdmin($user, $siteId)) {
             return $this->platform->isOperator($user) ? false : PausedRefusal::Member;
         }
 
         try {
             $outcome = $this->resume->attempt($siteId);
         } catch (Throwable $e) {
+            if ($request->hasHeader('X-Livewire') || $request->wantsJson()) {
+                throw $e; // the page that offers «Thử lại» is only for a page the member opened
+            }
             report($e);
 
             return PausedRefusal::NotReopened;
@@ -96,21 +98,30 @@ final readonly class ResumePausedSite
         if ($outcome === ResumeOutcome::Unchecked) {
             Log::warning('A paused website was not reopened: its trial claim cannot be checked without the claim key', ['site_id' => $siteId]);
         }
-        $owner = in_array('owner', $roles, true);
 
         return match ($outcome) {
             ResumeOutcome::Opened, ResumeOutcome::AlreadyOpen => null,
-            ResumeOutcome::OtherTrialOpen => $owner ? PausedRefusal::OwnerOtherTrial : PausedRefusal::AdminOtherTrial,
-            ResumeOutcome::TrialUsed => $owner ? PausedRefusal::OwnerTrialUsed : PausedRefusal::AdminTrialUsed,
+            ResumeOutcome::OverLimit => $this->isCustomerOwner($user, $siteId) ? PausedRefusal::OwnerOverLimit : PausedRefusal::Admin,
+            ResumeOutcome::TrialUsed => $this->isCustomerOwner($user, $siteId) ? PausedRefusal::OwnerTrialUsed : PausedRefusal::Admin,
             ResumeOutcome::Unchecked => PausedRefusal::NotReopened,
             ResumeOutcome::NotPaused => false,
         };
     }
 
-    /** @return list<string> those of ROLES the user holds on the website */
-    private function reopeningRoles(User $user, int $siteId): array
+    /** Whether the user is the person the trial is judged for: the owner of the website's customer, whatever their role here. */
+    private function isCustomerOwner(User $user, int $siteId): bool
     {
-        return array_values(DB::table('model_has_roles as m')
+        return DB::table('sites as s')
+            ->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->where('s.id', $siteId)
+            ->where('t.owner_user_id', $user->getKey())
+            ->exists();
+    }
+
+    /** Whether the user holds one of ROLES on the website. */
+    private function ownerOrAdmin(User $user, int $siteId): bool
+    {
+        return DB::table('model_has_roles as m')
             ->join('roles as r', 'r.id', '=', 'm.role_id')
             ->whereNull('r.deleted_at')
             ->where('r.is_system', true)
@@ -118,6 +129,6 @@ final readonly class ResumePausedSite
             ->where('m.site_id', $siteId)
             ->where('m.model_type', User::class)
             ->where('m.model_id', $user->getKey())
-            ->pluck('r.name')->map(static fn (mixed $name): string => Cast::string($name))->all());
+            ->exists();
     }
 }

@@ -513,15 +513,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $phone = config('support.phone');
         config(['support.phone' => '0900 000 111']);
         $admin->table('sites')->where('id', 1)->update(['status' => 'paused']);
+        $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $owner->id]);
         foreach (['error-paused-trial' => [$owner, 'paused-trial'], 'error-paused-member' => [$member, 'paused-member'], 'error-paused-failed' => [$owner, 'paused-failed']] as $name => [$who, $key]) {
             if ($key === 'paused-failed') {
                 $admin->table('sites')->where('id', $sibling)->delete();
-                $admin->table('tenants')->where('id', $customer->id)->update(['owner_user_id' => $owner->id]);
                 config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'short'], 'previous' => ['version' => 0, 'key' => '']]]);
             }
             $this->flushSession();
             $html = (string) $this->actingAs($who)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertForbidden()->getContent();
             expect($html)->toContain('data-te-page="'.$key.'"', 'href="tel:0900000111"', 'bsSession(');
+            if ($key === 'paused-trial') {
+                expect($html)->toContain(e(__('errors.paused.other_owner', ['max' => 1])));
+            }
             file_put_contents($dir.'/'.$name.'.html', $html);
         }
         $admin->table('sites')->where('id', 1)->update(['status' => 'active']);

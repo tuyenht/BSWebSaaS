@@ -37,9 +37,9 @@ final class SiteReopenedNotice
         return true;
     }
 
-    /** Whether any website's notice waits in this session. */
-    public static function waiting(): bool
+    /** Whether the notice waits for website $siteId, nothing used up. */
+    public static function waiting(int $siteId): bool
     {
-        return session()->get(self::KEY, []) !== [];
+        return session()->get(self::KEY.'.'.$siteId) === true;
     }
 }
