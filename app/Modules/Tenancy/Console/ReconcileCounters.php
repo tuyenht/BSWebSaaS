@@ -9,6 +9,7 @@ use App\Modules\Shared\Contracts\SubjectCounterReconciler;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -35,11 +36,15 @@ use Throwable;
  *   way for each subject it names (the recent days), then its rows older than those are removed.
  * - A website that fails is logged (Log::error) and skipped; the others are still reconciled, and
  *   the command then exits non-zero so the scheduler's failure hooks see it.
+ * - With --minutes the run stops on time and the next one goes on with the websites that were left
+ *   (SiteTurns), so a pass that does not fit in one run still reaches every website.
  */
 final class ReconcileCounters extends Command
 {
     #[\Override]
-    protected $signature = 'counters:reconcile {--chunk=5000 : Rows counted per step}';
+    protected $signature = 'counters:reconcile
+        {--chunk=5000 : Rows counted per step}
+        {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
 
     #[\Override]
     protected $description = "Recount every website's running totals (media storage, pages, posts, products, leads…) and correct the stored ones (safe to re-run)";
@@ -49,11 +54,18 @@ final class ReconcileCounters extends Command
         $chunk = max(1, Cast::int($this->option('chunk'), 5000));
         /** @var list<CounterReconciler> $reconcilers */
         $reconcilers = iterator_to_array(app()->tagged(CounterReconciler::TAG), false);
+        $minutes = SiteTurns::minutes($this->option('minutes'));
+        if ($minutes === false) {
+            $this->error('--minutes must be a whole number of minutes, 1 or more.');
+
+            return self::INVALID;
+        }
+        $turns = new SiteTurns($tenancy, 'counters:reconcile', $minutes);
         $sites = 0;
         $corrected = 0;
         $failed = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($turns->walk() as $siteId) {
             $sites++;
             try {
                 foreach ($reconcilers as $reconciler) {
@@ -73,7 +85,7 @@ final class ReconcileCounters extends Command
             }
         }
 
-        $this->info('Checked '.count($reconcilers)." counter group(s) on {$sites} site(s); corrected {$corrected}.");
+        $this->info('Checked '.count($reconcilers)." counter group(s) on {$sites} site(s); corrected {$corrected}.".$turns->note());
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 

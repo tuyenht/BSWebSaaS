@@ -6,7 +6,11 @@ use App\Modules\Shared\Contracts\CounterReconciler;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /*
@@ -112,4 +116,23 @@ it('runs the recount every night', function (): void {
         ->and($event->expression)->toBe('20 20 * * *')
         ->and($event->timezone)->toBe('UTC')
         ->and($event->withoutOverlapping)->toBeTrue();
+});
+
+it('corrects the websites in turn when it has a time budget', function (): void {
+    Cache::forget(SiteTurns::cursorKey('counters:reconcile'));
+    rcFile(1, 'a', 10);
+    rcFile(2, 'z', 77);
+    // the clock moves two minutes each time a website's context is entered
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'set_config')) {
+            $this->travel(2)->minutes();
+        }
+    });
+
+    $this->artisan('counters:reconcile', ['--minutes' => 1])->expectsOutputToContain('Time was up')->assertSuccessful();
+    DB::getEventDispatcher()->forget(QueryExecuted::class);
+    expect(rcTotals(1)[MediaStorage::BYTES])->toBe(10)->and(rcTotals(2)[MediaStorage::BYTES])->toBe(0);
+
+    $this->artisan('counters:reconcile', ['--minutes' => 60])->assertSuccessful();
+    expect(rcTotals(2)[MediaStorage::BYTES])->toBe(77);
 });

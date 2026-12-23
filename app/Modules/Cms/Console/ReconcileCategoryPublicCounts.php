@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,13 +39,16 @@ use Throwable;
  *   and the command then exits non-zero so the scheduler's failure hooks see it.
  * - Its run time grows with a site's content (a top category's card total counts its whole branch);
  *   the summary line gives it.
+ * - With --minutes the run stops on time and the next one goes on with the sites that were left
+ *   (SiteTurns), so a pass that does not fit in one run still reaches every site.
  */
 final class ReconcileCategoryPublicCounts extends Command
 {
     #[\Override]
     protected $signature = 'cms:reconcile-category-public-counts
         {--chunk= : Categories counted per step (default 200; 20 with --fill)}
-        {--fill : The first fill after the counters were added: small steps, one summary line per site, no warning per row}';
+        {--fill : The first fill after the counters were added: small steps, one summary line per site, no warning per row}
+        {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
 
     private const int CHUNK = 200;
 
@@ -58,13 +62,20 @@ final class ReconcileCategoryPublicCounts extends Command
         $fill = (bool) $this->option('fill');
         $given = $this->option('chunk');   // not given, empty or not a number: the mode's default
         $chunk = max(1, Cast::int($given, $fill ? self::FILL_CHUNK : self::CHUNK));
+        $minutes = SiteTurns::minutes($this->option('minutes'));
+        if ($minutes === false) {
+            $this->error('--minutes must be a whole number of minutes, 1 or more.');
+
+            return self::INVALID;
+        }
+        $turns = new SiteTurns($tenancy, 'cms:reconcile-category-public-counts', $minutes);
         $started = microtime(true);
         $sites = 0;
         $checked = 0;
         $corrected = 0;
         $failed = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
+        foreach ($turns->walk() as $siteId) {
             $sites++;
             $after = 0;
             $filled = 0;
@@ -91,7 +102,7 @@ final class ReconcileCategoryPublicCounts extends Command
         }
 
         $seconds = round(microtime(true) - $started, 1);
-        $this->info("Checked {$checked} categor(ies) on {$sites} site(s); corrected {$corrected} row(s) in {$seconds}s.");
+        $this->info("Checked {$checked} categor(ies) on {$sites} site(s); corrected {$corrected} row(s) in {$seconds}s.".$turns->note());
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 
