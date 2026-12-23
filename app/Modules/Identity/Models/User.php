@@ -61,6 +61,9 @@ class User extends Authenticatable implements MustVerifyEmail
     #[\Override]
     protected $guarded = ['preferences', 'job_title', 'phone', 'terms_version', 'terms_accepted_at', 'marketing_opt_in_at'];
 
+    /** The end of an address no mail can reach: .invalid is reserved and never resolves (RFC 2606). */
+    private const string UNREACHABLE = '@account.invalid';
+
     /** @var list<string> */
     #[\Override]
     protected $hidden = [
@@ -127,6 +130,21 @@ class User extends Authenticatable implements MustVerifyEmail
 
             return null;
         }
+    }
+
+    /** A new address of its own for an account that may keep none it had: no mail can reach it. */
+    public static function unreachableEmail(): string
+    {
+        return 'locked-'.Str::lower((string) Str::ulid()).self::UNREACHABLE;
+    }
+
+    /**
+     * Where a notification to this account is mailed (asked by the framework when it sends): null,
+     * so nothing is sent, while the account's address is one no mail can reach.
+     */
+    public function routeNotificationForMail(): ?string
+    {
+        return str_ends_with($this->email, self::UNREACHABLE) ? null : $this->email;
     }
 
     /**

@@ -10,6 +10,6 @@ enum EmailReversalOutcome: string
     /** The account signs in with the address it had before the change again. */
     case Restored = 'restored';
 
-    /** Another account holds that address now: everything else was done, the address stayed. */
+    /** Another account holds that address now: everything else was done, and no mail reaches the account's address. */
     case AddressTaken = 'address_taken';
 }

@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Schema;
 
 /*
  * The table of requests to undo a sign-in email change: platform-wide, addresses compared without
- * regard to case, a hash and never a token, and app_user may change nothing of a row but when it
- * was used.
+ * regard to case, hashes and never a token or a secret, and app_user may change nothing of a row but
+ * when it was used.
  */
 
 /** @return array<string, mixed> a valid row for $userId */
@@ -38,7 +38,7 @@ it('has the columns and indexes the lookups need', function (): void {
 
     expect($types)->toBe([
         'id' => 'int8', 'user_id' => 'int8', 'old_email' => 'citext', 'new_email' => 'citext', 'token_hash' => 'varchar',
-        'changed_at' => 'timestamptz', 'expires_at' => 'timestamptz', 'used_at' => 'timestamptz',
+        'authenticator_hash' => 'varchar', 'changed_at' => 'timestamptz', 'expires_at' => 'timestamptz', 'used_at' => 'timestamptz',
     ])
         ->and($indexes)->toHaveCount(4)
         ->and($indexes['email_change_reversals_token_hash_unique'])->toContain('UNIQUE')->toContain('(token_hash)')
@@ -52,7 +52,7 @@ it('lets app_user add, read and delete a row, and change only when it was used',
     $row = fn () => DB::table('email_change_reversals')->where('id', $id);
 
     expect(ecrState(fn () => $row()->update(['used_at' => now()])))->toBe('ok');
-    foreach (['user_id' => $user->id, 'old_email' => 'x@example.test', 'new_email' => 'x@example.test', 'token_hash' => str_repeat('a', 64), 'changed_at' => now(), 'expires_at' => now()->addYear()] as $column => $value) {
+    foreach (['user_id' => $user->id, 'old_email' => 'x@example.test', 'new_email' => 'x@example.test', 'token_hash' => str_repeat('a', 64), 'authenticator_hash' => str_repeat('a', 64), 'changed_at' => now(), 'expires_at' => now()->addYear()] as $column => $value) {
         expect(ecrState(fn () => $row()->update([$column => $value])))->toBe('42501', $column);
     }
     expect(ecrState(fn () => DB::statement('truncate email_change_reversals')))->toBe('42501')
@@ -66,6 +66,8 @@ it('refuses anything but a sha-256 as the hash, the same hash twice, and a reque
     DB::table('email_change_reversals')->insert($row);
 
     expect(ecrState(fn () => DB::table('email_change_reversals')->insert(ecrRow($user->id, ['token_hash' => 'a-plain-token']))))->toBe('23514')
+        ->and(ecrState(fn () => DB::table('email_change_reversals')->insert(ecrRow($user->id, ['authenticator_hash' => 'a-plain-secret']))))->toBe('23514')
+        ->and(ecrState(fn () => DB::table('email_change_reversals')->insert(ecrRow($user->id, ['authenticator_hash' => str_repeat('a', 64)]))))->toBe('ok')
         ->and(ecrState(fn () => DB::table('email_change_reversals')->insert(ecrRow($user->id, ['token_hash' => $row['token_hash']]))))->toBe('23505')
         ->and(ecrState(fn () => DB::table('email_change_reversals')->insert(ecrRow($user->id, ['expires_at' => now()->subDay()]))))->toBe('23514');
 });

@@ -11,13 +11,15 @@ use Illuminate\Support\Carbon;
 /**
  * Global (D6 — no site_id, no RLS): the right of the address an account had before a sign-in email
  * change to take the account back, until `expires_at` and once. Written and read only through
- * Admin\Support\EmailChangeReversals; the token it is found by is stored as a hash alone.
+ * Admin\Support\EmailChangeReversals; the token it is found by and the secret of the authenticator app
+ * the account had at the change (null: none) are stored as hashes alone.
  *
  * @property int $id
  * @property int $user_id
  * @property string $old_email
  * @property string $new_email
  * @property string $token_hash
+ * @property string|null $authenticator_hash
  * @property Carbon $changed_at
  * @property Carbon $expires_at
  * @property Carbon|null $used_at
@@ -28,11 +30,11 @@ class EmailChangeReversal extends Model
 
     /** @var list<string> */
     #[\Override]
-    protected $fillable = ['user_id', 'old_email', 'new_email', 'token_hash', 'changed_at', 'expires_at'];
+    protected $fillable = ['user_id', 'old_email', 'new_email', 'token_hash', 'authenticator_hash', 'changed_at', 'expires_at'];
 
     /** @var list<string> */
     #[\Override]
-    protected $hidden = ['token_hash', 'old_email', 'new_email'];
+    protected $hidden = ['token_hash', 'authenticator_hash', 'old_email', 'new_email'];
 
     /** @return array<string, string> */
     #[\Override]

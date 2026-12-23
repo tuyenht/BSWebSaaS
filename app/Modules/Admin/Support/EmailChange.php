@@ -236,18 +236,20 @@ final class EmailChange
         $new = $record['new'];
         try {
             $outcome = DB::transaction(function () use ($user, $old, $new): string {
-                $now = User::query()->whereKey($user->getKey())->lockForUpdate()->value('email');
+                $locked = User::query()->whereKey($user->getKey())->lockForUpdate()
+                    ->first(['id', 'email', 'two_factor_secret', 'two_factor_confirmed_at']);
                 // changed some other way meanwhile, or by a second request with the same code
-                if (Str::lower(Cast::string($now)) !== Str::lower($old)) {
+                if (! $locked instanceof User || Str::lower($locked->email) !== Str::lower($old)) {
                     return self::GONE;
                 }
                 $user->forceFill(['email' => $new, 'email_verified_at' => now()])->save();
                 DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
                     ->whereIn('email', [$old, $new])
                     ->delete();
-                // The old address's right to undo this change, stored with it. Nobody is given the
-                // token yet: there is no page to open it on (EmailChangeReversals).
-                app(EmailChangeReversals::class)->issue($user, $old, $new);
+                // The old address's right to undo this change, stored with it and with the app the
+                // locked row has now. Nobody is given the token yet: there is no page to open it on
+                // (EmailChangeReversals).
+                app(EmailChangeReversals::class)->issue($locked, $old, $new);
 
                 return self::CHANGED;
             });

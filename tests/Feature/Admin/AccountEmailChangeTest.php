@@ -185,8 +185,9 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
     $user = emWithApp(emMember());
     $secret = (string) $user->two_factor_secret;
     $recovery = $user->two_factor_recovery_codes[0];
+    $new = emNewAddress();
 
-    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery, $new): void {
         $page = emPage($user)->call('openEmailChange')
             ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
             ->call('startEmailChange')
@@ -199,12 +200,17 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
 
         // again, with a recovery code: it is used up
         $page->call('cancelEmailChange')->assertSet('emailStep', 0)->call('openEmailChange')
-            ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
+            ->set('newEmail', $new)->set('emailPassword', 'old-password-123')->call('startEmailChange')
             ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::lower($recovery).' ')->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3);
+        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
     });
 
-    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery);
+    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery)
+        ->and($user->fresh()->email)->toBe($new)
+        // which app the account had is stored with the right to undo the change, as a hash
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->authenticator_hash)
+        ->toBe(hash('sha256', 'email-change-authenticator|'.$secret));
 });
 
 it('takes a recovery code issued before the 8-character form once, however it is typed', function (): void {

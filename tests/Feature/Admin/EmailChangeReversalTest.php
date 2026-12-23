@@ -1,5 +1,9 @@
 <?php
 
+use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\ForgotPassword;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailOtp;
@@ -10,17 +14,24 @@ use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\Passkey;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
+use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Hashing\HashManager;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -29,14 +40,16 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 
 /*
  * Undoing a sign-in email change that was not the member's: for 72 hours the token made with the
  * change takes the account back to its earlier address, once. Everything whoever changed it could
  * still sign in with stops working at that moment (password, sessions, sign-in codes, reset links,
- * the authenticator app, passkeys added since), even when the earlier address cannot be given back
- * because another account holds it now. The token is stored as a hash only, and a token that opens
- * nothing never says why.
+ * recovery codes, an authenticator app that is not the one of the change, passkeys and Google or
+ * Facebook links added since). When the earlier address cannot be given back because another account
+ * holds it now, the account is left with an address no mail can reach. The token is stored as a hash
+ * only, and a token that opens nothing never says why.
  */
 
 beforeEach(function (): void {
@@ -89,6 +102,23 @@ function erPasskey(User $user, CarbonImmutable $at, string $host = 'www.example.
     ]);
 }
 
+function erLink(User $user, string $provider, CarbonImmutable $at): SocialIdentity
+{
+    return SocialIdentity::query()->forceCreate([
+        'user_id' => $user->id, 'provider' => $provider, 'sub' => Str::random(20), 'created_at' => $at, 'updated_at' => $at,
+    ]);
+}
+
+/** Turns the authenticator app on for $user; its secret. */
+function erEnableApp(User $user): string
+{
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    expect($service->enable($user, $secret, totpCode($secret, -1)))->toBeTrue();
+
+    return $secret;
+}
+
 /**
  * Another browser of $user: its session is in the store and in the device index.
  *
@@ -120,6 +150,12 @@ function erResetBroker(): PasswordBroker
 function erAuditRows(User $user): array
 {
     return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'identity.email.reversed')->where('actor_id', $user->id)->get()->all();
+}
+
+/** @return array<string, mixed> what the member's one audit row says */
+function erAuditMeta(User $user): array
+{
+    return (array) json_decode((string) erAuditRows($user)[0]->meta, true);
 }
 
 /** The member's row as stored, column by column. */
@@ -279,16 +315,67 @@ it('removes the passkeys added since the change, on every host, and keeps the ol
         ->toBe([$older->id, $others->id]);
 });
 
-it('removes the authenticator app and its recovery codes, set up before or since', function (bool $before): void {
+it('keeps the authenticator app the account had at the change, without its recovery codes', function (): void {
     $user = erMember();
-    $enable = function () use ($user): void {
-        $service = app(TwoFactorService::class);
-        $secret = $service->generateSecret();
-        expect($service->enable($user, $secret, totpCode($secret, -1)))->toBeTrue();
-    };
-    $before && $enable();
+    $secret = erEnableApp($user);
+    $codes = $user->recoveryCodes();
+    $confirmed = erStored($user)['two_factor_confirmed_at'];
     $token = erChange($user, erAddress());
-    $before || $enable();
+    $row = DB::connection('pgsql_admin')->table('email_change_reversals')->where('user_id', $user->id)->sole();
+    expect($row->authenticator_hash)->toBe(hash('sha256', 'email-change-authenticator|'.$secret))
+        ->and(json_encode($row))->not->toContain($secret)
+        ->and(erReversals()->find($token)?->toArray())->not->toHaveKey('authenticator_hash');
+    $this->travel(5)->minutes();
+
+    erReversals()->use($token);
+
+    $fresh = $user->fresh();
+    expect($fresh->two_factor_secret)->toBe($secret)
+        ->and(erStored($user)['two_factor_confirmed_at'])->toBe($confirmed)
+        ->and(erStored($user)['two_factor_recovery_codes'])->toBeNull()
+        ->and($fresh->recoveryCodes())->toBe([])
+        ->and(erAuditMeta($user)['authenticator_removed'])->toBeFalse();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $secret, $codes): void {
+        grantRole($user, 'reversal-member', []);
+        // a recovery code of before opens nothing
+        session(['2fa.user_id' => $user->id]);
+        Livewire::test(TwoFactorChallenge::class)->call('useMethod', 'recovery')->set('code', $codes[0])->call('verify')->assertHasErrors('code');
+        expect(Auth::check())->toBeFalse();
+        // the app alone does, and the mailed code never stands in for it
+        Livewire::test(EmailOtpChallenge::class)->assertRedirect(route('admin.two-factor.challenge'));
+        Livewire::test(TwoFactorChallenge::class)->set('code', totpCode($secret))->call('verify')->assertHasNoErrors();
+        expect(Auth::id())->toBe($user->id);
+
+        // and the member makes new recovery codes, once they have set a password
+        $user->fresh()->forceFill(['password' => Hash::make('brand-new-456')])->save();
+        $made = Livewire::actingAs($user->fresh())->test(Account::class)->set('tab', 'security')
+            ->call('openDialog', 'regen')->set('confirmPassword', 'brand-new-456')->call('regenerateRecoveryCodes')
+            ->assertHasNoErrors()->get('recoveryCodes');
+        expect($made)->toHaveCount(8)->and($user->fresh()->recoveryCodes())->toBe($made);
+    });
+});
+
+it('removes an authenticator app that is not the one of the change, and its recovery codes', function (string $case): void {
+    $user = erMember();
+    $service = app(TwoFactorService::class);
+    $case === 'added since' || erEnableApp($user);
+    $token = erChange($user, erAddress());
+    match ($case) {
+        'added since' => erEnableApp($user),
+        'moved to another phone since' => (function () use ($user, $service): void {
+            $other = $service->generateSecret();
+            expect($service->moveTo($user, $service->fingerprint($user), $other, totpCode($other, -1), null))->toBe(TwoFactorService::MOVED);
+        })(),
+        'switched off and set up again since' => (function () use ($user): void {
+            $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
+            erEnableApp($user);
+        })(),
+        'unreadable now' => DB::connection('pgsql_admin')->table('users')->where('id', $user->id)
+            ->update(['two_factor_secret' => (new Encrypter(random_bytes(32), 'aes-256-cbc'))->encryptString('AAAA')]),
+    };
+    expect(erStored($user)['two_factor_confirmed_at'])->not->toBeNull()
+        ->and(erStored($user)['two_factor_recovery_codes'])->not->toBeNull();
 
     erReversals()->use($token);
 
@@ -296,8 +383,42 @@ it('removes the authenticator app and its recovery codes, set up before or since
     expect($row['two_factor_secret'])->toBeNull()
         ->and($row['two_factor_recovery_codes'])->toBeNull()
         ->and($row['two_factor_confirmed_at'])->toBeNull()
-        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['authenticator_removed'])->toBeTrue();
-})->with(['before the change' => true, 'since the change' => false]);
+        ->and(erAuditMeta($user)['authenticator_removed'])->toBeTrue();
+})->with(['added since', 'moved to another phone since', 'switched off and set up again since', 'unreadable now']);
+
+it('keeps no hash of an app that is not confirmed or cannot be read', function (array $columns): void {
+    $user = erMember();
+    erEnableApp($user);
+    DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->update($columns);
+    erChange($user->refresh(), erAddress());
+
+    expect(DB::connection('pgsql_admin')->table('email_change_reversals')->where('user_id', $user->id)->sole()->authenticator_hash)->toBeNull();
+})->with([
+    'not confirmed' => [['two_factor_confirmed_at' => null]],
+    'no secret' => [['two_factor_secret' => null]],
+    'unreadable' => [['two_factor_secret' => 'not-encrypted']],
+]);
+
+it('removes the Google and Facebook links made since the change, and keeps the older ones', function (): void {
+    $user = erMember();
+    $other = erMember();
+    $now = CarbonImmutable::now();
+    $older = erLink($user, 'google', $now->subSecond());
+    // made before the change, then pointed at another profile: linking again rewrites the same row
+    $repointed = erLink($user, 'facebook', $now->subDay());
+    $token = erChange($user, erAddress());
+    $sameSecond = erLink($user, 'microsoft', $now);
+    $newer = erLink($user, 'yahoo', $now->addMinute());
+    $others = erLink($other, 'google', $now->addMinute());
+    $this->travel(5)->minutes();
+    SocialIdentity::query()->updateOrCreate(['user_id' => $user->id, 'provider' => 'facebook'], ['sub' => Str::random(20)]);
+
+    erReversals()->use($token);
+
+    expect(SocialIdentity::query()->whereKey([$older->id, $repointed->id, $sameSecond->id, $newer->id, $others->id])->orderBy('id')->pluck('id')->all())
+        ->toBe([$older->id, $others->id])
+        ->and(erAuditMeta($user)['social_links_removed'])->toBe(3);
+});
 
 it('ends every session of the account, the asking browser\'s and a support session included', function (): void {
     $user = erMember();
@@ -412,7 +533,7 @@ it('undoes everything and keeps the token when a step fails', function (): void 
 
 // ── the earlier address belongs to another account now ───────────────────────
 
-it('blocks the account but leaves the address when another account holds the earlier one', function (): void {
+it('leaves the account no address mail can reach when another account holds the earlier one', function (): void {
     $user = erMember();
     $old = $user->email;
     $new = erAddress();
@@ -420,6 +541,7 @@ it('blocks the account but leaves the address when another account holds the ear
     $newer = erPasskey($user, CarbonImmutable::now()->addMinute());
     $device = erDevice($user);
     $ownLink = erResetBroker()->createToken($user);
+    app(EmailOtp::class)->send($user);
     $holder = erMember(['email' => $old]);
     $holderLink = erResetBroker()->createToken($holder);
     $holderStored = erStored($holder);
@@ -427,21 +549,87 @@ it('blocks the account but leaves the address when another account holds the ear
     $result = erReversals()->use($token);
 
     $fresh = $user->fresh();
+    $rows = erAuditRows($user);
     expect($result?->outcome)->toBe(EmailReversalOutcome::AddressTaken)
         ->and($result->resetToken)->toBeNull()
         ->and($result->previousEmail)->toBe($new)
-        ->and($result->user->email)->toBe($new)
-        ->and($fresh->email)->toBe($new)
+        ->and($fresh->email)->toMatch('/\Alocked-[0-9a-hjkmnp-tv-z]{26}@account\.invalid\z/')
+        ->and($result->user->email)->toBe($fresh->email)
+        ->and($fresh->email_verified_at)->toBeNull()
+        ->and(validator(['email' => $fresh->email], ['email' => 'required|email'])->passes())->toBeTrue()
         ->and(Hash::check('old-password-123', $fresh->password))->toBeFalse()
         ->and(Passkey::query()->whereKey($newer->id)->exists())->toBeFalse()
         ->and(erSessionLives($device))->toBeFalse()
+        ->and(Cache::has('email-otp:'.$user->id))->toBeFalse()
         ->and(erResetBroker()->tokenExists($fresh, $ownLink))->toBeFalse()
-        ->and(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->whereIn('email', [$new, $fresh->email])->exists())->toBeFalse()
         ->and(erReversals()->find($token))->toBeNull()
-        ->and(json_decode((string) erAuditRows($user)[0]->meta, true)['outcome'])->toBe('address_taken')
+        // support finds the account by the address it had
+        ->and($rows)->toHaveCount(1)
+        ->and($rows[0]->actor_label)->toBe($new)
+        ->and(erAuditMeta($user)['outcome'])->toBe('address_taken')
         // the account that holds the address is not touched, its own reset link included
         ->and(erStored($holder))->toBe($holderStored)
         ->and(erResetBroker()->tokenExists($holder->fresh(), $holderLink))->toBeTrue();
+});
+
+it('sends no reset link and no sign-in code to anyone for an account left without an address', function (): void {
+    $user = erMember();
+    $old = $user->email;
+    $new = erAddress();
+    $token = erChange($user, $new);
+    $holder = erMember(['email' => $old]);
+    app(Tenancy::class)->enter(1, function () use ($user, $holder): void {
+        grantRole($user, 'reversal-member', []);
+        grantRole($holder, 'reversal-member', []);
+    });
+    erReversals()->use($token);
+    $locked = $user->fresh()->email;
+
+    // for real from here on: what leaves for which mailbox
+    Notification::swap(new ChannelManager(app()));
+    $mailed = [];
+    Event::listen(MessageSending::class, function (MessageSending $event) use (&$mailed): void {
+        foreach ($event->message->getTo() as $to) {
+            $mailed[] = $to->getAddress();
+        }
+    });
+    app(Tenancy::class)->enter(1, function () use ($user, $holder, $old, $new, $locked, &$mailed): void {
+        foreach ([$new, $locked] as $address) {
+            ForgotPassword::sendLink($address);
+        }
+        expect(app(EmailOtp::class)->send($user->fresh()))->toBeTrue()
+            ->and($mailed)->toBe([]);
+
+        // the earlier address reaches the account that holds it, and a code of that one its mailbox
+        ForgotPassword::sendLink($old);
+        app(EmailOtp::class)->send($holder->fresh());
+        expect($mailed)->toBe([$old, $old])
+            ->and(DB::table('password_reset_tokens')->where('email', $new)->exists())->toBeFalse()
+            ->and(erResetBroker()->tokenExists($user->fresh(), 'anything'))->toBeFalse();
+    });
+});
+
+it('gives each account it leaves without an address one of its own, and an earlier change still brings such an account back', function (): void {
+    $lock = function (User $user): string {
+        $old = $user->email;
+        $token = erChange($user, erAddress());
+        erMember(['email' => $old]);
+        expect(erReversals()->use($token)?->outcome)->toBe(EmailReversalOutcome::AddressTaken);
+
+        return $user->fresh()->email;
+    };
+    $first = erMember();
+    $home = $first->email;
+    $toHome = erChange($first, erAddress());
+    $other = erMember();
+    $bystander = erMember();
+    $stored = erStored($bystander);
+
+    expect($lock($first))->not->toBe($lock($other))
+        ->and(erStored($bystander))->toBe($stored)
+        ->and(erReversals()->use($toHome)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($first->fresh()->email)->toBe($home);
 });
 
 // ── once, and across several changes ─────────────────────────────────────────
@@ -518,22 +706,25 @@ it('leaves one audit row, with no token, hash or new password in it', function (
     expect($rows)->toHaveCount(1)
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toMatchArray([
-            'outcome' => 'restored', 'passkeys_removed' => 1, 'authenticator_removed' => false, 'devices_signed_out' => 1,
+            'outcome' => 'restored', 'passkeys_removed' => 1, 'social_links_removed' => 0, 'authenticator_removed' => false, 'devices_signed_out' => 1,
         ])
         ->and($text)->not->toContain($token)->not->toContain(hash('sha256', $token))
         ->and($text)->not->toContain((string) $result?->resetToken)->not->toContain($new);
     Queue::assertNothingPushed();
 });
 
-it('sends the same number of statements however many passkeys, devices and requests there are', function (): void {
-    $count = function (int $size): int {
+it('sends the same number of statements however many passkeys, links, devices and requests there are', function (bool $taken, int $statements): void {
+    $count = function (int $size) use ($taken): int {
         $user = erMember();
+        $old = $user->email;
         $token = erChange($user, erAddress());
         foreach (range(1, $size) as $i) {
             erChange($user, erAddress());
             erPasskey($user, CarbonImmutable::now()->addMinutes($i));
+            erLink($user, 'provider-'.$i, CarbonImmutable::now()->addMinutes($i));
             erDevice($user);
         }
+        $taken && erMember(['email' => $old]);
         DB::flushQueryLog();
         DB::enableQueryLog();
         expect(erReversals()->use($token))->not->toBeNull();
@@ -543,9 +734,8 @@ it('sends the same number of statements however many passkeys, devices and reque
         return $statements;
     };
 
-    $one = $count(1);
-    expect($count(6))->toBe($one)->and($one)->toBeLessThanOrEqual(12);
-});
+    expect([$count(1), $count(6)])->toBe([$statements, $statements]);
+})->with(['the address goes back' => [false, 12], 'another account holds it' => [true, 11]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 

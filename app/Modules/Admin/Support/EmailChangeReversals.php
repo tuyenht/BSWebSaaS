@@ -6,10 +6,12 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -47,6 +49,9 @@ final readonly class EmailChangeReversals
     /** Days an expired request is kept before the daily purge removes it. */
     public const int KEEP_DAYS = 7;
 
+    /** Hashed before the app's secret, so the stored hash matches no other hash of that secret. */
+    private const string AUTHENTICATOR_PREFIX = 'email-change-authenticator|';
+
     public function __construct(
         private PasskeyService $passkeys,
         private SignedInDevices $devices,
@@ -57,7 +62,8 @@ final readonly class EmailChangeReversals
     /**
      * A request for the change of $user from $oldEmail to $newEmail, made in the transaction that
      * makes the change (which holds the member's row lock), so neither is ever stored without the
-     * other. Returns the plain token, this once.
+     * other. $user carries the authenticator app as that locked row has it: a hash of its secret is
+     * kept, to tell later whether the app is still this one. Returns the plain token, this once.
      */
     public function issue(User $user, string $oldEmail, string $newEmail): string
     {
@@ -72,6 +78,7 @@ final readonly class EmailChangeReversals
             'old_email' => $oldEmail,
             'new_email' => $newEmail,
             'token_hash' => self::hash($token),
+            'authenticator_hash' => self::authenticatorHash($user),
             'changed_at' => $changedAt,
             'expires_at' => $changedAt->copy()->addHours(self::TTL_HOURS),
         ]);
@@ -96,19 +103,24 @@ final readonly class EmailChangeReversals
      *    so trouble in the device index never holds the rest back;
      *  - passkeys added since the change go, older ones stay. One added in the very second of the
      *    change counts as added since (times are kept to the second);
-     *  - the authenticator app and the recovery codes go, whenever they were set up: moving the app to
-     *    another phone and making new recovery codes both leave two_factor_confirmed_at as it was, so
-     *    nothing stored tells an old one from one replaced since, and a change made with the app on
-     *    was passed with that very app or one of those codes. Sign-in then asks for a code mailed to
-     *    the account's address;
+     *  - Google/Facebook links made or pointed at another profile since the change go, older ones
+     *    stay (counted to the second, as passkeys are);
+     *  - the authenticator app stays when its secret is the one the account had at the change, and is
+     *    asked for at the next sign-in as before. Any other app (added since, moved to another phone
+     *    since, or with a secret that can no longer be read) goes completely, and sign-in then asks
+     *    for a code mailed to the account's address;
+     *  - the recovery codes always go: nothing tells who has seen them. A member whose app stayed signs
+     *    in with it and makes new ones;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
      *  - this request is used, and so are those of the account's LATER changes: their «old» address is
      *    one the account was moved to after this change, and must not take it back again. Requests of
      *    earlier changes keep working until they expire.
      *
      * The address goes back unless another account holds it now (the unique users.email decides, so an
-     * account taking it at this very moment is caught too). Only when it went back is a password reset
-     * token made for it, for the step that sets a new password.
+     * account taking it at this very moment is caught too). Then the account does not keep the changed
+     * address either: it gets one no mail can reach (User::unreachableEmail()), so no reset link and no
+     * sign-in code goes to anyone, and support gives it an address again. Only when the address went
+     * back is a password reset token made for it, for the step that sets a new password.
      */
     public function use(#[\SensitiveParameter] string $token): ?EmailReversalResult
     {
@@ -134,18 +146,19 @@ final readonly class EmailChangeReversals
 
             $previousEmail = $user->email;
             $hadApp = $user->two_factor_confirmed_at !== null;
+            $keepsApp = $this->sameAuthenticator($user, $request);
             // counted while the index still knows the password those devices signed in with
             $ended = $this->endSessions($user);
 
             $user->forceFill([
                 'password' => $password,
-                'two_factor_secret' => null,
                 'two_factor_recovery_codes' => null,
-                'two_factor_confirmed_at' => null,
+                ...($keepsApp ? [] : ['two_factor_secret' => null, 'two_factor_confirmed_at' => null]),
             ]);
             $user->setRememberToken(Str::random(60));
             $user->save();
             $passkeys = $this->passkeys->removeAddedSince($user, $request->changed_at);
+            $links = $this->removeLinkedSince($user, $request->changed_at);
 
             $outcome = $this->giveBack($user, $request->old_email)
                 ? EmailReversalOutcome::Restored
@@ -161,11 +174,13 @@ final readonly class EmailChangeReversals
 
             Audit::record('identity.email.reversed', [
                 'actor_id' => $user->id,
-                'actor_label' => $user->email,
+                // an account whose address was taken is found by the one it had until now
+                'actor_label' => $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail,
                 'meta' => [
                     'outcome' => $outcome->value,
                     'passkeys_removed' => $passkeys,
-                    'authenticator_removed' => $hadApp,
+                    'social_links_removed' => $links,
+                    'authenticator_removed' => $hadApp && ! $keepsApp,
                     'devices_signed_out' => $ended,
                 ],
             ]);
@@ -201,7 +216,39 @@ final readonly class EmailChangeReversals
         return hash('sha256', $token);
     }
 
-    /** The address back to $email; false, changing nothing, when another account holds it. */
+    /** SHA-256 of the secret of $user's confirmed app; null without one, or when it cannot be read. */
+    private static function authenticatorHash(User $user): ?string
+    {
+        $secret = $user->two_factor_confirmed_at === null ? '' : ($user->authenticatorSecret() ?? '');
+
+        return $secret === '' ? null : hash('sha256', self::AUTHENTICATOR_PREFIX.$secret);
+    }
+
+    /** Whether $user's app is the one the account had when the change of $request was made. */
+    private function sameAuthenticator(User $user, EmailChangeReversal $request): bool
+    {
+        $now = self::authenticatorHash($user);
+
+        return $now !== null && $request->authenticator_hash !== null && hash_equals($request->authenticator_hash, $now);
+    }
+
+    /**
+     * Removes the member's Google/Facebook links made at $since or later. Linking another profile of
+     * the same provider rewrites the member's one row for it and leaves created_at, so a row rewritten
+     * since counts too. Returns how many.
+     */
+    private function removeLinkedSince(User $user, CarbonInterface $since): int
+    {
+        return Cast::int(SocialIdentity::query()
+            ->where('user_id', $user->id)
+            ->where(static fn (Builder $link): Builder => $link->where('created_at', '>=', $since)->orWhere('updated_at', '>=', $since))
+            ->delete());
+    }
+
+    /**
+     * The address back to $email. False when another account holds it: the account then has an address
+     * no mail can reach, unverified.
+     */
     private function giveBack(User $user, string $email): bool
     {
         try {
@@ -210,7 +257,8 @@ final readonly class EmailChangeReversals
 
             return true;
         } catch (UniqueConstraintViolationException) {
-            $user->refresh();
+            // forgets the refused address, which a later save would try to store again
+            $user->refresh()->forceFill(['email' => User::unreachableEmail(), 'email_verified_at' => null])->save();
 
             return false;
         }

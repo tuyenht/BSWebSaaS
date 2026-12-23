@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
  *
  *  - `token_hash` is the SHA-256 of a 256-bit random token; the token itself is never stored. The
  *    unique key is the only way a request is looked up.
+ *  - `authenticator_hash` is the SHA-256 of a fixed prefix and the secret of the authenticator app the
+ *    account had confirmed when the change was made (null: none); the secret itself is never stored
+ *    here. It only tells whether the account still has that same app.
  *  - `old_email` / `new_email` are citext like users.email: what the change moved from and to.
  *  - `changed_at` is what «added after the change» is measured from; `expires_at` ends the request;
  *    `used_at` is set once it was used, or once an earlier request of the same account was.
@@ -39,11 +42,13 @@ return new class extends Migration
                 old_email  citext NOT NULL,
                 new_email  citext NOT NULL,
                 token_hash varchar(64) NOT NULL,
+                authenticator_hash varchar(64),
                 changed_at timestamptz NOT NULL,
                 expires_at timestamptz NOT NULL,
                 used_at    timestamptz,
                 CONSTRAINT email_change_reversals_token_hash_unique UNIQUE (token_hash),
                 CONSTRAINT email_change_reversals_token_hash_check CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+                CONSTRAINT email_change_reversals_authenticator_hash_check CHECK (authenticator_hash ~ '^[0-9a-f]{64}$'),
                 CONSTRAINT email_change_reversals_expires_at_check CHECK (expires_at > changed_at)
             )
             SQL);
