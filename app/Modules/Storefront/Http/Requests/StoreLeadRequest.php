@@ -7,9 +7,12 @@ use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ClientAddress;
+use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -23,9 +26,22 @@ use Illuminate\Validation\ValidationException;
  * They are checked for being files only: each is kept or refused on its own afterwards (SubmitForm),
  * never by failing the lead. A send whose body is over post_max_size reaches here with nothing in
  * it (PHP drops the whole body): the visitor gets their form back with one plain message.
+ *
+ * A refused send, here or in the controller, goes back to the form with what was typed. Only the form's
+ * own answers are ever kept for that, each within its field's length (keptInput()); past MAX_POSTS sends
+ * a minute from one address nothing typed is kept any more, only the message saying to wait.
  */
 final class StoreLeadRequest extends FormRequest
 {
+    /**
+     * Sends per form and address a minute, refused ones included: well above what the controller accepts
+     * (MAX_SENDS), as a visitor who corrects their form sends it again.
+     */
+    private const int MAX_POSTS = 60;
+
+    /** The same bound where the sender's address is unknown: this many times the sends the form takes a minute. */
+    private const int POSTS_PER_SEND = 3;
+
     /** The rules of a form with no input field rows (at most its consent box): the original contact form. */
     private const array LEGACY_RULES = [
         'name' => ['required', 'string', 'max:255'],
@@ -33,6 +49,9 @@ final class StoreLeadRequest extends FormRequest
         'phone' => ['nullable', 'string', 'max:32', 'required_without:email'],
         'message' => ['required', 'string', 'max:5000'],
     ];
+
+    /** @var array<string, int> The same fields and their lengths, for what a refused send puts back. */
+    private const array LEGACY_LENGTHS = ['name' => 255, 'email' => 255, 'phone' => 32, 'message' => 5000];
 
     /** false = not looked up yet; null = no active form under that key. */
     private Form|false|null $resolvedForm = false;
@@ -58,10 +77,17 @@ final class StoreLeadRequest extends FormRequest
 
         app()->setLocale(is_string($requested) && $locales->isPublic($requested) ? $requested : $locales->default());
 
-        // The posted form's key rides along in the flashed input, so the page shows a failed send on
-        // that form only. Set on the application request: the error redirect and the controller's
-        // withInput() flash that one, not this copy. Never a stored field (not in rules()).
-        request()->merge(['lead_form' => (string) $this->route('key')]);
+        // What a refused send may flash, set on the application request before anything can refuse: the
+        // error redirect and the controller's withInput() flash that one, not this copy, which keeps the
+        // whole post for the validator. The posted form's key rides along, so the page shows a failed send
+        // on that form only; never a stored field (not in rules()).
+        $form = $this->leadForm();
+        $wait = $form === null ? 0 : $this->secondsToWait($form);
+        request()->query->replace();
+        request()->replace(['lead_form' => $form === null ? '' : $form->key, ...($wait > 0 ? [] : $this->keptInput())]);
+        if ($wait > 0) {
+            throw ValidationException::withMessages(['form' => __('forms.rate_limited', ['seconds' => $wait])]);
+        }
 
         $limit = self::postLimit();
         if ($limit > 0 && Cast::int($this->server('CONTENT_LENGTH')) > $limit) {
@@ -86,6 +112,13 @@ final class StoreLeadRequest extends FormRequest
             // Anything mixing both marks («1,234.5») is not guessed at and fails the number rule.
             if ($field->type === 'number' && is_string($data[$field->key] ?? null) && preg_match('/^-?\d+,\d+$/D', $data[$field->key]) === 1) {
                 $data[$field->key] = str_replace(',', '.', $data[$field->key]);
+            }
+            // One answer too many already fails «Chọn nhiều», and so does anything but a plain list: no more
+            // than that is read, so its messages stay as few as its choices.
+            if ($field->type === 'checkboxes' && is_array($data[$field->key] ?? null)) {
+                $data[$field->key] = array_is_list($data[$field->key])
+                    ? array_slice($data[$field->key], 0, count(FormFieldTypes::choiceValues($field)) + 1)
+                    : ['not-a-list' => ''];
             }
             if ($field->type !== FormFieldTypes::FILE || ! array_key_exists($field->key, $data)) {
                 continue;
@@ -139,7 +172,7 @@ final class StoreLeadRequest extends FormRequest
             return []; // the controller answers 404
         }
 
-        $rules = $form->fields->contains(fn (FormField $field): bool => $field->type !== 'checkbox') ? [] : self::LEGACY_RULES;
+        $rules = $this->hasLegacyFields() ? self::LEGACY_RULES : [];
 
         foreach ($this->collectableFields() as $field) {
             $rules[$field->key] = FormFieldTypes::rules($field);
@@ -258,6 +291,47 @@ final class StoreLeadRequest extends FormRequest
         $form = $this->leadForm();
 
         return $form === null ? [] : array_values($form->fields->filter(FormFieldTypes::isCollectable(...))->all());
+    }
+
+    /**
+     * The answers a refused send puts back in the form: its own fields only, each within its length.
+     *
+     * @return array<string, string|list<string>>
+     */
+    private function keptInput(): array
+    {
+        $kept = [];
+        if ($this->hasLegacyFields()) {
+            foreach (self::LEGACY_LENGTHS as $key => $max) {
+                $kept[$key] = FormFieldTypes::keptText($this->input($key), $max);
+            }
+        }
+        foreach ($this->collectableFields() as $field) {
+            $kept[$field->key] = FormFieldTypes::keptAnswer($field, $this->input($field->key));
+        }
+
+        return array_filter($kept, fn (string|array|null $value): bool => $value !== null);
+    }
+
+    /**
+     * Seconds until this address may send the form again, 0 while it may. Every send counts, before it is
+     * read. An address that is unknown (a customer domain behind the customer's own Cloudflare) shares one
+     * bound with every other such send to the form, as in the controller.
+     */
+    private function secondsToWait(Form $form): int
+    {
+        $address = (string) $this->ip();
+        $unknown = ! TurnstileHosts::covers($this->getHost()) && ClientAddress::isCloudflareEdge($address);
+        $posts = 'lead-posts:'.($unknown ? Cast::int($form->site_id).'|'.$form->id : $form->id.'|'.ClientAddress::bucket($address));
+        $max = $unknown ? self::POSTS_PER_SEND * Cast::int(config('forms.lead_ceilings.address_unknown_per_form_per_minute')) : self::MAX_POSTS;
+
+        return RateLimiter::hit($posts, 60) > $max ? max(1, RateLimiter::availableIn($posts)) : 0;
+    }
+
+    /** Whether the form has no input field rows (at most its consent box), so it takes the original contact fields. */
+    private function hasLegacyFields(): bool
+    {
+        return $this->leadForm()?->fields->contains(fn (FormField $field): bool => $field->type !== 'checkbox') === false;
     }
 
     /** post_max_size in bytes (0 when unlimited), read as PHP reads it. */
