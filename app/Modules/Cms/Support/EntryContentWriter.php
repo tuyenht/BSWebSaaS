@@ -402,9 +402,7 @@ final readonly class EntryContentWriter
         $translation->save();
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
-            // (the website then says the picture's own words, else the title)
-            EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', '!=', $locale)
-                ->whereNotNull('cover_alt')->update(['cover_alt' => null]);
+            EntryCoverWords::clearOthers($entry, $locale);
         }
 
         // Live content at a new address: move the route and leave a 301, children included. Not

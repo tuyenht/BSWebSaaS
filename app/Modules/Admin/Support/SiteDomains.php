@@ -22,16 +22,23 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainGroups;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\DomainProbe;
+use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
 use App\Modules\Tenancy\Domains\PointingRecords;
+use App\Modules\Tenancy\Domains\ProbeResults;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
+use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
 
 /**
  * Who may change a site's own domains, and the trail each change leaves (design.md §28) — the one
@@ -78,21 +85,102 @@ final readonly class SiteDomains
     }
 
     /**
-     * Does the domain point here? Verifies it when it does. A site that loses a contested domain
-     * gets its own trail entry.
+     * Does the domain point here? Asks DNS on the queue (ProbeDomain) once this request commits, and
+     * writes nothing: finishCheck(), in a later request of the same member, does. A queue that takes
+     * no job is told there as "could not be asked".
+     *
+     * @return string the token finishCheck() takes the answers with
      *
      * @throws AuthorizationException
      * @throws DomainChangeRejectedException invalid · not_found
      */
-    public function check(User $actor, string $domain, ?Site $site = null): DomainCheck
+    public function startCheck(User $actor, string $domain, ?Site $site = null): string
     {
         $siteId = $this->allowed($actor, $site);
-        // The DNS lookups come first, once the actor may check: no domain row is locked while a
-        // nameserver answers and, on the console, the site's transaction is not open yet.
-        $probe = app(CheckDomain::class)->probe($domain, $siteId);
+        $host = DomainName::parse($domain);
 
+        if (! Domain::query()->where('site_id', $siteId)->where('kind', 'custom')->where('hostname', $host)->exists()) {
+            throw new DomainChangeRejectedException('not_found');
+        }
+
+        $token = ProbeResults::token();
+        $pressedAt = now()->getTimestamp();
+
+        // Handed over HERE, not from the queue's own after-commit hook, so a failure is caught.
+        DB::afterCommit(static function () use ($siteId, $host, $token, $pressedAt): void {
+            try {
+                Bus::dispatch(new ProbeDomain($siteId, $host, $token, $pressedAt));
+            } catch (Throwable $e) {
+                report($e);
+                rescue(fn () => app(ProbeResults::class)->keepFailure($token, $siteId, $host));
+            }
+        });
+
+        return $token;
+    }
+
+    /**
+     * Write what the check startCheck() began found: verifies the domain when it points here. The
+     * actor is authorized again, as at the start. A site that loses a contested domain gets its own
+     * trail entry. Null while the answers are not in; `dns_unknown`, with nothing written, when DNS
+     * could not be asked.
+     *
+     * The answers are written once. Asked again with the same token (the reply never reached the
+     * screen), it says the same outcome — the statuses only — and writes nothing. That outcome is
+     * kept once the write commits, so a write that was rolled back is never told as done.
+     *
+     * @throws AuthorizationException
+     * @throws DomainChangeRejectedException invalid · not_found
+     */
+    public function finishCheck(User $actor, string $domain, string $token, ?Site $site = null): ?DomainCheck
+    {
+        $siteId = $this->allowed($actor, $site);
+        $host = DomainName::parse($domain);
+        $results = app(ProbeResults::class);
+        $settled = $results->settled($token, $siteId, $host);
+
+        if ($settled !== null) {
+            $check = $this->told($siteId, $host, $settled['status']);
+
+            return $settled['twin'] !== null ? $check->withTwin($this->told($siteId, DomainName::sibling($host), $settled['twin'])) : $check;
+        }
+
+        $probe = $results->take($token, $siteId, $host);
+
+        if ($probe === null) {
+            return null;
+        }
+
+        $check = $probe === false ? $this->told($siteId, $host, 'dns_unknown') : $this->writeCheck($actor, $host, $probe, $site, $siteId);
+
+        DB::afterCommit(static function () use ($results, $token, $siteId, $host, $check): void {
+            rescue(fn () => $results->settle($token, $siteId, $host, $check));
+        });
+
+        return $check;
+    }
+
+    /**
+     * An outcome with nothing behind it but its status.
+     *
+     * @param  'verified'|'not_pointing'|'points_elsewhere'|'dns_lame'|'dns_unknown'|'needs_proof'  $status
+     */
+    private function told(int $siteId, string $host, string $status): DomainCheck
+    {
+        $proof = app(OwnershipProof::class);
+
+        return new DomainCheck($status, $proof->recordName($host), $proof->recordValue($siteId, $host));
+    }
+
+    /**
+     * Write a check's answers in the site, and the trail they leave.
+     *
+     * @throws DomainChangeRejectedException not_found
+     */
+    private function writeCheck(User $actor, string $domain, DomainProbe $probe, ?Site $site, int $siteId): DomainCheck
+    {
         return $this->inSite($site, $siteId, function (int $siteId) use ($actor, $domain, $probe): DomainCheck {
-            $check = app(CheckDomain::class)->apply($probe);
+            $check = app(CheckDomain::class)->apply($probe, waited: true);
 
             if ($check->twin?->verified() === true) {
                 $this->audit($actor, $siteId, 'tenancy.domain.verified', ['hostname' => DomainName::sibling(DomainName::parse($domain)), 'took_over_from' => count($check->twin->evictedSiteIds)]);

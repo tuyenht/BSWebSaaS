@@ -120,12 +120,15 @@ final class Catalog
      */
     public static function priceInForce(int $itemId, ?string $applyTo = null): ?stdClass
     {
-        $row = DB::table('billing_item_prices')->where('item_id', $itemId)->whereNull('cancelled_at')
-            ->when($applyTo !== null, fn (Builder $q): Builder => $q->where('apply_to', $applyTo))
-            ->whereRaw('effective_from <= clock_timestamp()')
-            ->orderByDesc('effective_from')->orderByDesc('id')->first();
+        return self::newestInForce(DB::table('billing_item_prices')->where('item_id', $itemId)
+            ->when($applyTo !== null, fn (Builder $q): Builder => $q->where('apply_to', $applyTo)));
+    }
 
-        return $row instanceof stdClass ? $row : null;
+    /** The price in force (priceInForce()) of the item a plan is sold as; one query, null when it has none. */
+    public static function planPriceInForce(int $planId): ?stdClass
+    {
+        return self::newestInForce(DB::table('billing_item_prices')
+            ->where('item_id', fn (Builder $q): Builder => $q->select('id')->from('billing_items')->where('plan_id', $planId)));
     }
 
     /** The schedule waiting: the row not cancelled with effective_from > clock_timestamp(). */
@@ -235,5 +238,15 @@ final class Catalog
             'actor_label' => $actor === null ? 'system' : $actor->email,
             'meta' => $meta,
         ]);
+    }
+
+    /** The newest of $prices not cancelled with effective_from ≤ clock_timestamp(). */
+    private static function newestInForce(Builder $prices): ?stdClass
+    {
+        $row = $prices->whereNull('cancelled_at')
+            ->whereRaw('effective_from <= clock_timestamp()')
+            ->orderByDesc('effective_from')->orderByDesc('id')->first();
+
+        return $row instanceof stdClass ? $row : null;
     }
 }
