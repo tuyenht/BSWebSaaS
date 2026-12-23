@@ -125,6 +125,7 @@ it('completes oauth finish when the browser nonce matches the login token', func
         ->assertRedirect('http://a.test/admin');
 
     $this->assertAuthenticatedAs($user->fresh());
+    expect(session('signed_in_host'))->toBe('a.test');
 });
 
 it('asks a login token that does not vouch for the mailbox for the emailed code', function (): void {
