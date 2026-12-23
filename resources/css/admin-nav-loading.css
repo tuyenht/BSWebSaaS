@@ -166,7 +166,7 @@
     display: none;
 }
 
-:root[data-nav-load='failed'] [data-bulk-bar] {
+:root[data-nav-load='failed'] :is([data-bulk-bar], [data-set-savebar]) {
     visibility: hidden;
 }
 

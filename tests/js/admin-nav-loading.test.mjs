@@ -800,13 +800,13 @@ test('a newer navigation drops the request of the page before it, and keeps that
     navigated();
 });
 
-test('the bulk bar of a list is hidden while the failed card shows, and only then', () => {
+for (const [name, mark, view] of [['bulk bar of a list', 'data-bulk-bar', 'list/bulk'], ['save bar of a form', 'data-set-savebar', 'save-bar']]) test(`the ${name} is hidden while the failed card shows, and only then`, () => {
     const file = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
-    assert.match(file('app/Modules/Admin/resources/views/components/list/bulk.blade.php'), /<div role="region" data-bulk-bar /);
+    assert.match(file(`app/Modules/Admin/resources/views/components/${view}.blade.php`), new RegExp(`<div [^\\n]*${mark}[ \\n]`));
     const style = doc.createElement('style');
     style.textContent = file('resources/css/admin-nav-loading.css');
     const bar = doc.createElement('div');
-    bar.setAttribute('data-bulk-bar', '');
+    bar.setAttribute(mark, '');
     doc.head.append(style);
     area().append(bar);
     for (const [on, seen] of [['busy', 'visible'], ['veil', 'visible'], ['slow', 'visible'], ['failed', 'hidden']]) {
