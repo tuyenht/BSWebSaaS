@@ -13,8 +13,10 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
+use App\Modules\Tenancy\Jobs\ProbeDomain;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -515,14 +517,19 @@ it('tells a website that lost a domain which one and when, and nothing of who ha
 
         return $owner;
     }, [1, 2]);
-    $take = fn (User $owner): Closure => function () use ($owner): void {
-        app(SiteDomains::class)->attach($owner, 'shop.example');
-        expect(app(SiteDomains::class)->check($owner, 'shop.example')->verified())->toBeTrue();
+    // a check is started in one request, asked on the queue and written in a later request
+    $take = function (User $owner, string $ip, int $site): void {
+        actAs($owner, $ip, $site, fn () => app(SiteDomains::class)->attach($owner, 'shop.example'));
+        $token = Cast::string(actAs($owner, $ip, $site, fn () => app(SiteDomains::class)->startCheck($owner, 'shop.example')));
+        $job = Queue::pushed(ProbeDomain::class)->last();
+        assert($job instanceof ProbeDomain);
+        app()->call([$job, 'handle']);
+        actAs($owner, $ip, $site, fn () => expect(app(SiteDomains::class)->finishCheck($owner, 'shop.example', $token)?->verified())->toBeTrue());
     };
 
-    actAs($ownerA, '10.1.1.1', 1, $take($ownerA));
+    $take($ownerA, '10.1.1.1', 1);
     $dns->txt['_site-verification.shop.example'] = [app(OwnershipProof::class)->recordValue(2, 'shop.example')];
-    actAs($ownerB, '10.66.6.6', 2, $take($ownerB));
+    $take($ownerB, '10.66.6.6', 2);
 
     $row = AuditLog::query()->where('site_id', 1)->where('action', 'tenancy.domain.taken_over')->sole();
     expect($row->getAttribute('actor_id'))->toBe($ownerB->id)->and($row->ip_address)->toBe('10.66.6.6'); // the console keeps it
