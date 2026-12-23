@@ -196,7 +196,8 @@ final class Inbox extends Component
         if ($this->tab === 'spam') {
             $this->sawSpam();
         }
-        // a download that could not start (its pass expired or was already used) comes back here
+        // a download that could not start (its pass expired or was already used, or another
+        // one is still running) comes back here
         $notice = session('leads.notice');
         if (is_string($notice) && $notice !== '') {
             $this->say($notice, 'error');

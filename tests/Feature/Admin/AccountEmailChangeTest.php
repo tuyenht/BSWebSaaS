@@ -11,9 +11,11 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Redis\RedisManager;
@@ -392,11 +394,13 @@ it('sends a code again only after a minute, and only the newest one works', func
         $page = emToLastStep($user, $new);
         $first = emCode($new);
 
-        $page->call('resendEmailCode')->assertSee('Vừa gửi mã xong. Đợi một chút rồi bấm Gửi lại mã.');
+        $page->set('emailCode', '123 4')->call('resendEmailCode')->assertHasNoErrors()
+            ->assertSee('Vừa gửi mã xong. Đợi một chút rồi bấm Gửi lại mã.')
+            ->assertSet('emailCode', '123 4'); // the code already mailed stands, so the digits typed stay
         expect(emCodeMails($new))->toHaveCount(1);
 
         $this->travel(61)->seconds();
-        $page->call('resendEmailCode')->assertSee('Đã gửi lại mã tới '.$new.'.');
+        $page->call('resendEmailCode')->assertSee('Đã gửi lại mã tới '.$new.'.')->assertSet('emailCode', '');
         expect(emCodeMails($new))->toHaveCount(2);
         $second = emCode($new);
 
@@ -463,6 +467,64 @@ it('caps the code mails from one network address in an hour', function (): void 
     expect(emCodeMails($user->email))->toBe([])
         ->and(emAudit('identity.email.code_throttled', $user))->toHaveCount(1);
 });
+
+it('mails only one code when two presses reach the last place of a cap together', function (string $cap): void {
+    $user = emMember();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
+    [$key, $max] = emCap($cap, $user, null);
+    foreach (range(1, $max - 1) as $_) {
+        RateLimiter::hit($key, 1800);
+    }
+    // the other press takes the last place right after this one saw it free
+    $counted = [];
+    RateLimiter::swap(new class($key, $counted) extends CacheRateLimiter
+    {
+        private bool $taken = false;
+
+        /** @param  list<string>  $counted */
+        public function __construct(private readonly string $watched, private array &$counted)
+        {
+            parent::__construct(Cache::store(Cast::string(config('cache.limiter')) ?: null));
+        }
+
+        #[Override]
+        public function increment($key, $decaySeconds = 60, $amount = 1): int
+        {
+            if (str_starts_with((string) $key, 'email-change-send') && $amount > 0) {
+                $this->counted[] = (string) $key;
+            }
+
+            return parent::increment($key, $decaySeconds, $amount);
+        }
+
+        #[Override]
+        public function tooManyAttempts($key, $maxAttempts): bool
+        {
+            $full = parent::tooManyAttempts($key, $maxAttempts);
+            if ($key === $this->watched && ! $this->taken) {
+                $this->taken = true;
+                $this->hit($key, 1800);
+            }
+
+            return $full;
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        emStart($user, emNewAddress())->assertSet('emailCap', 'entry')->assertSee('tạm chưa gửi được mã mới');
+    });
+
+    expect(emCodeMails($user->email))->toBe([])
+        ->and(emAudit('identity.email.code_throttled', $user))->toHaveCount(1);
+    // the press stops at the number that refused it: the ones after it were never counted
+    $order = array_map(fn (string $each): string => emCap($each, $user, null)[0], ['account', 'ip', 'address']);
+    expect(array_slice($counted, 1))->toBe(array_slice($order, 0, (int) array_search($key, $order, true) + 1));
+    // what it counted is given back
+    foreach (['account', 'ip', 'address'] as $each) {
+        [$eachKey, $eachMax] = emCap($each, $user, null);
+        expect((int) RateLimiter::attempts($eachKey))->toBe($each === $cap ? $eachMax : 0);
+    }
+})->with(['account', 'ip', 'address']);
 
 it('pauses the authenticator step after five wrong codes, even for the right one', function (): void {
     $user = emWithApp(emMember());
@@ -1007,14 +1069,25 @@ it('puts a code error in as a new node in place of the hint, so it is announced'
 
 // ── the hourly number of code mails is used up ───────────────────────────────
 
-/** Fill one of the three hourly caps so that it lifts in $seconds. */
-function emFillCap(string $cap, User $user, int $seconds, ?string $new = null): void
+/**
+ * The counter of one of the three hourly caps, and its number.
+ *
+ * @return array{0: string, 1: int}
+ */
+function emCap(string $cap, User $user, ?string $new): array
 {
-    [$key, $max] = match ($cap) {
+    return match ($cap) {
         'account' => ['email-change-send:'.$user->id, EmailChange::MAX_SENDS_PER_HOUR],
         'ip' => ['email-change-send-ip:'.sha1('127.0.0.1'), EmailChange::MAX_SENDS_PER_HOUR_PER_IP],
         'address' => ['email-change-send-to:'.($new === null ? 'current:'.sha1($user->email) : 'new:'.sha1($new)), EmailChange::MAX_SENDS_PER_HOUR_PER_ADDRESS],
+        default => throw new InvalidArgumentException($cap),
     };
+}
+
+/** Fill one of the three hourly caps so that it lifts in $seconds. */
+function emFillCap(string $cap, User $user, int $seconds, ?string $new = null): void
+{
+    [$key, $max] = emCap($cap, $user, $new);
     RateLimiter::clear($key);
     foreach (range(1, $max) as $_) {
         RateLimiter::hit($key, $seconds);
@@ -1225,7 +1298,7 @@ it('keeps the mailed code\'s sentence while a wrong try is left, in place of the
     });
 });
 
-it('drops the notice once the hour it named has come, unless no code was mailed in this step', function (): void {
+it('drops the notice once the hour it named has come, and never says a code went out when none did', function (): void {
     $user = emMember();
     $new = emNewAddress();
     $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
@@ -1246,7 +1319,11 @@ it('drops the notice once the hour it named has come, unless no code was mailed 
     app(Tenancy::class)->enter(1, function () use ($other): void {
         $page = emStart($other, emNewAddress())->assertSet('emailCap', 'entry');
         $this->travel(3)->minutes();
-        $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số');
+        $page->call('$refresh')->assertSee('tạm chưa gửi được mã mới')->assertDontSee('đã gửi mã 6 số')
+            ->assertSet('emailCap', 'entry');
+        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => 'Không thấy thư? Xem thư mục Quảng cáo hoặc Thư rác, rồi bấm Gửi lại mã.', 'icon' => false]);
+
+        $page->call('resendEmailCode')->assertSet('emailCap', '')->assertSee('đã gửi mã 6 số');
     });
 });
 

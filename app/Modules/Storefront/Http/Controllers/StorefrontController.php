@@ -36,8 +36,10 @@ use App\Modules\Storefront\Support\MemberPreview;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
 use App\Modules\Storefront\Support\ProductPage;
+use App\Modules\Storefront\Support\SearchBusyPage;
 use App\Modules\Storefront\Support\SlotContext;
 use App\Modules\Storefront\Support\TitleDisambiguator;
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\PageRenderer;
@@ -392,6 +394,11 @@ final readonly class StorefrontController
         $search = $news ? SearchText::from(request()->query('q')) : null;
         $root = $search !== null && $search->searchable() ? self::postRoot($taxonomy) : null;
         if ($search !== null && $root !== null) {
+            // one count with the search page: the list's own box runs the same search
+            $wait = VisitorLimit::wait(request(), 'site-search:'.$taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+            if ($wait > 0) {
+                return app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $wait);
+            }
             // asked for at the call, as ProductIndexLink is: it reads the request's site
             $found = app(SiteSearch::class)->inCategory($search, $locale, $root, $taxonomy->id, $position['after'], ListPage::PER_PAGE, self::SEARCH_WINDOWS);
             $hits = $found->hits;

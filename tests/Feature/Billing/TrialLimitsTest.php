@@ -454,6 +454,29 @@ describe('the storage', function (): void {
         'one byte past' => [-1, true],
     ]);
 
+    it('saves a page and a product, new and changed, on a trial website past its room', function (): void {
+        trlOnTrial(1);
+        enableCatalog(1);
+        $writer = trlWriter(1);
+        trlIn(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 5 * 1024 * 1024));
+        expect(trlUploadAt(1, 0, trlPng('day')))->not->toBeNull(); // no file goes in any more
+
+        expect(trlNewPage(1, $writer))->toBeNull()
+            ->and(trlNewProduct(1, $writer))->toBeNull()
+            ->and(trlEntryCount(1))->toBe(1)
+            ->and(trlProductCount(1))->toBe(1);
+
+        $errors = trlIn(1, fn (): array => Livewire::actingAs($writer)->test(EntryEditor::class, ['ulid' => Entry::query()->firstOrFail()->ulid])
+            ->set('title', 'Trang đã sửa')->call('save')->errors()->all());
+        $wrong = trlIn(1, fn (): array => Livewire::actingAs($writer)->test(ProductEditor::class, ['ulid' => Product::query()->firstOrFail()->ulid])
+            ->set('name', 'Đồ gá đã sửa')->call('save')->errors()->all());
+        expect($errors)->toBe([])
+            ->and($wrong)->toBe([])
+            ->and(trlIn(1, fn (): string => Product::query()->firstOrFail()->translations()->firstOrFail()->name))->toBe('Đồ gá đã sửa')
+            ->and(trlIn(1, fn (): string => Entry::query()->firstOrFail()->translations()->firstOrFail()->title))->toBe('Trang đã sửa')
+            ->and(trlIn(1, fn (): int => app(MediaStorage::class)->usage()['content']))->toBeGreaterThan(0);
+    });
+
     it('takes every upload on a paid plan while the switch is off', function (): void {
         trlOnPaid(1);
         $png = trlPng('paid');
