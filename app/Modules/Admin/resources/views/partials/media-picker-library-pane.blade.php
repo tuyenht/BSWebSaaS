@@ -300,11 +300,12 @@
             @else
                 <div class="flex flex-col gap-0.5">
                     <div class="flex items-center gap-3 px-2.5 py-[7px] text-[11px] font-semibold uppercase tracking-[.03em] text-body-muted">
-                        <span class="w-[22px]"></span><span class="w-[42px]"></span>
-                        <span class="flex-1">{{ __('media.picker_col_name') }}</span>
+                        <span class="w-[22px] shrink-0"></span><span class="w-[42px] shrink-0"></span>
+                        <span class="min-w-0 flex-1">{{ __('media.picker_col_name') }}</span>
                         <span class="w-[100px] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_dims') }}</span>
                         <span class="w-[70px] shrink-0">{{ __('media.picker_col_size') }}</span>
                         <span class="w-[52px] shrink-0 max-[599.98px]:hidden">{{ __('media.picker_col_type') }}</span>
+                        <span class="w-control-row shrink-0"></span>{{-- above the ⓘ's place, so each title stands over its column --}}
                     </div>
                     <div wire:key="mp-list" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
                     <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_list_label') }}" class="flex flex-col gap-0.5">

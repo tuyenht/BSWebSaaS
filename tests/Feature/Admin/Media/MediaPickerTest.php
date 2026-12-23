@@ -1475,6 +1475,10 @@ it('draws the grid and the list as one listbox of options named by ulid, with on
             // an option holds no control (axe nested-interactive), the listbox nothing but options
             ->and($box?->querySelectorAll('button, a, input')->length)->toBe(0)
             ->and($wrap?->querySelectorAll('button[data-mp-of="'.$second->ulid.'"][tabindex="0"]')->length)->toBe(1);
+        if ($view === 'list') {
+            // one title cell per row cell, the «Chi tiết» place included, or the titles stand beside their columns
+            expect($wrap?->previousElementSibling?->childElementCount)->toBe($options->item(0)?->childElementCount);
+        }
     });
 })->with([
     'grid, several' => ['grid', 'gallery', 'true'],
