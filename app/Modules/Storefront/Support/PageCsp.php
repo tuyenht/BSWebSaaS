@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 
 /**
@@ -16,14 +18,17 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *
  *  - The page printed the website's extra embed code: StorefrontCsp::withEmbedCode(), as it is — a
  *    hash would make the browser ignore its 'unsafe-inline' — and no Report-Only policy.
- *  - It printed Google tags (GoogleTag): while their list of hosts is proved (the default), the
- *    exact policy (every printed tool's hosts and the init script's hash) goes as
+ *  - It printed Google tags (GoogleTag) or the ids of Meta Pixel or TikTok Pixel (AdPixels), either or
+ *    both: while their list of hosts is proved (the default), the exact policy (every printed tool's
+ *    hosts and, with a Google tag, its init script's hash) goes as
  *    Content-Security-Policy-Report-Only, reporting to REPORT_PATH, and the enforced one allows the
  *    scripts of the tools that may load now but lets images, connections and frames reach any https
- *    host, so a host the list missed breaks nothing while it is reported. Once
+ *    host, so a host the list missed breaks nothing while it is reported (form posts open only to the
+ *    listed hosts: Meta's). Once
  *    storefront.tracking_csp.enforce_exact ends that round, the enforced policy is the exact list of
  *    the tools that may load now, and no Report-Only policy is sent. A tool held back until a consent
- *    update (Google Ads) is named only in the Report-Only policy.
+ *    update (Google Ads) is named only in the Report-Only policy where the website never asks for consent;
+ *    the pixels are not printed there at all.
  *  - Anything else, and any answer that is not the page as drawn (200, or its 304): the strict policy.
  */
 final readonly class PageCsp
@@ -35,7 +40,7 @@ final readonly class PageCsp
     /** Where a browser sends the Report-Only policy's violations (RecordCspReport). */
     public const string REPORT_PATH = RecordCspReport::PATH;
 
-    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google) {}
+    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google, private AdPixels $pixels) {}
 
     /**
      * @return array<string, string> header name → value, for a response with $status
@@ -47,16 +52,17 @@ final readonly class PageCsp
         if ($drawn && $this->embed->printed()) {
             return [self::HEADER => StorefrontCsp::withEmbedCode()];
         }
-        if ($drawn && $this->google->printed()) {
-            $allowed = $this->google->sources(enforced: true);
+        if ($drawn && ($this->google->printed() || $this->pixels->printed())) {
+            $pixels = $this->pixels->sources();
+            $allowed = TrackingProviders::mergeSources($this->google->sources(enforced: true), $pixels);
             if (config('storefront.tracking_csp.enforce_exact') === true) {
                 return [self::HEADER => StorefrontCsp::header($allowed)];
             }
-            $open = ['script-src' => $allowed['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']];
+            $open = ['script-src' => $allowed['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:'], 'form-action' => $allowed['form-action'] ?? []];
 
             return [
                 self::HEADER => StorefrontCsp::header($open),
-                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($this->google->sources()), self::REPORT_PATH),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header(TrackingProviders::mergeSources($this->google->sources(), $pixels)), self::REPORT_PATH),
             ];
         }
 

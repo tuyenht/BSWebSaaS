@@ -11,11 +11,14 @@
      `c` names the website's own parent domain where a refusal also deletes Google's cookies
      (ConsentBanner), only when there is one. `s` marks a platform subdomain, where the script never
      keeps or reads the plain `bs_consent`, even over plain HTTP. `i` marks the cookie notice's preview in the
-     admin, where the script sends nothing and keeps nothing. Prints nothing anywhere else. --}}
+     admin, where the script sends nothing and keeps nothing. `x` names the website's Meta Pixel and TikTok
+     Pixel (AdPixels: id, and whether it loads with the page) and `u` their code (sf-ad-pixels.js), which the
+     script loads only once the visitor allows ads. Prints nothing anywhere else. --}}
 @php
     $sfConsent = app(\App\Modules\Storefront\Tracking\Consent\ConsentBanner::class)->forPage((string) ($lang ?? 'vi'));
     $sfCt = $sfConsent['text'] ?? [];
-    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []) + ($sfConsent['inert'] ? ['i' => 1] : []), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    $sfPixels = app(\App\Modules\Storefront\Tracking\AdPixels::class)->take($sfConsent['pixels'] ?? []);
+    $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []) + ($sfConsent['inert'] ? ['i' => 1] : []) + ($sfPixels === [] ? [] : ['x' => $sfPixels, 'u' => \Illuminate\Support\Facades\Vite::asset('resources/js/sf-ad-pixels.js')]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 @endphp
 @if ($sfConsent !== null)
 @if ($sfConsent['bar'])

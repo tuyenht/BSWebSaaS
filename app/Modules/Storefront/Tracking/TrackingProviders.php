@@ -9,7 +9,8 @@ namespace App\Modules\Storefront\Tracking;
  * «Tích hợp & Theo dõi» page, board c-integrations-panel). A tool is a row here, never a migration:
  * site_integrations stores only its key. Ownership checks (Search Console, Bing, Facebook domain)
  * stay in the storefront `verification` setting, and the server-side switch is a website setting,
- * so neither is a tool here.
+ * so neither is a tool here. The storefront runs four of them in the visitor's browser: `ga4` and `gads`
+ * (GoogleTag), `meta` and `tiktok` (AdPixels: on the website's own domain, once the visitor allows ads).
  *
  * Per tool:
  *  - `group` places it on the page;
@@ -83,12 +84,16 @@ final class TrackingProviders
 
     /**
      * The tools a storefront page prints today, and per directive the sources each needs in the
-     * page's Content-Security-Policy, as Google's guide «Use a Content Security Policy» for the Google
+     * page's Content-Security-Policy. Google's (GoogleTag) are as Google's guide «Use a Content Security Policy» for the Google
      * tag lists them (developers.google.com/tag-platform/security/guides/csp: Google Analytics with
      * Ads features, and Google Ads conversions and remarketing; read 09/12/2026). No wildcard on the
      * right of a host is possible in CSP, so the guide's google.<TLD> is named one by one: Vietnam's
      * here; one a visitor abroad reaches shows up in the Report-Only round (/_csp-report) before the
      * list is enforced. A host the guide's `*.google.com` already covers is not listed again.
+     *
+     * Meta and TikTok (AdPixels) publish no full list. Meta documents its script host; the other hosts are
+     * the ones their public scripts name (read 24/12/2026), so the Report-Only round proves them too. Meta's
+     * script may post a view through a form in a hidden frame, hence its frame-src and form-action.
      */
     private const array CSP_SOURCES = [
         'ga4' => [
@@ -103,17 +108,47 @@ final class TrackingProviders
             'connect-src' => ['https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://googleads.g.doubleclick.net', 'https://pagead2.googlesyndication.com', 'https://www.google.com', 'https://www.google.com.vn', 'https://ad.doubleclick.net'],
             'frame-src' => ['https://www.googletagmanager.com'],
         ],
+        'meta' => [
+            'script-src' => ['https://connect.facebook.net'],
+            'img-src' => ['https://www.facebook.com'],
+            'connect-src' => ['https://www.facebook.com', 'https://connect.facebook.net'],
+            'frame-src' => ['https://www.facebook.com'],
+            'form-action' => ['https://www.facebook.com'],
+        ],
+        'tiktok' => [
+            'script-src' => ['https://analytics.tiktok.com'],
+            'img-src' => ['https://analytics.tiktok.com'],
+            'connect-src' => ['https://analytics.tiktok.com', 'https://analytics-ipv6.tiktokw.us'],
+        ],
     ];
 
     /**
      * The sources a storefront page that prints the tool adds to its policy, per directive; empty for
      * a tool the storefront does not print yet.
      *
-     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src', list<string>>
+     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src'|'form-action', list<string>>
      */
     public static function cspSources(string $key): array
     {
         return self::CSP_SOURCES[$key] ?? [];
+    }
+
+    /**
+     * Several tools' sources as one list, each source once per directive, in the order given.
+     *
+     * @param  array<string, list<string>>  ...$sets
+     * @return array<string, list<string>>
+     */
+    public static function mergeSources(array ...$sets): array
+    {
+        $merged = [];
+        foreach ($sets as $set) {
+            foreach ($set as $directive => $sources) {
+                $merged[$directive] = array_values(array_unique([...$merged[$directive] ?? [], ...$sources]));
+            }
+        }
+
+        return $merged;
     }
 
     /** @return Provider|null */

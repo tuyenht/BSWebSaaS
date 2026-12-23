@@ -28,8 +28,9 @@ use Throwable;
  *  - The tool must be saved switched on with an id TrackingProviders accepts (read here, never taken
  *    from the page).
  *  - Tag check, every tool: what a visitor who never consented gets on a public page, decided by the
- *    printer the storefront itself uses (GoogleTag::visitorStatus()) — printed, held until the visitor
- *    allows ads, or absent. A tool the storefront does not print yet says so. The page is not rendered:
+ *    printer the storefront itself uses (GoogleTag::visitorStatus(), AdPixels::visitorStatus()) — printed,
+ *    held until the visitor allows ads, or absent. A tool the storefront does not print yet says so, and
+ *    so do Meta Pixel and TikTok Pixel on a website whose main address is a platform subdomain. The page is not rendered:
  *    a second request through the kernel inside this admin request would share its scoped state
  *    (current site, preview flag, the page's tag and policy collectors) under Octane, and a fetch of
  *    the website's own address would read the edge's cached copy.
@@ -114,7 +115,7 @@ final readonly class TestEvent
         // and none after it: the admin request's tenant transaction, opened by its middleware, stays
         // open during the call, so its pooled connection waits idle in it for at most the client's 5 s
         // timeout, at most 5 tests a minute per member and website (IntegrationsSettings::sendTest()).
-        $tag = GoogleTag::visitorStatus($tool, $this->settings);
+        $tag = GoogleTag::visitorStatus($tool, $this->settings) ?? AdPixels::visitorStatus($tool, $this->settings, self::onPlatformSubdomain(...));
         $credentials = $this->credentials($tool);
         $server = $credentials === null ? null : $this->serverCheck($tool, $credentials);
         if ($server !== null && ! $server['outcome']->passed()) {
@@ -126,8 +127,19 @@ final readonly class TestEvent
             $server !== null => $server,
             $tag === 'printed' => self::result(TestEventOutcome::TagPrinted),
             $tag === 'held' => self::result(TestEventOutcome::WaitingConsent),
+            // never printed at that address, whatever the member does here; it has no words of its own yet
+            $tag === AdPixels::ON_PLATFORM_SUBDOMAIN => self::result(TestEventOutcome::NotPrinted),
             default => self::result(TestEventOutcome::NotPrinted),
         };
+    }
+
+    /** Whether the main address of the website in context, where its visitors land, is a platform subdomain (or none is verified). */
+    private static function onPlatformSubdomain(): bool
+    {
+        $sites = app(SiteResolver::class);
+        $host = $sites->primaryHostFor(app(CurrentSite::class)->id());
+
+        return $host === null || $sites->resolve($host)?->isPlatformSubdomain !== false;
     }
 
     /**

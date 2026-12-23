@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -300,6 +301,39 @@ it('sends nothing to TikTok and says its tag is not on the website yet', functio
 
     expect(iteTest('tiktok'))->toBe(['TikTok Pixel đã lưu đúng, nhưng website chưa gắn mã của công cụ này lên trang. Mã sẽ được gắn ở bản cập nhật sau; bạn không cần làm gì thêm.', 'info']);
     Http::assertNothingSent();
+});
+
+it('says Meta and TikTok wait for the visitor’s consent on a website with its own domain, as Google Ads does', function (string $tool, string $id, string $name, string $mode): void {
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => 'custom']);
+    iteTool($tool, $id);
+    iteTool('gads', ITE_GADS);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => json_encode(['consent_mode' => $mode, 'server_side' => false, 'consent_off_at' => null])]));
+
+    $google = iteTest('gads');
+    expect(iteTest($tool))->toBe([str_replace('Google Ads', $name, $google[0]), 'info'])
+        ->and(app(Tenancy::class)->enter(1, fn () => app(TestEvent::class)->run($tool)['outcome']))->toBe(TestEventOutcome::WaitingConsent);
+    Http::assertNothingSent();
+})->with([
+    'Meta' => ['meta', ITE_META, 'Meta Pixel (Facebook)', 'mode'],
+    'TikTok' => ['tiktok', ITE_TIKTOK, 'TikTok Pixel', 'mode'],
+    'TikTok, consent not asked' => ['tiktok', ITE_TIKTOK, 'TikTok Pixel', 'off'],
+]);
+
+it('tells a pixel’s platform subdomain apart from a tool the website does not print, with today’s words for both', function (): void {
+    iteTool('meta', ITE_META);
+    iteTool('zalo', '1234567890');
+    $on = fn (string $kind): ?string => AdPixels::visitorStatus('meta', app(StorefrontSettings::class), fn (): bool => $kind === 'subdomain');
+
+    app(Tenancy::class)->enter(1, function () use ($on): void {
+        expect(app(TestEvent::class)->run('meta')['outcome'])->toBe(TestEventOutcome::NotPrinted)
+            ->and(app(TestEvent::class)->run('zalo')['outcome'])->toBe(TestEventOutcome::NotPrinted)
+            ->and($on('subdomain'))->toBe(AdPixels::ON_PLATFORM_SUBDOMAIN)
+            ->and($on('custom'))->toBe('held')
+            ->and(AdPixels::visitorStatus('zalo', app(StorefrontSettings::class), fn (): bool => throw new RuntimeException('the address is not asked for')))->toBeNull();
+        SiteSetting::query()->where('group_name', 'tracking')->delete();
+        app(StorefrontSettings::class)->forget();
+        expect($on('custom'))->toBe('absent');
+    });
 });
 
 it('checks the tag a visitor who never consented gets: printed, waiting for a consent notice, or missing', function (): void {
