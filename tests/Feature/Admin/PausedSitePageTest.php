@@ -192,6 +192,35 @@ it('says how many trial websites the customer\'s plan allows, and no number when
     expect($card)->toContain(pzIdle($max === 0 ? __('errors.paused.admin') : __('errors.paused.other_owner', ['max' => 2])));
 })->with(['two' => 2, 'none' => 0]);
 
+it('says only that the trial does not open it when the number of trial websites cannot be read', function (): void {
+    pzTrial();
+    pzPausedIdle();
+    $owner = pzCustomerOf(pzMember('owner'));
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        $logged[] = $log->level;
+    });
+    $broken = true;
+    DB::connection()->beforeExecuting(function (string $sql, array $bindings, $connection) use (&$broken): void {
+        if ($broken && str_starts_with($sql, 'select "tenant_id" from "sites"')) {
+            $broken = false;
+            try {
+                $connection->getPdo()->exec('select 1/0');
+            } catch (PDOException) {
+                // PostgreSQL now refuses the read itself, until its savepoint is rolled back
+            }
+        }
+    });
+
+    $html = (string) $this->actingAs($owner)->get('http://a.test/admin')->assertForbidden()->getContent();
+
+    expect($broken)->toBeFalse()
+        ->and(pzCard($html, 'paused-trial'))->toContain(pzIdle(__('errors.paused.admin')))->not->toContain('website khác')
+        ->and($html)->toContain('bsSession(')   // the frame reads the database: the request goes on
+        ->and($logged)->toContain('error')
+        ->and(pzStatus())->toBe('paused');
+});
+
 it('tells an owner or admin who is not the customer\'s owner only that the trial does not open it', function (string $role, bool $used): void {
     pzTrial();
     pzPausedIdle();
@@ -378,7 +407,7 @@ it('offers «Thử lại» when opening the website fails or cannot be judged, r
     }
 })->with(['no claim key', 'refused claim key', 'the record cannot be written']);
 
-it('gives a Livewire update and a JSON caller the fault itself when opening the website fails', function (string $caller): void {
+it('gives a Livewire update, a JSON caller and a sent form the fault itself when opening the website fails', function (string $caller): void {
     pzSite(1, ['status' => 'paused']);
     $owner = pzMember('owner');
     $logged = [];
@@ -394,7 +423,11 @@ it('gives a Livewire update and a JSON caller the fault itself when opening the 
     });
     $this->actingAs($owner);
 
-    $answer = $caller === 'json' ? $this->getJson('http://a.test/admin') : $this->get('http://a.test/admin', ['X-Livewire' => '1']);
+    $answer = match ($caller) {
+        'json' => $this->getJson('http://a.test/admin'),
+        'livewire' => $this->get('http://a.test/admin', ['X-Livewire' => '1']),
+        default => $this->post('http://a.test/admin/theme-preference', ['theme' => 'dark']),
+    };
 
     $html = (string) $answer->assertStatus(500)->getContent();
     expect($broken)->toBeFalse()
@@ -402,7 +435,7 @@ it('gives a Livewire update and a JSON caller the fault itself when opening the 
         ->and(array_count_values($logged)['error'] ?? 0)->toBeGreaterThan(0)
         ->and(pzStatus())->toBe('paused')
         ->and(session()->has('admin.site_reopened'))->toBeFalse();
-})->with(['livewire', 'json']);
+})->with(['livewire', 'json', 'form']);
 
 // ── unchanged ─────────────────────────────────────────────────────────────────────────────────
 

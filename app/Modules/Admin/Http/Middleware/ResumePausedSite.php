@@ -31,7 +31,7 @@ use Throwable;
  *
  * Everyone else gets the same 403 as before (SiteNotActive) and the website stays paused; so do the owner
  * and an admin when ResumeIdleSite refuses, or fails on a page they opened (reported, its savepoint rolled
- * back; a Livewire update and a caller that wants JSON get the fault itself, as any other). The
+ * back; a sent form, a Livewire update and a caller that wants JSON get the fault itself, as any other). The
  * reason goes with the request (PausedRefusal) for the page that says it; platform staff and a support
  * session (staff signed in as a member) carry none and get the plain «Website đang tạm ngưng» page.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
@@ -85,7 +85,7 @@ final readonly class ResumePausedSite
         try {
             $outcome = $this->resume->attempt($siteId);
         } catch (Throwable $e) {
-            if ($request->hasHeader('X-Livewire') || $request->wantsJson()) {
+            if (! $request->isMethodSafe() || $request->hasHeader('X-Livewire') || $request->wantsJson()) {
                 throw $e; // the page that offers «Thử lại» is only for a page the member opened
             }
             report($e);

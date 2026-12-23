@@ -8408,7 +8408,7 @@
     "errors.paused.because_idle": "由于 :days 天无人打开管理后台，网站已暂停。:rest",
     "errors.paused.other_owner": "您还有其他未付费的网站，而每人同时只能试用 :max 个网站。",
     "errors.paused.admin": "此网站目前还不能在试用套餐下重新开放。",
-    "errors.paused.used_owner": "您已在另一个网站上使用过试用，而每人只能试用 1 个网站。",
+    "errors.paused.used_owner": "您已在另一个网站上使用过试用。",
     "errors.paused.plan": "为此网站选择付费套餐即可立即重新开放。数据保持不变。",
     "errors.paused.plan_ask": "请联系支持，了解如何重新开放此网站。数据保持不变。",
     "errors.paused.member": "您的角色无法重新开放网站。",

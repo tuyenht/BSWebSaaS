@@ -8408,7 +8408,7 @@
     "errors.paused.because_idle": "Website tạm dừng vì :days ngày không ai mở trang quản trị. :rest",
     "errors.paused.other_owner": "Bạn đang có website khác chưa trả phí, mà mỗi người chỉ được :max website dùng thử cùng lúc.",
     "errors.paused.admin": "Website này chưa mở lại được ở gói dùng thử.",
-    "errors.paused.used_owner": "Bạn đã dùng thử ở một website khác, mà mỗi người chỉ được dùng thử 1 website.",
+    "errors.paused.used_owner": "Bạn đã dùng lượt dùng thử ở một website khác.",
     "errors.paused.plan": "Chọn gói trả phí cho website này là mở lại ngay. Dữ liệu giữ nguyên.",
     "errors.paused.plan_ask": "Liên hệ hỗ trợ để được hướng dẫn mở lại website này. Dữ liệu giữ nguyên.",
     "errors.paused.member": "Vai trò của bạn không mở lại được.",
