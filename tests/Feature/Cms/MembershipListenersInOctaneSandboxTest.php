@@ -151,7 +151,8 @@ it('clears the request\'s own website at the end of an Octane operation', functi
     }
 });
 
-it('has no listener or observer that takes a per-request service in its constructor', function (): void {
+it('registers by class name no synchronous listener or observer whose constructor classes include a per-request service', function (): void {
+    // Not seen here: a dependency typed as an interface, wildcard listeners, and closures.
     $scoped = (new ReflectionProperty(app(), 'scopedInstances'))->getValue(app());
     expect($scoped)->toContain(CurrentSite::class);
 
@@ -182,7 +183,7 @@ it('has no listener or observer that takes a per-request service in its construc
                 continue; // a closure or an object: it resolves what it needs when it runs
             }
             $class = strtok($class, '@');
-            // a queued listener is built by the worker, outside any request
+            // a queued listener's handle() runs on an instance the queue worker builds for the job
             if (! str_starts_with($class, 'App\\') || is_subclass_of($class, ShouldQueue::class)) {
                 continue;
             }
