@@ -49,6 +49,7 @@ beforeEach(function (): void {
     $this->mlogTransport = new ArrayTransport;
     $transport = $this->mlogTransport;
     Mail::extend('smtp', fn (): ArrayTransport => $transport);
+    Mail::extend('site_smtp', fn (): ArrayTransport => $transport);   // a website's own server
 });
 
 afterEach(function (): void {
@@ -107,7 +108,7 @@ function mlogDay(string $via, int $site = 1): ?object
 
 function mlogFailingTransport(): void
 {
-    Mail::extend('smtp', fn (): AbstractTransport => new class extends AbstractTransport
+    $failing = fn (): AbstractTransport => new class extends AbstractTransport
     {
         protected function doSend(SentMessage $message): void
         {
@@ -118,7 +119,9 @@ function mlogFailingTransport(): void
         {
             return 'failing://';
         }
-    });
+    };
+    Mail::extend('smtp', $failing);
+    Mail::extend('site_smtp', $failing);
 }
 
 function mlogForm(): Form

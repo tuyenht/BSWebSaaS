@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Console;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
@@ -57,6 +58,7 @@ final class PurgeTrashedEntries extends Command
                             ->limit(self::CHUNK)
                             ->lockForUpdate()
                             ->get(['id', 'site_id', 'ulid', 'type', 'parent_id', 'author_id', 'deleted_at']);
+                        EntryBytes::purging($chunk); // what each takes of the storage, in one read
                         foreach ($chunk as $entry) {
                             $entry->forceDelete();
                         }

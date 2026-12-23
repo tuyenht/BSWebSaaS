@@ -38,8 +38,11 @@ use Livewire\Livewire;
 
 const IPL_GA4 = 'G-8XY2AVML7Q';
 
-/** The statements opening the screen runs, the plan's answer among them, website 2's tools saved. */
-const IPL_PAGE_QUERIES = 20;
+/**
+ * The statements opening the screen runs, the plan's answer among them, website 2's tools saved, the
+ * cookie notice panel's own among them (its version, its notices, the Home page its preview opens).
+ */
+const IPL_PAGE_QUERIES = 21;
 
 beforeEach(function (): void {
     truncateRbac();

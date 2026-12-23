@@ -7,13 +7,16 @@ namespace App\Modules\Media\Support;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ContentBytes;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Services\SiteCounters;
 
 /**
- * How much the current website's media library stores, against what its plan allows (design board 12
- * «Dung lượng đã dùng»; board 02 reads the same figure). Two running totals in site_counters:
+ * How much the current website stores, against what its plan allows (design board 12 «Dung lượng đã
+ * dùng»; board 02 reads the same figure): its media library, counted here, plus its content (pages,
+ * posts, products, leads with their files), counted by the modules that own it (ContentBytes). The
+ * library's two running totals in site_counters:
  *
  *  - `media.bytes`: the master file's size (media.size) of every row the website keeps, its Trash
  *    included (a file in the Trash still takes room until it is deleted for good). A file uploaded
@@ -25,6 +28,10 @@ use App\Modules\Tenancy\Services\SiteCounters;
  * their last write: a new row (UploadMedia, RegisterMediaUpload, EnsureMediaFromKey), the Trash and
  * back (TrashMedia), deleting for good (PurgeMedia), a new file in an old one's place (ReplaceMedia). `counters:reconcile` recounts both nightly
  * (MediaStorageReconciler).
+ *
+ * Only a new file is ever refused for want of room: content takes its part of the plan first, and the
+ * library may fill what is left (room()). Saving a text, or receiving a visitor's form with its files,
+ * never asks: it counts, and may take a website past its plan.
  *
  * The plan's ceiling is the `media.storage_mb` limit (a website's own override wins). Refusing an
  * upload that would pass it is behind the platform switch `media.storage_enforce`, OFF until the
@@ -39,7 +46,7 @@ final readonly class MediaStorage
 
     public const string TRASH = 'media.trash_bytes';
 
-    /** The plan limit that caps the library, in megabytes. */
+    /** The plan limit that caps the library and the content together, in megabytes. */
     public const string FEATURE = 'media.storage_mb';
 
     /** The share of the plan from which the meters warn, in percent. */
@@ -74,7 +81,7 @@ final readonly class MediaStorage
 
             return;
         }
-        if (! $this->counters->tryAdd(self::BYTES, $size, $this->limitBytes())) {
+        if (! $this->counters->tryAdd(self::BYTES, $size, $this->room())) {
             throw new MediaRejectedException('storage_full');
         }
     }
@@ -101,7 +108,7 @@ final readonly class MediaStorage
 
             return;
         }
-        if (! $this->counters->tryAdd(self::BYTES, $more, $this->limitBytes())) {
+        if (! $this->counters->tryAdd(self::BYTES, $more, $this->room())) {
             throw new MediaRejectedException('storage_full');
         }
     }
@@ -139,19 +146,24 @@ final readonly class MediaStorage
     }
 
     /**
-     * Used and Trash bytes and the plan's ceiling in bytes, for the current website, in one statement.
+     * What the current website uses and the plan's ceiling, in bytes, in one statement: `used` is
+     * everything, the library (`media`, its Trash included) and the content (`content`) together;
+     * `trash` is the part of the library emptying its Trash frees.
      *
-     * @return array{used: int, trash: int, limit: int}
+     * @return array{used: int, media: int, content: int, trash: int, limit: int}
      */
     public function usage(): array
     {
-        $read = $this->counters->read([self::BYTES, self::TRASH], $this->entitlement->featureValueExpression(self::FEATURE));
-        $limit = $this->entitlement->valueFrom($read['also'], self::FEATURE);
+        $read = $this->counters->read([self::BYTES, self::TRASH, ...ContentBytes::METRICS], $this->entitlement->featureValueExpression(self::FEATURE));
+        $media = $read['values'][self::BYTES];
+        $content = self::content($read['values']);
 
         return [
-            'used' => $read['values'][self::BYTES],
+            'used' => $media + $content,
+            'media' => $media,
+            'content' => $content,
             'trash' => $read['values'][self::TRASH],
-            'limit' => max(0, Cast::int($limit)) * self::MB,
+            'limit' => $this->limitFrom($read['also']),
         ];
     }
 
@@ -177,8 +189,23 @@ final readonly class MediaStorage
         ];
     }
 
-    private function limitBytes(): int
+    /** The most the library may hold: the plan's ceiling less what the content takes, at least 0. One statement. */
+    private function room(): int
     {
-        return max(0, Cast::int($this->entitlement->featureValue(self::FEATURE))) * self::MB;
+        $read = $this->counters->read(ContentBytes::METRICS, $this->entitlement->featureValueExpression(self::FEATURE));
+
+        return max(0, $this->limitFrom($read['also']) - self::content($read['values']));
+    }
+
+    /** @param  array<string, int>  $totals  metric => bytes */
+    private static function content(array $totals): int
+    {
+        return array_sum(array_intersect_key($totals, array_flip(ContentBytes::METRICS)));
+    }
+
+    /** The plan's ceiling in bytes, from the value featureValueExpression() read. */
+    private function limitFrom(mixed $value): int
+    {
+        return max(0, Cast::int($this->entitlement->valueFrom($value, self::FEATURE))) * self::MB;
     }
 }
