@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
@@ -38,6 +39,12 @@ function faultStored(): array
 /** Calls the probe screen's write method through the real Livewire endpoint of site 1. */
 function faultUpdate(string $end): TestResponse
 {
+    return faultCalls([['method' => 'write', 'params' => [$end], 'metadata' => []]]);
+}
+
+/** Sends one update of the probe screen with these calls, in order. @param list<array<string, mixed>> $calls */
+function faultCalls(array $calls): TestResponse
+{
     Livewire::component('fault-probe', FaultProbe::class);
     Route::middleware(['web', SetCurrentSite::class])->get('/_fault/screen', fn (): string => Livewire::mount('fault-probe'));
     $page = (string) test()->get('http://a.test/_fault/screen')->assertOk()->getContent();
@@ -45,7 +52,7 @@ function faultUpdate(string $end): TestResponse
 
     return test()->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
         'snapshot' => html_entity_decode($m[1]), 'updates' => [],
-        'calls' => [['method' => 'write', 'params' => [$end], 'metadata' => []]],
+        'calls' => $calls,
     ]]]);
 }
 
@@ -99,6 +106,22 @@ it('undoes a Livewire update whose screen cannot be drawn, and serves the error 
         ->withArgs(fn (string $message, array $context): bool => $context === ['site_id' => 1, 'fault' => RuntimeException::class]);
     // never the aborted-transaction line as well (the admin's error page logs a warning of its own)
     Log::shouldNotHaveReceived('warning', fn (string $message, array $context = []): bool => array_key_exists('sqlstate', $context));
+});
+
+it('keeps the record of a refused try when a later call of the same update faults', function (): void {
+    Exceptions::fake();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+
+    faultCalls([
+        ['method' => 'refuse', 'params' => [], 'metadata' => []],
+        ['method' => 'noSuchMethod', 'params' => [], 'metadata' => []],
+    ])->assertStatus(500);
+
+    // the row about something done goes with the request, and so does its after-commit work
+    $row = AuditLog::sole();
+    expect([$row->action, $row->site_id, $row->meta])->toBe(['auth.login.failed', 1, ['reason' => 'invalid_credentials']])
+        ->and(Cache::has('after-commit-job:refuse'))->toBeFalse()
+        ->and(DB::transactionLevel())->toBe(0);
 });
 
 it('keeps what a Livewire update wrote when it ends as usual or with a refusal', function (string $end, int $status): void {

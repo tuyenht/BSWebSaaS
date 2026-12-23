@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Timebox;
@@ -147,8 +148,25 @@ it('sends every notice of a changed sign-in factor after the commit', function (
     $code = (string) file_get_contents(app_path($file));
 
     expect(substr_count($code, 'new TwoFactorDisabledNotification('))->toBeGreaterThan(0)
-        ->toBe(substr_count($code, '->forCurrentSite()->afterCommit()'));
+        ->toBe(substr_count($code, '->forCurrentSite()->tellAfterCommit($user)'));
 })->with(['Modules/Admin/Livewire/Account.php', 'Modules/Admin/Support/AccountPasskeys.php']);
+
+it('answers as usual, and puts it on record, when the notice of a saved change cannot be queued', function (): void {
+    Exceptions::fake();
+    $member = mailCommitMember('viewer');
+    $key = new SoftPasskey('a.test');
+    $this->queue->fault = new RuntimeException('the queue is down');
+
+    mailCommitRequest(function () use ($member, $key): void {
+        app()->instance('request', Request::create('https://a.test/admin/account'));
+        $passkeys = app(AccountPasskeys::class);
+        expect($passkeys->add($member, $key->create($passkeys->options($member, 'password')), 'Điện thoại'))->not->toBeNull();
+    }, false);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+    expect(DB::connection('pgsql_admin')->table('user_passkeys')->count())->toBe(1)
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.2fa.passkey_added_notice_failed')->count())->toBe(1);
+});
 
 it('queues a reset link and a passkey notice at once where no transaction is open', function (): void {
     mailCommitTimebox();

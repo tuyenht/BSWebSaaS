@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Fixtures;
 
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Tenancy\Models\TenantProbe;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,14 @@ final class FaultProbe extends Component
             'missing' => abort(404),
             default => null,
         };
+    }
+
+    /** Refuses a try and says so, beside a row about something done and work for after the commit. */
+    public function refuse(): void
+    {
+        MarkAfterCommitJob::dispatch('refuse');
+        Audit::record('auth.login.succeeded', ['actor_label' => 'done']);
+        Audit::record('auth.login.failed', ['actor_label' => 'refused', 'meta' => ['reason' => 'invalid_credentials']]);
     }
 
     public function render(): string

@@ -29,6 +29,9 @@ use Throwable;
  * the savepoint without rolling back to it, so the caller's transaction is aborted and cannot be
  * rescued here: hiding it would let the caller report success while its COMMIT rolls everything
  * back. It is rethrown so the owner of the transaction rolls back and retries or defers.
+ *
+ * A row about something done goes with the request when that is rolled back. A row about something
+ * refused (REFUSALS) stays: the refusal happened, whatever the rest of the request came to.
  */
 final class AuditService
 {
@@ -42,6 +45,21 @@ final class AuditService
      */
     public const string SUPPORT_SESSION_ENDED = 'support.session.ended';
 
+    /** Tries the app refused: record() keeps these rows when the transaction they were written in rolls back. */
+    public const array REFUSALS = [
+        'auth.2fa.locked',
+        'auth.login.captcha_failed',
+        'auth.login.failed',
+        'auth.login.platform_denied',
+        'auth.login.throttled',
+        'auth.otp.locked',
+        'auth.otp.throttled',
+        'auth.password.forgot_throttled',
+        'auth.password.reset_send_failed',
+        'identity.email.change_locked',
+        'identity.email.code_throttled',
+    ];
+
     /**
      * @param  array<string, mixed>  $context  optional overrides: site_id, actor_id,
      *                                         actor_label, auditable_type, auditable_id, meta,
@@ -52,6 +70,9 @@ final class AuditService
     {
         try {
             $entry = $this->entry($action, $context);
+            if (in_array($action, self::REFUSALS, true)) {
+                $this->keepAfterRollback($entry);
+            }
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
             // Inside a transaction a lock conflict has already aborted it (Laravel rethrows without
@@ -101,6 +122,32 @@ final class AuditService
         }
 
         return $entry->ulid;
+    }
+
+    /**
+     * Writes the row again, as it was, when the open transaction rolls back (nothing to do with none
+     * open). The table is platform-wide, so this needs no website context, which is gone by then.
+     */
+    private function keepAfterRollback(AuditLog $entry): void
+    {
+        $values = $entry->getAttributes();
+        $connection = $entry->getConnection();
+
+        $connection->afterRollBack(fn () => rescue(function () use ($values, $connection): void {
+            $again = (new AuditLog)->setRawAttributes($values);
+
+            if ($connection->transactionLevel() > 0) {
+                // only a savepoint rolled back: the transaction around it may still do the same
+                $this->keepAfterRollback($again);
+                $connection->transaction(fn (): bool => $again->save());
+
+                return;
+            }
+
+            // One plain insert, never a transaction: while these callbacks run Laravel still holds the
+            // after-commit work of the transaction that rolled back, and a commit here would run it.
+            $again->save();
+        }));
     }
 
     /** @param  array<string, mixed>  $context */

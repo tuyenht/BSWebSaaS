@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -8,6 +9,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -288,3 +290,50 @@ function auditMonthlyMigration(): Migration
 
     return $migration;
 }
+
+it('keeps one record of a refused try, however its transaction ends', function (Closure $work, bool $commits): void {
+    $committed = false;
+    rescue(fn () => DB::transaction(function () use ($work, &$committed): void {
+        DB::afterCommit(function () use (&$committed): void {
+            $committed = true;
+        });
+        $work(fn () => Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']));
+    }), report: false);
+
+    expect(AuditLog::query()->pluck('actor_label')->all())->toBe(['a@example.test'])
+        ->and(DB::transactionLevel())->toBe(0)
+        // nothing that waited for a commit runs after a rollback
+        ->and($committed)->toBe($commits);
+})->with([
+    'committed' => [fn (Closure $refuse) => $refuse(), true],
+    'rolled back' => [function (Closure $refuse): never {
+        $refuse();
+        throw new RuntimeException('broken');
+    }, false],
+    'savepoint alone rolled back' => [fn (Closure $refuse) => rescue(fn () => DB::transaction(function () use ($refuse): never {
+        $refuse();
+        throw new RuntimeException('broken');
+    }), report: false), true],
+    'both rolled back' => [function (Closure $refuse): never {
+        rescue(fn () => DB::transaction(function () use ($refuse): never {
+            $refuse();
+            throw new RuntimeException('broken');
+        }), report: false);
+        throw new RuntimeException('broken');
+    }, false],
+    'aborted by a failed statement' => [function (Closure $refuse): void {
+        $refuse();
+        DB::statement('select no_such_function()');
+    }, false],
+]);
+
+it('lists every try the app refuses among the records kept after a rollback', function (): void {
+    $refusals = [];
+    foreach (File::allFiles(app_path('Modules')) as $file) {
+        preg_match_all("/Audit::record\\('((?:auth|identity)\\.[a-z0-9_.]+(?:throttled|locked|denied|login\\.failed|captcha_failed))'/", $file->getContents(), $found);
+        array_push($refusals, ...$found[1]);
+    }
+
+    expect($refusals)->not->toBeEmpty()
+        ->and(array_values(array_diff($refusals, AuditService::REFUSALS)))->toBe([]);
+});

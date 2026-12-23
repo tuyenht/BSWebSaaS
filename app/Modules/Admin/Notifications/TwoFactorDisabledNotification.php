@@ -6,12 +6,14 @@ namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Notifications\Contracts\ToSiteDatabase;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -75,6 +77,23 @@ final class TwoFactorDisabledNotification extends Notification implements Should
     public function backoff(): array
     {
         return [5, 20];
+    }
+
+    /**
+     * Queues this notice once the change it tells of is committed (at once with no open transaction).
+     * The change is saved by then, so a queue that refuses the notice must not answer the member with an
+     * error: the failure is reported and on record, like a send that failed for good.
+     */
+    public function tellAfterCommit(User $user): void
+    {
+        DB::afterCommit(function () use ($user): void {
+            try {
+                $user->notify($this);
+            } catch (Throwable $e) {
+                report($e);
+                rescue(fn () => $this->failed($e));
+            }
+        });
     }
 
     public function failed(Throwable $e): void
