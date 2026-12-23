@@ -211,7 +211,7 @@
             <div class="mb-3 flex items-center gap-2">
                 <label data-guide="search" class="field flex min-w-0 flex-1 items-center gap-2 rounded border border-border-input px-2.5 focus-within:border-primary-text focus-within:ring-[3px] focus-within:ring-primary/20">
                     <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
-                    <input type="search" wire:model.live.debounce.300ms="search" class="w-full min-w-0 border-0 bg-transparent p-0 text-text"
+                    <input type="search" data-inbox-search wire:model.live.debounce.300ms="search" class="w-full min-w-0 border-0 bg-transparent p-0 text-text"
                            placeholder="{{ __('admin.inbox.search_placeholder') }}" aria-label="{{ __('admin.inbox.search_label') }}">
                 </label>
                 @if ($sectionPanel !== [])
