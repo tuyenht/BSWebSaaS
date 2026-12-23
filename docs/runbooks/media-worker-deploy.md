@@ -146,9 +146,9 @@ working.
 ```bash
 cd deploy/media-worker && wrangler rollback   # back to the previous Worker version; the host keeps answering
 ```
-Before going back past the deploy that added a width, take that width out of `config/media.php` and release
-the app: the older Worker answers it with a 400, so every image asked at it breaks. If the Worker must go
-back at once, deploy the older code with the width added to its list instead.
+Not past the deploy that added a width: the older Worker answers that width with a 400, and pages kept by a
+browser or by Cloudflare still ask for it even after the app stopped printing it. Deploy the older code
+with the width added to its list instead.
 
 Do not `wrangler delete`: the host is a placeholder record (step 2), so without the Worker it answers
 nothing. To give up the Worker altogether, first delete the `AAAA 100::` record, then re-attach the
