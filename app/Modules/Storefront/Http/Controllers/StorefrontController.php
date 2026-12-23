@@ -110,12 +110,12 @@ final readonly class StorefrontController
         [$locale, $path, $redirectTo] = $this->localeContext($requestPath, $default);
 
         if ($redirectTo !== null) {
-            // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
-            if ($dotted) {
-                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
+            if (! $dotted) {
+                return redirect()->to($redirectTo, 301);
             }
-
-            return redirect()->to($redirectTo, 301);
+            // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
+            // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
+            $path = $redirectTo;
         }
 
         // Render the page chrome (form block submit button, validation hints, 404) in the resolved

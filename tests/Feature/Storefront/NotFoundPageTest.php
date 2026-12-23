@@ -264,6 +264,36 @@ it('never follows a stored redirect that leaves the site, even for a path with a
     $this->get('http://a.test/ra.php')->assertNotFound();
 });
 
+it('follows a stored redirect of a path with a dot also behind the default language’s code', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = Entry::query()->firstOrFail();
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/cu.html', 'to_path' => '/moi', 'entry_id' => $entry->id, 'status_code' => 302]);
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/san-pham/may-cu.php', 'to_path' => '/may-moi', 'entry_id' => $entry->id, 'status_code' => 301]);
+    });
+
+    $this->get('http://a.test/vi/cu.html')->assertStatus(302)->assertRedirect('http://a.test/moi');
+    $this->get('http://a.test/vi/san-pham/may-cu.php')->assertStatus(301)->assertRedirect('http://a.test/may-moi');
+});
+
+it('answers a path with a dot behind the default language’s code as the same path without it, never by a rewrite', function (string $path, string $page): void {
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $html = $this->get('http://a.test'.$path)->assertNotFound()->getContent();
+        $queries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect($html)->toContain('class="'.$page.'"')
+        ->and(count(array_filter($queries, fn (string $query): bool => str_contains($query, '"redirects"'))))->toBe(1);
+})->with([
+    'an old page' => ['/vi/khong-co.html', 'sf-404'],
+    'a scanner' => ['/vi/wp-login.php', 'error-page'],
+    'another host' => ['/vi//evil.example/x', 'error-page'],
+]);
+
 it('gives an unknown host the neutral page with no site’s data', function (): void {
     $html = $this->get('http://chua-co-website.test/khong-co-trang-nay')->assertNotFound()->getContent();
 
