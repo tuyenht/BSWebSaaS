@@ -8,6 +8,7 @@ use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadCounts;
+use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadSpamReview;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -281,6 +282,19 @@ it('says on «Thư rác» how many were held in the last hour, until they are re
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($manager)->withQueryParams(['status' => 'spam'])->test(Inbox::class)->assertSee($at(1)));
     $this->travel(1)->seconds();
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($manager)->withQueryParams(['status' => 'spam'])->test(Inbox::class)->assertDontSeeHtml('data-state="leads-held"'));
+});
+
+it('asks a member who may only view to have a manager release the held leads, and says when they go', function (): void {
+    [$reader, $manager] = [lhMember('forms.view'), lhMember()];
+    lhSend('Khách giữ 1');
+    $release = __('leads.held_band', ['n' => 1]);
+    $ask = __('leads.held_band_view', ['n' => 1, 'days' => LeadRetention::SPAM_DAYS]);
+    expect($ask)->toContain((string) LeadRetention::SPAM_DAYS)->not->toContain(':days');
+
+    app(Tenancy::class)->enter(1, function () use ($reader, $manager, $release, $ask): void {
+        Livewire::actingAs($reader)->withQueryParams(['status' => 'spam'])->test(Inbox::class)->assertSee($ask)->assertDontSee($release);
+        Livewire::actingAs($manager)->withQueryParams(['status' => 'spam'])->test(Inbox::class)->assertSee($release)->assertDontSee($ask);
+    });
 });
 
 it('reads the held numbers in the statement of the group counts, bounded like the spam count', function (): void {
