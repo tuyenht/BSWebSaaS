@@ -27,7 +27,7 @@ final readonly class ProductDetail
     /** How many products of the same group follow the description. */
     public const int RELATED = 4;
 
-    private const array SRCSET_WIDTHS = [640, 960, 1280, 1600];
+    private const array SRCSET_WIDTHS = [640, 768, 960, 1280, 1600];
 
     private const int MAIN_WIDTH = 1280;
 

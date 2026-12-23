@@ -41,7 +41,7 @@ final readonly class PostDetail
     public const int RECENT = 4;
 
     /** The widths the cover photo offers through srcset (the band shows it up to the page width). */
-    private const array COVER_SRCSET_WIDTHS = [640, 960, 1280, 1920];
+    private const array COVER_SRCSET_WIDTHS = [640, 768, 960, 1280, 1920];
 
     private const int COVER_WIDTH = 1280;
 

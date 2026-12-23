@@ -30,7 +30,7 @@ final readonly class ProductGridComponent implements Component
     private const int CARD_WIDTH = 640;
 
     /** The widths a card photo offers through srcset. */
-    private const array CARD_SRCSET_WIDTHS = [320, 640, 960, 1280];
+    private const array CARD_SRCSET_WIDTHS = [320, 640, 768, 960, 1280];
 
     public function __construct(private MediaUrlResolver $media) {}
 

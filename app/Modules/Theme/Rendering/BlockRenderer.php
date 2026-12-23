@@ -52,7 +52,7 @@ final readonly class BlockRenderer
      * The widths a full-width block image (a slide) offers the browser through `srcset`; views that
      * print one read it from `$srcsets` by the image's URL. Older views ignore it.
      */
-    public const array SRCSET_WIDTHS = [640, 960, 1280, 1600, 2048];
+    public const array SRCSET_WIDTHS = [640, 768, 960, 1280, 1600, 2048];
 
     /** The widths a small picture (a partner logo, drawn at most about 210 px wide) offers through `$thumbs`. */
     public const array THUMB_WIDTHS = [320, 640];

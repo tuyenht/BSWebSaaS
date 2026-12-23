@@ -756,7 +756,7 @@ final readonly class StorefrontController
             $cover = Media::query()->whereKey($coverId)->first(['id', 'storage_key', 'width']);
             if ($cover !== null && $cover->storage_key !== '') {
                 $image = $this->media->url($cover->storage_key, 1280);
-                $srcset = $this->media->srcset($cover->storage_key, [640, 960, 1280, 1920], $cover->width);
+                $srcset = $this->media->srcset($cover->storage_key, [640, 768, 960, 1280, 1920], $cover->width);
             }
         }
 
