@@ -95,20 +95,20 @@ final readonly class RecordConsent
         // one visitor's choices are taken one at a time, so two equal requests sent together store once
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
-            $choices = $this->storable($site->id(), $choice);
-            if ($choices === null) {
+            $row = $this->storable($site->id(), $choice, $notice->id);
+            if ($row === null) {
                 return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
             }
             $record = ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],
-                'notice_id' => $notice->id,
-                'choices' => $choices,
+                'notice_id' => $row['notice_id'],
+                'choices' => $row['choices'],
                 'gpc' => $choice['gpc'],
-                'source' => $choice['source'],
+                'source' => $row['source'],
             ]);
             // counted in the same transaction, so the record and its count commit or roll back together
             $tally->record($record->id);
-            if ($choices !== $choice['choices']) {
+            if ($row['choices'] !== $choice['choices']) {
                 return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);   // the group it adds is not granted
             }
         }
@@ -173,20 +173,22 @@ final readonly class RecordConsent
     }
 
     /**
-     * The groups to record for $choice, null for no record. Past the website's hourly ceiling only what the choice
-     * takes back from the visitor's latest record is taken, as the website's script does at once whatever the
-     * answer; a group it adds stays off: at most one row a group for each visitor. The first time the ceiling is
-     * passed in an hour is written to the log.
+     * What to record for $choice, null for no record. Past the website's hourly ceiling only what the choice takes
+     * back from the visitor's latest record is taken, as the website's script does at once whatever the answer: at
+     * most one row a group for each visitor. A choice that also adds a group is recorded as the withdrawal alone,
+     * under the notice the visitor's consent was given for: the group it adds is in force under none. The first
+     * time the ceiling is passed in an hour is written to the log.
      *
-     * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
-     * @return array{analytics: bool, ads: bool, functional: bool}|null
+     * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}  $choice
+     * @return array{notice_id: int, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}|null
      */
-    private function storable(int $siteId, array $choice): ?array
+    private function storable(int $siteId, array $choice, int $noticeId): ?array
     {
         $ceiling = Cast::int(config('storefront.consent_rows_per_site_per_hour'));
+        $asked = ['notice_id' => $noticeId, 'choices' => $choice['choices'], 'source' => $choice['source']];
         $count = RateLimiter::hit('consent-rows:'.$siteId, 3600);
         if ($count <= $ceiling) {
-            return $choice['choices'];
+            return $asked;
         }
         if ($count === $ceiling + 1) {
             Log::warning('A website reached its hourly ceiling of consent records; new grants wait for the next hour.', ['site_id' => $siteId, 'ceiling' => $ceiling]);
@@ -194,11 +196,14 @@ final readonly class RecordConsent
 
         /** @var ConsentRecord|null $latest */
         $latest = ConsentRecord::query()
-            ->select(['choices'])
+            ->select(['notice_id', 'choices'])
             ->where('visitor_key', $choice['visitor_key'])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();
+        if ($latest === null) {
+            return null;
+        }
         $choices = $choice['choices'];
         $takesBack = false;
         foreach (ConsentRecord::GROUPS as $group) {
@@ -207,7 +212,11 @@ final readonly class RecordConsent
             $choices[$group] = $granted && $choices[$group];
         }
 
-        return $takesBack ? $choices : null;
+        return match (true) {
+            ! $takesBack => null,
+            $choices === $choice['choices'] => $asked,
+            default => ['notice_id' => $latest->notice_id, 'choices' => $choices, 'source' => 'withdraw'],
+        };
     }
 
     /**

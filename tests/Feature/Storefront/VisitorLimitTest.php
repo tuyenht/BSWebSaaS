@@ -73,7 +73,8 @@ it('counts page views per website', function (): void {
 
 it('stores a bounded number of consent choices an hour for a website, and always what takes a consent back', function (): void {
     enableTrackingIntegrations(1);
-    DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => 'v1', 'text' => '{"title":"Một"}', 'created_at' => now()]);
+    $notice = fn (string $version): int => DB::connection('pgsql_admin')->table('consent_notices')->insertGetId(['site_id' => 1, 'locale' => 'vi', 'version' => $version, 'text' => '{"title":"Một"}', 'created_at' => now()]);
+    $first = $notice('v1');
     config(['storefront.consent_rows_per_site_per_hour' => 2]);
     Log::spy();
     $rows = fn (): int => DB::connection('pgsql_admin')->table('consent_records')->count();
@@ -87,24 +88,30 @@ it('stores a bounded number of consent choices an hour for a website, and always
     expect($rows())->toBe(2);
 
     // a part taken back, then the rest: one row each. What a choice adds is refused, what it takes back is kept
-    limitedConsent(['choices' => ['analytics' => true, 'ads' => true, 'functional' => false]])->assertStatus(429);
-    expect(json_decode((string) DB::connection('pgsql_admin')->table('consent_records')->orderByDesc('id')->value('choices'), true))
-        ->toEqual(['analytics' => true, 'ads' => false, 'functional' => false]);
-    limitedConsent(['choices' => ['analytics' => true, 'ads' => true, 'functional' => false]])->assertStatus(429);
-    expect($rows())->toBe(3);
+    // under the notice the consent was given for, as a withdrawal, also when the page shows a newer notice by now
+    $notice('v2');
+    $mixed = ['version' => 'v2', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => false]];
+    limitedConsent($mixed)->assertStatus(429);
+    $part = DB::connection('pgsql_admin')->table('consent_records')->orderByDesc('id')->first();
+    expect(json_decode((string) $part->choices, true))->toEqual(['analytics' => true, 'ads' => false, 'functional' => false])
+        ->and($part->notice_id)->toBe($first)
+        ->and($part->source)->toBe('withdraw');
+    limitedConsent($mixed)->assertStatus(429);
+    expect($rows())->toBe(3)
+        ->and((int) DB::connection('pgsql_admin')->table('consent_choice_daily')->where('site_id', 1)->sum('withdrawn'))->toBe(1);
     limitedConsent($none)->assertNoContent();
     limitedConsent($none)->assertNoContent();
     expect($rows())->toBe(4);
     // nothing is left to take back: no more rows for this visitor, whatever else differs
     limitedConsent(['gpc' => true] + $none)->assertStatus(429);
-    limitedConsent()->assertStatus(429);
+    limitedConsent(['version' => 'v2'])->assertStatus(429);
     DB::connection('pgsql_admin')->table('consent_records')->update(['created_at' => DB::raw("created_at - interval '11 minutes'")]);
     limitedConsent($none)->assertStatus(429);
     expect($rows())->toBe(4);
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $context === ['site_id' => 1, 'ceiling' => 2]);
 
     $this->travel(61)->minutes();
-    limitedConsent()->assertNoContent();
+    limitedConsent(['version' => 'v2'])->assertNoContent();
     expect($rows())->toBe(5);
 });
 
