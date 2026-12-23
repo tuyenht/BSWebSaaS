@@ -1341,7 +1341,7 @@ final class Account extends Component
 
     /**
      * "Gửi lại mã": the code of the current step again, after the cooldown and within the hourly
-     * caps. When a cap refuses it, digits already typed stay: the code mailed last still counts.
+     * caps. When either refuses it, digits already typed stay: the code mailed last still counts.
      */
     public function resendEmailCode(): void
     {
@@ -1361,7 +1361,7 @@ final class Account extends Component
         $field = $toNew ? 'emailCode' : 'emailFactorCode';
         // an older error would hide the hint, or still ask for the press just made
         $this->resetErrorBag($field);
-        if ($result !== EmailChange::CAPPED) {
+        if (! in_array($result, [EmailChange::WAIT, EmailChange::CAPPED], true)) {
             $this->reset($field);
         }
     }
@@ -1567,6 +1567,8 @@ final class Account extends Component
             'twoFactorSince' => $twoFactorSince,
             'codesLeft' => $codesLeft,
             'emailCapText' => $this->emailCapText(),
+            // with no code mailed in this step the step line never says one was, not even once the hour is over
+            'emailNotSent' => $this->emailCap === 'entry' || $this->emailCapHolds(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -2123,12 +2125,11 @@ final class Account extends Component
      * The sentence of the used-up hourly number: from what time on the website's clock (the full
      * minute after the caps lift, so never too early) and how many minutes that is from now, rounded
      * up. The same words whichever cap is full. Null when no cap refused the last mail, or
-     * once that time has come and a code was mailed in this step; with none mailed the sentence
-     * stays, or the dialog would say a code went out.
+     * once that time has come: «Gửi lại mã» sends again then.
      */
     private function emailCapText(): ?string
     {
-        if ($this->emailCap === '' || ($this->emailCap !== 'entry' && ! $this->emailCapHolds())) {
+        if (! $this->emailCapHolds()) {
             return null;
         }
 

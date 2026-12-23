@@ -13,13 +13,14 @@ use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Support\Breadcrumbs;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
+use App\Modules\Storefront\Support\SearchBusyPage;
+use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\PageRenderer;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -44,7 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class SearchController
 {
-    /** Searches one visitor address may run on one site per minute. */
+    /** Searches one visitor may run on one site per minute (VisitorLimit), a news list's own box counted with them. */
     public const int MAX_PER_MINUTE = 30;
 
     public function __construct(
@@ -52,6 +53,7 @@ final readonly class SearchController
         private PageChrome $pageChrome,
         private PageRenderer $renderer,
         private NotFoundPage $notFoundPage,
+        private SearchBusyPage $busyPage,
         private SearchPage $page,
         private PathBuilder $paths,
         private Breadcrumbs $crumbs,
@@ -94,11 +96,10 @@ final readonly class SearchController
 
         $q = SearchText::from($request->query('q'));
         if ($q->searchable()) {
-            $key = 'site-search:'.$this->current->id().'|'.$request->ip();
-            if (RateLimiter::tooManyAttempts($key, self::MAX_PER_MINUTE)) {
-                return $this->busy($chrome, RateLimiter::availableIn($key));
+            $wait = VisitorLimit::wait($request, 'site-search:'.$this->current->id().'|', self::MAX_PER_MINUTE);
+            if ($wait > 0) {
+                return $this->busyPage->respond($chrome, is_string($chrome['search']) ? $chrome['search'] : PathBuilder::SEARCH_PATH, $wait);
             }
-            RateLimiter::hit($key, 60);
         }
 
         $group = $request->query('nhom');
@@ -196,25 +197,6 @@ final readonly class SearchController
         }
 
         return null;
-    }
-
-    /** @param array<string, mixed> $chrome */
-    private function busy(array $chrome, int $retryAfter): Response
-    {
-        $extra = $chrome;
-        $extra['hreflang'] = [];
-        $extra['robots'] = 'noindex';
-        $extra['notice'] = [
-            'icon' => 'pause',
-            'code' => null,
-            'heading' => __('storefront.search.busy_heading'),
-            'text' => __('storefront.search.busy_text'),
-            'actions' => [['href' => is_string($chrome['search'] ?? null) ? $chrome['search'] : PathBuilder::SEARCH_PATH, 'icon' => null, 'kind' => null, 'label' => __('storefront.search.busy_back')]],
-        ];
-        $response = response($this->renderer->renderNotice(__('storefront.search.busy_heading'), $extra), 429);
-        $response->headers->set('Retry-After', (string) max(1, $retryAfter));
-
-        return $this->private($response);
     }
 
     private function private(Response $response): Response
