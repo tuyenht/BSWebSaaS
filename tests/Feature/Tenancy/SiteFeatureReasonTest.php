@@ -282,7 +282,8 @@ it('hands back the row it takes away as it stands then, naming who by their ulid
         ->and(CarbonImmutable::parse($cleared['putBack']['at'])->equalTo(CarbonImmutable::parse($at)))->toBeTrue()
         ->and(app(SiteFeatures::class)->clear($first, $site, 'locales.max'))->toBe(['was' => null, 'putBack' => null]);
 
-    expect(app(SiteFeatures::class)->restore($first, $site, 'locales.max', 4, ['by' => (string) Str::ulid()] + $cleared['putBack']))->toBeFalse()
+    expect(fn () => app(SiteFeatures::class)->restore($first, $site, 'locales.max', 4, ['by' => (string) Str::ulid()] + $cleared['putBack']))
+        ->toThrow(FeatureChangeRejectedException::class, 'setter_gone')
         ->and(sfrRow(1, 'locales.max'))->toBeNull();
 });
 
