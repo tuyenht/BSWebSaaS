@@ -213,3 +213,21 @@ it('gives back on the array store of one process the same way', function (): voi
         ->and(LimiterGiveBack::apply('gb-gone', 4))->toBe(0)
         ->and(Cache::has('gb-gone'))->toBeFalse();
 });
+
+it('leaves a new hour\'s count alone when the hour that counted has ended', function (string $limiter): void {
+    if ($limiter === 'redis') {
+        $store = lcrRedisStore();
+        lcrUseLimiterStore('hour-redis', fn () => $store);
+    }
+    RateLimiter::increment('gb-hour', 3600, 5);
+    $endsBy = LimiterGiveBack::endsBy(3600);
+    expect(LimiterGiveBack::apply('gb-hour', 2, $endsBy))->toBe(3);
+
+    RateLimiter::clear('gb-hour'); // the hour ends
+    test()->travel(2)->hours();
+    RateLimiter::increment('gb-hour', 3600, 4);
+
+    expect(LimiterGiveBack::apply('gb-hour', 2, $endsBy))->toBe(4)
+        ->and(Cast::int(RateLimiter::attempts('gb-hour')))->toBe(4);
+    RateLimiter::clear('gb-hour');
+})->with(['redis', 'array']);
