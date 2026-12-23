@@ -915,7 +915,7 @@ it('still says how many recovery codes are left when the code to the new address
         ->call('startEmailChange')->call('toggleEmailRecovery')
         ->set('emailFactorCode', $codes[0])->call('verifyEmailFactor')
         ->assertHasNoErrors()->assertSet('emailStep', 3)
-        ->assertSet('toast', 'Đã dùng 1 mã khôi phục — còn '.(count($codes) - 1).' mã. '.emCapEntry('mới', '15:11', 38)));
+        ->assertSet('toast', 'Đã dùng 1 mã khôi phục — còn '.(count($codes) - 1).' mã. '.emCapEntry('mới', '15:11', 39)));
 
     expect(emCodeMails($new))->toBe([]);
 });
@@ -1059,15 +1059,15 @@ it('says at step 2 that no code went out, from what time and in how many minutes
     app(Tenancy::class)->enter(1, function () use ($user): void {
         $page = emStart($user, emNewAddress())
             ->assertSet('emailCap', 'entry')
-            ->assertSet('toast', emCapEntry('hiện tại', '15:11', 38))->assertSet('toastTone', 'info')
+            ->assertSet('toast', emCapEntry('hiện tại', '15:11', 39))->assertSet('toastTone', 'info')
             ->assertSee('Bước 2/3 · Xác nhận là bạn: tạm chưa gửi được mã mới tới email hiện tại '.$user->email.'.')
             ->assertDontSee('đã gửi mã 6 số')->assertDontSee('Vừa gửi mã xong')
             ->assertDispatched('account-focus', id: 'ac-em-f');
-        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => emCapEntry('hiện tại', '15:11', 38), 'icon' => true])
+        expect(emHint($page, 'ac-em-f-h'))->toBe(['text' => emCapEntry('hiện tại', '15:11', 39), 'icon' => true])
             ->and(emTag($page, 'ac-em-f'))->toContain('aria-describedby="ac-em-f-h"');
 
         // asked again with still nothing mailed in this step: the same sentence, not the one about a mail already sent
-        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')->assertSet('toast', emCapEntry('hiện tại', '15:11', 38));
+        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')->assertSet('toast', emCapEntry('hiện tại', '15:11', 39));
     });
 
     expect(emCodeMails($user->email))->toBe([]);
@@ -1084,11 +1084,11 @@ it('says at step 3 that no code went to the new address, the same for each full 
         $page->set('emailFactorCode', emCode($user->email))->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3)
             ->assertSet('emailCap', 'entry') // the code mailed in step 2 does not count as one of this step
-            ->assertSet('toast', emCapEntry('mới', '15:25', 52))->assertSet('toastTone', 'info')
+            ->assertSet('toast', emCapEntry('mới', '15:25', 53))->assertSet('toastTone', 'info')
             ->assertSee('Bước 3/3 · Tạm chưa gửi được mã mới tới email mới '.$new.'.')
             ->assertDontSee('Đã gửi mã 6 số')
             ->assertDispatched('account-focus', id: 'ac-em-code');
-        expect(emHint($page, 'ac-em-code-h'))->toBe(['text' => emCapEntry('mới', '15:25', 52), 'icon' => true])
+        expect(emHint($page, 'ac-em-code-h'))->toBe(['text' => emCapEntry('mới', '15:25', 53), 'icon' => true])
             ->and(emTag($page, 'ac-em-code'))->toContain('aria-describedby="ac-em-code-h"');
     });
 
@@ -1111,13 +1111,13 @@ it('refuses «Gửi lại mã» past a cap with the code already mailed still wo
 
         $page->set($field, emCode($to))->call('resendEmailCode')
             ->assertSet('emailCap', 'resend')->assertSet('emailStep', $step)
-            ->assertSet('toast', emCapResend('15:11', 38))->assertSet('toastTone', 'info')
+            ->assertSet('toast', emCapResend('15:11', 39))->assertSet('toastTone', 'info')
             ->assertSee($step === 2
                 ? 'Bước 2/3 · Xác nhận là bạn: tạm chưa gửi được mã mới tới email hiện tại '.$user->email.'.'
                 : 'Bước 3/3 · Tạm chưa gửi được mã mới tới email mới '.$new.'.')
             ->assertDontSee('ã gửi mã 6 số')
             ->assertSet($field, emCode($to));
-        expect(emHint($page, $hint))->toBe(['text' => emCapResend('15:11', 38), 'icon' => true])
+        expect(emHint($page, $hint))->toBe(['text' => emCapResend('15:11', 39), 'icon' => true])
             ->and(emCodeMails($to))->toHaveCount(1)
             ->and(Cache::get('email-change:'.$user->id))->toBe($before);
 
@@ -1146,19 +1146,64 @@ it('stops saying the mailed code still works once wrong tries used it up', funct
         if ($tries > EmailChange::MAX_TRIES) {
             // never told to press «Gửi lại mã» while the dialog knows that press is refused
             expect($page->instance()->getErrorBag()->first('emailCode'))->toBe($cappedFirst
-                ? emCapEntry('mới', '15:11', 38)
+                ? emCapEntry('mới', '15:11', 39)
                 : 'Bạn đã nhập sai nhiều lần. Bấm Gửi lại mã để nhận mã mới.');
         }
 
         // the refused press clears the older error, so the hour stands under the field
-        $page->call('resendEmailCode')->assertSet('emailCap', 'entry')->assertHasNoErrors()
-            ->assertSet('toast', emCapEntry('mới', '15:11', 38));
-        expect(emHint($page, 'ac-em-code-h'))->toBe(['text' => emCapEntry('mới', '15:11', 38), 'icon' => true]);
+        $page->call('resendEmailCode')->assertSet('emailCap', 'dead')->assertHasNoErrors()
+            ->assertSet('toast', emCapEntry('mới', '15:11', 39));
+        expect(emHint($page, 'ac-em-code-h'))->toBe(['text' => emCapEntry('mới', '15:11', 39), 'icon' => true]);
 
         // and the right code is indeed refused
         $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasErrors('emailCode')->assertSet('emailStep', 3);
     });
 })->with(['the last try allowed' => 5, 'one more' => 6])->with(['the cap told first' => true, 'the cap told after' => false]);
+
+it('answers a dead code with the hour while mails are refused and with «Gửi lại mã» after it, then clears that line once the mail goes', function (int $step): void {
+    $user = emMember();
+    $new = emNewAddress();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:31:40', 'UTC'));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new, $step): void {
+        $page = $step === 2 ? emStart($user, $new) : emToLastStep($user, $new);
+        [$to, $field, $submit, $sent, $which] = $step === 2
+            ? [$user->email, 'emailFactorCode', 'verifyEmailFactor', 'đã gửi mã 6 số', 'hiện tại']
+            : [$new, 'emailCode', 'confirmEmailChange', 'Đã gửi mã 6 số', 'mới'];
+        $error = fn (): string => $page->instance()->getErrorBag()->first($field);
+        $wrong = emCode($to) === '111111' ? '222222' : '111111';
+        $this->travel(61)->seconds();
+        emFillCap('account', $user, 100);
+        foreach (range(1, 6) as $_) {
+            $page->set($field, $wrong)->call($submit);
+        }
+        expect($error())->toBe('Bạn đã nhập sai nhiều lần. Bấm Gửi lại mã để nhận mã mới.');
+
+        $page->call('resendEmailCode')->assertHasNoErrors()->assertSet('emailCap', 'dead');
+        $page->set($field, $wrong)->call($submit);
+        expect($error())->toBe(emCapEntry($which, '14:35', 3));
+
+        // the hour has come: the press works again, and the step line no longer says it does not
+        $this->travel(3)->minutes();
+        $page->set($field, $wrong)->call($submit)->assertSee($sent)->assertDontSee('ạm chưa gửi được mã mới');
+        expect($error())->toBe('Bạn đã nhập sai nhiều lần. Bấm Gửi lại mã để nhận mã mới.');
+
+        $page->call('resendEmailCode')->assertHasNoErrors()->assertSet('emailCap', '');
+        $page->set($field, emCode($to))->call($submit)->assertHasNoErrors()->assertSet('emailStep', $step === 2 ? 3 : 0);
+    });
+})->with([2, 3]);
+
+it('answers a code typed when none was mailed in this step with the hour, not «Gửi lại mã»', function (): void {
+    $user = emMember();
+    $this->travelTo(CarbonImmutable::parse('2026-12-20 07:32:41', 'UTC'));
+    emFillCap('account', $user, 2280);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = emStart($user, emNewAddress())->set('emailFactorCode', '123456')->call('verifyEmailFactor')
+            ->assertSet('emailCap', 'entry')->assertSet('emailStep', 2);
+        expect($page->instance()->getErrorBag()->first('emailFactorCode'))->toBe(emCapEntry('hiện tại', '15:11', 39));
+    });
+});
 
 it('keeps the mailed code\'s sentence while a wrong try is left, in place of the older error', function (): void {
     $user = emMember();
@@ -1174,7 +1219,7 @@ it('keeps the mailed code\'s sentence while a wrong try is left, in place of the
             $page->set('emailCode', $wrong)->call('confirmEmailChange')->assertHasErrors('emailCode');
         }
         $page->call('resendEmailCode')->assertHasNoErrors()->assertSet('emailCap', 'resend');
-        expect(emHint($page, 'ac-em-code-h')['text'])->toBe(emCapResend('15:11', 38));
+        expect(emHint($page, 'ac-em-code-h')['text'])->toBe(emCapResend('15:11', 39));
 
         $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
     });

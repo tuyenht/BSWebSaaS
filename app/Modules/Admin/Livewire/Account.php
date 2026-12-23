@@ -249,8 +249,8 @@ final class Account extends Component
 
     /**
      * The hourly number of code mails is used up: 'resend' when a code of the current step was
-     * already mailed, 'entry' when none was, '' when mails can go out. Set by the server's answer
-     * to the latest send.
+     * already mailed and can still be used, 'dead' when it no longer can, 'entry' when none was
+     * mailed, '' when mails can go out. Set by the server's answer to the latest send or code.
      */
     #[Locked]
     public string $emailCap = '';
@@ -1359,10 +1359,9 @@ final class Account extends Component
             default => $this->emailChangeGone(),
         };
         $field = $toNew ? 'emailCode' : 'emailFactorCode';
-        if ($result === EmailChange::CAPPED) {
-            // an older error would hide the hour, or still ask for the press that was just refused
-            $this->resetErrorBag($field);
-        } else {
+        // an older error would hide the hint, or still ask for the press just made
+        $this->resetErrorBag($field);
+        if ($result !== EmailChange::CAPPED) {
             $this->reset($field);
         }
     }
@@ -2102,7 +2101,11 @@ final class Account extends Component
         $send = app(EmailChange::class)->sendCode($user, session()->getId(), toNew: $this->emailStep === 3);
         $this->reset('emailCap', 'emailCapUntil');
         if ($send->result === EmailChange::CAPPED) {
-            $this->emailCap = $send->codeStands ? 'resend' : 'entry';
+            $this->emailCap = match (true) {
+                $send->codeStands => 'resend',
+                $send->codeMailed => 'dead',
+                default => 'entry',
+            };
             // The full minute the member is told, never the exact second: the page's snapshot carries it.
             $this->emailCapUntil = (int) ceil((now()->getTimestamp() + $send->retryIn) / 60) * 60;
         }
@@ -2118,14 +2121,14 @@ final class Account extends Component
 
     /**
      * The sentence of the used-up hourly number: from what time on the website's clock (the full
-     * minute after the caps lift, so never too early) and how many minutes that is from now, at
-     * least one. The same words whichever cap is full. Null when no cap refused the last mail, or
+     * minute after the caps lift, so never too early) and how many minutes that is from now, rounded
+     * up. The same words whichever cap is full. Null when no cap refused the last mail, or
      * once that time has come and a code was mailed in this step; with none mailed the sentence
      * stays, or the dialog would say a code went out.
      */
     private function emailCapText(): ?string
     {
-        if ($this->emailCap === '' || ($this->emailCap === 'resend' && ! $this->emailCapHolds())) {
+        if ($this->emailCap === '' || ($this->emailCap !== 'entry' && ! $this->emailCapHolds())) {
             return null;
         }
 
@@ -2138,7 +2141,7 @@ final class Account extends Component
 
         return __('admin.account.'.$key, [
             'time' => (string) app(SiteTime::class)->forDisplay($opens)?->format('H:i'),
-            'minutes' => max(1, (int) round(($this->emailCapUntil - now()->getTimestamp()) / 60)),
+            'minutes' => max(1, (int) ceil(($this->emailCapUntil - now()->getTimestamp()) / 60)),
         ]);
     }
 
@@ -2155,7 +2158,7 @@ final class Account extends Component
         // The code mailed last is dead. While no other can be mailed, say from when, not «Gửi lại mã».
         $capped = null;
         if (! $app && in_array($result, [EmailChange::LOCKED, EmailChange::EXPIRED], true) && $this->emailCapHolds()) {
-            $this->emailCap = 'entry';
+            $this->emailCap = $this->emailCap === 'entry' ? 'entry' : 'dead';
             $capped = $this->emailCapText();
         }
         match ($result) {

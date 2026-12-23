@@ -144,7 +144,7 @@ final class EmailChange
             // the last wrong try allowed already leaves the code useless; the next one only burns it
             $stands = $record['hash'] !== null && RateLimiter::attempts($this->triesKey($user)) < self::MAX_TRIES;
 
-            return new EmailCodeSend(self::CAPPED, $retryIn, codeStands: $stands);
+            return new EmailCodeSend(self::CAPPED, $retryIn, codeMailed: $record['sent_at'] > 0, codeStands: $stands);
         }
         foreach ($caps as [$key]) {
             RateLimiter::hit($key, 3600);
