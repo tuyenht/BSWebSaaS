@@ -20,6 +20,52 @@ function emptyOptions() {
     return { hidden: false, new_tab: false, icon: null, description: {}, cta: false, mega: null, badge: null, device: 'all' };
 }
 
+// Whether the website has dropped a badge ending at `until`, the same moment it does: a saved end is
+// an instant (UTC ISO); a day just typed ('2026-12-31') is the last day it shows, counted on the
+// website's clock (`zone`). An end that cannot be read is dropped too.
+export function badgeExpired(until, zone, now = Date.now()) {
+    if (!until) {
+        return false;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(until)) {
+        return until < new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    }
+    const at = Date.parse(until);
+    return Number.isNaN(at) || at < now;
+}
+
+// The keys of the rows under a hidden row, at any level (`items` in display order, parents first).
+export function underHidden(items) {
+    const hidden = new Set();
+    const under = new Set();
+    items.forEach((it) => {
+        if (it.parent && (hidden.has(it.parent) || under.has(it.parent))) {
+            under.add(it.key);
+        }
+        if (it.options.hidden) {
+            hidden.add(it.key);
+        }
+    });
+    return under;
+}
+
+// How many levels the menu takes in a place (`items` in display order). One that opens large panels
+// (`panels`) draws what is under a panel item inside the panel, so those rows do not count there.
+export function deepestLevel(items, panels) {
+    const rows = new Map();
+    let deep = 0;
+    items.forEach((it) => {
+        const up = it.parent ? rows.get(it.parent) : null;
+        const level = up ? up.level + 1 : 1;
+        const covered = !!up && up.covers;
+        rows.set(it.key, { level, covers: covered || (panels && !!it.options.mega) });
+        if (!covered) {
+            deep = Math.max(deep, level);
+        }
+    });
+    return deep;
+}
+
 // How long an item's short description may run before the screen warns (the website shows about that
 // much before it cuts the rest): the intro of a top-level item (depth 0) 200 letters, the small line
 // under an item below it 90. Only a suggestion: the server's ceiling is MenuItemOptions::DESCRIPTION_MAX.
@@ -519,8 +565,9 @@ if (typeof window !== 'undefined' && window.Alpine) {
             },
             rows() {
                 const dep = this.depthMap();
+                const under = underHidden(this.items);
                 if (!this.filtering) {
-                    return treeRowsOf(this.items).map((r) => this.rowOf(r, dep));
+                    return treeRowsOf(this.items).map((r) => this.rowOf(r, dep, under));
                 }
                 const q = fold(this.q.trim());
                 const hits = this.items.filter((it) => {
@@ -538,9 +585,9 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     }
                     return true;
                 });
-                return treeRowsOf(hits, true).map((r) => this.rowOf(r, dep));
+                return treeRowsOf(hits, true).map((r) => this.rowOf(r, dep, under));
             },
-            rowOf(r, dep) {
+            rowOf(r, dep, under) {
                 const it = r.it;
                 const state = this.srcState(it);
                 return {
@@ -550,6 +597,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     stateLabel: state ? t.state[state] : '',
                     untr: it.source && it.source.untranslated && it.source.untranslated.length > 0,
                     deep: this.overDeep(it, dep),
+                    underHidden: !it.options.hidden && under.has(it.key),
                     unsaved: this.isChanged(it),
                     src: this.kindName(it).charAt(0).toUpperCase() + this.kindName(it).slice(1),
                 };
@@ -1295,7 +1343,18 @@ if (typeof window !== 'undefined' && window.Alpine) {
 
             // ---- menus --------------------------------------------------------------------------
             menuRows() {
-                return (this.d ? this.d.menus : []).map((m) => ({ ...m, on: this.menu && this.menu.key === m.key, use: this.useOf(m) }));
+                return (this.d ? this.d.menus : []).map((m) => {
+                    const use = this.useOf(m);
+                    return { ...m, on: this.menu && this.menu.key === m.key, use, delWhy: this.delWhy(m, use) };
+                });
+            },
+            // Why this menu cannot be deleted, or '': the website keeps at least one menu, and a menu
+            // shown somewhere is moved off that place first.
+            delWhy(m, use) {
+                if (this.d.menus.length < 2) {
+                    return t.delLast;
+                }
+                return use.length ? fill(t.delUsed, { name: m.name, where: use.join(', ') }) : '';
             },
             useOf(m) {
                 const out = [];
@@ -1378,7 +1437,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 });
             },
             delMenu(m) {
-                if (this.locked()) {
+                if (this.locked() || this.d.menus.length < 2) {
                     return;
                 }
                 const used = m.use.length > 0;
@@ -1462,16 +1521,46 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 const as = this.d ? this.d.areas : [];
                 return fill(t.areasSet, { on: as.filter((a) => this.areaValue(a, cfg.main)).length, all: as.length });
             },
-            async setArea(a, loc, v) {
+            // `el` is the place's list: it keeps reading what the website shows until the change is made,
+            // so a cancelled question or a refusal leaves nothing to undo.
+            async setArea(a, loc, v, el = null) {
+                const was = this.areaValue(a, loc);
+                if (el) {
+                    el.value = was;
+                }
                 if (this.locked()) {
-                    a.shows = { ...a.shows }; // the choice goes back to what the website shows
                     return;
                 }
+                // A menu deeper than the place shows is asked about first.
+                if (v && v !== '@same' && v !== was) {
+                    const fit = await this.server(() => this.$wire.areaFit(a.key, v));
+                    if (!fit) {
+                        return;
+                    }
+                    // the open menu may be deeper in the draft than as saved
+                    const deep = this.menu?.key === v ? Math.max(fit.deep, deepestLevel(this.items, a.mega)) : fit.deep;
+                    if (deep > a.depth) {
+                        const name = (this.d.menus.find((m) => m.key === v) || {}).name;
+                        this.ask = {
+                            title: fill(t.deepAskTitle, { name, place: a.label.toLowerCase() }),
+                            body: fill(t.deepAskBody, { area: a.label, cap: a.depth, deep, next: a.depth + 1 }),
+                            ok: t.deepAskOk,
+                            run: () => this.placeArea(a, loc, v, el),
+                        };
+                        return;
+                    }
+                }
+                await this.placeArea(a, loc, v, el);
+            },
+            async placeArea(a, loc, v, el) {
                 const res = await this.server(() => (v === '@same'
                     ? this.$wire.follow(a.key, loc)
                     : (v ? this.$wire.assign(a.key, loc, v) : this.$wire.clearArea(a.key, loc))));
                 if (res) {
                     a.shows[loc] = v === '@same' ? { follows: a.canSame } : (v ? { menu: v } : {});
+                    if (el) {
+                        el.value = v;
+                    }
                     this.notify(t.areaSaved);
                     this.check();
                     if (this.menu) {
@@ -1481,8 +1570,6 @@ if (typeof window !== 'undefined' && window.Alpine) {
                             this.reload();
                         }
                     }
-                } else {
-                    a.shows = { ...a.shows };
                 }
             },
             copyCode(text) {
@@ -1564,6 +1651,12 @@ if (typeof window !== 'undefined' && window.Alpine) {
             },
             badgeText(it) {
                 return it.options.badge ? t.badges[it.options.badge.kind] : '';
+            },
+            badgeExpired(it) {
+                return !!it.options.badge && badgeExpired(it.options.badge.until, cfg.zone);
+            },
+            badgeLive(it) {
+                return !!it.options.badge && !this.badgeExpired(it);
             },
             desc(it) {
                 return it.options.description ? it.options.description[this.loc] || '' : '';

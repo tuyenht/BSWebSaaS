@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { areaEmptyOf, buildDraft, descMaxOf, goneKeysOf, goneSpanOf, iconGroupsOf, autoIconOf, suggestIconOf, treeRowsOf } from '../../resources/js/admin-menus.js';
+import { areaEmptyOf, badgeExpired, buildDraft, deepestLevel, underHidden, descMaxOf, goneKeysOf, goneSpanOf, iconGroupsOf, autoIconOf, suggestIconOf, treeRowsOf } from '../../resources/js/admin-menus.js';
 
 const opts = (more = {}) => ({ hidden: false, new_tab: false, icon: null, description: {}, cta: false, mega: null, badge: null, device: 'all', ...more });
 const row = (key, parent, labels, more = {}) => ({ key, parent, link: { type: 'url', url: '/' + key }, labels, options: opts(more) });
@@ -258,4 +258,32 @@ test('an area is marked empty only when the website shows no menu there in the m
     assert.equal(areaEmptyOf(chain, chain[1], 'vi'), true);
     // another language's choice does not count for the main one
     assert.equal(areaEmptyOf([{ key: 'footer', shows: { en: { menu: 'M2' } } }], { key: 'footer', shows: { en: { menu: 'M2' } } }, 'vi'), true);
+});
+
+test('a badge ends the moment the website drops it: the saved instant, or the typed day on the website clock', () => {
+    const zone = 'Asia/Ho_Chi_Minh';
+    const at = Date.parse('2026-12-31T16:59:59Z'); // 23:59:59 on 31/12 in Viet Nam
+    assert.equal(badgeExpired('2026-12-31T16:59:59Z', zone, at), false);
+    assert.equal(badgeExpired('2026-12-31T16:59:59Z', zone, at + 1000), true);
+    assert.equal(badgeExpired('2026-12-31', zone, at), false);
+    assert.equal(badgeExpired('2026-12-31', zone, at + 1000), true); // 1/1 in Viet Nam, still 31/12 in UTC
+    assert.equal(badgeExpired('2026-12-31', 'UTC', at + 1000), false);
+    assert.equal(badgeExpired(null, zone, at), false);
+    assert.equal(badgeExpired('not a date', zone, at), true);
+});
+
+test('every row under a hidden one, at any level, is hidden with it until the parent is shown or the row moves out', () => {
+    const under = (items) => [...underHidden(items)];
+    const hiddenA = { ...A, options: opts({ hidden: true }) };
+    assert.deepEqual(under([hiddenA, A1, A2, A21, B]), ['01A1', '01A2', '01A21']);
+    assert.deepEqual(under(all), []);
+    assert.deepEqual(under([hiddenA, A1, B, { ...A2, parent: '01B' }, A21]), ['01A1']);
+});
+
+test('the levels a menu takes in a place leave out what a large panel draws, where the place opens panels', () => {
+    assert.equal(deepestLevel(all, false), 3);
+    const panel = [{ ...A, options: opts({ mega: { type: 'columns', columns: 3 } }) }, A1, A2, A21, B];
+    assert.equal(deepestLevel(panel, false), 3);
+    assert.equal(deepestLevel(panel, true), 1);
+    assert.equal(deepestLevel([], true), 0);
 });

@@ -725,3 +725,41 @@ it('keeps the words on the language list button at every width, as the board dra
         ->and(preg_match('/<span class="([^"]*)">'.preg_quote(e(__('menus.ui_langs')), '/').'<\/span>/', $button[1], $words))->toBe(1)
         ->and($words[1])->not->toContain('hidden');
 });
+
+it('refuses to delete the only menu in plain words', function (): void {
+    $menu = msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+
+    expect(msCall($this->editor, 'deleteMenu', $menu->ulid, true))->toBe(['ok' => false, 'reason' => 'menu_last', 'message' => 'Website cần ít nhất một trình đơn.']);
+    msIn(1, fn () => expect(Menu::query()->count())->toBe(1));
+});
+
+it('tells how many levels a menu takes in a place, leaving out large panels where the place opens them', function (): void {
+    [$menu, $foreign] = [msIn(1, function (): Menu {
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $top = msLink($menu, 'entry', msPage('Một')->id, null, 'Một');
+        $top->forceFill(['meta' => ['mega' => ['type' => 'columns', 'columns' => 3]]])->save();
+        $child = msLink($menu, 'entry', msPage('Hai')->id, $top, 'Hai');
+        msLink($menu, 'entry', msPage('Ba')->id, $child, 'Ba');
+
+        return $menu;
+    }), msIn(2, fn () => app(SaveMenu::class)->handle(null, 'Menu B'))];
+    $areas = array_keys(MenuAreas::all());
+    $panels = array_values(array_filter($areas, MenuAreas::mega(...)))[0];
+    $plain = array_values(array_filter($areas, fn (string $a): bool => ! MenuAreas::mega($a)))[0];
+
+    expect(msCall($this->editor, 'areaFit', $plain, $menu->ulid))->toBe(['ok' => true, 'deep' => 3])
+        ->and(msCall($this->editor, 'areaFit', $panels, $menu->ulid))->toBe(['ok' => true, 'deep' => 1])
+        ->and(msCall($this->editor, 'areaFit', 'sidebar', $menu->ulid))->toMatchArray(['ok' => false, 'reason' => 'input_invalid'])
+        ->and(msCall($this->editor, 'areaFit', $plain, $foreign->ulid))->toMatchArray(['ok' => false, 'reason' => 'item_invalid']);
+});
+
+it('draws the expired badge, hidden parent, deep place and last menu states with the words of the design', function (): void {
+    msIn(1, fn () => app(SaveMenu::class)->handle(null, 'Menu chính'));
+
+    $this->actingAs($this->editor->fresh())->get('http://a.test/admin/menus')->assertOk()
+        ->assertSee(['Nhãn hết hạn', 'Ẩn theo mục cha'])
+        ->assertSee('Nhãn đã hết hạn nên khách không còn thấy — bấm sửa mục để gỡ hoặc đặt hạn mới')
+        ->assertSee('Mục cha đang ẩn nên mục này cũng không hiển thị')
+        ->assertSeeHtml(['badgeExpired(r.it)', 'r.underHidden', 'setArea(a, l', 'm.delWhy'])
+        ->assertViewHas('zone', 'Asia/Ho_Chi_Minh');
+});
