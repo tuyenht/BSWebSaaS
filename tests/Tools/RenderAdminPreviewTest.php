@@ -78,6 +78,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
@@ -487,8 +488,17 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 ->and($html)->toContain($title, 'data-plan-lock-cta');
             file_put_contents($dir.'/'.$name.'.html', $html);
         }
+        // The trial card on "Tổng quan" (board 02): pages and posts near their limit, then none left.
+        $held = app(Tenancy::class)->enter(1, fn (): int => app(EntryCap::class)->held(100000));
+        foreach (['dashboard-trial-near' => [intdiv($held * 10, 9) + 1, 'warn'], 'dashboard-trial-full' => [$held, 'full']] as $name => [$cap, $state]) {
+            $admin->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => 'trial.entries_max'], ['value' => (string) $cap, 'created_at' => now(), 'updated_at' => now()]);
+            $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+            expect(preg_match('/data-meter="entries" data-k="'.$state.'"/', $html))->toBe(1)
+                ->and($html)->toContain('data-meter="products"', 'data-meter="storage"', 'data-plan-lock-cta');
+            file_put_contents($dir.'/'.$name.'.html', $html);
+        }
     } finally {
-        $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'trial.form_submissions_monthly')->delete();
+        $admin->table('site_features')->where('site_id', 1)->whereIn('feature_key', ['trial.form_submissions_monthly', 'trial.entries_max'])->delete();
         $admin->table('sites')->where('id', 1)->update(['plan_id' => $sitePlan]);
         $admin->table('plans')->where('id', $trialPlan)->delete();
         app(UpgradeInvitation::class)->set($upsellWas);
@@ -2391,5 +2401,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 231);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 233);
 });
