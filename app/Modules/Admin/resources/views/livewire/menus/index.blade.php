@@ -259,8 +259,8 @@
                                                     <x-bs-admin::list.menu-item icon="ri-edit" x-on:click="startRename(m)">{{ $u('rename') }}</x-bs-admin::list.menu-item>
                                                     <x-bs-admin::list.menu-item icon="ri-file-copy" x-on:click="dupMenu(m)">{{ $u('dup_menu') }}</x-bs-admin::list.menu-item>
                                                     <x-bs-admin::list.menu-sep />
-                                                    <x-bs-admin::list.menu-item icon="ri-delete-bin" danger x-on:click="m.delWhy || delMenu(m)" x-bind:aria-disabled="m.delWhy ? 'true' : null">{{ $u('del_menu') }}</x-bs-admin::list.menu-item>
-                                                    <span class="list-mwhy" x-show="m.delWhy" x-text="m.delWhy"></span>
+                                                    <x-bs-admin::list.menu-item icon="ri-delete-bin" danger x-on:click="m.delWhy || delMenu(m)" x-bind:aria-disabled="m.delWhy ? 'true' : null" x-bind:aria-describedby="m.delWhy ? 'menu-del-why-' + m.key : null">{{ $u('del_menu') }}</x-bs-admin::list.menu-item>
+                                                    <span class="list-mwhy" x-bind:id="'menu-del-why-' + m.key" x-show="m.delWhy"><x-bs-admin::icon name="ri-lock-2" class="me-1 inline size-3.5 align-[-0.15em]" /><span x-text="m.delWhy"></span></span>
                                                 </x-slot:menu>
                                             </x-bs-admin::list.actions>
                                         </span>
@@ -507,7 +507,7 @@
                                         </span></template>
                                     </span>
                                     <x-bs-admin::tree.name x-on:click="pick(r.k)" x-bind:aria-expanded="sel === r.k" title="{{ $u('edit_tip') }}"
-                                        x-bind:class="r.it.options.hidden || r.underHidden ? '!font-normal !text-text-muted line-through' : (r.lv === 1 ? '' : '!font-normal !text-text')" x-text="r.name"></x-bs-admin::tree.name>
+                                        x-bind:class="r.it.options.hidden ? '!font-normal !text-text-muted line-through' : r.underHidden ? '!font-normal !text-text-muted' : (r.lv === 1 ? '' : '!font-normal !text-text')" x-text="r.name"></x-bs-admin::tree.name>
                                     </span>
                                     <span class="flex min-w-0 flex-wrap items-center gap-1.5 self-center">
                                         <span x-show="filtering && r.it.parent" class="text-caption text-text-muted [overflow-wrap:anywhere]" x-text="r.it.parent ? '← ' + name(item(r.it.parent)) : ''"></span>

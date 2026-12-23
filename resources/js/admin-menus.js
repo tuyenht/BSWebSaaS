@@ -1531,20 +1531,24 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 const as = this.d ? this.d.areas : [];
                 return fill(t.areasSet, { on: as.filter((a) => this.areaValue(a, cfg.main)).length, all: as.length });
             },
-            // `el` is the place's list: it keeps reading what the website shows until the change is made,
-            // so a cancelled question or a refusal leaves nothing to undo.
+            // `el` is the place's list: after a cancelled question or a refusal it reads what the website
+            // shows again. Until then it keeps the choice, so the arrow keys go on from there.
             async setArea(a, loc, v, el = null) {
                 const was = this.areaValue(a, loc);
-                if (el) {
-                    el.value = was;
-                }
+                const back = () => {
+                    if (el) {
+                        el.value = this.areaValue(a, loc);
+                    }
+                };
                 if (this.locked()) {
+                    back();
                     return;
                 }
                 // A menu deeper than the place shows is asked about first.
                 if (v && v !== '@same' && v !== was) {
                     const fit = await this.server(() => this.$wire.areaFit(a.key, v));
                     if (!fit) {
+                        back();
                         return;
                     }
                     // the open menu may be deeper in the draft than as saved
@@ -1555,22 +1559,20 @@ if (typeof window !== 'undefined' && window.Alpine) {
                             title: fill(t.deepAskTitle, { name, place: a.label.toLowerCase() }),
                             body: fill(t.deepAskBody, { area: a.label, cap: a.depth, deep, next: a.depth + 1 }),
                             ok: t.deepAskOk,
-                            run: () => this.placeArea(a, loc, v, el),
+                            run: () => this.placeArea(a, loc, v, back),
+                            back,
                         };
                         return;
                     }
                 }
-                await this.placeArea(a, loc, v, el);
+                await this.placeArea(a, loc, v, back);
             },
-            async placeArea(a, loc, v, el) {
+            async placeArea(a, loc, v, back) {
                 const res = await this.server(() => (v === '@same'
                     ? this.$wire.follow(a.key, loc)
                     : (v ? this.$wire.assign(a.key, loc, v) : this.$wire.clearArea(a.key, loc))));
                 if (res) {
                     a.shows[loc] = v === '@same' ? { follows: a.canSame } : (v ? { menu: v } : {});
-                    if (el) {
-                        el.value = v;
-                    }
                     this.notify(t.areaSaved);
                     this.check();
                     if (this.menu) {
@@ -1581,6 +1583,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                         }
                     }
                 }
+                back(); // the list reads the new choice, or the old one after a refusal
             },
             copyCode(text) {
                 try {
@@ -1758,7 +1761,11 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 }
             },
             askClose() {
+                const back = this.ask && this.ask.back;
                 this.ask = null; // the dialog hands the focus back to where it was opened from
+                if (back) {
+                    back();
+                }
             },
             // A message at the bottom (the shared toast): a done change, with "Hoàn tác" when `undo`;
             // it hides by itself. fail() is a refusal or an error: it stays until closed.
