@@ -1602,6 +1602,18 @@ it('names the version whose words it loaded, not one published since', function 
         $c->call('reloadLatest')->assertSet('text.vi.title', 'Ngọc v2');
         expect($armed)->toBeFalse()
             ->and($c->get('done'))->toStartWith('Bản 2 · ')->toEndWith(' · Trần Thị Bích Ngọc');
+        // the list below says what is published now
+        $list = [
+            'Bản 3 · Trần Thị Bích Ngọc' => 'Đang dùng',
+            'Bản 2 · Trần Thị Bích Ngọc' => 'Đã thay',
+            'Bản 1 · Mặc định nền tảng' => 'Đã thay',
+        ];
+        expect(cnsetVersions($c->html()))->toBe($list);
+
+        $armed = true;   // the same while «Bỏ thay đổi» reads the words
+        $c->call('discard');
+        expect($armed)->toBeFalse()
+            ->and(cnsetVersions($c->html()))->toBe(['Bản 4 · Trần Thị Bích Ngọc' => 'Đang dùng', ...$list, 'Bản 3 · Trần Thị Bích Ngọc' => 'Đã thay']);
     });
 });
 
