@@ -28,7 +28,8 @@ use Illuminate\Support\Facades\Gate;
  * EntryContentWriter: the same title/slug/block rules, the route moved with a 301 when a live
  * entry's slug changes, and the block image usage index rebuilt.
  *
- * The status is never touched: restoring content is not publishing. On live content it lands
+ * The entry's status is never touched: restoring content is not publishing, and a language restored
+ * while the entry is off the website goes back on it only by being published (TranslationStatus). On live content it lands
  * where an editor save of the same member lands (SaveEntryDraft::holdsBack, judged under the row
  * lock): straight on the website for a member who may publish an entry no approval workflow
  * governs, otherwise in the entry's pending change — visitors keep the live version until the
