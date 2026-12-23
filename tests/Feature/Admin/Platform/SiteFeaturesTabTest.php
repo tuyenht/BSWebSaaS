@@ -246,9 +246,43 @@ it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', f
     // another member gives the website a new value meanwhile: «Tắt», the same as its plan
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
 
-    $tab->call('undoClear')->assertSet('undo', null)->assertSet('toast', '');
+    $before = $tab->get('toastSeq');
+    // said as an error, without «Hoàn tác», until it is closed; the row shows the value that holds
+    $tab->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_changed'))->assertSet('toastTone', 'error')
+        ->assertSeeHtml('data-tone="error"')->assertDontSeeHtml('data-toast-undo')->assertDontSeeHtml('this.arm(')
+        ->assertSee(__('admin.psites.feat_src_own'));
+    // the focus goes to the row's «Sửa», and the message before it, hiding late, leaves this one
+    expect(json_encode($tab->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES))->toContain('data-sf-edit=')->toContain('rbac.custom_roles');
+    $tab->call('dismissToast', $before)->assertSet('toast', __('admin.psites.feat_undo_changed'))
+        ->call('dismissToast', $tab->get('toastSeq'))->assertSet('toast', '');
     expect(sftState('rbac.custom_roles'))->toBe([false, false])
         ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
+});
+
+it('says so when «Hoàn tác» cannot put the value back because the account that set it is gone', function (): void {
+    $setter = sftStaff('super_admin');
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', 4, $setter->id, 'Khách cần thêm ngôn ngữ'));
+    $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'locales.max');
+    DB::connection('pgsql_admin')->table('users')->where('id', $setter->id)->update(['ulid' => (string) Str::ulid()]);
+
+    $tab->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_setter'))->assertSet('toastTone', 'error');
+    expect(sftState('locales.max'))->toBe([2, null]);
+
+    // the next message is an ordinary one again
+    $tab->call('edit', 'locales.max')->set('value', '3')->set('reason', 'Đặt lại')->call('save')->assertSet('toastTone', 'success');
+});
+
+it('says so when «Hoàn tác» cannot put the value back because the feature no longer takes such a value', function (): void {
+    // a limit of today that was a switch when «Bỏ ghi đè» read it
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, [
+        'ulid' => $this->ulid,
+        'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
+    ])->call('undoClear')->assertSet('undo', null)
+        ->assertSet('toast', __('admin.psites.feat_undo_kind'))->assertSet('toastTone', 'error');
+
+    expect(sftState('locales.max'))->toBe([2, null])->and(AuditLog::query()->count())->toBe(0);
 });
 
 it('writes only to the website it was opened for', function (): void {

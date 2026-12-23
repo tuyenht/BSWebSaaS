@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\DB;
  */
 
 beforeEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity'); // the tests read the first row of an action
     truncateRbac();
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();

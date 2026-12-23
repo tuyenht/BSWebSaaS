@@ -92,7 +92,12 @@ final class StoreLeadFile
         }
         if (DB::transactionLevel() > 0) {
             DB::afterRollBack(static function () use ($key): void {
-                LeadFileStorage::disk()->delete($key);
+                // reported, never thrown: a throw would break the rollback; forms:reconcile-files deletes what is left
+                try {
+                    LeadFileStorage::disk()->delete($key);
+                } catch (Throwable $e) {
+                    report($e);
+                }
             });
         }
 

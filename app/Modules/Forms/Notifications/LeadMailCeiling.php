@@ -10,6 +10,7 @@ use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Forms\Support\TrialLeadMails;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
@@ -29,6 +30,9 @@ use Throwable;
  * The first lead held back in an hour (past this ceiling, or past the submission ceiling) sends the
  * owner one digest instead (LeadsHeldNotification); the next ones that hour send nothing. A form
  * that mails nobody rings the bell instead, once for the hour, for everyone who may read leads.
+ *
+ * The slot and the hour's mark live in the cache, so both are given back when the lead's save rolls
+ * back: the mail and the bell notice they stand for are gone with it, and the next lead sends them.
  */
 final class LeadMailCeiling
 {
@@ -45,7 +49,11 @@ final class LeadMailCeiling
         $max = Cast::int(config('forms.lead_ceilings.owner_mails_per_site_per_hour'));
 
         try {
-            return RateLimiter::hit('lead-owner-mail:'.Cast::int($form->site_id), 3600) <= $max;
+            $key = 'lead-owner-mail:'.Cast::int($form->site_id);
+            $taken = RateLimiter::hit($key, 3600);
+            LimiterGiveBack::onRollBack($key, LimiterGiveBack::endsBy(3600));
+
+            return $taken <= $max;
         } catch (Throwable $e) {
             report($e);
 
@@ -127,7 +135,19 @@ final class LeadMailCeiling
     private static function firstThisHour(Form $form, string $channel): bool
     {
         try {
-            return self::marks()->add(self::mark($form, $channel), 1, 3600);
+            $mark = self::mark($form, $channel);
+            $first = self::marks()->add($mark, 1, 3600);
+            if ($first) {
+                DB::afterRollBack(static function () use ($mark): void {
+                    try {
+                        self::marks()->forget($mark);
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
+                });
+            }
+
+            return $first;
         } catch (Throwable $e) {
             report($e);
 

@@ -8,6 +8,7 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
@@ -615,10 +616,7 @@ trait PasskeySecondStep
 
     protected function stagedMember(): ?User
     {
-        $id = session('2fa.user_id');
-        $user = $id === null ? null : User::find($id);
-
-        return $user instanceof User ? $user : null;
+        return PassedFirstStep::member();
     }
 
     /**
