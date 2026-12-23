@@ -15,6 +15,10 @@ Artisan::command('inspire', function () {
 // media.trash_retention_days). Runs on the `scheduler` container (docker compose schedule:work).
 Schedule::command('media:purge-trash')->daily()->withoutOverlapping();
 
+// Delete the uploads left in the staging folder that never became a library file, once over an hour
+// old (SweepStagedUploads). Off the hour, beside none of the hourly jobs.
+Schedule::command('media:sweep-staged')->hourlyAt(40)->withoutOverlapping(30);
+
 // Empty each site's menu trash of items removed more than 30 days ago (MenuRules::TRASH_DAYS),
 // each with its whole branch. Runs on the `scheduler` container (docker compose schedule:work).
 Schedule::command('menus:purge-trash')->daily()->withoutOverlapping();
