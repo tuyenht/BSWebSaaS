@@ -3852,8 +3852,8 @@ final class Editor extends Component
     /**
      * «Chuyển sang mục khác…» in the ⋮: opens «Chuyển bài sang mục khác?» on the first section the member's
      * move takes this post into. A post the member may not move anywhere (or that no section takes) opens
-     * «Chưa chuyển được» instead: the sentence of the reason, as the move itself would refuse it, or, when
-     * only no other section takes it, that.
+     * «Chưa chuyển được» instead: the sentence of the reason, as the move itself would refuse it (moveChoices),
+     * or, when it has none to give, that no other section takes the post.
      */
     public function askMove(): void
     {

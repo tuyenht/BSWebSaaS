@@ -34,12 +34,17 @@ trait MovesPostToSection
     /**
      * What the dialog offers, read from MoveEntryToSection itself so it offers only what the move takes.
      * When this member may not move this post anywhere (refusalFor), no targets but the reason key and
-     * its sentence. Otherwise the sections the move takes this member's post into (openSections: the
+     * its sentence. Otherwise the sections the move takes this member's post into (sectionsFor: the
      * website's post sections it shows now, and where an approval workflow governs one, only with a
      * send-for-review move the member's role holds and none of the move's refusals there — one workflow
      * read per section) but its own, each
      * with the categories it may be filed under there, by key, and for a member limited to some
      * categories only those inside their limits. Nothing for a post not saved yet.
+     *
+     * When that leaves nothing, and a section with an approval workflow was left out only because the move
+     * refuses this post there, `why` is that refusal's sentence, about the first such section in menu order
+     * that has a category this member may choose (so no section or category is named that the dialog would
+     * not list for them); null when there is none.
      *
      * An offer also carries the post's own section (from) and stored status, read once, for the dialog's lines.
      *
@@ -61,11 +66,17 @@ trait MovesPostToSection
         }
         $scopes = app(CategoryScopes::class);
         // the same answers the move gives: its target check, and fileUnder category by category
-        $open = $move->openSections($entry, $user, $this->locale);
-        $offered = static fn (string $key): bool => in_array($key, $open, true);
+        $sections = $move->sectionsFor($entry, $user, $this->locale);
         $inside = $scopes->isLimited($user) ? static fn (int $id): bool => $scopes->coversId($user, $id) : null;
+        $among = fn (array $keys): array => $this->choices()->moveTargets($from, static fn (string $key): bool => in_array($key, $keys, true), $inside);
+        $targets = $among($sections['open']);
+        $why = null;
+        if ($targets === [] && $sections['refusal'] !== null) {
+            $first = $among($sections['refused'])[0]['key'] ?? null;
+            $why = $first !== null ? $this->moveRefusal($sections['refusal'], '', $this->choices(), $from, $first) : null;
+        }
 
-        return ['refused' => null, 'why' => null, 'from' => $from, 'status' => Cast::string($entry->status), 'targets' => $this->choices()->moveTargets($from, $offered, $inside)];
+        return ['refused' => null, 'why' => $why, 'from' => $from, 'status' => Cast::string($entry->status), 'targets' => $targets];
     }
 
     /**

@@ -3,11 +3,14 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -291,6 +294,15 @@ it('moves the saved post from the dialog and opens its editor again, saying wher
     expect(emdCategories($post))->toBe([$factories->id]);
 });
 
+/** The words on the dialog's «move» button: its resting label, without the one shown while the move runs. */
+function emdGoLabel(string $html): string
+{
+    expect(preg_match('/<button(?=[^>]*data-move-go)[^>]*>(.*?)<\/button>/s', $html, $button))->toBe(1);
+    $resting = (string) preg_replace('/<span[^>]*wire:loading(?=[\s>=])[^>]*>.*?<\/span>/s', '', $button[1]);
+
+    return trim(html_entity_decode(strip_tags($resting)));
+}
+
 function emdGovernedSetup(string $status): array
 {
     $events = emdCategory('su-kien', emdSection('tin-tuc'));
@@ -310,8 +322,8 @@ it('says what a move into a section with an approval workflow does by the post\'
         $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
             ->call('askMove')
             ->assertSet('moveSection', 'tuyen-dung')
-            ->assertSee(__('entries.move.'.$line, ['section' => 'Tuyen Dung']))
-            ->assertSee(__('entries.move.'.$button));
+            ->assertSee(__('entries.move.'.$line, ['section' => 'Tuyen Dung']));
+        expect(emdGoLabel($editor->html()))->toBe(__('entries.move.'.$button));
         foreach (['line_review_public', 'line_review_scheduled', 'line_review_pending', 'line_review_draft', 'line_review_archived', 'line_review_private'] as $other) {
             if ($other !== $line) {
                 expect($editor->html())->not->toContain(__('entries.move.'.$other, ['section' => 'Tuyen Dung']));
@@ -326,6 +338,121 @@ it('says what a move into a section with an approval workflow does by the post\'
     'an archived post stays archived' => ['archived', 'line_review_archived', 'btn_go_archived'],
     'a post left private stays private' => ['private', 'line_review_private', 'btn_go_archived'],
 ]);
+
+it('says nothing about a review, whatever the post\'s status, when the section picked runs no approval workflow', function (string $status): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('du-an', 2);
+    $member = emdMember(...emdRights());
+    $post = emdPost($events);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->whereKey($post->id)->update(['status' => $status]));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveSection', 'du-an');
+        foreach (['line_review_public', 'line_review_scheduled', 'line_review_pending', 'line_review_draft', 'line_review_archived', 'line_review_private'] as $line) {
+            $editor->assertDontSee(__('entries.move.'.$line, ['section' => 'Du An']));
+        }
+        expect(emdGoLabel($editor->html()))->toBe(__('entries.move.btn_go'));
+    });
+})->with(['scheduled', 'pending', 'private']);
+
+/** The post published in Vietnamese and in English. */
+function emdPublishInTwoLanguages(Entry $post): void
+{
+    app(Tenancy::class)->enter(1, function () use ($post): void {
+        $post->translations()->create(['locale' => 'en', 'title' => 'New lathe', 'slug' => 'new-lathe', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $post->translations()->update(['status' => 'published']);
+        Entry::query()->whereKey($post->id)->update(['status' => 'published']);
+    });
+}
+
+it('gives the move\'s own reason, naming the first section it is about, when a second published language is all that closes the other sections', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $jobs = emdSection('tuyen-dung', 2);
+    emdSection('du-an', 3);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'du-an', active: true);
+    });
+    // the website owner: no right is missing
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($owner, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    $post = emdPost($events);
+    emdPublishInTwoLanguages($post);
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $post, $jobs): void {
+        $sentence = __('entries.move.err_languages_live', ['section' => 'Tuyen Dung']);
+        $editor = Livewire::actingAs($owner->fresh() ?? $owner)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveWhy', $sentence)
+            ->assertSee($sentence)
+            ->assertSeeHtml('data-move-refusal')
+            ->assertDontSeeHtml('data-move-go');
+
+        // the sentence the move itself refuses with
+        $editor->call('moveToSection', 'tuyen-dung', $jobs->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe($sentence));
+    });
+});
+
+it('offers the section that takes the post, with no reason, when only another one refuses its second published language', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('tuyen-dung', 2);
+    emdSection('du-an', 3);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember(...emdRights(), ...['entries.submit']);
+    $post = emdPost($events);
+    emdPublishInTwoLanguages($post);
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        $editor = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveWhy', '')
+            ->assertSet('moveSection', 'du-an');
+        expect(array_column($editor->get('moveOffer')['targets'], 'key'))->toBe(['du-an']);
+    });
+});
+
+it('names no section to a member who may choose no category of it', function (): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    emdSection('tuyen-dung', 2);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember(...emdRights(), ...['entries.submit']);
+    $post = emdPost($events);
+    emdPublishInTwoLanguages($post);
+    app(Tenancy::class)->enter(1, function () use ($member, $events): void {
+        MemberCategoryScope::query()->create(['user_id' => $member->id, 'taxonomy_id' => $events->id]);
+        app(CategoryScopes::class)->forget();
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveWhy', __('entries.move.err_no_target'))
+            ->assertDontSee(__('entries.move.err_languages_live', ['section' => 'Tuyen Dung']));
+    });
+});
+
+it('says the member may not move a scheduled or waiting post when they may send it for review but not publish it', function (string $status): void {
+    $events = emdCategory('su-kien', emdSection('tin-tuc'));
+    $jobs = emdSection('tuyen-dung', 2);
+    app(Tenancy::class)->enter(1, fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true));
+    $member = emdMember('entries.view', 'entries.create', 'entries.edit.any', 'entries.submit');
+    $post = emdPost($events);
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->whereKey($post->id)->update(['status' => $status]));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $post, $jobs): void {
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('askMove')
+            ->assertSet('moveWhy', __('entries.move.err_forbidden'))
+            ->assertSeeHtml('data-move-refusal')
+            ->assertDontSeeHtml('data-move-go')
+            // the sentence the move itself refuses with
+            ->call('moveToSection', 'tuyen-dung', $jobs->ulid)
+            ->tap(fn ($c) => expect($c->errors()->first('move'))->toBe(__('entries.move.err_forbidden')));
+    });
+})->with(['scheduled', 'pending']);
 
 it('says no other section can take the post, not that the member may not move it, when only the targets are closed to them', function (): void {
     // no right to send for review: the only other section runs an approval workflow, so it takes nothing from this member
