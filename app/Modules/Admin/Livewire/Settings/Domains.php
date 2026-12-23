@@ -173,7 +173,7 @@ final class Domains extends Component
     /** This request's read of the site's names; every change goes through change(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
 
-    /** Something was said in this request: it is not replaced before it has been seen. */
+    /** Something was said in this request: a certificate that came in does not take its place (noticeChanges). */
     private bool $told = false;
 
     /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
@@ -866,8 +866,9 @@ final class Domains extends Component
     }
 
     /**
-     * A certificate that was on its way is on now: say so once. An outcome told in this same request
-     * goes first, and the name's own row shows the padlock.
+     * A certificate that was on its way is on now: say so once (of two in one look, the last; every
+     * row shows its own padlock). An outcome told in this same request
+     * goes first.
      */
     private function noticeChanges(DomainOverview $overview): void
     {
@@ -1202,7 +1203,8 @@ final class Domains extends Component
 
     /**
      * Says the message just told after the names of the one it replaced: those that still stand as
-     * they did then. One checked by another look since, or removed, is no longer "not asked".
+     * they did then. One another look verified, lost or found contested since, or one removed, leaves;
+     * a name that still waits stays, for its row looks the same as when DNS was silent.
      *
      * @param  array<string, array{name: string, stood: string|null}>  $unasked
      */

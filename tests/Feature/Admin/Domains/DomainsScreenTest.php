@@ -1260,6 +1260,19 @@ it('keeps the names DNS could not be asked about when a certificate comes in or 
         ->assertSet('toastTone', 'error');
 });
 
+it('tells the outcome of a check, not the certificate that came in with it', function (): void {
+    dsPair(1, 'cho.vn', ['verified_at' => now()], ['verified_at' => now()]);
+    dsPair(1, 'tencongty.vn');
+    $screen = dsScreen(dsMember(1, 'owner'));
+    dsIn(1, fn () => $screen->call('enableHttps', 'cho.vn'));
+    dsIn(1, fn () => $screen->call('check', 'tencongty.vn'));
+    dsAnswer('tencongty.vn');
+    DB::connection('pgsql_admin')->table('domains')->whereIn('hostname', ['cho.vn', 'www.cho.vn'])->update(['ssl_status' => 'active']);
+
+    dsIn(1, fn () => $screen->call('finishChecks'))
+        ->assertSet('toast', fn (string $toast): bool => str_starts_with($toast, 'Chưa thấy tencongty.vn trỏ về hệ thống.'));
+});
+
 it('says DNS could not be asked when no answer came in 45 seconds, and stops looking', function (): void {
     $this->freezeSecond();
     dsPair(1, 'tencongty.vn');
