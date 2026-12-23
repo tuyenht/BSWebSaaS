@@ -480,7 +480,7 @@ it('rate-limits URL fetches per user', function (): void {
     });
 });
 
-it('imports a URL copy (editor, save-copy on) — a real master row + insert event', function (): void {
+it('imports a URL copy in the editor — a real master row + insert event', function (): void {
     $user = pickerManager(['media.upload']);
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -513,6 +513,24 @@ it('puts a picture taken from a link into a product description from the library
             ->call('insertPicked')
             ->assertDispatched('admin-editor-insert-image', fn (string $name, array $params): bool => str_contains($params['url'], Media::query()->sole()->storage_key)
                 && ! str_contains($params['url'], '93.184.216.34'));
+    });
+});
+
+it('offers no way to keep only the link, and still takes the field a page opened earlier sends', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        Storage::fake('r2');
+        Http::fake(['https://93.184.216.34/a.jpg' => Http::response(pickerPng(), 200)]);
+
+        $screen = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->set('pickerUrlInput', 'https://93.184.216.34/a.jpg')->call('previewPickerUrl');
+        expect($screen->html())->toContain(e(__('media.picker_url_save_copy')))
+            ->not->toMatch('/wire:[a-z.:]+="[^"]*pickerUrlSaveCopy/');
+
+        $screen->set('pickerUrlSaveCopy', false)->call('insertPicked')->assertHasNoErrors();
+        expect(Media::query()->count())->toBe(1);
     });
 });
 

@@ -4,21 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Media\Support\PictureSize;
 
-/** A 40 × 20 JPEG; with an orientation, the EXIF block a phone writes for a turned photo. */
-function jpegOf40x20(?int $orientation = null): string
-{
-    ob_start();
-    imagejpeg(imagecreatetruecolor(40, 20));
-    $jpeg = (string) ob_get_clean();
-    if ($orientation === null) {
-        return $jpeg;
-    }
-    // one TIFF directory holding one entry: tag 0x0112 (orientation), SHORT, count 1
-    $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
-
-    return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
-}
-
 it('reads the size a picture is shown at', function (?int $orientation, array $size): void {
     expect(PictureSize::of(jpegOf40x20($orientation)))->toBe($size);
 })->with([

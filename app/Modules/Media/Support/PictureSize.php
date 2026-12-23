@@ -7,7 +7,7 @@ namespace App\Modules\Media\Support;
 /**
  * The size in pixels a picture is shown at, read from its own bytes. A phone keeps an upright photo
  * as a lying one plus a turn in its EXIF data; browsers and the image CDN apply the turn, so the
- * size stored to reserve its room on the page has to be the turned one.
+ * size stored to reserve its room on the page has to be the turned one. Only a JPEG's turn is read.
  */
 final class PictureSize
 {

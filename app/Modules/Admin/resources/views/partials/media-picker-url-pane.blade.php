@@ -49,7 +49,7 @@
                         {{ $pickerUrlPreview['width'] !== null ? $pickerUrlPreview['width'].' × '.$pickerUrlPreview['height'].' · ' : '' }}~{{ \App\Modules\Shared\Support\Bytes::size((int) $pickerUrlPreview['size']) }}
                     </span>
                 </div>
-                {{-- A page shows library pictures only, so the copy is always kept. --}}
+                {{-- The picture is always inserted from the library, so the copy is always kept. --}}
                 <div class="flex items-center gap-[9px] text-[12.5px] text-text-muted">
                     <x-bs-admin::icon name="ri-checkbox-circle" class="size-4 shrink-0 text-success-text" />{{ __('media.picker_url_save_copy') }}
                 </div>

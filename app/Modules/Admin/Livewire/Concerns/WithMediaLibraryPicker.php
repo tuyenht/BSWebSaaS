@@ -525,6 +525,13 @@ trait WithMediaLibraryPicker
     #[Locked]
     public ?array $pickerUrlPreview = null;
 
+    /**
+     * Read by nothing: the copy is always kept. A page opened before its switch went away still sends
+     * it, and a field Livewire does not know would refuse that page's every later save. To be removed
+     * a release later.
+     */
+    public bool $pickerUrlSaveCopy = true;
+
     public function openPickerSource(string $source): void
     {
         abort_unless(Gate::allows('media.view'), 403);
@@ -628,8 +635,8 @@ trait WithMediaLibraryPicker
     }
 
     /**
-     * Insert the previewed URL image: always a copy in the library. A page shows pictures from the
-     * website's own library only (the storefront's CSP), so a link to another server would stay blank.
+     * Insert the previewed URL image: always a copy in the library. By default a page shows library
+     * pictures only (the storefront's CSP), and a picture on another server can go away.
      */
     private function insertUrlPreview(): void
     {
