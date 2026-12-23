@@ -82,7 +82,7 @@ release_before() { # read-only, step 0, old code serving: numbers for the owner,
     note "khách hàng còn chữ AI mua thêm (sau khi lên: hết chữ của tháng vẫn dùng tiếp được): $c"
     note "số lượng trong bảng giá lớn hơn 999.999.999 (bản này không sửa; khi lưu lại số đó thì phải giảm xuống): $d"
     n=$(grep -acF -- "$REL_GUARD_MSG" "$PROD/storage/logs/laravel.log" || true)
-    note "dòng «$REL_GUARD_MSG» đã có trong nhật ký app trước khi lên: ${n:-không đọc được}"
+    note "dòng «$REL_GUARD_MSG» đã có trong nhật ký app trước khi lên (khác 0: lỗi có từ trước, nhắn AI trước khi chạy tiếp): ${n:-không đọc được}"
 }
 
 release_smoke() { # after the engine asked every address of PAGES again
@@ -112,7 +112,7 @@ release_smoke() { # after the engine asked every address of PAGES again
         echo "     giờ của các dòng đó (UTC, tối đa 5 dòng cuối):"
         LC_ALL=C sed -nE "s/^\[([0-9-]{10} [0-9:]{8})\].*${REL_GUARD_MSG}.*/     \1/p" <<<"$out" | tail -n 5
         RESUME=7   # a line already logged stays counted at 8: step 7 reads the log from its own moment
-        die "nhật ký app có $n dòng «$REL_GUARD_MSG» từ lúc nạp lại: có trang hoặc việc chạy nền đang lỗi. Nhắn AI ngay. $REL_BACK"
+        die "nhật ký app có $n dòng «$REL_GUARD_MSG» từ lúc nạp lại (một lỗi có thể ghi nhiều dòng): có trang hoặc việc chạy nền đang lỗi. Nhắn AI ngay. $REL_BACK"
     fi
     echo "OK   nhật ký app không có dòng «$REL_GUARD_MSG» từ lúc nạp lại"
 
@@ -127,7 +127,7 @@ release_smoke() { # after the engine asked every address of PAGES again
 release_rollback() { # after the engine has put da4a5c36 back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bản cũ lại báo lỗi khi nhận lời mời vào website và khi thêm quyền bài viết hay sản phẩm cho vai trò tự tạo."
+    note "Bản cũ lại báo lỗi khi nhận lời mời vào website và khi thêm quyền bài viết hay sản phẩm cho vai trò tự tạo; khách đã hết chữ AI của tháng không dùng được chữ mua thêm."
     note "Dừng ở đây, KHÔNG lùi tiếp về trước da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
 }
