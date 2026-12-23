@@ -64,6 +64,11 @@ never the object's stored metadata; every other extension and every key whose fi
 with `_` (uploads in flight) is a 404. Responses carry `X-Content-Type-Options: nosniff` and a
 sandbox CSP; a PDF is `Content-Disposition: attachment`.
 
+**A new width** goes live here before the app asks for it: add it to `ALLOWED_WIDTHS`, deploy, check that
+an existing image answers 200 `image/avif` at that width, and only then add it to `config/media.php`
+(`widths`) and release the app. The other way round every image asked at that width is a 400. Taking one
+out goes in the opposite order, and old pages in browser and search caches may still ask for it.
+
 ### Old folders of a moved website (`vars.LEGACY_PREFIXES` in `wrangler.jsonc`)
 Files a website filed before website codes (`an-vinh/…`, `co-khi-chinh-xac-an-vinh/library/…`) are
 copied under its code by `media:rekey-site` (`{code}/{file}`, the file = the old key's last segment);

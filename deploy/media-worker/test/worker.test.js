@@ -366,6 +366,29 @@ test('refused paths and widths carry the safety headers too', async () => {
   assertSafe(put, '405');
 });
 
+test('a listed width is drawn at that width, any other is refused before a transform is asked for', async () => {
+  const realFetch = globalThis.fetch;
+  const drawn = [];
+  globalThis.fetch = async (_url, init) => {
+    drawn.push(init.cf.image.width);
+    return new Response('AVIF', { headers: { 'Content-Type': 'image/avif' } });
+  };
+  try {
+    const e = env({ 'a/library/x-1a2b.jpg': 'x' });
+    const listed = [320, 640, 768, 960, 1280, 1600, 2048];
+    for (const w of listed) {
+      assert.equal((await get(`/a/library/x-1a2b.jpg?w=${w}`, e, { Accept: 'image/avif' })).status, 200, `w=${w}`);
+    }
+    assert.deepEqual(drawn, listed);
+    for (const w of [1, 767, 769, 1920, 4096]) {
+      assert.equal((await get(`/a/library/x-1a2b.jpg?w=${w}`, e)).status, 400, `w=${w}`);
+    }
+    assert.deepEqual(drawn, listed);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('key rules', () => {
   assert.equal(publicKey('a/../b.jpg'), null);
   assert.equal(publicKey('a//b.jpg'), null);
