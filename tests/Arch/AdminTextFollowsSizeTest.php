@@ -13,7 +13,7 @@ declare(strict_types=1);
  * one fails, and a removed one is taken off this list.
  */
 const ADMIN_FIXED_TEXT_SIZES = [
-    // signed out: there is no member, so no text size to follow
+    // the signed-out pages have their own text size, which zooms the whole card, these sizes included
     'livewire/accept-invitation.blade.php' => 8,
     'livewire/forgot-password.blade.php' => 2,
     'livewire/reset-password.blade.php' => 1,
