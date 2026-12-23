@@ -205,6 +205,7 @@ it('runs for one website only when asked, and refuses an unknown one', function 
         ->and(array_sum(olsRows(1)))->toBe(0)
         ->and(olsKinds(2))->toBe(OLS_KINDS)
         ->and(array_map(fn (int|string $id): int => Artisan::call('cms:open-legal-documents', ['--site' => $id]), [99, '1.9', '1e0', 'abc', '']))->toBe([2, 2, 2, 2, 2])
+        ->and(array_map(Artisan::call(...), ['cms:open-legal-documents --site', 'cms:open-legal-documents --site --dry-run', 'cms:open-legal-documents --site=']))->toBe([2, 2, 2])
         ->and(array_sum(olsRows(1)))->toBe(0);
 });
 

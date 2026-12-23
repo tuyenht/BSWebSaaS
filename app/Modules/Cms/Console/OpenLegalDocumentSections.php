@@ -28,14 +28,15 @@ final class OpenLegalDocumentSections extends Command
         {--dry-run : Count the websites that would get the section and write nothing}';
 
     #[\Override]
-    protected $description = 'Create the «Văn bản» section and its kinds on websites whose plan includes it (safe to re-run)';
+    protected $description = 'Create the «Văn bản» section and its kinds on websites whose plan includes it (safe to re-run; only once its admin screens and public pages are live)';
 
     public function handle(Tenancy $tenancy, OpenLegalDocumentSection $open): int
     {
         $dry = (bool) $this->option('dry-run');
         $only = $this->option('site');
 
-        if ($only !== null) {
+        // `--site` with no number after it reads as null, the same as no option at all: every website
+        if ($only !== null || $this->input->hasParameterOption('--site', true)) {
             // a mistyped id must never open the section on another website
             $raw = (string) $only; // an int when called from code (Artisan::call)
             $only = ctype_digit($raw) ? (int) $raw : 0;

@@ -31,7 +31,8 @@ use Illuminate\Support\Facades\DB;
  * it is: a category delete leaves no trace, so kinds that staff deleted or renamed cannot be told
  * from kinds never made, and they must not come back. A category already at the section's address is
  * never taken over, and with nobody there to choose, neither is one that a redirect sends on or that
- * a page not yet published is written for; the new ones get the next free address.
+ * a page not yet published is written for; the new ones get the next free address. (A product not yet
+ * published is not seen: this module may not read the catalog. Its editor then asks for another address.)
  *
  * The new categories have public pages at once, in the sitemap too.
  *
