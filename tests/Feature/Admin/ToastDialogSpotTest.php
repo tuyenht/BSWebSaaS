@@ -53,3 +53,10 @@ it('loads the placement with the admin script on every screen', function (): voi
 
     expect($app)->toContain("import './admin-toast-spot.js';");
 });
+
+it('gives an error a red edge and icon only where the screen asks for it', function (): void {
+    expect(Blade::render('<x-bs-admin::toast message="Lỗi" tone="error" marked dismiss="closeToast" />'))
+        ->toContain('border-l-4 border-toast-danger')->toContain('text-toast-danger')
+        ->and(Blade::render('<x-bs-admin::toast message="Lỗi" tone="error" dismiss="closeToast" />'))->not->toContain('toast-danger')
+        ->and(Blade::render('<x-bs-admin::toast message="Đã lưu" marked dismiss="closeToast" />'))->not->toContain('toast-danger');
+});

@@ -630,9 +630,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
         ->call('edit', 'locales.max')->set('value', '1')->call('save')->assertSet('tried', true);
-    $snapshot = (fn () => $this->lastState->getSnapshot())->call($override);
-    $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $override->html(), 1);
-    expect($root)->toContain('wire:snapshot=');
     $featuresPage = (string) file_get_contents($dir.'/site-features.html');
     expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.features/', $featuresPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
     $from = $found[0][1];
@@ -647,7 +644,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         }
     }
     expect($to)->not->toBeNull();
-    file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
+    // and «Hoàn tác» that could not put the value back: the error message, which stays until it is closed
+    $this->flushSession();
+    $refused = Livewire::actingAs($top)->test(SiteFeaturesTab::class, [
+        'ulid' => $siteUlid,
+        'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
+    ])->call('undoClear')->assertSet('toastTone', 'error');
+    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+        $snapshot = (fn () => $this->lastState->getSnapshot())->call($component);
+        $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $component->html(), 1);
+        expect($root)->toContain('wire:snapshot=');
+        file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
+    }
     // «Đăng nhập hỗ trợ» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
@@ -1006,10 +1014,29 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
-    file_put_contents($dir.'/integrations.html', $html);
+    // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    $mailboxWas = config('support.mailbox');
+    try {
+        config(['support.mailbox' => 'support@example.test']);
+        app(UpgradeInvitation::class)->set(true);
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('data-state="plan-paused"', 'data-paused-chip', 'data-plan-lock-cta')->not->toContain('wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations-paused.html', $html);
+    } finally {
+        app(UpgradeInvitation::class)->set($upsellWas);
+        config(['support.mailbox' => $mailboxWas]);
+    }
+    enableTrackingIntegrations(1);
+    try {
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
+        file_put_contents($dir.'/integrations.html', $html);
+    } finally {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->delete();
+    }
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
     // the owner sees it; then the same page «Chỉ xem» for the website's admin.
@@ -2364,5 +2391,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 229);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 231);
 });

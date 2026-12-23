@@ -37,7 +37,7 @@
             <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh"><x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.members.retry') }}</x-bs-admin::button>
         </div>
     @else
-        <x-bs-admin::list kind="facts" card-acts data-cols="invites" :label="__('admin.members.inv_list_label')">
+        <x-bs-admin::list kind="facts" card-acts data-cols="invites" data-hide="{{ implode(' ', array_diff(\App\Modules\Admin\Livewire\Users\Index::INVITE_COLS, $inviteCols)) }}" :label="__('admin.members.inv_list_label')">
             @if ($invRows->isNotEmpty())
                 <x-bs-admin::list.head>
                     <x-bs-admin::list.cell head col="main">{{ __('admin.members.col_email') }}</x-bs-admin::list.cell>
@@ -83,7 +83,7 @@
                 <x-bs-admin::list.row wire:key="inv-{{ $inv->ulid }}" id="inv-{{ $inv->ulid }}">
                     <x-bs-admin::list.cell col="main">
                         <x-bs-admin::list.name><span class="list-sub-em">{!! $email($inv->email) !!}</span></x-bs-admin::list.name>
-                        <p class="list-sub m-0">{{ __('admin.members.inv_by', ['name' => $by]) }}</p>
+                        <p class="list-sub m-0" data-col="by">{{ __('admin.members.inv_by', ['name' => $by]) }}</p>
                         @if ($inv->message !== null && $inv->message !== '')
                             <p class="list-sub m-0 truncate" title="{{ $inv->message }}">{{ __('admin.members.inv_msg_line', ['msg' => $inv->message]) }}</p>
                         @endif

@@ -92,7 +92,7 @@
          },
      }" @endif>
     @if ($aiBar['locked'] ?? false)
-        {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words, what the assistant does and that the
+        {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words and no paid lot is live, what the assistant does and that the
              plan has none; «Xem gói nâng cấp» for a member who manages the website (the platform's support mailbox, as
              every plan lock leads today) --}}
         <div id="spe-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
@@ -136,7 +136,7 @@
      opens in this editor with its own link, through the unsaved-changes question, its first field focused. --}}
 <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns">
     @if ($aiBar['locked'] ?? false)
-        {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words; the line under it says so, with «Xem gói
+        {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words and no paid lot is live; the line under it says so, with «Xem gói
              nâng cấp» for a member who manages the website (where a website asks for a higher plan today: the
              platform's support mailbox, as every plan lock does). Pressed, it says why in a message that stays
              until it is closed, with the lock (board 09 SG16) --}}

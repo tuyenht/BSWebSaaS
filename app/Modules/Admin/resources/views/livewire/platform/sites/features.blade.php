@@ -185,5 +185,5 @@
         </x-slot:footer>
     </x-bs-admin::modal>
 
-    <x-bs-admin::toast :message="$toast" dismiss="dismissToast" :undo="$undo !== null ? 'undoClear' : null" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" marked dismiss="dismissToast" :undo="$undo !== null ? 'undoClear' : null" :seq="$toastSeq" />
 </div>
