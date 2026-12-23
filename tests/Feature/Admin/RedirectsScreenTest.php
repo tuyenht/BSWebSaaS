@@ -153,6 +153,17 @@ it('adds a redirect from what was typed or pasted, kept as the storefront looks 
     expect(rdStored(1, '/trang-cu'))->toBe(['from' => '/trang-cu', 'to' => '/gioi-thieu', 'code' => 302, 'source' => 'manual', 'trashed' => false]);
 });
 
+it('keeps both addresses without the default language’s code, as the storefront looks them up', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rdIn(fn () => rdScreen($admin)->call('openAdd')
+        ->set('edFrom', '/vi/gioi-thieu.html')
+        ->set('edTo', '/VI/ve-chung-toi?a=1')
+        ->call('save')->assertHasNoErrors());
+
+    expect(rdStored(1, '/gioi-thieu.html'))->toMatchArray(['from' => '/gioi-thieu.html', 'to' => '/ve-chung-toi?a=1']);
+});
+
 it('says what is wrong with each field, as it is left and on save', function (string $from, string $to, string $field, string $message): void {
     $admin = blockLibraryUser(1, 'admin');
     rdRow(1, '/da-co', '/noi-khac');
@@ -173,6 +184,8 @@ it('says what is wrong with each field, as it is left and on save', function (st
     'protocol-relative new address' => ['/cu', '//evil.example/x', 'to', 'admin.rd.err_to_site'],
     'script address' => ['/cu', 'javascript:alert(1)', 'to', 'admin.rd.err_to_site'],
     'the same address' => ['/Cu/', '/cu', 'to', 'admin.rd.err_same'],
+    'the same address behind the default language’s code' => ['/cu.html', '/vi/cu.html', 'to', 'admin.rd.err_same'],
+    'a loop behind the default language’s code' => ['/VI/a', '/vi/b', 'to', 'admin.rd.err_loop'],
     'an old address in use' => ['/da-co/', '/moi', 'from', 'admin.rd.err_taken'],
     'a loop' => ['/a', '/b', 'to', 'admin.rd.err_loop'],
 ]);

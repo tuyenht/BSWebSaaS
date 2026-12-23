@@ -516,7 +516,8 @@ final class RedirectBook
     /**
      * What a person typed or pasted, as a path of this site in the row's language: spaces trimmed
      * (inner ones become "-"), the site's own scheme and host taken off, a leading "/" added, the
-     * language prefix of a non-default language taken off, non-ASCII letters percent-encoded.
+     * language's own code in front taken off (the default language's too: the storefront looks an
+     * address up without it), non-ASCII letters percent-encoded.
      * Null for an address on another website.
      *
      * @param  list<string>  $hosts
@@ -543,13 +544,11 @@ final class RedirectBook
         }
 
         $value = '/'.ltrim($value, '/');
-        if ($locale !== $this->locales->default()) {
-            $prefix = '/'.$locale;
-            if (strcasecmp($value, $prefix) === 0) {
-                $value = '/';
-            } elseif (str_starts_with(strtolower($value), $prefix.'/')) {
-                $value = substr($value, strlen($prefix));
-            }
+        $prefix = '/'.$locale;
+        if (strcasecmp($value, $prefix) === 0) {
+            $value = '/';
+        } elseif (str_starts_with(strtolower($value), $prefix.'/')) {
+            $value = substr($value, strlen($prefix));
         }
 
         return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);

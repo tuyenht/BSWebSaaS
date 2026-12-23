@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Dom\HTMLDocument;
@@ -273,7 +274,37 @@ it('follows a stored redirect of a path with a dot also behind the default langu
 
     $this->get('http://a.test/vi/cu.html')->assertStatus(302)->assertRedirect('http://a.test/moi');
     $this->get('http://a.test/vi/san-pham/may-cu.php')->assertStatus(301)->assertRedirect('http://a.test/may-moi');
+    foreach (['/VI/CU.HTML', '/vi/cu%2ehtml', '/vi/vi/cu.html'] as $same) {
+        $this->get('http://a.test'.$same)->assertStatus(302)->assertRedirect('http://a.test/moi');
+    }
 });
+
+it('reads a second language’s code behind the default language’s in a path with a dot', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $entry = Entry::query()->firstOrFail();
+        Redirect::query()->create(['locale' => 'en', 'from_path' => '/old.html', 'to_path' => '/new', 'entry_id' => $entry->id, 'status_code' => 301]);
+    });
+
+    foreach (['/en/old.html', '/vi/en/old.html'] as $path) {
+        $this->get('http://a.test'.$path)->assertStatus(301)->assertRedirect('http://a.test/en/new');
+    }
+    $this->get('http://a.test/vi/old.html')->assertNotFound();
+});
+
+it('does not follow a stored redirect to its own old address behind the default language’s code', function (string $from, string $to): void {
+    app(Tenancy::class)->enter(1, function () use ($from, $to): void {
+        $entry = Entry::query()->firstOrFail();
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => $from, 'to_path' => $to, 'entry_id' => $entry->id, 'status_code' => 301]);
+    });
+
+    $this->get('http://a.test'.$from)->assertNotFound();
+})->with([
+    'a path with a dot' => ['/cu.html', '/vi/cu.html'],
+    'a path without one' => ['/cu', '/vi/cu'],
+    'with a query' => ['/cu.html', '/VI/cu.html?a=1#x'],
+    'the code twice' => ['/cu.html', '/vi/vi/cu.html'],
+]);
 
 it('answers a path with a dot behind the default language’s code as the same path without it, never by a rewrite', function (string $path, string $page): void {
     DB::flushQueryLog();
@@ -292,6 +323,7 @@ it('answers a path with a dot behind the default language’s code as the same p
     'an old page' => ['/vi/khong-co.html', 'sf-404'],
     'a scanner' => ['/vi/wp-login.php', 'error-page'],
     'another host' => ['/vi//evil.example/x', 'error-page'],
+    'another host, encoded' => ['/vi/%2f%2fevil.example/x', 'error-page'],
 ]);
 
 it('gives an unknown host the neutral page with no site’s data', function (): void {
