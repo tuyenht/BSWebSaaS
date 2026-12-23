@@ -633,7 +633,7 @@ it('shows the address of a visitor whose browser calls itself what a command doe
     $reader = actMember(1, 'Ngọc Anh');
     $row = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'ip_address' => '203.0.113.9', 'user_agent' => 'Symfony']);
     $check = fn (Testable $page) => $page->assertSee('203.0.113.9 · '.__('admin.audit.device_other'))
-        ->call('openDetail', $row->ulid)->assertSeeHtml('203.0.113.9')->call('closeDetail');
+        ->call('openDetail', $row->ulid)->assertSeeHtml('>203.0.113.9<')->call('closeDetail');
 
     actScreen($reader, function (Testable $page) use ($check): void {
         $check($page);
@@ -657,11 +657,14 @@ it('names every chosen person whose rows are older than the people offered, the 
 
     actScreen($reader, function (Testable $page) use ($old, $older, $support, $stranger): void {
         $page->set('people', [$old->ulid, $older->ulid, $support->ulid, $stranger->ulid]);
+        expect($page->viewData('rows')->count())->toBe(3);
+        // with no row left on the page, the names can only come from looking each person up
+        $page->set('q', 'không-có-gì');
+        expect($page->viewData('rows')->count())->toBe(0);
         foreach (['Đỗ Cũ', 'Lý Xưa', 'Phan Hỗ Trợ'] as $name) {
             $page->assertSee(__('admin.audit.chip_person', ['name' => $name]));
         }
         $page->assertDontSee('Vũ Lạ');
-        expect($page->viewData('rows')->count())->toBe(3);
     });
 });
 
@@ -674,8 +677,10 @@ it('names a chosen person whose rows are older than the people offered', functio
 
     actScreen($reader, function (Testable $page) use ($old): void {
         expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe(['Ngọc Anh']);
-        $page->set('people', [$old->ulid])->assertSee(__('admin.audit.chip_person', ['name' => 'Đỗ Cũ']));
+        $page->set('people', [$old->ulid]);
         expect($page->viewData('rows')->count())->toBe(1);
+        $page->set('q', 'không-có-gì')->assertSee(__('admin.audit.chip_person', ['name' => 'Đỗ Cũ']));
+        expect($page->viewData('rows')->count())->toBe(0);
     });
 });
 
