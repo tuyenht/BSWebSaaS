@@ -29,7 +29,7 @@ use Symfony\Component\Process\Process;
  *    before that change committed, leaves it to the next pass, which moves it past due with the change kept;
  *  - a payment and the end of a plan unpaid on its promised day: whichever commits first stands. The payment
  *    first: the roll that waited on it renews the plan. The end first: the money waits for staff;
- *  - two passes on one plan at once: its customer is told once.
+ *  - two passes on one plan at once: its customer is told once, and a promise is taken back once.
  *
  * The rival commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only once the
  * rival is about to commit (an advisory mark it takes then). Each side gives up after 20 s.
@@ -305,4 +305,19 @@ it('tells a customer once that its plan is past due when two passes meet on it',
         ->and($race['ours'])->toBeNull()
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_promised')->count())->toBe(1);
     Notification::assertNothingSent();
+});
+
+it('takes a promise back once when two passes meet on its day while the customer cannot pay', function (): void {
+    $sub = rlrRunning("now() + interval '5 days'");
+    app(OpenRenewal::class)->handle($sub);
+    rlrOver($sub, '14 days', "now() - interval '1 second'");
+    DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+
+    $race = rlrRace(['roll', '0', (string) $sub], fn () => app(RollPeriod::class)->handle($sub));
+
+    expect($race['rival'])->toBe(['rolled' => RollPeriod::KEPT, 'held' => true, 'mails' => 0])
+        ->and($race['ours'])->toBeNull()
+        ->and(DB::table('subscriptions')->where('id', $sub)->first(['status', 'ends_unpaid_at', 'ending_reminded_at']))
+        ->toEqual((object) ['status' => 'past_due', 'ends_unpaid_at' => null, 'ending_reminded_at' => null])
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_withdrawn')->count())->toBe(1);
 });

@@ -7,8 +7,10 @@ use Illuminate\Support\Facades\DB;
  * The day a past due plan ends unless its renewal is paid, kept on the subscription so that a plan ends
  * only on the day its customer was told (Billing\Actions\RollPeriod):
  *
- *   ends_unpaid_at     — the day promised when the customer was told the plan is past due; never moved
- *                        while the plan stays past due for that period, whatever config/billing.php says later.
+ *   ends_unpaid_at     — the day promised when the customer was told the plan is past due; it stands until
+ *                        it comes, whatever config/billing.php says later. When the customer cannot pay on
+ *                        that day it is taken back (NULL), and a new one is promised once they can; NULL on a
+ *                        past due plan: no day is promised, and it does not end unpaid.
  *   ending_reminded_at — when the reminder before that day went out, or the promise itself when that mail
  *                        is close enough to the day to stand for it; NULL: a reminder is still to come.
  *

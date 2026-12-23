@@ -25,10 +25,10 @@ use Throwable;
  * either way.
  *
  * A plan moved past due is named in the output, with a warning when its renewal is held back for staff
- * (they price it by hand), its customer cannot pay, or a paid renewal no longer fits it. A plan kept past the
- * day it was promised, because its customer cannot pay, is named with the reason every pass. One subscription
- * failing never stops the others: the failure is reported and the pass ends with a failure status. Safe to
- * re-run.
+ * (they price it by hand), its customer cannot pay, or a paid renewal no longer fits it. A plan not
+ * ended on the day it was promised is named with the reason once, on the pass that takes the promise back; a
+ * paid renewal that does not fit is named every pass until staff settle it. One subscription failing never
+ * stops the others: the failure is reported and the pass ends with a failure status. Safe to re-run.
  */
 final class RollPeriods extends Command
 {
@@ -111,7 +111,7 @@ final class RollPeriods extends Command
             $this->warn("Subscription {$ulid}: past due with its renewal held back ({$done['hold']}): {$text}");
         }
         if ($done['why'] !== null) {
-            $state = $done['outcome'] === RollPeriod::KEPT ? 'not ended on the day promised' : 'past due with no day promised';
+            $state = in_array($done['outcome'], [RollPeriod::KEPT, RollPeriod::STUCK], true) ? 'not ended on the day promised, the promise taken back' : 'past due with no day promised';
             Log::warning("billing: an unpaid plan is {$state}", ['subscription' => $ulid, 'reason' => $done['why']]);
             $this->warn("Subscription {$ulid}: {$state} ({$done['why']}): ".OwedRenewal::text($done['why']));
         }

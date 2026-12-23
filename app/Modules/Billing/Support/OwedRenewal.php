@@ -33,6 +33,9 @@ final readonly class OwedRenewal
 
     public const string NO_ORDER = 'no_order';
 
+    /** Not an answer of of(): a renewal paid for the period no longer fits the plan (RollPeriod's STUCK). */
+    public const string PAID_UNFIT = 'paid_unfit';
+
     private function __construct(
         /** The renewal order (id, code, amount_vnd) to pay; null exactly when $why says why not. */
         public ?stdClass $order,
@@ -71,6 +74,7 @@ final readonly class OwedRenewal
             self::ACCOUNT_MISSING => 'no bank account is set to receive transfers, so its customer cannot pay',
             self::TRANSFER_WAITING => 'money received for one of its orders waits for staff to settle it',
             self::NO_ORDER => 'no renewal order waits for its payment (billing:renew opens it)',
+            self::PAID_UNFIT => 'a renewal paid for this period no longer fits the plan',
             default => (new RenewalHeldBack($why))->text(),
         };
     }

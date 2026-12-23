@@ -41,8 +41,9 @@ return [
     | How many days after its period ended a website's plan is kept while its renewal stays unpaid; the
     | billing:roll pass then ends it (Billing\Actions\RollPeriod). The day is promised to the customer when
     | the plan falls past due and kept on the subscription: a new number here reaches only the promises made
-    | after it, never a day already told. Always shorter than a month, so no plan owes two periods at once.
-    | Fixed here, changed by a reviewed change only: it is a rule of the platform, not a setting.
+    | after it, never a day already told. A customer who cannot pay on that day is promised a new one, once
+    | they can. Always shorter than a month, so a plan payable from the start never owes two
+    | periods. Fixed here, changed by a reviewed change only: it is a rule of the platform, not a setting.
     |
     */
 

@@ -59,15 +59,17 @@ use Throwable;
  *    waits), and once paid late the next pass rolls it from the old end, the day of the month kept: a
  *    plan paid more than a period late is over again at once, so the next pass moves it past due for the
  *    next period it owes, one period at a time.
- *  - Past due and still unpaid: it ends on a day promised to its customer, never on another. The day is
+ *  - Past due and still unpaid: it ends only on a day promised to its customer. The day is
  *    promised (ends_unpaid_at) once the customer can pay the renewal (OwedRenewal), at the move to past due
  *    or on a later pass: billing.past_due_days after the period's end, and NOTICE_DAYS after the promise at
  *    the least. It is told by mail (PlanPastDue), reminded once NOTICE_DAYS before (PlanEnding; not when
  *    the first mail is under NOTICE_DAYS old by then: ending_reminded_at is then written with the promise),
- *    and never moved. On that day the plan ends as one set to stop does, but `expired`, its Audit line
- *    naming the day promised. A plan whose customer cannot pay then, or whose money waits for staff, is
- *    not ended: the result says why (KEPT, STUCK), every pass. A plan never promised a day never ends.
- *    Staff may set a past due plan to stop at any time (CancelSubscription): the next pass ends it.
+ *    and stands until it comes. On that day the plan ends as one set to stop does, but `expired`, its
+ *    Audit line naming the day promised. When its customer cannot pay on that day (OwedRenewal), or paid a
+ *    renewal that no longer fits, the plan is not ended: the promise is taken back (withdraw()) and the
+ *    result says why, once (KEPT, or STUCK with $why). Once the renewal can be paid again a new day is
+ *    promised by the same rule, with a new mail. A plan with no day promised never ends unpaid. Staff may
+ *    set a past due plan to stop at any time (CancelSubscription): the next pass ends it.
  *
  * A payment that commits before the end wins, whichever started first: the payment (ConfirmPayment) and the
  * roll both take the subscription FOR UPDATE, and the roll reads the paid renewal again once it holds it.
@@ -86,7 +88,10 @@ final readonly class RollPeriod
 
     public const string ENDED = 'ended';
 
-    /** Nothing written: past due already, and a paid renewal for it does not fit (staff settle it). */
+    /**
+     * Past due already, and a paid renewal for it does not fit (staff settle it). Nothing written, but a promise
+     * whose day has come is taken back ($why).
+     */
     public const string STUCK = 'stuck';
 
     /** Past due already, and only now promised the day it ends unpaid. */
@@ -98,7 +103,7 @@ final readonly class RollPeriod
     /** Ended on the day promised, its renewal unpaid. */
     public const string EXPIRED = 'expired';
 
-    /** Nothing written: the day promised has come, but its customer cannot pay ($why): not ended. */
+    /** The day promised has come, but its customer cannot pay ($why): not ended, the promise taken back. */
     public const string KEPT = 'kept';
 
     /** The days a customer is told ahead at the least, and how long before the promised day it is reminded. */
@@ -137,7 +142,8 @@ final readonly class RollPeriod
 
     /**
      * What this pass did to the plan, or null when nothing was due. hold: why OpenRenewal holds its renewal
-     * back for staff; why: why else its customer cannot pay (OwedRenewal), or for KEPT any reason.
+     * back for staff; why: why else its customer cannot pay (OwedRenewal), or, for KEPT and STUCK, why the
+     * promise was taken back on this pass.
      *
      * @return array{outcome: string, hold: string|null, unfit: bool, why: string|null}|null
      */
@@ -152,12 +158,10 @@ final readonly class RollPeriod
         if (! $seen instanceof stdClass) {
             return null;
         }
-        // an unpaid plan that cannot be promised, reminded or ended now: nothing locked for it
-        if ($seen->status === 'past_due' && ! Cast::bool($seen->cancel_at_period_end) && ! RenewalCheckouts::nextPaid($subscriptionId)) {
-            $why = OwedRenewal::of($subscriptionId)->why;
-            if ($why !== null) {
-                return self::kept(Cast::bool($seen->day_come), $why);
-            }
+        // an unpaid plan that cannot be promised or reminded now, with no promise to take back: nothing locked
+        if ($seen->status === 'past_due' && ! Cast::bool($seen->cancel_at_period_end) && ! Cast::bool($seen->day_come)
+            && ! RenewalCheckouts::nextPaid($subscriptionId) && OwedRenewal::of($subscriptionId)->why !== null) {
+            return null;
         }
         $siteId = Cast::int($seen->site_id);
         // what a renewal for this period could pay with, whatever its state: a payment between this read and the
@@ -261,14 +265,24 @@ final readonly class RollPeriod
 
             return self::done(self::PAST_DUE, hold: $held ? $owed->why : null, unfit: $paid, why: $held ? null : $owed?->why, told: $told);
         }
+        $dayCome = Cast::bool($row->day_come);
         if ($paid) {
-            return self::done(self::STUCK, unfit: true);
+            if ($dayCome) {
+                $this->withdraw($subscription, $row, OwedRenewal::PAID_UNFIT);
+            }
+
+            return self::done(self::STUCK, unfit: true, why: $dayCome ? OwedRenewal::PAID_UNFIT : null);
         }
         $owed = OwedRenewal::of($subscriptionId);
         if ($owed->why !== null) {
-            return ['result' => self::kept(Cast::bool($row->day_come), $owed->why)] + self::done(null);
+            if (! $dayCome) {
+                return self::done(null);
+            }
+            $this->withdraw($subscription, $row, $owed->why);
+
+            return self::done(self::KEPT, why: $owed->why);
         }
-        if (Cast::bool($row->day_come)) {
+        if ($dayCome) {
             return self::done(self::EXPIRED, dropped: $this->end($locks, $subscription, Cast::string($row->ends_unpaid_at)));
         }
         $told = $row->ends_unpaid_at === null ? $this->promise($subscription, $owed) : $this->remind($subscription, $owed);
@@ -292,13 +306,22 @@ final readonly class RollPeriod
     }
 
     /**
-     * A past due plan whose customer cannot pay: said once the day it was promised has come, nothing before.
-     *
-     * @return array{outcome: string, hold: null, unfit: false, why: string}|null
+     * The day promised has come and the plan is not ended, for $why: the promise is taken back, so that the
+     * next one (promise(), once the renewal can be paid) gives its customer a new day and NOTICE_DAYS to pay.
      */
-    private static function kept(bool $dayCome, string $why): ?array
+    private function withdraw(stdClass $subscription, stdClass $row, string $why): void
     {
-        return $dayCome ? ['outcome' => self::KEPT, 'hold' => null, 'unfit' => false, 'why' => $why] : null;
+        $withdrawn = DB::update(<<<'SQL'
+            update subscriptions set ends_unpaid_at = null, ending_reminded_at = null, updated_at = now()
+            where id = ? and status = 'past_due' and ends_unpaid_at <= now()
+            SQL, [Cast::int($subscription->id)]);
+        if ($withdrawn !== 1) {
+            throw new LogicException('A promise whose day has come, held for update, is taken back by this update.');
+        }
+        Catalog::audit(null, 'billing.subscription.end_withdrawn', [
+            'subscription' => Cast::string($subscription->ulid), 'site' => Cast::int($subscription->site_id),
+            'promised' => Cast::string($row->ends_unpaid_at), 'reason' => $why,
+        ]);
     }
 
     /** The period over and unpaid: the active plan becomes past due. */
