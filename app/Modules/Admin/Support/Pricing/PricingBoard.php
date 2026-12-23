@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Pricing;
 
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -205,6 +206,23 @@ final readonly class PricingBoard
         }
 
         return $out;
+    }
+
+    /**
+     * One plan's price in force, for the plan editor's «Giá bán»: `price` a month and `yearly`, how many
+     * months a customer pays for when paying 12 ahead (null: sold by the month only), both before VAT, as
+     * read() gives them. Null for a plan with no price yet. One query.
+     *
+     * @return array{price: int, yearly: ?int}|null
+     */
+    public static function planPrice(int $planId): ?array
+    {
+        $row = Catalog::planPriceInForce($planId);
+
+        return $row === null ? null : [
+            'price' => Cast::int($row->price_vnd),
+            'yearly' => $row->yearly_months === null ? null : Cast::int($row->yearly_months),
+        ];
     }
 
     /**

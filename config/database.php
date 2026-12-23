@@ -99,6 +99,8 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // a failed statement is logged with ? in place of its values: they may be a visitor's name or phone
+            'mask_bindings_in_exception_messages' => true,
         ],
 
         // The AI ledger's holds (Admin\Support\Ai\AiUsageLedger::hold/release): the same role and
@@ -118,6 +120,8 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // a failed statement is logged with ? in place of its values: they may be a visitor's name or phone
+            'mask_bindings_in_exception_messages' => true,
         ],
 
         // Gate #1: privileged DDL/migration connection. Superuser/owner, DIRECT to
@@ -135,6 +139,8 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // a failed statement is logged with ? in place of its values: they may be a visitor's name or phone
+            'mask_bindings_in_exception_messages' => true,
         ],
 
         'sqlsrv' => [

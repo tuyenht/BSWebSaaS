@@ -969,7 +969,8 @@
                  address) · 3 the code mailed to the new address. «Quay lại» in steps 2 and 3 starts again at step 1,
                  keeping the address. The server moves focus to each step's field and to a field it refused. --}}
             @php($emRecovery = $emailFactor === 'app' && $emailUseRecovery)
-            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t('em_step2_mail', ['email' => $emailSentTo]), 3 => $t('em_step3', ['email' => $emailSentTo]), default => '' })
+            {{-- the step line never says a code was sent when none was ($emailNotSent); while the hourly number of code mails is used up the hint says from when one can be ($emailCapText) --}}
+            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail', ['email' => $emailSentTo]), 3 => $t($emailNotSent ? 'em_step3_cap' : 'em_step3', ['email' => $emailSentTo]), default => '' })
             <div class="flex items-start gap-3">
                 <span class="ac-dic"><x-bs-admin::icon name="ri-mail-settings" class="size-5" /></span>
                 <p class="ac-rule">{{ $emStepText }}</p>
@@ -1014,7 +1015,7 @@
                     @error('emailFactorCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">{{ $emailFactor === 'app' ? ($emRecovery ? $t('em_rc_hint') : $t('em_app_hint')) : $t('em_mail_hint') }}</p>
+                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1039,7 +1040,7 @@
                     @error('emailCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">{{ $t('em_mail_hint') }}</p>
+                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">

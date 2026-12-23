@@ -366,8 +366,19 @@ it('takes no lead unchecked when the counter store fails', function (string $pre
 })->with([
     'the per-address limit on failed posts' => ['lead-submit:'],
     'the per-address bound on every post' => ['lead-sends:'],
-    'the website ceiling' => ['lead-site:'],
 ]);
+
+// the website ceiling is counted inside the save: its fault gets the form back to try again, not an error page
+it('takes no lead unchecked when the website ceiling counter fails, and gives the form back', function (): void {
+    Exceptions::fake();
+    breakCounters('lead-site:');
+
+    botSend()->assertRedirect()->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
+
+    expect(botLeads()->all())->toBe([]);
+    Notification::assertNothingSent();
+    Exceptions::assertReported(RuntimeException::class);
+});
 
 it('keeps the lead but holds back the owner\'s email when the mail counter fails', function (): void {
     Exceptions::fake();

@@ -11,6 +11,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotice;
 use App\Modules\Storefront\Tracking\Consent\ConsentNoticeDraft;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
@@ -44,10 +45,10 @@ beforeEach(function (): void {
     Cache::flush();
 });
 
-function cnsetAdmin(string $name = 'Nguyễn Văn An'): User
+function cnsetAdmin(string $name = 'Nguyễn Văn An', array $permissions = ['settings.manage']): User
 {
     $admin = User::factory()->create(['name' => $name]);
-    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'role-'.md5(implode(',', $permissions)), $permissions));
 
     return $admin->fresh() ?? $admin;
 }
@@ -225,7 +226,7 @@ it('publishes the changed languages under the confirmed number, clears the draft
     cnsetOpen(cnsetAdmin(), function (Testable $c): void {
         $c->set('text.vi.title', 'Website dùng cookie riêng')->call('publish')
             ->assertHasNoErrors()
-            ->assertSee('Đã xuất bản bản 2. Khách sẽ được hỏi lại từ lần ghé tiếp theo.')
+            ->assertSee('Đã xuất bản bản 2 cho Tiếng Việt. Khách xem bằng Tiếng Việt sẽ được hỏi lại từ lần ghé tiếp theo.')
             ->assertSee('Bản 2 · ')
             ->assertSee('Nguyễn Văn An')
             ->assertSee('Đang dùng')
@@ -298,7 +299,7 @@ it('after «Tải lại bản mới nhất» takes a colleague\'s words into the
             ->assertSet('text.en.title', 'My English title')
             ->call('publish')
             ->assertHasNoErrors()
-            ->assertSee('Đã xuất bản bản 3.');
+            ->assertSee('Đã xuất bản bản 3 cho English.');
     });
     $rows = array_map(fn (object $r): string => $r->locale.':'.$r->version.':'.json_decode($r->text, true)['title'], cnsetRows());
     expect($rows)->toBe(['vi:2:Chữ của người khác', 'en:3:My English title']);
@@ -544,7 +545,7 @@ it('reads the spaces of any keyboard around the words as no words, for the chang
             ->call('translate')
             ->assertSet('text.en.title', 'EN: '.str_repeat('a', 60));
         expect($GLOBALS['cnset_asked'])->toBe([[str_repeat('a', 60)]]);
-        $c->set('text.en.title', '')->call('publish')->assertHasNoErrors()->assertSee('Đã xuất bản bản 2.');
+        $c->set('text.en.title', '')->call('publish')->assertHasNoErrors()->assertSee('Đã xuất bản bản 2 cho Tiếng Việt.');
     });
     expect(cnsetWords())->toBe(['vi:2:'.str_repeat('a', 60).' / '.__('storefront.cookie.body', [], 'vi')]);
 })->with(['no-break' => ["\u{00A0}"], 'ideographic' => ["\u{3000}"], 'thin' => ["\u{2009}"]]);
@@ -573,7 +574,8 @@ it('gives every element its own id, so each label names its own field', function
 
 it('sends every field when it is left, and marks what the leave question and the preview read', function (): void {
     cnsetEnglish();
-    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+    seedHomepage(1);
+    cnsetOpen(cnsetAdmin(permissions: ['settings.manage', 'entries.view', 'entries.edit.any']), function (Testable $c): void {
         $html = $c->html();
         foreach (array_keys(ConsentNoticeSettings::FIELDS) as $part) {
             expect($html)->toContain('wire:model.live.blur="text.vi.'.$part.'"');
@@ -826,9 +828,20 @@ it('sends and charges nothing for a language switched off since the screen opene
         $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en');
         SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
         app(SiteLanguages::class)->forget();
+        // typing already kept the draft: only the refusal itself can keep it again
+        app(ConsentNoticeDraft::class)->forget('vi');
         $c->call('translate')
-            ->assertSet('aiNote', __('admin.int.cn.ai_failed'))
+            ->assertSet('aiNote', '')
+            ->assertSee('English vừa bị tắt trên website nên chưa xem trước, chưa dịch được bản English. Bật lại English cho website rồi tải lại trang này.')
+            ->assertSee('Tải lại trang')
+            // the drafts are kept first; the page reloads also when keeping fails
+            ->assertSeeHtml('x-on:click="$wire.keepDrafts().catch(() => {}).finally(() => window.location.reload())"')
             ->assertSet('text.en.title', '');
+        expect($c->html())->toMatch('/<div role="alert"[^>]*>(?:(?!<\/div>).)*<svg(?:(?!<\/div><\/div>).)*English vừa bị tắt/s');
+        expect(substr_count($c->html(), 'id="cn-off-why"'))->toBe(1);
+        // the reload it asks for keeps the words typed: the drafts are kept again
+        expect(app(ConsentNoticeDraft::class)->get('vi'))->toMatchArray(['title' => 'Tiêu đề riêng']);
+        $c->call('selectTab', 'vi')->assertDontSee('vừa bị tắt');
     });
     expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
 });
@@ -1020,7 +1033,7 @@ it('keeps its queries flat whatever the number of versions', function (): void {
         }
     });
     $many = cnsetOpen($admin, fn (Testable $c) => countQueries(fn () => $c->call('selectTab', 'en')));
-    expect($many)->toBeLessThanOrEqual($one + 1)   // + the count of the older versions
+    expect($many)->toBeLessThanOrEqual($one + 2)   // + the current versions and the count of the older ones
         ->and($many)->toBeLessThanOrEqual(12);
 });
 
@@ -1123,8 +1136,9 @@ it('names the newest published version after «Tải lại bản mới nhất»,
         $c->call('publish')->assertSee('vừa xuất bản bản 2 lúc');
         cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v3']]);
         $c->call('reloadLatest')->assertSet('conflict', null);
-        expect($c->get('done'))->toStartWith('Bản 3 · ')->toEndWith(' · Trần Thị Bích Ngọc');
-        $c->set('text.vi.title', 'Tiêu đề khác')->assertSet('done', '');
+        // the field both changed is compared, so the line about what was loaded names it
+        $c->assertViewHas('loaded', fn (?array $l): bool => ($l['version'] ?? '') === '3' && $l['author'] === 'Trần Thị Bích Ngọc')->assertSet('done', '')
+            ->assertSee('Đã tải bản 3 của Trần Thị Bích Ngọc (');
     });
 });
 
@@ -1165,4 +1179,537 @@ it('charges nothing for an answer that holds only the spaces of any keyboard', f
         ->assertSet('text.en.title', '')
         ->assertSet('aiNote', 'Chưa dịch được lúc này — không trừ từ AI nào. Thử lại sau ít phút.'));
     expect(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
+});
+
+/** @return array<string, string> the label of each row of the versions list, by the row's line */
+function cnsetVersions(string $html): array
+{
+    preg_match_all('~<span>([^<]*(?:Bản \d|Mặc định nền tảng)[^<]*)</span>\s*<span class="[^"]*">([^<]*)</span>~u', $html, $m);
+
+    return array_combine(array_map(fn (string $line): string => preg_replace('~ · \d\d/\d\d/\d{4} \d\d:\d\d~', '', $line), $m[1]), $m[2]);
+}
+
+it('shows the colleague\'s words under each field both changed, after «Tải lại bản mới nhất», until published', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.accept', 'Nút cũ')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')
+            ->set('text.vi.accept', 'Nút của tôi')
+            ->set('text.vi.body', 'Chỉ tôi sửa nội dung');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Tiêu đề của Ngọc', 'reject' => 'Chỉ Ngọc sửa']]);
+        $c->call('publish')->assertDontSeeHtml('cn-title-cmp');
+        $c->call('reloadLatest')
+            ->assertSee('Đã tải bản 3 của Trần Thị Bích Ngọc (')
+            ->assertSee('Ô viền cam là ô cả hai cùng sửa: chữ của bạn vẫn trong ô, chữ bản 3 hiện ngay dưới để so. Chọn xong thì xuất bản bản 4.')
+            ->assertSee('Bản 3 đang dùng (Trần Thị Bích Ngọc):')
+            ->assertSee('Tiêu đề của Ngọc')
+            ->assertSee('Bản 3 để trống — thanh dùng câu mặc định của nền tảng.')
+            ->assertSet('done', '')
+            ->assertSet('text.vi.title', 'Tiêu đề của tôi')
+            ->assertSet('text.vi.reject', 'Chỉ Ngọc sửa');
+        $html = $c->html();
+        expect(cnsetTag($html, 'cn-title'))->toContain('aria-describedby="cn-title-cmp"')->toContain('border-warning-text')->not->toContain('aria-invalid')
+            ->and(cnsetTag($html, 'cn-accept'))->toContain('aria-describedby="cn-accept-cmp"')->toContain('border-warning-text')
+            // only one side changed these
+            ->and(cnsetTag($html, 'cn-body'))->not->toContain('aria-describedby')->not->toContain('border-warning')
+            ->and(cnsetTag($html, 'cn-reject'))->not->toContain('aria-describedby')->not->toContain('border-warning')
+            ->and($html)->not->toContain('cn-body-cmp')->not->toContain('cn-reject-cmp')->toContain('(có thay đổi chưa xuất bản)');
+
+        // an error keeps its id beside the comparison, also across the next edit
+        $c->set('text.vi.title', str_repeat('x', 61));
+        expect(cnsetTag($c->html(), 'cn-title'))->toContain('aria-describedby="cn-title-err cn-title-cmp"')->toContain('border-danger-text');
+
+        $c->set('text.vi.title', 'Tiêu đề chọn lại')->call('publish')
+            ->assertSee('Đã xuất bản bản 4')
+            ->assertSet('compare', [])
+            ->assertViewHas('loaded', fn (?array $loaded): bool => $loaded === null)
+            ->assertDontSeeHtml('cn-title-cmp')
+            ->assertDontSee('Ô viền cam');
+    });
+});
+
+it('keeps a comparison, on the newest words, through a later reload, and drops it with «Bỏ thay đổi»', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->call('reloadLatest')->assertSee('Ngọc v2');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v2', 'body' => 'Thân bài v3']]);
+        // the refused publish says why instead of the older loaded line
+        $c->call('publish')->assertSee('vừa xuất bản bản 3 lúc')->assertDontSee('Ô viền cam')
+            ->assertDontSeeHtml('cn-title-cmp')->assertDontSee('đang dùng (');
+        $c->call('reloadLatest')
+            ->assertSee('Đã tải bản 3 của')
+            ->assertSee('Bản 3 đang dùng (Trần Thị Bích Ngọc):')
+            ->assertSet('compare.vi.title.words', 'Ngọc v2')
+            ->call('discard')
+            ->assertSet('compare', [])
+            ->assertDontSee('Ô viền cam');
+    });
+});
+
+it('loads with today\'s line and no comparison when only one side changed each field', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['body' => 'Thân bài của Ngọc']]);
+        $c->call('publish')->call('reloadLatest')
+            ->assertSet('compare', [])
+            ->assertViewHas('loaded', fn (?array $loaded): bool => $loaded === null)
+            ->assertDontSee('Ô viền cam')
+            ->assertDontSeeHtml('-cmp"');
+        expect($c->get('done'))->toStartWith('Bản 2 · ');
+    });
+});
+
+it('names no one when the compared version has no recorded author', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của tôi'));
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề của Ngọc')->call('publish')->assertHasNoErrors());
+    DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->update(['published_by' => null]);
+    cnsetOpen($me, fn (Testable $c) => $c->call('reloadLatest')
+        ->assertSee('Đã tải bản 2 của người khác (')
+        ->assertSee('Bản 2 đang dùng (người khác):'));
+});
+
+it('names the changed languages in the confirmation and the success line, and the ones that keep their choice', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->assertSee('Xuất bản bản mới thì khách xem ngôn ngữ vừa sửa sẽ được hỏi lại. Bản cũ giữ nguyên');
+        $c->set('text.vi.title', 'Chỉ tiếng Việt')
+            ->assertSeeHtml('data-cn-text="Khách xem bằng Tiếng Việt sẽ được hỏi lại về cookie ở lần ghé tiếp theo. Khách xem bằng English giữ lựa chọn cũ. Việc này không hoàn tác được; bản đang dùng vẫn được lưu làm bằng chứng."')
+            ->assertSeeHtml('text: $el.dataset.cnText')
+            ->call('publish')
+            ->assertSet('done', 'Đã xuất bản bản 2 cho Tiếng Việt. Khách xem bằng Tiếng Việt sẽ được hỏi lại từ lần ghé tiếp theo.');
+        $c->set('text.vi.title', 'Cả hai')->set('text.en.title', 'Both')
+            ->assertSeeHtml('data-cn-text="Mọi khách sẽ được hỏi lại về cookie')
+            ->call('publish')
+            ->assertSet('done', 'Đã xuất bản bản 3. Khách sẽ được hỏi lại từ lần ghé tiếp theo.');
+    });
+});
+
+it('joins several changed languages with «và», and keeps today\'s sentences on a one-language website', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->assertSee('Xuất bản bản mới thì mọi khách sẽ được hỏi lại.')
+            ->set('text.vi.title', 'Một ngôn ngữ')
+            ->assertSeeHtml('data-cn-text="Mọi khách sẽ được hỏi lại về cookie')
+            ->call('publish')
+            ->assertSet('done', 'Đã xuất bản bản 2. Khách sẽ được hỏi lại từ lần ghé tiếp theo.');
+    });
+    cnsetEnglish();
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+    });
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Hai')->set('text.en.title', 'Two')
+            ->assertSee('Khách xem bằng Tiếng Việt và English sẽ được hỏi lại')
+            ->call('publish')
+            ->assertSee('Đã xuất bản bản 3 cho Tiếng Việt và English.');
+    });
+});
+
+it('lists each version\'s languages and says which of them it is still shown in', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    cnsetOpen($admin, fn (Testable $c) => $c->set('text.vi.title', 'Chỉ Việt')->call('publish')->assertHasNoErrors());
+    cnsetOpen($admin, function (Testable $c): void {
+        // English has no version of its own: the platform's row is still its words
+        expect(cnsetVersions($c->html()))->toBe([
+            'Bản 2 · Tiếng Việt · Nguyễn Văn An' => 'Đang dùng',
+            'Bản 1 · Mặc định nền tảng' => 'Đang dùng cho English',
+        ]);
+        $c->set('text.vi.title', 'Cả hai')->set('text.en.title', 'Both')->call('publish')
+            ->set('text.vi.title', 'Việt mới')->call('publish');
+        expect(cnsetVersions($c->html()))->toBe([
+            'Bản 4 · Tiếng Việt · Nguyễn Văn An' => 'Đang dùng',
+            'Bản 3 · Tiếng Việt, English · Nguyễn Văn An' => 'Đang dùng cho English',
+            'Bản 2 · Tiếng Việt · Nguyễn Văn An' => 'Đã thay',
+            'Bản 1 · Mặc định nền tảng' => 'Đã thay',
+        ]);
+    });
+});
+
+it('names no language on the versions of a one-language website', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Một')->call('publish')->set('text.vi.title', 'Hai')->call('publish');
+        expect(cnsetVersions($c->html()))->toBe([
+            'Bản 3 · Nguyễn Văn An' => 'Đang dùng',
+            'Bản 2 · Nguyễn Văn An' => 'Đã thay',
+            'Bản 1 · Mặc định nền tảng' => 'Đã thay',
+        ]);
+    });
+});
+
+it('reads the languages\' current versions in the same queries, however many versions and languages', function (): void {
+    cnsetEnglish();
+    seedHomepage(1);
+    $admin = cnsetAdmin(permissions: ['settings.manage', 'entries.view', 'entries.edit.any']);
+    $publish = fn (array $byLocale) => app(Tenancy::class)->enter(1, function () use ($admin, $byLocale): void {
+        test()->actingAs($admin);
+        app(ConsentNotices::class)->publishAll($byLocale);
+    });
+    $count = fn (): int => cnsetOpen($admin, fn (Testable $c) => countQueries(fn () => $c->call('selectTab', 'vi')));
+    $publish(['vi' => ['title' => 'A']]);
+    $one = $count();
+    foreach (range(1, 6) as $i) {
+        $publish($i % 2 === 0 ? ['vi' => ['title' => 'B'.$i]] : ['en' => ['title' => 'C'.$i]]);
+    }
+    expect($count())->toBe($one);
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+    });
+    expect($count())->toBe($one);
+});
+
+it('tells only a member who handles billing to buy more AI words, anyone else whom to ask', function (array $extra, string $sentence): void {
+    cnsetEnglish();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    aiWordsPlan(0);
+    $member = cnsetAdmin(permissions: ['settings.manage', ...$extra]);
+    cnsetOpen($member, function (Testable $c) use ($sentence): void {
+        $c->call('selectTab', 'en')->assertSee($sentence)->assertSeeHtml('aria-describedby="cn-ai-why"');
+    });
+    // the same sentence when some words are left but fewer than the call sends
+    cnsetAi();
+    aiWordsPlan(2);
+    cnsetOpen($member, fn (Testable $c) => $c->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+        ->assertSee($sentence));
+})->with([
+    'billing' => [['billing.manage'], 'bạn vẫn nhập tay bình thường, hoặc mua thêm từ AI để dịch tiếp.'],
+    'no billing' => [[], 'Đã hết từ AI trong tháng này — bạn vẫn nhập tay bình thường. Cần dịch tiếp bằng AI thì nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+]);
+
+/** The opening tag of the preview control, a link or the locked button. */
+function cnsetPreview(string $html): string
+{
+    preg_match('~<(?:a|button)\s(?:[^>"]|"[^"]*")*wire:key="cn-preview(?:-locked)?"(?:[^>"]|"[^"]*")*>~', $html, $m);
+
+    return $m[0] ?? '';
+}
+
+it('locks «Xem trước trên website» without a Home page in the open language, or without the right to preview it', function (): void {
+    cnsetEnglish();
+    $editor = cnsetAdmin(permissions: ['settings.manage', 'entries.view', 'entries.edit.any']);
+    $settingsOnly = cnsetAdmin('Trần Thị Bích Ngọc');
+    $locked = fn (string $html) => expect(cnsetPreview($html))->toStartWith('<button')
+        ->toContain('type="button"')->toContain('aria-disabled="true"')->toContain('aria-describedby="cn-preview-why"')
+        ->not->toContain('data-cn-preview')->not->toContain('href=')->not->toContain('click');
+    $noHome = 'Chưa xem trước được: website chưa có Trang chủ bằng Tiếng Việt. Tạo bản Tiếng Việt của Trang chủ rồi xem trước.';
+    $noRight = 'Chưa xem trước được: xem trước mở Trang chủ, mà nhóm quyền của bạn chưa được xem và sửa trang. Nhờ người quản lý thành viên thêm quyền; phần sửa câu chữ vẫn dùng bình thường.';
+
+    // neither: the Home page line comes first
+    cnsetOpen($settingsOnly, function (Testable $c) use ($locked, $noHome, $noRight): void {
+        $c->assertSee($noHome)->assertDontSee($noRight);
+        $locked($c->html());
+    });
+    seedHomepage(1);
+    cnsetOpen($settingsOnly, function (Testable $c) use ($locked, $noRight): void {
+        $c->assertSee($noRight);
+        $locked($c->html());
+    });
+    cnsetOpen($editor, function (Testable $c) use ($locked): void {
+        $c->assertDontSee('Chưa xem trước được');
+        expect(cnsetPreview($c->html()))->toStartWith('<a ')->toContain('data-cn-preview')->toContain('target="_blank"')->not->toContain('aria-disabled');
+        // the Home page has no English version
+        $c->call('selectTab', 'en')->assertSee('website chưa có Trang chủ bằng English. Tạo bản English của Trang chủ rồi xem trước.');
+        $locked($c->html());
+    });
+});
+
+/** Switches $locale on or off for site 1, in the open website context. */
+function cnsetLanguage(string $locale, bool $on): void
+{
+    SiteLocale::query()->updateOrCreate(['locale' => $locale], ['is_default' => false, 'enabled' => $on, 'is_public' => $on]);
+    app(SiteLanguages::class)->forget();
+}
+
+it('says a language was switched off, not that its Home page is missing, as soon as the screen sees it', function (): void {
+    cnsetEnglish();
+    seedHomepage(1);
+    cnsetOpen(cnsetAdmin(permissions: ['settings.manage', 'entries.view', 'entries.edit.any']), function (Testable $c): void {
+        $c->call('selectTab', 'en')->assertDontSee('vừa bị tắt');
+        cnsetLanguage('en', false);
+        $c->call('selectTab', 'en')
+            ->assertSee('English vừa bị tắt trên website nên chưa xem trước, chưa dịch được bản English. Bật lại English cho website rồi tải lại trang này.')
+            ->assertDontSee('Chưa dịch được:')
+            ->assertSee('Tải lại trang')
+            ->assertDontSee('website chưa có Trang chủ')
+            ->assertDontSeeHtml('cn-preview-why');
+        $html = $c->html();
+        expect(cnsetPreview($html))->toStartWith('<button')->toContain('aria-disabled="true"')->toContain('aria-describedby="cn-off-why"')
+            ->and(substr_count($html, 'id="cn-off-why"'))->toBe(1);
+        // the default language keeps its link
+        $c->call('selectTab', 'vi')->assertDontSee('vừa bị tắt');
+        expect(cnsetPreview($c->html()))->toStartWith('<a ');
+    });
+});
+
+it('names in «Đã tải bản …» the version of the open language’s boxes, else the newest compared', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    $binh = cnsetAdmin('Lê Văn Bình');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc, $binh): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Chữ của Ngọc']]);
+        cnsetMeanwhile($binh, $me, ['en' => ['title' => 'By Binh']]);
+        $c->call('publish')->call('reloadLatest')
+            ->assertSee('Đã tải bản 2 của Trần Thị Bích Ngọc (')
+            ->assertSee('chữ bản 2 hiện ngay dưới')
+            ->assertSee('Bản 2 đang dùng (Trần Thị Bích Ngọc):')
+            ->assertDontSee('Đã tải bản 3');
+        // a tab with nothing compared names the newest compared one
+        $c->call('selectTab', 'en')->assertSee('Đã tải bản 2 của Trần Thị Bích Ngọc (');
+    });
+});
+
+it('follows the open tab when both languages are compared with different publishes', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    $binh = cnsetAdmin('Lê Văn Bình');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc, $binh): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.en.title', 'My title');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Chữ của Ngọc']]);
+        cnsetMeanwhile($binh, $me, ['en' => ['title' => 'By Binh']]);
+        $c->call('publish')->call('reloadLatest')
+            ->assertSee('Đã tải bản 2 của Trần Thị Bích Ngọc (')
+            ->call('selectTab', 'en')
+            ->assertSee('Đã tải bản 3 của Lê Văn Bình (')
+            ->assertSee('Bản 3 đang dùng (Lê Văn Bình):');
+        // a publish not yet reloaded: neither the box nor the line may still say its version is in use, in
+        // either language; that publish is named with its reload instead
+        cnsetMeanwhile($ngoc, $me, ['en' => ['title' => 'Newer']]);
+        foreach (['en', 'vi'] as $tab) {
+            $c->call('selectTab', $tab)->assertDontSee('đang dùng (')->assertDontSee('Đã tải bản')->assertDontSeeHtml('cn-title-cmp')
+                ->assertSet('conflict.version', '4')->assertSee('Tải lại bản mới nhất');
+        }
+        $c->call('reloadLatest')->assertSee('Đã tải bản 2 của')->call('selectTab', 'en')->assertSee('Đã tải bản 4 của');
+    });
+});
+
+it('counts a language switched on after the screen opened in the confirmation, the result and the versions', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        cnsetLanguage('en', true);
+        $c->set('text.vi.title', 'Chữ mới')
+            ->assertSeeHtml('Khách xem bằng English giữ lựa chọn cũ.')
+            ->assertDontSeeHtml('Mọi khách sẽ được hỏi lại về cookie')
+            ->call('publish')
+            ->assertSee('Đã xuất bản bản 2 cho Tiếng Việt.');
+        expect(cnsetVersions($c->html()))->toBe([
+            'Bản 2 · Tiếng Việt · Nguyễn Văn An' => 'Đang dùng',
+            'Bản 1 · Mặc định nền tảng' => 'Đang dùng cho English',
+        ]);
+    });
+});
+
+it('lists a version a language is still shown, however old, beside the 10 newest', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        test()->actingAs($admin);
+        app(ConsentNotices::class)->publishAll(['en' => ['title' => 'Once']]);
+        foreach (range(1, 11) as $i) {
+            app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'Bản '.$i]]);
+        }
+    });
+    cnsetOpen($admin, function (Testable $c): void {
+        $rows = cnsetVersions($c->html());
+        expect($rows)->toHaveCount(11)
+            ->and($rows['Bản 2 · English · Nguyễn Văn An'])->toBe('Đang dùng')
+            ->and(array_key_last($rows))->toBe('Bản 2 · English · Nguyễn Văn An');
+        $c->assertSee('1 bản cũ hơn vẫn được lưu làm bằng chứng.')->assertDontSee('Bản 3 · ')->assertDontSee('Bản 1 · Mặc định nền tảng');
+    });
+});
+
+it('keeps the platform’s row while a language has no version of its own, past 10 versions', function (): void {
+    cnsetEnglish();
+    $admin = cnsetAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        test()->actingAs($admin);
+        foreach (range(1, 11) as $i) {
+            app(ConsentNotices::class)->publishAll(['vi' => ['title' => 'Bản '.$i]]);
+        }
+    });
+    cnsetOpen($admin, function (Testable $c): void {
+        expect(cnsetVersions($c->html())['Bản 1 · Mặc định nền tảng'])->toBe('Đang dùng cho English');
+    });
+});
+
+it('drops a comparison once the member takes the colleague’s words, typed or blank, and its line with the last one', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($other, fn (Testable $c) => $c->set('text.vi.accept', 'Nút cũ')->call('publish')->assertHasNoErrors());
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.vi.accept', 'Nút của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Tiêu đề của Ngọc']]);   // accept left blank
+        $c->call('publish')->call('reloadLatest')->assertSeeHtml('cn-title-cmp')->assertSeeHtml('cn-accept-cmp');
+        $c->set('text.vi.title', 'Tiêu đề của Ngọc')
+            ->assertDontSeeHtml('cn-title-cmp')->assertSeeHtml('cn-accept-cmp')->assertSee('Đã tải bản 3 của');
+        $c->set('text.vi.accept', '')
+            ->assertSet('compare', [])
+            ->assertDontSeeHtml('cn-accept-cmp')
+            ->assertDontSee('Đã tải bản');
+    });
+});
+
+it('takes the compared words, version and author from one read, whatever is published meanwhile', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish');
+        $armed = true;
+        DB::listen(function (QueryExecuted $query) use (&$armed, $me, $other): void {
+            if ($armed && str_contains($query->sql, 'distinct on (locale)')) {
+                $armed = false;   // right after the words were read
+                cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v3']]);
+            }
+        });
+        $c->call('reloadLatest')
+            ->assertSet('compare.vi.title.words', 'Ngọc v2')
+            ->assertSet('compare.vi.title.version', '2')
+            // the box would say «đang dùng» of a version already replaced: the newer publish is shown instead
+            ->assertSet('conflict.version', '3')->assertSet('conflict.author', 'Trần Thị Bích Ngọc')
+            ->assertSee('Tải lại bản mới nhất')->assertDontSee('Ngọc v2')
+            ->assertSet('base.vi.title', '');   // its box was not on screen: the typed words do not stand on it
+        expect($armed)->toBeFalse();
+
+        $c->call('publish')->assertSet('conflict.version', '3');
+        $c->call('reloadLatest')->assertSet('conflict', null)->assertSee('Ngọc v3');
+    });
+});
+
+it('names the version whose words it loaded, not one published since', function (): void {
+    $me = cnsetAdmin();
+    $other = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $other): void {
+        cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $armed = true;
+        DB::listen(function (QueryExecuted $query) use (&$armed, $me, $other): void {
+            if ($armed && str_contains($query->sql, 'distinct on (locale)')) {
+                $armed = false;
+                cnsetMeanwhile($other, $me, ['vi' => ['title' => 'Ngọc v3']]);
+            }
+        });
+        $c->call('reloadLatest')->assertSet('text.vi.title', 'Ngọc v2');
+        expect($armed)->toBeFalse()
+            ->and($c->get('done'))->toStartWith('Bản 2 · ')->toEndWith(' · Trần Thị Bích Ngọc');
+        // the list below says what is published now
+        $list = [
+            'Bản 3 · Trần Thị Bích Ngọc' => 'Đang dùng',
+            'Bản 2 · Trần Thị Bích Ngọc' => 'Đã thay',
+            'Bản 1 · Mặc định nền tảng' => 'Đã thay',
+        ];
+        expect(cnsetVersions($c->html()))->toBe($list);
+
+        $armed = true;   // the same while «Bỏ thay đổi» reads the words
+        $c->call('discard');
+        expect($armed)->toBeFalse()
+            ->and(cnsetVersions($c->html()))->toBe(['Bản 4 · Trần Thị Bích Ngọc' => 'Đang dùng', ...$list, 'Bản 3 · Trần Thị Bích Ngọc' => 'Đã thay']);
+    });
+});
+
+it('opens a language with a colleague\'s words never shown before it publishes over them', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    $binh = cnsetAdmin('Lê Văn Bình');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc, $binh): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.en.title', 'My title');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        cnsetMeanwhile($binh, $me, ['en' => ['title' => 'Binh v3']]);
+        $c->call('publish')->call('selectTab', 'en')->call('selectTab', 'vi')   // opened before the reload: does not count
+            ->call('reloadLatest')->assertDispatched('cn-compared')->assertSeeHtml('id="cn-loaded"')->assertSet('tab', 'vi')->assertSee('Ngọc v2')->assertDontSee('Binh v3');
+    });
+    // the page opened again from the drafts, as when the answer above was lost: both are a conflict again
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSet('conflict.version', '3')->assertSet('base.vi.title', '')->assertSet('base.en.title', '');
+        $c->call('publish');
+        expect(ConsentNotice::query()->count())->toBe(2);
+
+        $c->call('reloadLatest')->assertDontSee('Binh v3');
+        $c->call('publish')->assertDispatched('cn-compared')->assertSet('tab', 'en')->assertSet('done', '')->assertSee('Binh v3');
+        expect(ConsentNotice::query()->count())->toBe(2);
+
+        $c->call('publish')->assertSet('compare', []);
+    });
+    expect(cnsetWords())->toHaveCount(4)->and(implode(' ', cnsetWords()))->toContain('vi:4:Tiêu đề của tôi')->toContain('en:4:My title');
+});
+
+it('keeps a compared language settled in the draft once the member types on under the comparison', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->call('reloadLatest')->assertSee('Ngọc v2')->set('text.vi.title', 'Tiêu đề của tôi, sửa tiếp');
+    });
+    cnsetOpen($me, fn (Testable $c) => $c->assertSet('conflict', null)->assertSet('base.vi.title', 'Ngọc v2')->assertSet('text.vi.title', 'Tiêu đề của tôi, sửa tiếp'));
+});
+
+it('says plainly that publishing failed when a compared language not opened yet was switched off', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $binh = cnsetAdmin('Lê Văn Bình');
+    cnsetOpen($me, function (Testable $c) use ($me, $binh): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.en.title', 'My title');
+        cnsetMeanwhile($binh, $me, ['en' => ['title' => 'Binh v2']]);
+        $c->call('publish')->call('reloadLatest');
+        cnsetLanguage('en', false);
+        $c->call('publish')->assertSet('tab', 'vi')->assertSee('Chưa xuất bản được lúc này')->assertSet('text.en.title', 'My title');
+        expect(ConsentNotice::query()->count())->toBe(1);
+    });
+});
+
+it('gives the focus to the line that says what was loaded, else the conflict, else the published line', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    $focusable = static fn (Testable $c, string $id): int => preg_match('/<div\b(?=[^>]*\bid="'.$id.'")(?=[^>]*\btabindex="-1")/', $c->html());
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc, $focusable): void {
+        expect(preg_match('/x-on:cn-compared="[^"]*#cn-loaded[^"]*#cn-conflict[^"]*#cn-done[^"]*\.focus\(\)/', html_entity_decode($c->html())))->toBe(1);
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish');
+        expect($focusable($c, 'cn-conflict'))->toBe(1);
+        $c->call('reloadLatest');
+        expect($focusable($c, 'cn-loaded'))->toBe(1);
+        $c->call('publish');
+        expect($focusable($c, 'cn-done'))->toBe(1);
+    });
+});
+
+it('publishes at once after a too long field was put right in a language shown by the refusal', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->call('selectTab', 'en');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->set('text.vi.title', str_repeat('a', ConsentNoticeSettings::FIELDS['title'] + 1))->call('reloadLatest');
+        $c->call('publish')->assertDispatched('cn-first-error')->assertSet('tab', 'vi')->assertSee('Ngọc v2');
+        $c->set('text.vi.title', 'Tiêu đề ngắn')->call('publish')->assertSet('compare', []);
+        expect($c->get('done'))->not->toBe('');
+    });
+});
+
+it('drops the switched-off block once the language is on again', function (): void {
+    cnsetEnglish();
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->call('selectTab', 'en');
+        cnsetLanguage('en', false);
+        $c->call('translate')->assertSee('vừa bị tắt');
+        cnsetLanguage('en', true);
+        $c->set('text.en.title', 'My title')->assertDontSee('vừa bị tắt');
+    });
 });

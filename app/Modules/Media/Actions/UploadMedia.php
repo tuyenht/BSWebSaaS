@@ -10,6 +10,7 @@ use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Media\Support\ObjectClaims;
+use App\Modules\Media\Support\PictureSize;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -180,8 +181,6 @@ final readonly class UploadMedia
             return [null, null];
         }
 
-        $info = @getimagesize($path);
-
-        return $info === false ? [null, null] : [$info[0], $info[1]];
+        return PictureSize::of((string) file_get_contents($path));
     }
 }
