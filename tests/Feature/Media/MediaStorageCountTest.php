@@ -433,8 +433,8 @@ it('names a size and a room that never read the same, and no room when there is 
             ->toBe($numbers === null ? __('media.err_storage_full') : __('media.err_quota_left', $numbers));
     });
 })->with([
-    'close megabytes' => [2_569_000, 2_590_000, ['size' => '2,5 MB', 'left' => '2,4 MB']],
-    'close kilobytes' => [100 * 1024 + 10, 100 * 1024 + 900, ['size' => '101 KB', 'left' => '100 KB']],
+    'close megabytes' => [2_580_000, 2_590_000, ['size' => '2,5 MB', 'left' => '2,4 MB']],
+    'close kilobytes' => [100 * 1024 + 600, 100 * 1024 + 900, ['size' => '101 KB', 'left' => '100 KB']],
     'far apart' => [2 * 1048576, 5 * 1048576, ['size' => '5,0 MB', 'left' => '2,0 MB']],
     'under a kilobyte left' => [500, 5000, null],
     'none left' => [0, 5000, null],

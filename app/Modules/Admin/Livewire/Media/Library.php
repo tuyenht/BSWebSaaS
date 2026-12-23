@@ -918,7 +918,7 @@ final class Library extends Component
         $n = Media::query()->whereIn('ulid', $this->targets())->update(['folder_id' => $target?->id]);
         $this->doneWithTargets();
         $this->cancelMove();
-        $this->say(__('media.lib.moved', ['n' => $n, 'folder' => $target !== null ? $target->name : __('media.lib.unfiled')]));
+        $this->say(__('media.lib.moved', ['n' => self::num($n), 'folder' => $target !== null ? $target->name : __('media.lib.unfiled')]));
     }
 
     /**
@@ -956,11 +956,16 @@ final class Library extends Component
         $this->trashGo = 0;
         $this->trashGoUsed = false;
         $this->trashPlaces = 0;
-        $num = static fn (int $n): string => number_format($n, 0, ',', '.'); // as the question wrote them
         $this->say($places > 0
-            ? trans_choice('media.lib.trashed_places', $places, ['n' => $num($rows->count()), 'places' => $num($places)])
-            : __('media.lib.trashed', ['n' => $num($rows->count())]));
+            ? trans_choice('media.lib.trashed_places', $places, ['n' => self::num($rows->count()), 'places' => self::num($places)])
+            : __('media.lib.trashed', ['n' => self::num($rows->count())]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
+    }
+
+    /** A count as the questions write it, so a notice repeats the number the person has just read. */
+    private static function num(int $n): string
+    {
+        return number_format($n, 0, ',', '.');
     }
 
     #[Renderless]
@@ -1043,7 +1048,7 @@ final class Library extends Component
 
         $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->undoTrash))->get())->count();
         $this->undoTrash = [];
-        $this->say(__('media.lib.restored', ['n' => $n]));
+        $this->say(__('media.lib.restored', ['n' => self::num($n)]));
     }
 
     public function restorePicked(): void
@@ -1053,7 +1058,7 @@ final class Library extends Component
         // with media.delete.own only what this person put in the Trash comes back out
         $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->picked))->get())->count();
         $this->picked = [];
-        $this->say(__('media.lib.restored', ['n' => $n]));
+        $this->say(__('media.lib.restored', ['n' => self::num($n)]));
     }
 
     /**
@@ -1084,7 +1089,7 @@ final class Library extends Component
             $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
             if ($brand > 0) {
                 $this->cancelPurge();
-                $this->say(__('media.lib.purge_kept_brand', ['n' => $brand]), 'error');
+                $this->say(__('media.lib.purge_kept_brand', ['n' => self::num($brand)]), 'error');
 
                 return;
             }
@@ -1128,8 +1133,8 @@ final class Library extends Component
             $this->picked = [];
         }
         $this->cancelPurge();
-        $said = __('media.lib.purged', ['n' => $done['files'], 'size' => Bytes::size($done['bytes'])]);
-        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brand]) : $said);
+        $said = __('media.lib.purged', ['n' => self::num($done['files']), 'size' => Bytes::size($done['bytes'])]);
+        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => self::num($brand)]) : $said);
     }
 
     /*
@@ -1698,8 +1703,8 @@ final class Library extends Component
         }
         $this->say(match (true) {
             $later => __('media.lib.folder_deleting', ['name' => $name]),
-            $files === null => __('media.lib.folder_deleted_no_undo', ['name' => $name, 'n' => number_format($live, 0, ',', '.')]),
-            $live > 0 => __('media.lib.folder_deleted_n', ['name' => $name, 'n' => number_format($live, 0, ',', '.')]),
+            $files === null => __('media.lib.folder_deleted_no_undo', ['name' => $name, 'n' => self::num($live)]),
+            $live > 0 => __('media.lib.folder_deleted_n', ['name' => $name, 'n' => self::num($live)]),
             default => __('media.lib.folder_deleted', ['name' => $name]),
         });
         $this->undoFolder = $token; // after say(): this toast's Hoàn tác

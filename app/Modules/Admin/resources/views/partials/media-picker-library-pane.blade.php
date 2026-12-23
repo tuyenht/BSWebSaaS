@@ -346,7 +346,7 @@
                     @endforeach
                     </div>
                         {{-- As the grid's: beside the listbox, one equal share per row. Every cell of a row stays on one
-                             line, so all rows are as high as the thumbnail and each button is on its own row. --}}
+                             line, so all rows are equally high and each button is on its own row. --}}
                         @unless ($pickerTrash)
                             <div class="pointer-events-none absolute inset-0 flex flex-col gap-0.5">
                                 @foreach ($mp['page'] as $m)
