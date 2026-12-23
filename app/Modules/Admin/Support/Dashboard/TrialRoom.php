@@ -30,7 +30,7 @@ final readonly class TrialRoom
 
     private const int MB = 1048576;
 
-    /** How far a meter counts rows; from here on it reads «10.000+». */
+    /** How far a meter counts rows (or to its cap, when that is higher); past it reads «10.000+». */
     public const int COUNTED = 10000;
 
     public function __construct(
@@ -69,13 +69,13 @@ final readonly class TrialRoom
         if ($entries) {
             $cap = $this->trial->limitFrom($read[self::ENTRIES_CAP] ?? null, TrialRules::ENTRIES);
             if ($cap < FeatureRegistry::LIMIT_MAX) {
-                $rows[] = $this->count('entries', $this->entries->held(max($cap, self::COUNTED)), $cap, $locale);
+                $rows[] = $this->count('entries', $this->entries->held(max($cap, self::COUNTED) + 1), $cap, $locale);
             }
         }
         if ($products) {
             $cap = $this->trial->limitFrom($read[self::PRODUCTS_CAP] ?? null, TrialRules::PRODUCTS);
             if ($cap < FeatureRegistry::LIMIT_MAX) {
-                $rows[] = $this->count('products', $this->products->held(max($cap, self::COUNTED)), $cap, $locale);
+                $rows[] = $this->count('products', $this->products->held(max($cap, self::COUNTED) + 1), $cap, $locale);
             }
         }
         if ($storage) {
@@ -101,13 +101,14 @@ final readonly class TrialRoom
     private function count(string $key, int $held, int $cap, string $locale): array
     {
         $full = $held >= $cap;
+        $bound = max($cap, self::COUNTED);
         $number = static fn (int $n): string => (string) Number::format($n, locale: $locale);
 
         return [
             'key' => $key,
             'state' => $full ? 'full' : ($held * 100 >= $cap * MediaStorage::WARN_AT ? 'warn' : 'ok'),
             'pct' => $full ? 100 : intdiv($held * 100, $cap),
-            'used' => $number($held).($held >= max($cap, self::COUNTED) ? '+' : ''),
+            'used' => $number(min($held, $bound)).($held > $bound ? '+' : ''),
             'limit' => $number($cap),
             'left' => $number(max(0, $cap - $held)),
         ];

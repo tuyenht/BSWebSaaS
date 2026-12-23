@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Dashboard\TrialRoom;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductCap;
@@ -157,6 +158,20 @@ it('says «đã đầy» when one meter is full, with what is held past the cap 
         ->toContain('12 / 10 MB')
         ->not->toContain('aria-valuenow="120"')
         ->and(dtrStates($card))->toBe(['entries' => 'full', 'products' => 'warn', 'storage' => 'full']);
+});
+
+it('counts up to a bound, and says so past it', function (): void {
+    dtrPlan();
+    $more = fn (int $from, int $to) => DB::connection('pgsql_admin')->statement(
+        "insert into products (ulid, site_id, status, created_at, updated_at) select lpad(n::text, 26, '0'), 1, 'draft', now(), now() from generate_series({$from}, {$to}) n",
+    );
+    $member = dtrMember(['catalog.view']);
+
+    $more(1, TrialRoom::COUNTED);
+    expect(dtrCard($member))->toMatch('~>10[.,]000 / 10<~');
+
+    $more(TrialRoom::COUNTED + 1, TrialRoom::COUNTED + 5);
+    expect(dtrCard($member))->toMatch('~>10[.,]000\+ / 10<~');
 });
 
 it('counts the Trash, and reads full exactly when the next page or product is refused', function (string $model, string $cap, string $meter): void {
