@@ -1098,6 +1098,22 @@ it('opens the first post by itself, covers the screen below the two-pane width o
     });
 });
 
+it('sends the keyboard to the open tab when the control just used is gone', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $inbox = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class);
+        $script = fn (): string => (string) json_encode($inbox->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES);
+
+        // a search takes the keyboard away only with an empty tab; «Xóa lọc» always goes itself
+        $inbox->set('search', 'bai');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->toContain('[data-inbox-empty]');
+        $inbox->call('clearFilters');
+        expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->not->toContain('[data-inbox-empty]');
+    });
+});
+
 it('colours each row dot and each step node from the workflow, and warns of what the post still lacks', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
