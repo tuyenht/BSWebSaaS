@@ -21,6 +21,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
@@ -600,6 +601,7 @@ it('lets a workflow switched on later take a scheduled post back to review, neve
             'permission_prefix' => 'entries', 'sort_order' => 1,
         ]);
         app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        app(SectionResolver::class)->flush(); // the section comes in a later request than the schedule
         $versions = sclStored($post)['versions'];
 
         app(ApplyEntryWorkflowTransition::class)->handle($post->fresh(), 'vi', $writer, 'submit');
