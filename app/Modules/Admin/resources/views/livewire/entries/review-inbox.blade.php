@@ -136,7 +136,7 @@
                 <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
                 <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
                 <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="text-[12px] text-text-muted">{{ __('admin.inbox.loading') }}</span>
+                <span class="text-caption text-text-muted">{{ __('admin.inbox.loading') }}</span>
             </div>
         </x-bs-admin::card>
     </div>
@@ -212,7 +212,7 @@
             @if ($rows === [])
                 <div class="flex flex-col items-center gap-2.5 px-4 py-7 text-center">
                     <x-bs-admin::icon :name="$search !== '' || $sectionFilter !== '' ? 'ri-search-eye' : 'ri-checkbox-circle'" class="size-6 text-placeholder" />
-                    <p class="max-w-[280px] text-[13px] leading-relaxed text-body-muted">
+                    <p class="max-w-[280px] text-small leading-relaxed text-body-muted">
                         {{ $search !== '' || $sectionFilter !== '' ? __('admin.inbox.no_match') : __('admin.inbox.empty_'.$tab) }}
                     </p>
                     @if ($search !== '' || $sectionFilter !== '')
@@ -639,7 +639,7 @@
         @if ($noteDialog !== null)
             <div class="flex flex-col gap-3.5" x-data="{ bad: false }">
                 <p class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold leading-snug text-text [overflow-wrap:anywhere]">{{ $noteDialog['post'] }}</p>
-                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-[12.5px] leading-relaxed text-warning-text">
+                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-small leading-relaxed text-warning-text">
                     <x-bs-admin::icon name="ri-alert" class="mt-0.5 size-4 shrink-0" />
                     <span>{{ $noteDialog['warning'] }}</span>
                 </p>
@@ -649,7 +649,7 @@
                     <textarea id="inbox-note" x-ref="note" wire:model="note" x-on:input="bad = false" rows="4" maxlength="2000" required
                               aria-describedby="inbox-note-err"
                               x-bind:aria-invalid="(bad || {{ $errors->has('note') ? 'true' : 'false' }}).toString()"
-                              class="w-full rounded border px-3 py-2.5 text-[13px] text-text focus:border-primary-text"
+                              class="w-full rounded border px-3 py-2.5 text-small text-text focus:border-primary-text"
                               x-bind:class="bad ? 'border-danger-text ring-[3px] ring-danger-base/15' : 'border-border'"
                               placeholder="{{ __('admin.inbox.note_placeholder') }}"></textarea>
                     <div id="inbox-note-err">

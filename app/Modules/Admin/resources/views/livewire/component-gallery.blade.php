@@ -36,7 +36,7 @@
     {{-- Cards --}}
     <div class="grid gap-4 md:grid-cols-3">
         <x-bs-admin::card>
-            <h5 class="mb-1 text-[1rem] font-semibold text-body-text">Basic card</h5>
+            <h5 class="mb-1 text-lead font-semibold text-body-text">Basic card</h5>
             <p class="text-sm text-body-muted">Body-only — shadow-card + border + radius (mirror Velzon .card).</p>
         </x-bs-admin::card>
         <x-bs-admin::card title="Card có title">
@@ -44,7 +44,7 @@
         </x-bs-admin::card>
         <x-bs-admin::card>
             <x-slot:header>
-                <h5 class="text-[1rem] font-semibold text-body-text">Header slot</h5>
+                <h5 class="text-lead font-semibold text-body-text">Header slot</h5>
                 <x-bs-admin::button size="sm" variant="soft" color="primary">Action</x-bs-admin::button>
             </x-slot:header>
             <p class="text-sm text-body-muted">Header có action bên phải.</p>

@@ -263,7 +263,7 @@
     <form x-data x-on:submit.prevent class="overflow-hidden rounded-md border border-border bg-surface shadow-card">
         <div class="border-b border-border px-5 py-3">
             {{-- The console's page says what it is in the warning above; a website's is who the mail is from (its own service is set up in «Chọn dịch vụ»). --}}
-            <h2 class="text-[15px] font-semibold text-text-strong">{{ $scope === 'platform' ? __('admin.email_settings') : __('admin.em_sender_title') }}</h2>
+            <h2 class="text-lead font-semibold text-text-strong">{{ $scope === 'platform' ? __('admin.email_settings') : __('admin.em_sender_title') }}</h2>
         </div>
         <div class="space-y-5 p-5">
             @if ($scope === 'platform')
