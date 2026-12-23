@@ -20,7 +20,7 @@
 |
 | mail_alert_per_hour — how many codes mailed in a one-hour window, all networks together, are reported
 | as an error: the staff get a notice the first time in 24 hours, later windows are counted in the
-| morning summary. 0 = never. Nothing is refused: the codes share the outbox of the sign-in codes and
+| morning summary. 0 or blank = never. Nothing is refused: the codes share the outbox of the sign-in codes and
 | password links of every website, so someone should look.
 |
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a

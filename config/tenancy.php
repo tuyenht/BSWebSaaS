@@ -64,8 +64,9 @@ return [
 | even with a stale config cache; TENANCY_RESERVED_LABELS
     | (comma-separated) only adds to them, so a typo in an env file can never drop `admin`.
     | The first label of each platform base (the brand) is kept as well.
-    | Whole-label match: `admins` or `my-admin` stay free. Generic shop words (shop, store,
-    | blog) and environment words (demo, staging) are left to customers on purpose.
+    | Hyphens are ignored in the comparison (`sign-in` is `signin`). Whole-label match: `admins` or
+    | `my-admin` stay free. Generic shop words (shop, store, blog) and environment words (demo,
+    | staging) are left to customers on purpose.
     */
 
     'reserved_labels' => array_values(array_unique(array_filter(

@@ -44,7 +44,8 @@ final class DomainName
     /**
      * Labels kept for the platform's own services under every platform base. They always apply,
      * whatever `tenancy.reserved_labels` holds (that key only adds to them), so a stale config
-     * cache or a runtime config change can never switch the check off.
+     * cache or a runtime config change can never switch the check off. Compared without hyphens
+     * (reservedLabel()), so one spelling of each is enough.
      */
     public const RESERVED_LABELS = [
         // Control plane and sign-in
@@ -64,14 +65,10 @@ final class DomainName
         'ci', 'db', 'ftp', 'git', 'horizon', 'logs', 'metrics', 'monitor', 'sftp', 'ssh', 'status', 'vpn',
         // Money and support
         'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'checkout', 'support',
-        // The same services by their Vietnamese names, with and without hyphens: a page there reads as
-        // the platform's own
-        'dang-nhap', 'dangnhap', 'dang-ky', 'dangky', 'tai-khoan', 'taikhoan', 'mat-khau', 'matkhau',
-        'dang-xuat', 'dangxuat', 'quan-tri', 'quantri', 'quan-ly', 'quanly', 'he-thong', 'hethong', 'xac-minh', 'xacminh', 'xac-thuc', 'xacthuc',
-        'bao-mat', 'baomat', 'thanh-toan', 'thanhtoan', 'hoa-don', 'hoadon', 'nap-tien', 'naptien',
-        'hoan-tien', 'hoantien', 'ho-tro', 'hotro', 'tro-giup', 'trogiup',
-        'huong-dan', 'huongdan', 'cham-soc-khach-hang', 'chamsockhachhang', 'cskh', 'tong-dai', 'tongdai',
-        'hoan-phi', 'hoanphi', 'giao-dich', 'giaodich', 'khieu-nai', 'khieunai',
+        // The same services by their Vietnamese names: a page there reads as the platform's own
+        'dang-nhap', 'dang-ky', 'dang-xuat', 'tai-khoan', 'mat-khau', 'quan-tri', 'quan-ly', 'he-thong',
+        'xac-minh', 'xac-thuc', 'bao-mat', 'thanh-toan', 'hoa-don', 'nap-tien', 'hoan-tien', 'hoan-phi',
+        'giao-dich', 'ho-tro', 'tro-giup', 'huong-dan', 'khieu-nai', 'cham-soc-khach-hang', 'cskh', 'tong-dai',
     ];
 
     /**
@@ -165,15 +162,12 @@ final class DomainName
         }
 
         $added = config('tenancy.reserved_labels');
+        // a base's own name (`example.example.com`) is the platform's brand
+        $kept = [...self::RESERVED_LABELS, ...(is_array($added) ? $added : []), ...array_map(fn (string $base): string => explode('.', $base)[0], self::bases())];
+        // hyphens never tell two names apart: `sign-in` and `signin`, `ho-tro` and `hotro` read the same
+        $bare = fn (mixed $name): string => is_string($name) ? str_replace('-', '', $name) : '';
 
-        // a base's own name (`example.example.com`) is the platform's brand, hyphens or not
-        $bare = fn (string $name): string => str_replace('-', '', $name);
-        $brands = array_map(fn (string $base): string => $bare(explode('.', $base)[0]), self::bases());
-
-        return in_array($label, self::RESERVED_LABELS, true) || in_array($bare($label), $brands, true)
-            || (is_array($added) && in_array($label, $added, true))
-            ? $label
-            : null;
+        return in_array($bare($label), array_map($bare, $kept), true) ? $label : null;
     }
 
     /**

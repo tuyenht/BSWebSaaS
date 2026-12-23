@@ -82,6 +82,7 @@ it('refuses a new site on a reserved label in any spelling, writing nothing', fu
     'sign-in in Vietnamese' => 'dang-nhap.platform.test',
     'payment in Vietnamese' => 'thanh-toan.platform.test',
     'support in Vietnamese, without the hyphen' => 'hotro.platform.test',
+    'sign-in in English, with a hyphen' => 'sign-in.platform.test',
     'the name of a platform base itself' => 'second.platform.test',
     'the name of a platform base with a hyphen' => 'sec-ond.platform.test',
 ]);

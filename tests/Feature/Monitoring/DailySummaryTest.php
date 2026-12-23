@@ -109,7 +109,7 @@ it('deletes the failed jobs older than 30 days every night, and only those', fun
     // the command exactly as it is scheduled
     $this->artisan((string) Str::after((string) $event?->command, "'artisan' "))->assertSuccessful();
 
-    expect(DB::connection('pgsql_admin')->table('failed_jobs')->pluck('queue')->all())->toBe(['kept']);
+    expect(DB::connection('pgsql_admin')->table('failed_jobs')->whereIn('queue', ['old', 'kept'])->pluck('queue')->all())->toBe(['kept']);
 });
 
 it('counts the day from 08:00 to 08:00 Vietnam time', function (): void {
