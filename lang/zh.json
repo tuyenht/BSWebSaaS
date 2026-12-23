@@ -3443,7 +3443,6 @@
     "media.picker_url_placeholder": "https://example.com/product-photo.jpg",
     "media.picker_url_selected": "已选择插入",
     "media.picker_url_save_copy": "保存副本到图片库",
-    "media.picker_url_save_copy_note": "推荐 — 原链接失效时图片不会损坏",
     "media.picker_url_hint": "粘贴公开图片链接（JPG、PNG、WEBP、GIF），点击<b>加载预览</b>在插入前检查。",
     "media.picker_back_sources": "来源",
     "media.picker_prev": "上一页",

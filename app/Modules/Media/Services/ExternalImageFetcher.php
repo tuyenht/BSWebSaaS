@@ -6,6 +6,7 @@ use App\Modules\Media\Actions\PresignMediaUpload;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\PictureSize;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Http\SafeHttpException;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -27,15 +28,6 @@ use Illuminate\Support\Str;
  */
 class ExternalImageFetcher
 {
-    /** What an <img> can render — pdf etc. stay out of the URL source. */
-    private const array IMAGE_MIME_EXT = [
-        'image/jpeg' => 'jpg',
-        'image/png' => 'png',
-        'image/webp' => 'webp',
-        'image/gif' => 'gif',
-        'image/avif' => 'avif',
-    ];
-
     public function __construct(private CurrentSite $current) {}
 
     /**
@@ -50,12 +42,12 @@ class ExternalImageFetcher
         [$bytes, $finalUrl] = $this->download($url);
 
         $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($bytes);
-        $ext = self::IMAGE_MIME_EXT[$mime] ?? null;
+        $ext = self::imageTypes()[$mime] ?? null;
         if ($ext === null) {
             throw new MediaRejectedException('not_an_image');
         }
 
-        $dimensions = @getimagesizefromstring($bytes);
+        [$width, $height] = PictureSize::of($bytes);
 
         // Same staging shape + ownership guard as the presigned flow (PresignMediaUpload):
         // `_incoming/` stays the left-anchored prefix so one lifecycle rule expires abandons.
@@ -72,9 +64,20 @@ class ExternalImageFetcher
             'filename' => $this->filenameFrom($finalUrl, $ext),
             'mime' => $mime,
             'size' => strlen($bytes),
-            'width' => $dimensions === false ? null : $dimensions[0],
-            'height' => $dimensions === false ? null : $dimensions[1],
+            'width' => $width,
+            'height' => $height,
         ];
+    }
+
+    /**
+     * The pictures the library itself takes: what the preview shows can then be kept. A server that
+     * offers several types for one address is asked for these only.
+     *
+     * @return array<string, string> type => extension
+     */
+    private static function imageTypes(): array
+    {
+        return array_filter(UploadMedia::MIME_EXT, static fn (string $mime): bool => str_starts_with($mime, 'image/'), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -87,7 +90,7 @@ class ExternalImageFetcher
     {
         try {
             ['response' => $response, 'url' => $url] = new SafeHttp($this->resolveHostIps(...))
-                ->get($url, ['Accept' => 'image/*'], timeout: 10, connectTimeout: 5);
+                ->get($url, ['Accept' => implode(',', array_keys(self::imageTypes()))], timeout: 10, connectTimeout: 5);
         } catch (SafeHttpException $e) {
             throw new MediaRejectedException($e->reason);
         }

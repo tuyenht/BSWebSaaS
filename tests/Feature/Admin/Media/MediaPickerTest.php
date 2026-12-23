@@ -490,16 +490,17 @@ it('imports a URL copy (editor, save-copy on) — a real master row + insert eve
         Livewire::actingAs($user)->test(Editor::class)
             ->call('openImagePicker', 'editor')
             ->set('pickerUrlInput', 'https://93.184.216.34/a.jpg')->call('previewPickerUrl')
-            ->assertSet('pickerUrlSaveCopy', true)
             ->call('insertPicked')
             ->assertDispatched('admin-editor-insert-image')
             ->assertSet('showImagePicker', false);
 
         expect(Media::query()->count())->toBe(1); // the copy became a library master
+        $media = Media::query()->sole();
+        expect([$media->width, $media->height, $media->created_by])->toBe([1, 1, $user->id]);
     });
 });
 
-it('hotlinks a URL without importing when save-copy is off (editor)', function (): void {
+it('puts a picture taken from a link into a product description from the library, never from the other server', function (): void {
     $user = pickerManager(['media.upload']);
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -509,11 +510,24 @@ it('hotlinks a URL without importing when save-copy is off (editor)', function (
         Livewire::actingAs($user)->test(Editor::class)
             ->call('openImagePicker', 'editor')
             ->set('pickerUrlInput', 'https://93.184.216.34/a.jpg')->call('previewPickerUrl')
-            ->set('pickerUrlSaveCopy', false)
             ->call('insertPicked')
-            ->assertDispatched('admin-editor-insert-image', url: 'https://93.184.216.34/a.jpg');
+            ->assertDispatched('admin-editor-insert-image', fn (string $name, array $params): bool => str_contains($params['url'], Media::query()->sole()->storage_key)
+                && ! str_contains($params['url'], '93.184.216.34'));
+    });
+});
 
-        expect(Media::query()->count())->toBe(0); // nothing imported — pure hotlink
+it('asks for another link when the address names a type the library does not take', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        Http::fake();
+
+        Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->set('pickerUrlInput', 'https://93.184.216.34/a.avif')->call('previewPickerUrl')
+            ->assertHasErrors('pickerUrlInput');
+
+        Http::assertNothingSent();
     });
 });
 

@@ -3215,12 +3215,6 @@ final class Editor extends Component
         return app(EntryProseBody::class)->editorUrl($media->storage_key);
     }
 
-    /** The stored body names only library pictures: a picture taken from a link is always copied in. */
-    protected function editorHotlinks(): bool
-    {
-        return false;
-    }
-
     public function render(): View
     {
         $urls = app(MediaUrlResolver::class);
