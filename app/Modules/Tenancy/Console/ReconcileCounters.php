@@ -32,6 +32,10 @@ use Throwable;
  *   counted change). A change committed before that statement is in both figures, one committed
  *   after it adds itself on top of the correction: never lost, and an upload is never kept waiting
  *   by the recount. Only totals that differ are written, so a second run reports 0.
+ *   One case waits for the next night: a total stored too low when a deletion commits between that
+ *   statement and the correction. A total never goes below 0, so part of the deletion is dropped and
+ *   the total stays too high until the next recount; holding the row through the count would close it,
+ *   and make saves wait.
  * - Two runs at the same moment (one started by hand beside the nightly one) correct a website one
  *   after the other: the transaction first takes the website's recount lock (LOCK), and the statement
  *   after it reads what the other run left, so a difference is never added twice. Only recounts take
@@ -114,17 +118,18 @@ final class ReconcileCounters extends Command
     {
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::LOCK.$siteId]);
         $counters = app(SiteCounters::class);
-        $fixed = 0;
+        $corrections = [];
         foreach ($counters->drift($reconciler->metrics(), $reconciler->recount($subject), $subject) as $metric => $seen) {
             if ($seen['true'] !== $seen['stored']) {
                 // the day (or other subject) only for the counters kept per subject
                 $where = $reconciler instanceof SubjectCounterReconciler ? ['subject' => $subject] : [];
                 Log::warning('Site counter drifted', ['site_id' => $siteId, 'metric' => $metric, ...$where, 'from' => $seen['stored'], 'to' => $seen['true']]);
-                $counters->add($metric, $seen['true'] - $seen['stored'], $subject);
-                $fixed++;
+                $corrections[$metric] = $seen['true'] - $seen['stored'];
             }
         }
+        // together, in metric order: the order every other writer takes the same rows in
+        $counters->addMany($corrections, $subject);
 
-        return $fixed;
+        return count($corrections);
     }
 }
