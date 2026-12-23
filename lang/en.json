@@ -3169,6 +3169,7 @@
     "leads.export_no_password": "Your account has no password yet. Use your two-step code, or set a password in «My account».",
     "leads.export_no_code": "Two-step sign-in is not on for your account. Use your password to go on.",
     "leads.export_expired": "The download link has expired or was already used. Choose «Download the list» to download it again.",
+    "leads.export_running": "Another download of the contact list is still running. Wait for it to finish, then choose «Download the list» again.",
     "leads.export_file": "contacts-:date",
     "leads.ret_title": "How long contacts are kept",
     "leads.ret_text": "Contacts older than this are deleted for good, so the website keeps personal data only as long as it needs to.",

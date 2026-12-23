@@ -27,7 +27,8 @@ use Illuminate\Support\Collection as BaseCollection;
  * read here enters the site again through Tenancy::enter (its own short transaction, SET LOCAL,
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
- * without a time (none is written so today) comes first, by its code.
+ * without a time (none is written so today) comes first, by its code. A file takes MAX_SECONDS at
+ * most: past it no further chunk is read, and the file ends with its «unfinished» line.
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.
@@ -35,6 +36,9 @@ use Illuminate\Support\Collection as BaseCollection;
 final readonly class LeadCsvExport
 {
     public const int CHUNK = 1000;
+
+    /** The longest one file is written for (10 minutes); past it the file ends as unfinished. */
+    public const int MAX_SECONDS = 600;
 
     /** What a line needs, and nothing more. */
     private const array COLUMNS = ['ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'is_held', 'data', 'created_at'];
@@ -71,7 +75,8 @@ final readonly class LeadCsvExport
     /**
      * Write the file to $out, counting the leads written in $written as it goes (so a caller that
      * catches a failure still knows how far it got). Returns false when the browser went away before
-     * the end (the rest is not read), true when the file is whole.
+     * the end (the rest is not read) or when MAX_SECONDS ran out with leads left to read (the file
+     * then ends with its «unfinished» line), true when the file is whole.
      *
      * A search that gathers its leads (LeadListQuery::gatheredIds(), at most its gather limit)
      * takes their ids once and reads them CHUNK at a time by id; any other list walks by keyset.
@@ -101,7 +106,13 @@ final readonly class LeadCsvExport
         $undated = true;
         $cursor = null;
         $page = 0;
+        $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         while (true) {
+            if (CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
+                $this->unfinished($out);
+
+                return false;
+            }
             if ($ids !== null) {
                 $part = array_slice($ids, $page * self::CHUNK, self::CHUNK);
                 $page++;

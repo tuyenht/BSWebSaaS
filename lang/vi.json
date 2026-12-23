@@ -3169,6 +3169,7 @@
     "leads.export_no_password": "Tài khoản của bạn chưa có mật khẩu. Dùng mã xác thực 2 lớp, hoặc đặt mật khẩu ở «Tài khoản của tôi».",
     "leads.export_no_code": "Tài khoản của bạn chưa bật xác thực 2 lớp. Dùng mật khẩu để tiếp tục.",
     "leads.export_expired": "Liên kết tải đã hết hạn hoặc đã được dùng. Bấm «Tải danh sách về máy» để tải lại.",
+    "leads.export_running": "Đang có một lượt tải danh sách khách liên hệ chưa xong. Hãy chờ tải xong rồi bấm «Tải danh sách về máy» để tải lại.",
     "leads.export_file": "lien-he-:date",
     "leads.ret_title": "Thời hạn lưu giữ liên hệ",
     "leads.ret_text": "Liên hệ cũ hơn thời hạn này tự xóa hẳn, để website chỉ giữ dữ liệu cá nhân trong thời gian cần thiết.",

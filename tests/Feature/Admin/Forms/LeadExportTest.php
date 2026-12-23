@@ -19,6 +19,8 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -347,7 +349,93 @@ it('sends no file when its audit row cannot be written', function (): void {
     $response = $this->actingAs($manager)->get('http://a.test'.$path);
 
     expect($response->status())->toBe(500)
-        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
+        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class)
+        // the next download is not held back by the one that never started
+        ->and(exportLocksFree($manager))->toBeTrue();
+});
+
+/** Whether nothing holds a download back: the member's lock and the website's (taken and let go to see). */
+function exportLocksFree(User $user, int $site = 1): bool
+{
+    $free = true;
+    foreach ([LeadExportController::memberLockKey($user), LeadExportController::siteLockKey($site)] as $key) {
+        $lock = Cache::lock($key, 5);
+        $free = $lock->get() && $free;
+        $lock->release();
+    }
+
+    return $free;
+}
+
+it('runs one download at a time per member and per website, and keeps the pass of the one sent back', function (): void {
+    $manager = exportManager([1, 2]);
+    $colleague = exportManager();
+    exportLead(1, 'Mai Anh');
+    $first = exportPath($manager);
+    $second = exportPath($colleague);
+
+    // the first has started and is still being written
+    $running = $this->actingAs($manager)->get('http://a.test'.$first)->assertOk();
+    // another member of the website waits
+    $this->actingAs($colleague)->get('http://a.test'.$second)->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_running'));
+    expect(exportAudits('forms.leads.exported'))->toHaveCount(1);
+    // refused for the website, so the colleague's own lock was let go again
+    $own = Cache::lock(LeadExportController::memberLockKey($colleague), 5);
+    expect($own->get())->toBeTrue();
+    $own->release();
+
+    $running->streamedContent();
+    expect(exportLocksFree($manager))->toBeTrue()
+        ->and(exportRows($this->actingAs($colleague)->get('http://a.test'.$second)->assertOk()->streamedContent()))->toHaveCount(2)
+        ->and(exportLocksFree($colleague))->toBeTrue();
+
+    // the same member on another website waits for their own download too
+    $held = Cache::lock(LeadExportController::memberLockKey($manager), 60);
+    expect($held->get())->toBeTrue();
+    $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_running'));
+    $free = Cache::lock(LeadExportController::siteLockKey(1), 5);
+    expect($free->get())->toBeTrue();
+    $free->release();
+    $held->release();
+});
+
+it('lets go of both locks when the pass opens nothing, and spends nothing on a HEAD request', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Mai Anh');
+    $path = exportPath($manager);
+
+    $this->actingAs($manager)->call('HEAD', 'http://a.test'.$path)->assertStatus(405);
+    expect(exportLocksFree($manager))->toBeTrue()->and(exportAudits('forms.leads.exported'))->toHaveCount(0);
+    $this->actingAs($manager)->get('http://a.test'.$path)->assertOk()->streamedContent();
+
+    $this->actingAs($manager)->get('http://a.test'.$path)->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_expired'));
+    expect(exportLocksFree($manager))->toBeTrue();
+});
+
+it('stops a file at its time cap, says so in its last line and in the closing row', function (): void {
+    $manager = exportManager();
+    $form = exportLead(1, 'Khách 0')->form_id;
+    $rows = [];
+    foreach (range(1, LeadCsvExport::CHUNK) as $i) {
+        $rows[] = ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'form_id' => $form, 'name' => 'Khách '.$i, 'status' => 'new', 'data' => '{}', 'created_at' => now()->subSeconds($i), 'updated_at' => now()];
+    }
+    foreach (array_chunk($rows, 500) as $part) {
+        DB::connection('pgsql_admin')->table('form_submissions')->insert($part);
+    }
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk();
+    // the first chunk of dated leads takes all the time a file has
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "form_submissions"') && str_contains($query->sql, '"created_at" is not null')) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect($lines)->toHaveCount(1 + LeadCsvExport::CHUNK + 1)
+        ->and(end($lines))->toBe([__('leads.csv_unfinished')])
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => LeadCsvExport::CHUNK, 'complete' => false])
+        ->and(exportLocksFree($manager))->toBeTrue();
 });
 
 it('streams a large list by keyset chunks of 1,000, each read in its own tenant transaction, never by OFFSET', function (): void {
