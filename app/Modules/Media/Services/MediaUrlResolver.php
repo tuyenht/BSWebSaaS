@@ -32,8 +32,10 @@ final class MediaUrlResolver
     /**
      * A `srcset` value for the key at the given widths: `{url} {w}w` per width the Worker allows,
      * never wider than the master (the smallest width is always kept, so a small master still gets
-     * one candidate), with duplicate URLs dropped. Null when fewer than two distinct URLs remain —
-     * the `static` driver ignores the width, so it never prints a srcset. Pure.
+     * one candidate), with duplicate URLs dropped. A master between two widths ends the list whole:
+     * the next width's address answers it at its own size, so it is described with the master's width.
+     * Null when fewer than two distinct URLs remain — the `static` driver ignores the width, so it
+     * never prints a srcset. Pure.
      *
      * @param  list<int>  $widths
      */
@@ -41,13 +43,18 @@ final class MediaUrlResolver
     {
         sort($widths);
         $candidates = [];
+        $widest = 0;
         foreach ($widths as $index => $width) {
             $snapped = $this->snapWidth($width);
+            $url = $this->url($key, $snapped);
             if ($index > 0 && $masterWidth !== null && $masterWidth > 0 && $snapped > $masterWidth) {
+                if ($masterWidth > $widest) {
+                    $candidates[$url] ??= $url.' '.$masterWidth.'w';
+                }
                 break;
             }
-            $url = $this->url($key, $snapped);
             $candidates[$url] ??= $url.' '.$snapped.'w';
+            $widest = $snapped;
         }
 
         return count($candidates) >= 2 ? implode(', ', $candidates) : null;
