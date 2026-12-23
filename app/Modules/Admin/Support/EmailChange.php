@@ -124,11 +124,23 @@ final class EmailChange
             // stop the codes this address's own member needs for a second step
             'address' => ['email-change-send-to:'.($toNew ? 'new:' : 'current:').sha1(Str::lower($to)), self::MAX_SENDS_PER_HOUR_PER_ADDRESS],
         ];
-        $retryIn = 0;
-        foreach ($caps as $cap => [$key, $max]) {
-            if (! RateLimiter::tooManyAttempts($key, $max)) {
-                continue;
+        $full = array_filter($caps, static fn (array $cap): bool => RateLimiter::tooManyAttempts(...$cap));
+        if ($full === []) {
+            // Counted BEFORE the mail, and the count itself decides: of two presses at the same moment
+            // only the one within the number mails. A refused press gives back what it counted.
+            foreach ($caps as $cap => [$key, $max]) {
+                if (RateLimiter::hit($key, 3600) > $max) {
+                    $full[$cap] = [$key, $max];
+                }
             }
+            if ($full !== []) {
+                foreach ($caps as [$key]) {
+                    RateLimiter::decrement($key, 3600);
+                }
+            }
+        }
+        $retryIn = 0;
+        foreach ($full as $cap => [$key]) {
             $lifts = max(1, RateLimiter::availableIn($key));
             // The first full cap goes on record: one row until it lifts, never one per refused click.
             if ($retryIn === 0 && Cache::add($key.':noted', true, $lifts)) {
@@ -145,9 +157,6 @@ final class EmailChange
             $stands = $record['hash'] !== null && RateLimiter::attempts($this->triesKey($user)) < self::MAX_TRIES;
 
             return new EmailCodeSend(self::CAPPED, $retryIn, codeMailed: $record['sent_at'] > 0, codeStands: $stands);
-        }
-        foreach ($caps as [$key]) {
-            RateLimiter::hit($key, 3600);
         }
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
