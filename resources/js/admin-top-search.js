@@ -1,4 +1,5 @@
-// The topbar search box (Alpine.data 'bsTopSearch', layouts/app.blade.php; design board 01).
+// The topbar search box (Alpine.data 'bsTopSearch', partials/topbar-search.blade.php; design board 01), the same
+// on a website's admin and on the platform console: the addresses and the words come from the page.
 // - The placeholder is the longest of its shorter forms that fits the box, so it never clips.
 // - «Kết quả nhanh»: typing asks the server for the quick results (admin-search-quick.js, downloaded the
 //   first time the member reaches for the box). From 640px they drop down under the field; Esc closes

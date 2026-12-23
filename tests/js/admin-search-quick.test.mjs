@@ -103,6 +103,24 @@ test('a post row reads as board 01: the post tile and «Bài viết · Tin tức
     ]);
 });
 
+test('a console row: a customer with its own tile, a website with its address and its status', () => {
+    const text = { sites: { active: 'Đang chạy', suspended: 'Tạm ngưng' } };
+    const rows = quickRows({ groups: [
+        { key: 'customers', label: 'Khách hàng', type: null, hits: [{ title: 'Cơ khí An Vinh', url: '/tenants/01JA', meta: 'Khách hàng · Nguyễn Văn An', status: 'active' }] },
+        { key: 'sites', label: 'Website', type: null, hits: [
+            { title: 'An Vinh', url: '/sites/01JB', meta: 'Website · anvinh.vn', status: 'active' },
+            { title: 'Green Farm', url: '/sites/01JC', meta: 'Website', status: 'suspended' },
+            { title: 'Lạ', url: '/sites/01JD', meta: 'Website', status: 'weird' },
+        ] },
+    ] }, text, 'vi');
+    assert.deepEqual(rows.map((r) => [r.icon, r.tone, r.title, r.kind]), [
+        ['customer', 'primary', 'Cơ khí An Vinh', 'Khách hàng · Nguyễn Văn An'],
+        ['site', 'success', 'An Vinh', 'Website · anvinh.vn · đang chạy'],
+        ['site', 'success', 'Green Farm', 'Website · tạm ngưng'],
+        ['site', 'success', 'Lạ', 'Website'],
+    ]);
+});
+
 test('↑ ↓ go round the rows; with no row nothing is chosen', () => {
     assert.equal(step(-1, 3, 1), 0);
     assert.equal(step(-1, 3, -1), 2);
