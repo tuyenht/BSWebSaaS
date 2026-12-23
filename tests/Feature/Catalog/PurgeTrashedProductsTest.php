@@ -155,6 +155,26 @@ it('deletes every qualifying product of a site, more than one chunk of them', fu
     });
 });
 
+it('keeps the chunks already deleted when a later one fails, goes on with the next website and ends as failed', function (): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    $old = now()->subDays(40)->utc()->toDateTimeString().'+00';
+    $admin = DB::connection('pgsql_admin');
+    foreach ([1 => 205, 2 => 3] as $site => $count) {
+        $admin->table('products')->insert(array_map(fn (int $i): array => [
+            'ulid' => (string) Str::ulid(), 'site_id' => $site, 'status' => 'draft', 'sku' => "SKU-{$i}", 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old,
+        ], range(1, $count)));
+    }
+    $last = (int) $admin->table('products')->where('site_id', 1)->max('id');
+    Product::deleting(function (Product $product) use ($last): void {
+        throw_if($product->id === $last, RuntimeException::class, 'the last product of the first website cannot go');
+    });
+
+    $this->artisan('products:purge-trash')->expectsOutputToContain('Purged 203 product(s)')->assertFailed();
+
+    expect($admin->table('products')->where('site_id', 1)->count())->toBe(5)
+        ->and($admin->table('products')->where('site_id', 2)->count())->toBe(0);
+});
+
 it('locks the rows it picks, so a product restored first is never deleted', function (): void {
     $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
     $id = app(Tenancy::class)->enter(1, fn (): int => purgeProduct('Khôi phục kịp', 'khoi-phuc-kip', now()->subDays(40))->id);
