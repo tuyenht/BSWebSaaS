@@ -265,14 +265,16 @@ it('shows a website\'s status in the board\'s words, and none on a customer or a
     pspSite('Lò Hơi tạm', 'suspended');
     pspSite('Lò Hơi đang tạo', 'provisioning');
     pspSite('Lò Hơi cũ', 'archived');
+    pspSite('Lò Hơi nghỉ', 'paused');
     $page = pspPage(pspOperator('super_admin'), ['q' => 'lo hoi']);
     $groups = collect($page->viewData('shown'))->keyBy('key');
 
     expect(array_column($groups['sites']['rows'], 'statusText', 'title'))->toEqualCanonicalizing([
         'Web Lò Hơi 1' => 'Đang chạy', 'Lò Hơi tạm' => 'Tạm ngưng', 'Lò Hơi đang tạo' => 'Đang chuẩn bị', 'Lò Hơi cũ' => 'Đã đóng',
+        'Lò Hơi nghỉ' => 'Tạm dừng (lâu không dùng)',
     ])->and(array_column($groups['customers']['rows'], 'statusText'))->toBe([null]);
     $dom = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR);
-    expect($dom->querySelectorAll('[data-ks-row] [data-s]'))->toHaveCount(4)
+    expect($dom->querySelectorAll('[data-ks-row] [data-s]'))->toHaveCount(5)
         ->and(trim((string) $dom->querySelector('[data-ks-row] [data-s="suspended"]')?->textContent))->toBe('Tạm ngưng');
 });
 
