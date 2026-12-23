@@ -187,6 +187,7 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
-        ))->forCurrentSite());
+            // after the commit: nobody is told of a passkey change that was rolled back
+        ))->forCurrentSite()->afterCommit());
     }
 }

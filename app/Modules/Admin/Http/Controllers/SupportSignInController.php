@@ -71,9 +71,10 @@ final readonly class SupportSignInController
         // here, before this one starts, so each end row carries the code of the session it ends.
         $this->signIn->endOthers($staff, $link['session_ulid']);
         // The entered row is what the console lists and ends, and what the next enter ends: no row,
-        // no session. The row and the owners' notices share one savepoint, so a failure in either
-        // leaves no row behind (the request's own transaction still commits: the router turns the
-        // error into a response first), and the browser is signed out again before the error goes on.
+        // no session. A failure here signs the browser out again before the error goes on, and the
+        // error page the router makes of it takes the request's transaction back: this row, and the end
+        // rows above, so the staff member's other sessions stay open. A fault after this controller
+        // does the same (UndoSignInOnRollback).
         try {
             Auth::login($member);
             $request->session()->regenerate();
@@ -153,7 +154,10 @@ final readonly class SupportSignInController
             : redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
     }
 
-    /** Every owner of the website hears of it — in the bell and by mail (a locked notice). */
+    /**
+     * Every owner of the website hears of it — in the bell and by mail (a locked notice), queued once
+     * the request commits: they are never told of a session that was not opened.
+     */
     private function tellOwners(User $staff, User $member, string $reason): void
     {
         try {
@@ -169,7 +173,7 @@ final readonly class SupportSignInController
                 SupportSession::labelOf($member),
                 $reason,
                 $at,
-            ))->forCurrentSite());
+            ))->forCurrentSite()->afterCommit());
         }
     }
 }

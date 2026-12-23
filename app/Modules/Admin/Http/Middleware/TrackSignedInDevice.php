@@ -197,6 +197,26 @@ final readonly class TrackSignedInDevice
     }
 
     /**
+     * A sign-in taken back after this middleware indexed it (the site's transaction, which this runs
+     * inside, rolled back): its entry goes with it. Runs while the session still carries its marker;
+     * trouble with the index never stops the sign-out.
+     */
+    public static function signedOutHere(): void
+    {
+        $request = request();
+        $marker = $request->hasSession() ? self::marker($request->session()) : null;
+        if ($marker === null) {
+            return;
+        }
+
+        try {
+            app(SignedInDevices::class)->forget($marker['u'], $marker['h']);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
      * @return array{h: string, u: int, fp: string, at: int}|null
      */
     private static function marker(Session $session): ?array

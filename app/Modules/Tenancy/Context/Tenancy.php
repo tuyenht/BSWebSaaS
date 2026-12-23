@@ -9,6 +9,9 @@ use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\LazyCollection;
 use RuntimeException;
@@ -29,6 +32,12 @@ use RuntimeException;
  * callbacks run, after-commit work (mail, jobs, file deletes) is dropped, one warning is logged and
  * the work's own result (the response) is returned unchanged. With no failed statement nothing extra
  * is sent.
+ *
+ * A request that faults in PHP reaches enter() as a result, not as an exception: the router has already
+ * reported the fault and turned it into an error page. So a response that carries an exception and a 5xx
+ * status is rolled back the same way, with one info line, and still answered unchanged. A refusal
+ * (validation, 403, 404, 419, 429…) and a 5xx the code answers itself, with no exception, commit: what
+ * they wrote first (an audit row, a count of tries) is meant to stay. This costs no query.
  */
 final readonly class Tenancy
 {
@@ -66,6 +75,8 @@ final readonly class Tenancy
                     $this->throwIfAborted($connection, $result);
                 }
 
+                $this->throwIfFaulted($result);
+
                 return $result;
             });
         } catch (TenantTransactionAborted $aborted) {
@@ -78,6 +89,32 @@ final readonly class Tenancy
             $result = $aborted->result;
 
             return $result;
+        } catch (TenantRequestFaulted $faulted) {
+            // info: the fault itself is already in the log as an error, and counted once
+            Log::info('The request ended in a fault; the site transaction was rolled back and its after-commit work dropped.', [
+                'site_id' => $siteId,
+                'fault' => $faulted->fault,
+            ]);
+
+            /** @var TReturn $result */
+            $result = $faulted->result;
+
+            return $result;
+        }
+    }
+
+    /**
+     * Laravel's router leaves the exception on the response it renders for it, whatever the kind of
+     * response; the status tells our fault (5xx) from a refusal of the request.
+     */
+    private function throwIfFaulted(mixed $result): void
+    {
+        if (! $result instanceof Response && ! $result instanceof JsonResponse && ! $result instanceof RedirectResponse) {
+            return;
+        }
+
+        if ($result->exception !== null && $result->getStatusCode() >= 500) {
+            throw new TenantRequestFaulted($result, $result->exception::class);
         }
     }
 
