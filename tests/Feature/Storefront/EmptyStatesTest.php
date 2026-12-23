@@ -130,3 +130,27 @@ it('shows the site’s phone in the bar when no menu is assigned, and none when 
         ->not->toContain('class="sf-burger"')
         ->not->toContain('class="sf-nav sf-nav--desk"');
 });
+
+it('shows the quote button beside the phone while no menu is assigned: the contact page, else a call, else nothing', function (): void {
+    $site = StorefrontCards::site();
+    $brand = static fn (array $value) => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => $value]);
+    app(Tenancy::class)->enter($site, function () use ($brand): void {
+        $brand(['name' => 'Xưởng Mẫu', 'phone' => '0901 234 567']);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['top_bar' => ['items' => []], 'text_size' => false, 'sticky' => false]]);
+        $entry = StorefrontCards::post(StorefrontCards::news(), 'Liên hệ', 'lien-he');
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'contact_page'], ['value' => ['entry' => $entry->ulid]]);
+    });
+    expect(emptyStatesPage('/'))->not->toContain('sf-bar__quote');
+
+    app(Tenancy::class)->enter($site, fn () => MenuAssignment::query()->delete());
+    expect(emptyStatesPage('/'))
+        ->toMatch('#<div class="sf-bar__contact">\s*<a class="sf-bar__phone".*?</a>\s*<a class="sf-bar__quote" href="/[^"]*lien-he">Liên hệ báo giá</a>\s*</div>#s');
+
+    // no contact page: the button calls the site's number
+    app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->where('key', 'contact_page')->delete());
+    expect(emptyStatesPage('/'))->toMatch('#<a class="sf-bar__quote" href="tel:[^"]+">Liên hệ báo giá</a>#');
+
+    // neither a contact page nor a number: no button that leads nowhere
+    app(Tenancy::class)->enter($site, fn () => $brand(['name' => 'Xưởng Mẫu']));
+    expect(emptyStatesPage('/'))->not->toContain('sf-bar__quote')->not->toContain('sf-bar__contact')->not->toContain('sf-bar__inner--nomenu');
+});
