@@ -359,7 +359,7 @@ it('is told of every file being stored for a new row', function (Closure $store)
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
     'a seed file' => [function (): void {
         Storage::disk('r2')->put('seed/nen-abcd1234.png', 'x');
@@ -386,7 +386,7 @@ it('gets the copy of an upload that rolls back, which deletes nothing itself', f
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
 ]);
 

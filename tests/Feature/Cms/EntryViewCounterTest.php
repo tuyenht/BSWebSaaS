@@ -73,3 +73,15 @@ it('counts a real storefront page view through to view_count', function (): void
         expect($entry->fresh()->view_count)->toBe(1);
     });
 });
+
+it('takes the views of a site out once, in the order of the posts', function (): void {
+    $counter = app(EntryViewCounter::class);
+    foreach ([30, 7, 30, 12] as $id) {
+        $counter->record(1, $id);
+    }
+    $counter->record(2, 7);
+
+    expect($counter->drain(1))->toBe([7 => 1, 12 => 1, 30 => 2])
+        ->and($counter->drain(1))->toBe([])
+        ->and($counter->drain(2))->toBe([7 => 1]);
+});
