@@ -3459,7 +3459,6 @@
     "media.picker_url_placeholder": "https://example.com/product-photo.jpg",
     "media.picker_url_selected": "Selected to insert",
     "media.picker_url_save_copy": "Save a copy to the image library",
-    "media.picker_url_save_copy_note": "recommended — the image survives if the original link dies",
     "media.picker_url_hint": "Paste a public image link (JPG, PNG, WEBP, GIF) and press <b>Load preview</b> to check it before inserting.",
     "media.picker_back_sources": "Sources",
     "media.picker_prev": "Previous page",
