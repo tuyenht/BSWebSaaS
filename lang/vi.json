@@ -11843,7 +11843,7 @@
     "admin.int.cn.ver_row_langs_anon": "Bản :n · :langs · :when",
     "admin.int.cn.ver_in_use_for": "Đang dùng cho :langs",
     "admin.int.cn.ai_out_ask": "Đã hết từ AI trong tháng này — bạn vẫn nhập tay bình thường. Cần dịch tiếp bằng AI thì nhờ người quản lý thanh toán của website mua thêm từ AI.",
-    "admin.int.cn.ai_off_lang": "Chưa dịch được: :lang vừa bị tắt trên website — không trừ từ AI nào. Bật lại :lang cho website rồi tải lại trang này để dịch.",
+    "admin.int.cn.ai_off_lang": ":lang vừa bị tắt trên website nên chưa xem trước, chưa dịch được bản :lang. Bật lại :lang cho website rồi tải lại trang này.",
     "admin.int.cn.reload_page": "Tải lại trang",
     "admin.int.cn.preview_no_home": "Chưa xem trước được: website chưa có Trang chủ bằng :lang. Tạo bản :lang của Trang chủ rồi xem trước.",
     "admin.int.cn.preview_no_perm": "Chưa xem trước được: xem trước mở Trang chủ, mà nhóm quyền của bạn chưa được xem và sửa trang. Nhờ người quản lý thành viên thêm quyền; phần sửa câu chữ vẫn dùng bình thường."

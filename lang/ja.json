@@ -11843,7 +11843,7 @@
     "admin.int.cn.ver_row_langs_anon": "第 :n 版 · :langs · :when",
     "admin.int.cn.ver_in_use_for": ":langs で使用中",
     "admin.int.cn.ai_out_ask": "今月の AI 語数を使い切りました。手入力は引き続きできます。AI 翻訳を続けるには、サイトの支払い担当者に AI 語数の追加購入を依頼してください。",
-    "admin.int.cn.ai_off_lang": "翻訳できませんでした:このサイトで :lang がオフになりました。AI の語数は消費されていません。サイトで :lang をオンに戻してから、このページを再読み込みして翻訳してください。",
+    "admin.int.cn.ai_off_lang": "このサイトで :lang がオフになったため、:lang 版のプレビューと翻訳はまだできません。サイトで :lang をオンに戻してから、このページを再読み込みしてください。",
     "admin.int.cn.reload_page": "ページを再読み込み",
     "admin.int.cn.preview_no_home": "プレビューできません:サイトに :lang のホームページがありません。ホームページの :lang 版を作成してからプレビューしてください。",
     "admin.int.cn.preview_no_perm": "プレビューできません:プレビューはホームページを開きますが、あなたの権限グループではページの閲覧と編集ができません。メンバー管理者に権限の追加を依頼してください。文言の編集は通常どおり使えます。"
