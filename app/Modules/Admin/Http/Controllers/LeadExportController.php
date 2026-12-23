@@ -144,9 +144,9 @@ final class LeadExportController
                         'complete' => $complete,
                     ]]));
                 } finally {
-                    self::end($locks);
                     ignore_user_abort((bool) $ignored);
                     set_time_limit($limit);
+                    self::end($locks);
                 }
             }
         }, 200, [
@@ -165,24 +165,38 @@ final class LeadExportController
     private static function begin(User $user, int $siteId): ?array
     {
         $taken = [];
-        foreach ([self::memberLockKey($user), self::siteLockKey($siteId)] as $key) {
-            $lock = Cache::lock($key, self::LOCK_SECONDS);
-            if (! $lock->get()) {
-                self::end($taken);
+        try {
+            foreach ([self::memberLockKey($user), self::siteLockKey($siteId)] as $key) {
+                $lock = Cache::lock($key, self::LOCK_SECONDS);
+                if (! $lock->get()) {
+                    self::end($taken);
 
-                return null;
+                    return null;
+                }
+                $taken[] = $lock;
             }
-            $taken[] = $lock;
+        } catch (Throwable $e) {
+            self::end($taken);
+
+            throw $e;
         }
 
         return $taken;
     }
 
-    /** @param  list<Lock>  $locks */
+    /**
+     * Let go of each lock on its own: one the cache cannot release now is reported and expires by itself.
+     *
+     * @param  list<Lock>  $locks
+     */
     private static function end(array $locks): void
     {
         foreach ($locks as $lock) {
-            $lock->release();
+            try {
+                $lock->release();
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
     }
 }

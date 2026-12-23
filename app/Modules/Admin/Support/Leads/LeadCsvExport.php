@@ -28,7 +28,8 @@ use Illuminate\Support\Collection as BaseCollection;
  * the same assertion as a request), CHUNK leads at a time by keyset on (created_at, ulid), newest
  * first, so a site with millions of leads holds one chunk in memory and never an OFFSET. A lead
  * without a time (none is written so today) comes first, by its code. A file takes MAX_SECONDS at
- * most: past it no further chunk is read, and the file ends with its «unfinished» line.
+ * most, its first read included: past it no further lead is written, and the file ends with its
+ * «unfinished» line.
  *
  * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
  * spreadsheet shows what the visitor typed instead of running it as a formula.
@@ -75,7 +76,7 @@ final readonly class LeadCsvExport
     /**
      * Write the file to $out, counting the leads written in $written as it goes (so a caller that
      * catches a failure still knows how far it got). Returns false when the browser went away before
-     * the end (the rest is not read) or when MAX_SECONDS ran out with leads left to read (the file
+     * the end (the rest is not read) or when MAX_SECONDS ran out with leads left to write (the file
      * then ends with its «unfinished» line), true when the file is whole.
      *
      * A search that gathers its leads (LeadListQuery::gatheredIds(), at most its gather limit)
@@ -86,6 +87,7 @@ final readonly class LeadCsvExport
      */
     public function write(int $siteId, array $filter, string $locale, $out, int &$written = 0): bool
     {
+        $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         // UTF-16LE byte-order mark, before anything can fail: the «unfinished» line that ends a failed
         // file is UTF-16LE too (see put())
         fwrite($out, "\xFF\xFE");
@@ -106,13 +108,7 @@ final readonly class LeadCsvExport
         $undated = true;
         $cursor = null;
         $page = 0;
-        $deadline = CarbonImmutable::now()->addSeconds(self::MAX_SECONDS);
         while (true) {
-            if (CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
-                $this->unfinished($out);
-
-                return false;
-            }
             if ($ids !== null) {
                 $part = array_slice($ids, $page * self::CHUNK, self::CHUNK);
                 $page++;
@@ -121,6 +117,13 @@ final readonly class LeadCsvExport
                 $rows = $this->tenancy->enter($siteId, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
             }
             foreach ($rows as $row) {
+                // asked per lead: a slow reader can make one chunk last, and a file whose last lead is
+                // written is whole however long it took
+                if (CarbonImmutable::now()->greaterThanOrEqualTo($deadline)) {
+                    $this->unfinished($out);
+
+                    return false;
+                }
                 $this->put($out, $this->line($row, $byId->get(Cast::int($row->form_id)), $locale, $zone, $dayFormat, $default));
                 $written++;
             }
