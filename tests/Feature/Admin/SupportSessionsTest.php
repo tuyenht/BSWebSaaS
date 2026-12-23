@@ -557,10 +557,12 @@ it('opens no session when the notice to the owners cannot be put on the queue', 
     $staff = ssStaff('support');
     $member = ssMember(1, 'editor');
     ssMember(1, 'owner');
+    Notification::swap(new ChannelManager(app())); // the real one again: the notice must reach the queue
     $queue = RecordingQueue::install();
     $queue->fault = new RuntimeException('queue unavailable');
 
-    ssEnter($this, $staff, $member, 1, 'a.test')->assertServerError();
+    $answer = ssEnter($this, $staff, $member, 1, 'a.test')->assertServerError();
+    expect($answer->exception?->getMessage())->toBe('queue unavailable');
 
     $this->assertGuest();
     expect(app('session')->driver()->all())->not->toHaveKey('support_session')
