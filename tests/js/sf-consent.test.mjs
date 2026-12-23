@@ -46,7 +46,13 @@ function bootScript() {
 const BOOT = bootScript();
 const ADS = 'AW-123456789';
 
-const groupHtml = (group) => `<div class="sf-cookie-dlg__group"><p id="sf-cookie-g-${group}">${group}</p>
+/** The groups' names and the saved line's words, as lang/<locale>.json holds them (storefront.cookie.*). */
+const WORDS = Object.fromEntries(['vi', 'en'].map((lang) => {
+    const all = JSON.parse(readFileSync(new URL(`../../lang/${lang}.json`, import.meta.url), 'utf8'));
+    return [lang, (part) => all[`storefront.cookie.${part}`]];
+}));
+
+const groupHtml = (group, name = group) => `<div class="sf-cookie-dlg__group"><p id="sf-cookie-g-${group}">${name}</p>
     <button type="button" class="sf-cookie-sw" role="switch" aria-checked="false" aria-labelledby="sf-cookie-g-${group}" data-sf-consent-group="${group}" data-on="Bật" data-off="Tắt"><span>Tắt</span><span class="sf-cookie-sw__track"></span></button></div>`;
 
 const VERSION = 'default-aaaaaaaaaaaa';
@@ -65,9 +71,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
- * it), and $run false never starts the island (what the early script alone did).
+ * it), $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, boot = true, run = true } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, boot = true, run = true } = {}) {
+    const say = WORDS[lang] ?? WORDS.vi;
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
     const dom = new JSDOM(
@@ -75,9 +82,9 @@ function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, c
 <a class="sf-skip" href="#main">Bỏ qua</a>
 ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" data-sf-consent-bar hidden>
   <p>Website dùng cookie <a href="/chinh-sach">Chính sách</a></p>
-  <button type="button" data-sf-consent-do="reject">Từ chối</button>
   <button type="button" data-sf-consent-do="options">Tùy chọn</button>
-  <button type="button" data-sf-consent-do="accept">Đồng ý tất cả</button>
+  <button type="button" data-sf-consent-do="reject">Từ chối</button>
+  <button type="button" data-sf-consent-do="accept">Đồng ý</button>
 </div>
 ${boot ? `<script data-sf-consent-boot="${lang}:${version}"${platform ? ' data-s' : ''}>${BOOT}</script>` : ''}` : ''}
 <header>h</header><main id="main">m</main>
@@ -86,13 +93,15 @@ ${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" data-sf-consent="${cfg}">
   <button type="button" data-sf-consent-do="close" aria-label="Đóng">×</button>
   ${groups.includes('ads') ? '<p data-sf-consent-gpc hidden>GPC</p>' : ''}
+  <p id="sf-cookie-g-necessary">${say('necessary')}</p>
   <button type="button" role="switch" aria-checked="true" disabled>Luôn bật</button>
-  ${groups.map(groupHtml).join('')}
-  <button type="button" data-sf-consent-do="reject">Từ chối tất cả</button>
+  ${groups.map((group) => groupHtml(group, say(group))).join('')}
+  <button type="button" data-sf-consent-do="reject">Từ chối</button>
   <button type="button" data-sf-consent-do="save">Lưu lựa chọn</button>
   <button type="button" data-sf-consent-do="accept">Đồng ý tất cả</button>
 </dialog>
-<div class="sf-cookie-toast" role="status"><span class="sf-cookie-toast__box" hidden>Đã lưu</span></div>
+<div class="sf-cookie-toast" role="status"><span class="sf-cookie-toast__box" hidden><span data-all="${say('saved_all')}" data-choice="${say('saved_choice')}">${say('saved_none')}</span></span></div>
+${strip === undefined ? '' : '<div class="sf-fc-bar sf-fc-bar--ghost"></div><nav class="sf-fc-bar"></nav>'}
 </body>`,
         {
             url,
@@ -123,6 +132,10 @@ ${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
         }
         return Promise.resolve({ ok: answer.status < 300, status: answer.status });
     };
+    if (strip !== undefined) {
+        const nav = win.document.querySelector('nav.sf-fc-bar');
+        nav.getBoundingClientRect = () => ({ height: strip.now });
+    }
     const reloads = [];
     const go = () => start(win, { reload: () => reloads.push(win.document.cookie), ...(wait === undefined ? {} : { wait }) });
     if (run) {
@@ -137,9 +150,11 @@ ${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
     const configs = () => Array.from(win.dataLayer, (args) => Array.from(args)).filter((c) => c[0] === 'config').map((c) => c[1]);
     const updates = () => JSON.parse(JSON.stringify(Array.from(win.dataLayer, (args) => Array.from(args)).filter((c) => c[0] === 'consent' && c[1] === 'update').map((c) => c[2])));
     const consentCookie = () => new RegExp(`(?:^|; )${ownName(url)}=([^;]*)`).exec(d.cookie)?.[1] ?? null;
+    /** The saved line's words while it shows, or null. */
+    const line = () => ($('.sf-cookie-toast__box').hidden ? null : $('.sf-cookie-toast').textContent);
     const memoNow = () => JSON.parse(win.localStorage.getItem('bs_consent'));
 
-    return { win, d, go, jar: dom.cookieJar, $, click, posts, held, configs, updates, consentCookie, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
+    return { win, d, go, jar: dom.cookieJar, $, click, posts, held, configs, updates, consentCookie, line, memoNow, answer, reloads, bar: $('.sf-cookie'), dialog: $('#sf-cookie-dlg') };
 }
 
 test('no choice yet: the bar shows right after the skip link, and the Ads tag stays held', () => {
@@ -155,7 +170,7 @@ test('no choice yet: the bar shows right after the skip link, and the Ads tag st
     assert.equal(p.posts.length, 0);
 });
 
-test('«Đồng ý tất cả»: recorded first, then the cookie, the Ads tag configured at once, the bar gone', async () => {
+test('«Đồng ý»: recorded first, then the cookie, the Ads tag configured at once, the bar gone', async () => {
     const p = page();
     const clicked = p.click('.sf-cookie [data-sf-consent-do="accept"]');
 
@@ -172,7 +187,7 @@ test('«Đồng ý tất cả»: recorded first, then the cookie, the Ads tag co
     assert.deepEqual(p.configs(), [ADS]);
     assert.equal(p.bar.hidden, true);
     assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '');
-    assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'the line is said only after a refusal');
+    assert.equal(p.line(), 'Đã lưu: cho phép mọi loại cookie.');
     assert.equal(p.consentCookie(), V('110'), 'with the notice it answered, for this language');
     assert.equal(p.reloads.length, 0);
 
@@ -310,13 +325,13 @@ test('«Từ chối»: written at once, nothing granted, nothing configured, the
     assert.deepEqual(p.configs(), []);
     assert.deepEqual(p.updates(), [{ ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' }]);
     assert.equal(p.bar.hidden, true);
-    assert.equal(p.$('.sf-cookie-toast__box').hidden, false);
+    assert.equal(p.line(), 'Đã lưu: chỉ dùng cookie cần thiết.');
     assert.deepEqual(p.posts[0].body.choices, { analytics: false, ads: false, functional: false });
     assert.equal(p.posts[0].body.source, 'banner');
     assert.equal(p.reloads.length, 0, 'nothing was granted, nothing to unload');
 });
 
-test('Global Privacy Control: «Đồng ý tất cả» never grants Advertising, and the tag stays held', async () => {
+test('Global Privacy Control: «Đồng ý» never grants Advertising, the tag stays held, and the line names only what was allowed', async () => {
     const p = page({ gpc: true });
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
 
@@ -324,6 +339,12 @@ test('Global Privacy Control: «Đồng ý tất cả» never grants Advertising
     assert.deepEqual(p.configs(), []);
     assert.equal(p.posts[0].body.gpc, true);
     assert.deepEqual(p.posts[0].body.choices, { analytics: true, ads: false, functional: false });
+    assert.equal(p.line(), 'Đã lưu lựa chọn: Cần thiết + Đo lường.');
+
+    // where Advertising is all the page offers, nothing was allowed at all
+    const adsOnly = page({ gpc: true, groups: ['ads'] });
+    await adsOnly.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(adsOnly.line(), 'Đã lưu: chỉ dùng cookie cần thiết.');
 });
 
 test('a group the page does not offer is never granted', async () => {
@@ -630,11 +651,11 @@ test('the footer link opens the dialog with the saved choice; refusing all of it
     assert.deepEqual(p.updates().at(-1), { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
     assert.deepEqual(cookieNames(p), ['__Host-bs_consent', 'other']);
     assert.equal(p.reloads.length, 1, 'the page is loaded again, without the Google tag running');
-    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '1', 'the saved line is said after the reload');
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '000', 'the saved line is said after the reload');
 });
 
 test('after that reload the page says the refusal was saved, once', () => {
-    const p = page({ cookie: V('000'), memo: memoOf(), said: '1' });
+    const p = page({ cookie: V('000'), memo: memoOf(), said: '000' });
 
     assert.equal(p.bar.hidden, true);
     assert.equal(p.$('.sf-cookie-toast__box').hidden, false);
@@ -715,7 +736,8 @@ for (const [answer, status] of [['recorded', 204], ['429', 429], ['no network', 
         assert.deepEqual(cookieNames(p), ['__Host-bs_consent', '_ga', '_ga_ABC123', '_gid', 'other']);
         assert.equal(p.dialog.hasAttribute('open'), false);
         assert.equal(p.reloads.length, 1, 'the loaded Ads tag goes with the reload');
-        assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'the saved line is for a refusal');
+        assert.equal(p.line(), null, 'not said on the page that is going away');
+        assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '100', 'the page after the reload says what is on');
     });
 }
 
@@ -894,7 +916,7 @@ test('a tap on «Từ chối» before the island attached is kept and carried ou
     assert.equal(p.bar.hasAttribute('data-sf-consent-wait'), false);
 });
 
-test('an early «Đồng ý tất cả» counts only once the website records it, like a tap after the island attached', async () => {
+test('an early «Đồng ý» counts only once the website records it, like a tap after the island attached', async () => {
     const p = page({ run: false });
     await p.click('.sf-cookie [data-sf-consent-do="reject"]');
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
@@ -964,7 +986,7 @@ test('an early «Từ chối» that reloads the page keeps «Đã lưu» for the
     p.go();
     await settle();
     assert.equal(p.reloads.length, 1, 'the page is loaded again, without the Google tag running');
-    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '1', 'the saved line waits for the page after the reload');
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), '000', 'the saved line waits for the page after the reload');
     assert.equal(p.$('.sf-cookie-toast__box').hidden, true, 'not said on the page that is going away');
 });
 
@@ -1022,6 +1044,7 @@ test('the notice’s preview (`i`): the bar shows even over a choice for this no
 
     await p.click('.sf-cookie [data-sf-consent-do="accept"]');
     assert.equal(p.bar.hidden, true, 'the bar answers the tap');
+    assert.equal(p.line(), 'Đã lưu: cho phép mọi loại cookie.');
     assert.equal(p.posts.length, 0, 'nothing sent');
     assert.equal(p.consentCookie(), V('110'), 'the cookie left as it was');
     assert.deepEqual(p.memoNow(), memo, 'storage left as it was');
@@ -1034,7 +1057,7 @@ test('the notice’s preview (`i`): the bar shows even over a choice for this no
     assert.equal(p.$('[data-sf-consent-group="analytics"]').getAttribute('aria-checked'), 'false');
     await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
     assert.equal(p.dialog.hasAttribute('open'), false);
-    assert.equal(p.$('.sf-cookie-toast__box').hidden, false, 'a refusal says so, as for a visitor');
+    assert.equal(p.line(), 'Đã lưu: chỉ dùng cookie cần thiết.', 'the line reads as for a visitor');
     assert.equal(p.posts.length, 0);
     assert.equal(p.consentCookie(), V('110'));
     assert.match(p.d.cookie, /(?:^|; )_ga=/, 'no Google cookie deleted');
@@ -1053,4 +1076,93 @@ test('the notice’s preview (`i`) deletes no cookie when it starts and takes no
     assert.equal(p.posts.length, 0, 'the early tap is carried out inert');
     assert.equal(p.bar.hidden, true);
     assert.equal(p.consentCookie(), null);
+});
+
+for (const [lang, said] of Object.entries({
+    vi: { none: 'Đã lưu: chỉ dùng cookie cần thiết.', all: 'Đã lưu: cho phép mọi loại cookie.', analytics: 'Đã lưu lựa chọn: Cần thiết + Đo lường.', both: 'Đã lưu lựa chọn: Cần thiết + Đo lường + Quảng cáo.' },
+    en: { none: 'Saved: essential cookies only.', all: 'Saved: all cookies allowed.', analytics: 'Choice saved: Essential + Analytics.', both: 'Choice saved: Essential + Analytics + Advertising.' },
+})) {
+    test(`what was saved is said after each choice, without taking the focus (${lang})`, async () => {
+        const after = async (...clicks) => {
+            const p = page({ lang });
+            p.$('footer button').focus();
+            const at = p.d.activeElement;
+            for (const selector of clicks) await p.click(selector);
+            assert.equal(p.$('.sf-cookie-toast').getAttribute('role'), 'status');
+            assert.equal(p.$('.sf-cookie-toast').contains(p.d.activeElement), false);
+            // closing the dialog unsaved gives the focus back to what opened it
+            assert.equal(p.d.activeElement, clicks.at(-1).includes('close') ? p.$(clicks[0]) : at, 'the focus is where it was');
+            return p.line();
+        };
+        const open = '.sf-cookie [data-sf-consent-do="options"]';
+        const [analytics, ads] = ['analytics', 'ads'].map((group) => `[data-sf-consent-group="${group}"]`);
+        const save = '#sf-cookie-dlg [data-sf-consent-do="save"]';
+
+        assert.equal(await after('.sf-cookie [data-sf-consent-do="reject"]'), said.none);
+        assert.equal(await after('.sf-cookie [data-sf-consent-do="accept"]'), said.all);
+        assert.equal(await after(open, '#sf-cookie-dlg [data-sf-consent-do="reject"]'), said.none);
+        assert.equal(await after(open, '#sf-cookie-dlg [data-sf-consent-do="accept"]'), said.all);
+        assert.equal(await after(open, analytics, save), said.analytics);
+        assert.equal(await after(open, analytics, ads, save), said.both);
+        assert.equal(await after(open, save), said.none, 'nothing switched on');
+        assert.equal(await after(open, analytics, '#sf-cookie-dlg [data-sf-consent-do="close"]'), null, 'closing saves nothing');
+    });
+}
+
+test('the saved line goes after 4 seconds, and a later one starts its own 4', async () => {
+    const p = page();
+    const timers = [];
+    p.win.setTimeout = (run, ms) => timers.push({ run, ms });
+    p.win.clearTimeout = (id) => {
+        if (timers[id - 1]) timers[id - 1].gone = true;
+    };
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(timers.at(-1).ms, 4000);
+    await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.deepEqual(timers.map(({ ms, gone }) => [ms, gone === true]), [[4000, true], [4000, false]]);
+    timers.at(-1).run();
+    assert.equal(p.line(), null);
+});
+
+test('a grant the website did not record says nothing', async () => {
+    const p = page({ status: 429 });
+    await p.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(p.line(), null);
+    assert.equal(p.bar.hidden, false);
+});
+
+test('after a reload the page says what the page before it saved', () => {
+    for (const [said, words] of [['000', 'Đã lưu: chỉ dùng cookie cần thiết.'], ['all', 'Đã lưu: cho phép mọi loại cookie.'], ['010', 'Đã lưu lựa chọn: Cần thiết + Quảng cáo.'], ['1', 'Đã lưu: chỉ dùng cookie cần thiết.']]) {
+        assert.equal(page({ cookie: V('110'), memo: memoOf(), said }).line(), words);
+    }
+});
+
+test('a switch saves nothing when turned: only the three buttons save, and closing changes nothing', async () => {
+    const p = page({ cookie: V('100'), memo: memoOf() });
+    await p.click('[data-sf-consent-open]');
+    await p.click('[data-sf-consent-group="analytics"]');
+    await p.click('[data-sf-consent-group="ads"]');
+    assert.equal(p.$('[data-sf-consent-group="ads"]').getAttribute('aria-checked'), 'true');
+    assert.equal(p.consentCookie(), V('100'));
+    assert.equal(p.posts.length, 0);
+
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="close"]');
+    assert.equal(p.consentCookie(), V('100'));
+    assert.equal(p.posts.length, 0);
+    assert.equal(p.line(), null);
+    await p.click('[data-sf-consent-open]');
+    assert.equal(p.$('[data-sf-consent-group="analytics"]').getAttribute('aria-checked'), 'true', 'the saved choice again');
+    assert.equal(p.$('[data-sf-consent-group="ads"]').getAttribute('aria-checked'), 'false');
+});
+
+test('the bottom contact strip’s height is passed on where it shows, and taken back where it does not', () => {
+    const strip = { now: 61.4 };
+    const p = page({ strip });
+    const height = () => p.d.documentElement.style.getPropertyValue('--sf-dock-h');
+    assert.equal(height(), '61.4px');
+    strip.now = 0;
+    p.win.dispatchEvent(new p.win.Event('resize'));
+    assert.equal(height(), '', 'a computer shows no strip');
+    assert.equal(page().d.documentElement.style.getPropertyValue('--sf-dock-h'), '', 'a page without one');
 });

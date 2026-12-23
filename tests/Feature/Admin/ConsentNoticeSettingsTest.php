@@ -846,6 +846,13 @@ it('sends and charges nothing for a language switched off since the screen opene
     expect($GLOBALS['cnset_asked'])->toBe([])->and(cnsetUsed())->toBe(0)->and(cnsetHolds())->toBe(0);
 });
 
+it('lists the button words in the bar’s order, each with the platform’s word as its placeholder', function (): void {
+    cnsetOpen(cnsetAdmin(), function (Testable $c): void {
+        preg_match_all('/<input id="cn-(options|reject|accept)"[^>]*placeholder="([^"]*)"/', $c->html(), $fields, PREG_SET_ORDER);
+        expect(array_map(fn (array $f): array => [$f[1], $f[2]], $fields))->toBe([['options', 'Tùy chọn'], ['reject', 'Từ chối'], ['accept', 'Đồng ý']]);
+    });
+});
+
 it('does not send a part again whose translation is the platform\'s own words', function (): void {
     cnsetEnglish();
     $default = ConsentNotices::defaultText('en')['accept'];

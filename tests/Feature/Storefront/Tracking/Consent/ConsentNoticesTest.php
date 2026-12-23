@@ -98,6 +98,39 @@ it('keeps everything the banner shows: the website’s parts over the default wo
         ->and($notice->text)->toEqual($stored);
 });
 
+it('has the platform’s short default words in Vietnamese and English, the bar’s button apart from the dialog’s', function (): void {
+    $parts = array_flip(['body', 'policy_before', 'policy', 'policy_after', 'options', 'reject', 'accept', 'reject_all', 'save', 'accept_all']);
+
+    expect(array_intersect_key(ConsentNotices::defaultText('vi'), $parts))->toEqual([
+        'body' => 'Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie đếm lượt xem và quảng cáo phù hợp. Đổi lại ở «Cài đặt cookie» cuối trang.',
+        'policy_before' => '', 'policy' => 'Chính sách dữ liệu cá nhân', 'policy_after' => '',
+        'options' => 'Tùy chọn', 'reject' => 'Từ chối', 'accept' => 'Đồng ý',
+        'reject_all' => 'Từ chối', 'save' => 'Lưu lựa chọn', 'accept_all' => 'Đồng ý tất cả',
+    ])->and(array_intersect_key(ConsentNotices::defaultText('en'), $parts))->toEqual([
+        'body' => 'Essential cookies keep the site working. With your consent we also use cookies for visit counts and relevant ads. Change this under “Cookie settings” at the bottom.',
+        'policy_before' => '', 'policy' => 'Personal data policy', 'policy_after' => '',
+        'options' => 'Options', 'reject' => 'Reject', 'accept' => 'Accept',
+        'reject_all' => 'Reject', 'save' => 'Save choices', 'accept_all' => 'Accept all',
+    ]);
+    // every language says each part in words, never as a key
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        expect(implode(' ', ConsentNotices::defaultText($locale)))->not->toContain('storefront.cookie.');
+    }
+});
+
+it('keeps a published notice’s own words, its one accept button said in the dialog too, under the same version', function (): void {
+    $published = ['title' => 'Cookie của Ánh Kim Hà', 'accept' => 'Đồng ý tất cả', 'reject_all' => 'Từ chối tất cả', 'policy_before' => 'Xem', 'tools' => []];
+    DB::connection('pgsql_admin')->table('consent_notices')->insert(['site_id' => 1, 'locale' => 'vi', 'version' => '2', 'text' => json_encode($published, JSON_THROW_ON_ERROR), 'created_at' => now()]);
+
+    $shown = cnsAs(1, fn (ConsentNotices $n) => $n->shown('vi', []));
+    expect($shown['version'])->toBe('2')
+        ->and($shown['text'])->toMatchArray(['title' => 'Cookie của Ánh Kim Hà', 'accept' => 'Đồng ý tất cả', 'accept_all' => 'Đồng ý tất cả', 'reject_all' => 'Từ chối tất cả', 'policy_before' => 'Xem']);
+
+    // published now, the bar's own word is the bar's alone
+    cnsAs(1, fn (ConsentNotices $n) => $n->publishAll(['vi' => ['accept' => 'Được']]));
+    expect(cnsAs(1, fn (ConsentNotices $n) => $n->shown('vi', []))['text'])->toMatchArray(['accept' => 'Được', 'accept_all' => 'Đồng ý tất cả']);
+});
+
 it('keeps the default words for a part holding only spaces, of any keyboard', function (string $space): void {
     $notice = cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', '1', ['title' => $space, 'body' => 'Câu riêng']));
 

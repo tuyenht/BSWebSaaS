@@ -55,13 +55,21 @@ final class ConsentNotices
     /**
      * The named parts of the banner and its «Cài đặt cookie» dialog, each a storefront translation
      * `storefront.cookie.<part>`: what a snapshot holds, and the parts a website's own published
-     * text may replace.
+     * text may replace. `accept` is the bar's button, `accept_all` the dialog's; `saved_choice` holds
+     * `:groups`, where the page puts the names of the groups that are on.
      */
     public const array PARTS = [
         'region', 'title', 'body', 'policy_before', 'policy', 'policy_after', 'reject', 'options', 'accept',
-        'settings', 'close', 'intro', 'gpc', 'necessary', 'necessary_desc', 'analytics', 'analytics_desc',
+        'accept_all', 'settings', 'close', 'intro', 'gpc', 'necessary', 'necessary_desc', 'analytics', 'analytics_desc',
         'ads', 'ads_desc', 'in_use', 'always_on', 'on', 'off', 'reject_all', 'save', 'saved_none',
+        'saved_all', 'saved_choice',
     ];
+
+    /**
+     * The words around the policy link that notices published earlier hold and still show. The
+     * platform has none of its own: the link follows the text by itself.
+     */
+    private const array AROUND_POLICY = ['policy_before', 'policy_after'];
 
     /** The groups a visitor chooses on the banner, as TrackingProviders names a tool's consent group. */
     public const array GROUPS = ['analytics' => 'analytics', 'ads' => 'marketing'];
@@ -307,7 +315,7 @@ final class ConsentNotices
     {
         $text = [];
         foreach (self::PARTS as $part) {
-            $text[$part] = (string) __('storefront.cookie.'.$part, [], $locale);
+            $text[$part] = in_array($part, self::AROUND_POLICY, true) ? '' : (string) __('storefront.cookie.'.$part, [], $locale);
         }
 
         return $text;
@@ -455,7 +463,7 @@ final class ConsentNotices
     private function page(string $locale, array $tools): array
     {
         $own = $this->current($locale);
-        $words = self::words(self::defaultText($locale), $own === null ? [] : $own->text);
+        $words = self::words(self::defaultText($locale), $own === null ? [] : self::withDialogAccept($own->text));
         if ($own !== null && self::sameTools($own->text['tools'] ?? [], $tools)) {
             return ['version' => $own->version, 'text' => $words, 'notice' => $own];
         }
@@ -489,6 +497,18 @@ final class ConsentNotices
             ->where('locale', $locale)
             ->where('version', $version)
             ->first();
+    }
+
+    /**
+     * A published text that names one accept button (`accept` alone, no `accept_all`) said it on the bar
+     * and in the dialog alike: the dialog keeps that word.
+     *
+     * @param  array<mixed>  $own
+     * @return array<mixed>
+     */
+    private static function withDialogAccept(array $own): array
+    {
+        return isset($own['accept']) ? $own + ['accept_all' => $own['accept']] : $own;
     }
 
     /**
