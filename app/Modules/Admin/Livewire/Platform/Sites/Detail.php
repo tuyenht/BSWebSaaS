@@ -105,6 +105,9 @@ final class Detail extends Component
         $planId = $site->plan_id ?? $site->tenant?->plan_id;
         $plan = $planId === null ? null : Plan::query()->whereKey($planId)->first(['id', 'name', 'is_active']);
 
+        // when and why it was paused, read only for a paused website
+        $pause = $site->status === 'paused' ? app(PauseReason::class)->latest(Cast::int($site->getKey())) : null;
+
         $view = view('admin::livewire.platform.sites.detail', [
             'site' => $site,
             'plan' => $plan,
@@ -115,8 +118,10 @@ final class Detail extends Component
             'canOpenCustomers' => $permissions->canOpenCustomers($user),
             'canImpersonate' => $permissions->canImpersonate($user),
             'roleStrip' => $permissions->roleStrip($user),
-            // when and why it was paused, read only for a paused website; the lock on «Mở lại» (the board's manageWhy)
-            'pause' => $site->status === 'paused' ? app(PauseReason::class)->latest(Cast::int($site->getKey())) : null,
+            'pause' => $pause,
+            'lastVisit' => $pause === null ? null : app(PauseReason::class)
+                ->visitBefore($pause, Cast::int($site->getKey()), Cast::int($site->tenant_id), $site->last_admin_seen_at),
+            // the lock on «Mở lại» (the board's manageWhy)
             'manageLock' => $site->status === 'paused' ? $permissions->manageLock($user) : null,
             'canManage' => $permissions->canManage($user),
         ]);

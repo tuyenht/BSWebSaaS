@@ -6,7 +6,10 @@ namespace App\Modules\Billing\Support;
 
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Support\AdminVisits;
+use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -51,5 +54,33 @@ final readonly class PauseReason
         $days = $pause->action === PauseIdleTrialSites::AUDIT ? Cast::int($pause->meta['days'] ?? config('trial.idle_pause_days')) : 0;
 
         return new PauseRecord($pause->created_at, $days < 1 ? null : $days);
+    }
+
+    /**
+     * When a member last opened the admin before $pause, given sites.last_admin_seen_at; null when that is not
+     * known. The column counts idle days, and two things start them again without a visit: staff opening the
+     * website from the console, and a plan change that puts it on the free trial. A moment one of those has on
+     * record (within a minute: the row and the column are written by one transaction, on two clocks) is no visit.
+     */
+    public function visitBefore(PauseRecord $pause, int $siteId, int $tenantId, ?CarbonInterface $seen): ?CarbonInterface
+    {
+        if ($pause->idleDays === null || $seen === null || $seen->greaterThan($pause->at)) {
+            return null;
+        }
+        $from = $seen->toImmutable()->utc()->subMinute();
+        $to = $seen->toImmutable()->utc()->addMinute();
+        try {
+            $noVisit = DB::transaction(static fn (): bool => AuditLog::query()
+                ->where('site_id', $siteId)->where('action', ResumeIdleSite::AUDIT)
+                ->whereNotNull('meta->reason')
+                ->whereBetween('created_at', [$from->format('Y-m-d H:i:s.uP'), $to->format('Y-m-d H:i:s.uP')])->exists()
+                || app(AdminVisits::class)->planChangedBetween($tenantId, $from, $to));
+        } catch (QueryException $e) {
+            report($e);
+
+            return null;
+        }
+
+        return $noVisit ? null : $seen;
     }
 }

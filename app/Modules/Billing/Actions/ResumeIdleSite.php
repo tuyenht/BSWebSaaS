@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
 
@@ -54,10 +55,10 @@ final readonly class ResumeIdleSite
         return $this->open($siteId, [], []);
     }
 
-    /** Opens it for a staff member, with their reason on record (trimmed; 1 to REASON_MAX characters). */
+    /** Opens it for a staff member, with their reason on record (trimmed, spaces of every kind; 1 to REASON_MAX characters). */
     public function reopenForStaff(int $siteId, User $staff, string $reason): ResumeOutcome
     {
-        $reason = trim($reason);
+        $reason = Str::trim($reason);
         if ($reason === '' || mb_strlen($reason) > self::REASON_MAX) {
             throw new InvalidArgumentException('A staff member reopens a website with a reason of 1 to '.self::REASON_MAX.' characters.');
         }

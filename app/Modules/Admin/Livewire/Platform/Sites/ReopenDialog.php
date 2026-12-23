@@ -134,7 +134,7 @@ class ReopenDialog extends Component
         }
         $this->tried = true;
         $this->reason = mb_substr($this->reason, 0, ResumeIdleSite::REASON_MAX);
-        if (trim($this->reason) === '') {
+        if (Str::trim($this->reason) === '') {
             $this->js("document.getElementById('wn-reason')?.focus()");
 
             return;
@@ -152,7 +152,12 @@ class ReopenDialog extends Component
             $outcome = app(ResumeIdleSite::class)->reopenForStaff($siteId, $staff, $this->reason);
         } catch (Throwable $e) {
             report($e);
-            $this->failure = 'failed';
+            // what follows the commit (the caches, the queue) may fail once the website is open: its status says which
+            if ($this->isNowOpen()) {
+                $this->finish(Cast::string(__('admin.psites.reopen_done', ['name' => $this->siteName])));
+            } else {
+                $this->failure = 'failed';
+            }
 
             return;
         }
@@ -195,6 +200,16 @@ class ReopenDialog extends Component
         }
 
         return $max < 1 ? null : $max;
+    }
+
+    /** The website's status read again after a fault; false when it cannot be read. */
+    private function isNowOpen(): bool
+    {
+        try {
+            return Site::query()->where('ulid', $this->siteUlid)->value('status') === 'active';
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private function nothingToOpen(bool $isOpen): string

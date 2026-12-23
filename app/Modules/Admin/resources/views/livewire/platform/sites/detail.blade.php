@@ -79,9 +79,9 @@
     @elseif ($site->status === 'paused')
         @php
             // since when and why as its pause recorded them: «nobody opened it» only when that was the reason, and
-            // the last visit only when it came before the pause
+            // the last visit only when it is known to be one
             $day = fn ($at): ?string => $siteTime->forDisplay($at)?->locale(app()->getLocale())->isoFormat('L');
-            $seen = $pause?->idleDays !== null && $site->last_admin_seen_at?->lessThanOrEqualTo($pause->at) ? $day($site->last_admin_seen_at) : null;
+            $seen = $lastVisit === null ? null : $day($lastVisit);
             $pausedLine = match (true) {
                 $pause === null => __('admin.psites.paused_alert'),
                 $pause->idleDays === null => __('admin.psites.paused_alert_since', ['date' => $day($pause->at)]),

@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Platform\Sites\Detail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Billing\Actions\ResumeIdleSite;
@@ -17,6 +18,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
@@ -339,7 +341,10 @@ it('names no number when the customer\'s plan allows no website', function (): v
     $admin->table('plan_features')->insert(['plan_id' => $admin->table('tenants')->where('id', 1)->value('plan_id'), 'feature_key' => 'sites.max', 'value' => '0']);
 
     Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))
-        ->assertSet('blocked', 'over_limit')->assertSet('max', null)->assertSee('đã đủ số website dùng thử');
+        ->assertSet('blocked', 'over_limit')->assertSet('max', null)
+        // the customer has no other website, and the sentence speaks of none
+        ->assertSee('Gói của khách này hiện không cho mở thêm website dùng thử, nên website này vẫn tạm dừng. Muốn mở lại, khách cần chọn gói trả phí cho website này.')
+        ->assertDontSee('website khác');
 });
 
 it('says it failed, keeps the reason, and opens the website on another try', function (): void {
@@ -359,6 +364,49 @@ it('says it failed, keeps the reason, and opens the website on another try', fun
     $dialog->call('submit')->assertSet('isOpen', false)->assertDispatched('bs-toast', text: 'Đã mở lại “Tiệm bánh An”.');
     expect(rpSite('status'))->toBe('active')->and(rpResumed())->toHaveCount(1);
 });
+
+it('keeps the website paused and says so when the reason cannot be put on record', function (): void {
+    rpPause();
+    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    // the audit store refuses the row (the service is final: swap the facade's object)
+    Audit::swap(new class
+    {
+        public function recordOrFail(): never
+        {
+            throw new RuntimeException('audit down');
+        }
+
+        /** @param  array<int, mixed>  $args */
+        public function __call(string $method, array $args): mixed
+        {
+            return null;
+        }
+    });
+
+    $dialog->call('submit')->assertSet('failure', 'failed')->assertSet('isOpen', true)->assertSet('reason', 'Khách gọi')->assertNotDispatched('bs-toast');
+
+    expect(rpSite('status'))->toBe('paused')->and(DB::transactionLevel())->toBe(0);
+});
+
+it('says the website is open when only what follows the opening failed', function (): void {
+    rpPause();
+    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    Event::listen(PublicSiteChanged::class, fn () => DB::afterCommit(fn () => throw new RuntimeException('queue down')));
+
+    $dialog->call('submit')->assertSet('isOpen', false)->assertSet('failure', '')
+        ->assertDispatched('bs-toast', text: 'Đã mở lại “Tiệm bánh An”.')->assertDispatched(ReopenDialog::CHANGED);
+
+    expect(rpSite('status'))->toBe('active')->and(rpResumed())->toHaveCount(1);
+});
+
+it('takes no reason made only of spaces, whatever their kind', function (string $spaces): void {
+    rpPause();
+    Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))
+        ->set('reason', $spaces)->call('submit')->assertSet('isOpen', true)->assertSet('tried', true);
+
+    expect(rpSite('status'))->toBe('paused')->and(rpResumed())->toBe([])
+        ->and(fn () => app(ResumeIdleSite::class)->reopenForStaff(1, rpStaff(), $spaces))->toThrow(InvalidArgumentException::class);
+})->with(['plain' => '   ', 'no-break' => "\u{00A0}\u{00A0}", 'zero width' => "\u{200B}", 'wide' => "\u{3000}"]);
 
 // ── a website that is not paused ──────────────────────────────────────────────────────────────
 
@@ -462,6 +510,35 @@ it('says on the website\'s page since when and why it is paused, as its pause re
         ->assertDontSeeHtml("\$dispatch('open-site-reopen'");
 });
 
+it('names no last visit when its idle days started again without one', function (string $case, bool $named): void {
+    rpPause();
+    $staff = rpStaff();
+    match ($case) {
+        'staff reopened it' => app(ResumeIdleSite::class)->reopenForStaff(1, $staff, 'Khách gọi'),
+        'its owner reopened it' => app(ResumeIdleSite::class)->attempt(1),
+        'it came onto the trial' => (function (): void {
+            rpSet(['status' => 'active', 'last_admin_seen_at' => now()]);
+            TenantHistory::query()->create(['tenant_id' => 1, 'kind' => TenantHistory::KIND_PLAN_CHANGED, 'reason' => 'x']);
+        })(),
+        'another customer changed plan' => (function (): void {
+            rpSet(['status' => 'active', 'last_admin_seen_at' => now()]);
+            TenantHistory::query()->create(['tenant_id' => rpSite('tenant_id', 2), 'kind' => TenantHistory::KIND_PLAN_CHANGED, 'reason' => 'x']);
+        })(),
+    };
+    expect(rpSite('status'))->toBe('active');
+    $this->travel(61)->days();
+    rpSet(['last_admin_seen_at' => now()], 2);
+    expect(app(PauseIdleTrialSites::class)->handle())->toBe(1);
+
+    $page = Livewire::actingAs($staff)->test(Detail::class, ['ulid' => rpSite('ulid')])->assertSee('vì 60 ngày không ai mở trang quản trị');
+    $named ? $page->assertSee('(lần cuối ') : $page->assertDontSee('lần cuối');
+})->with([
+    'staff reopened it' => ['staff reopened it', false],
+    'its owner reopened it' => ['its owner reopened it', true],
+    'it came onto the trial' => ['it came onto the trial', false],
+    'another customer changed plan' => ['another customer changed plan', true],
+]);
+
 it('names no quiet days when the website was paused for another reason, and no day when none is on record', function (bool $recorded): void {
     $this->travelTo('2026-12-01 03:00:00');
     $recorded
@@ -477,9 +554,9 @@ it('reads the list in as many queries with many paused websites as with one', fu
     rpPause();
     $staff = rpStaff();
     $count = function () use ($staff): int {
-        $this->actingAs($staff)->get(rpHost().'/sites?tab=paused')->assertOk()->assertSee('Tạm dừng');
+        $this->actingAs($staff)->get(rpHost().'/sites?status=paused')->assertOk()->assertSee('Tạm dừng');
 
-        return countQueries(fn () => $this->actingAs($staff)->get(rpHost().'/sites?tab=paused')->assertOk());
+        return countQueries(fn () => $this->actingAs($staff)->get(rpHost().'/sites?status=paused')->assertOk());
     };
     $one = $count();
     for ($i = 0; $i < 12; $i++) {

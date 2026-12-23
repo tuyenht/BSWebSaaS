@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Support;
 
+use App\Modules\Tenancy\Models\TenantHistory;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -29,6 +31,18 @@ final readonly class AdminVisits
         }
 
         DB::update('update sites set last_admin_seen_at = now() where id = ?', [$siteId]);
+    }
+
+    /**
+     * Whether the customer's plan, or one of its websites', changed between two moments: a change that puts a
+     * website on the free trial starts its idle days (ChangeCustomerPlan, SetSitePlan) without a visit.
+     */
+    public function planChangedBetween(int $tenantId, CarbonInterface $from, CarbonInterface $to): bool
+    {
+        return TenantHistory::query()
+            ->where('tenant_id', $tenantId)->where('kind', TenantHistory::KIND_PLAN_CHANGED)
+            ->whereBetween('created_at', array_map(static fn (CarbonInterface $at): string => $at->utc()->format('Y-m-d H:i:s.uP'), [$from, $to]))
+            ->exists();
     }
 
     public static function key(int $siteId): string

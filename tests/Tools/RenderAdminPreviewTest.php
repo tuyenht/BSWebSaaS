@@ -702,10 +702,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'ulid' => $siteUlid,
         'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
     ])->call('undoClear')->assertSet('toastTone', 'error');
-    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+    // a tested component's markup with its state put back, so it boots in the browser as it stands
+    $withState = function ($component): string {
         $snapshot = (fn () => $this->lastState->getSnapshot())->call($component);
         $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $component->html(), 1);
         expect($root)->toContain('wire:snapshot=');
+
+        return $root;
+    };
+    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+        $root = $withState($component);
         file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
     }
     // A paused free trial: its group of the list, its page (since when and why), and «Mở lại» open on that page:
@@ -719,7 +725,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $trialKeys = config('billing.trial_claim_keys');
     $trialSibling = 0;
     try {
-        foreach (['sites-paused' => '/sites?tab=paused', 'site-detail-paused' => '/sites/'.$siteUlid] as $name => $path) {
+        foreach (['sites-paused' => '/sites?status=paused', 'site-detail-paused' => '/sites/'.$siteUlid] as $name => $path) {
             $this->flushSession();
             $html = (string) $this->actingAs($top)->get($platform.$path)->assertOk()->assertSee(__('admin.psites.reopen'))->getContent();
             file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
@@ -729,10 +735,10 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $admin->table('tenants')->where('id', $siteWas->tenant_id)->update(['owner_user_id' => $top->id]);
         config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'short'], 'previous' => ['version' => 0, 'key' => '']]]);
         $opened = fn () => Livewire::actingAs($top)->test(ReopenDialog::class)->call('open', $siteUlid)->assertSet('isOpen', true);
-        $reopens = ['site-reopen' => $opened()->assertSet('failure', '')->html()];
-        $reopens['site-reopen-failed'] = $opened()->set('reason', 'Khách gọi nhờ mở lại để sửa tiếp')->call('submit')->assertSet('failure', 'failed')->html();
+        $reopens = ['site-reopen' => $withState($opened()->assertSet('failure', ''))];
+        $reopens['site-reopen-failed'] = $withState($opened()->set('reason', 'Khách gọi nhờ mở lại để sửa tiếp')->call('submit')->assertSet('failure', 'failed'));
         $trialSibling = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $siteWas->tenant_id, 'plan_id' => $freePlan, 'name' => 'Website dùng thử khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
-        $reopens['site-reopen-blocked'] = $opened()->assertSet('blocked', 'over_limit')->html();
+        $reopens['site-reopen-blocked'] = $withState($opened()->assertSet('blocked', 'over_limit'));
         foreach ($reopens as $name => $open) {
             file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $pausedHtml));
         }
