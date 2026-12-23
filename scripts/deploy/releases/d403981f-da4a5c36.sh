@@ -17,8 +17,9 @@
 #   each slide, and so does saving a slider in the new editor. Code before this release reads the band's only, so its
 #   sliders would show no buttons; the command has no reverse. The engine offers no switch that refuses its "rollback"
 #   word, and its plan always prints it: this file warns in the plan and before every later step (release_guard), in
-#   the one-off, at the end of step 8 and after a rollback (release_rollback). The one-off is the last of step 7, so
-#   that a stop before it leaves the way back open unless someone saved a slider since the reload.
+#   the one-off, at the end of step 8 and after a rollback (release_rollback, which also names the way forward again
+#   and lets step 7 repeat what the old code left behind). The one-off is the last of step 7, so that a stop before it
+#   leaves the way back open unless someone saved a slider since the reload.
 #
 # Migrations (each file's name in MIG_OK says what it does), run by name order; prod's newest is 2139, above the 2070s
 #   and 2138: the engine allows that (deploy.sh, s7). PgBouncer restarts after each file that adds a column or a table;
@@ -37,7 +38,8 @@
 #   is new and empty here and the consent records are few or none (step 0 prints how many): no hour is imposed.
 # Do not run near 03:15–03:35 VN (the nightly re-counts).
 # Dropped from release 69's file: everything proved by its smoke that this range does not touch (legal documents, the
-#   bot-check rule, plan values, counters fill, billing commands, quick search, sign-up hand-off, page kinds).
+#   bot-check rule, plan values, counters fill, billing commands, sign-up hand-off, page kinds). Quick search did
+#   change here (what each group answers, the results page): its two addresses are asked again as a guest.
 # shellcheck shell=bash disable=SC2034
 OLD=d403981fcaba50e6e550325c9766ef36a0d3ca4b
 TARGET=da4a5c36e7b1f950f9e10cc359865f3500acdbe3
@@ -105,7 +107,7 @@ REL_PRESENT_SQL="select coalesce(string_agg(x, ',' order by x), 'none') from (
 # references | the trigger's UPDATE runs as the writer (app_user) and no row security hides a customer from it
 REL_NEEDS_SQL="select (select count(*) from pg_collation where collname = 'vi-VN-x-icu' and collnamespace = 'pg_catalog'::regnamespace) || '|' || (select count(*) from pg_index x where x.indrelid = 'public.media'::regclass and x.indisunique and x.indisvalid and x.indpred is null and pg_get_indexdef(x.indexrelid) like '%(site_id, id)') || '|' || has_table_privilege('app_user', 'public.tenants', 'UPDATE')::int || (select relrowsecurity::int from pg_class where oid = 'public.tenants'::regclass)"
 # a policy as the catalog prints it: name | command (* = ALL) | permissive | USING | WITH CHECK
-rel_policy() { q "select coalesce((select string_agg(p.polname || '|' || p.polcmd::text || '|' || p.polpermissive::text || '|' || pg_get_expr(p.polqual, p.polrelid) || '|' || pg_get_expr(p.polwithcheck, p.polrelid), ',' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.$1')), 'none')"; }
+rel_policy_sql() { printf '%s' "select coalesce((select string_agg(p.polname || '|' || p.polcmd::text || '|' || p.polpermissive::text || '|' || pg_get_expr(p.polqual, p.polrelid) || '|' || pg_get_expr(p.polwithcheck, p.polrelid), ',' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.$1')), 'none')"; }
 REL_POLICY_EXPR="(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)"
 REL_TABLES=(consent_choice_daily import_items import_runs lead_spam_seen)
 REL_TABLES_IN="'consent_choice_daily', 'import_items', 'import_runs', 'lead_spam_seen'"
@@ -127,7 +129,7 @@ REL_COLUMNS_SQL="select coalesce(string_agg(c.relname || '.' || a.attname || '='
 REL_COLUMNS_WANT="consent_notices.published_by=bigint|null|- form_submissions.is_held=boolean|notnull|false tenants.live_site_count=integer|notnull|0"
 # app_user on consent_notices: INSERT of published_by | INSERT of id | UPDATE of published_by
 REL_PUBLISHED_BY_SQL="select has_column_privilege('app_user', 'public.consent_notices', 'published_by', 'INSERT')::int || '|' || has_column_privilege('app_user', 'public.consent_notices', 'id', 'INSERT')::int || '|' || has_column_privilege('app_user', 'public.consent_notices', 'published_by', 'UPDATE')::int"
-rel_index() { q "select coalesce((select pg_get_indexdef(x.indexrelid) || '|' || case when x.indisvalid and x.indisready then 'valid' else 'INVALID' end from pg_index x where x.indexrelid = to_regclass('public.$1')), 'none')"; }
+rel_index_sql() { printf '%s' "select coalesce((select pg_get_indexdef(x.indexrelid) || '|' || case when x.indisvalid and x.indisready then 'valid' else 'INVALID' end from pg_index x where x.indexrelid = to_regclass('public.$1')), 'none')"; }
 REL_TRIGGER_SQL="select coalesce((select t.tgenabled::text || '|' || pg_get_triggerdef(t.oid) || '|' || p.prosecdef::int || '|' || coalesce(array_to_string(p.proconfig, ';'), '-') from pg_trigger t join pg_proc p on p.oid = t.tgfoid where t.tgrelid = 'public.sites'::regclass and t.tgname = 'sites_live_site_count'), 'none')"
 REL_TRIGGER_WANT="O|CREATE TRIGGER sites_live_site_count AFTER INSERT OR DELETE OR UPDATE OF tenant_id, deleted_at ON public.sites FOR EACH ROW EXECUTE FUNCTION sites_count_live_per_tenant()|0|search_path=pg_catalog, pg_temp"
 # customers whose stored count differs from their websites out of the trash
@@ -140,14 +142,27 @@ REL_PRIMARY_SQL="select coalesce((select case when is_primary then 'primary' els
 REL_SITE_SQL="select coalesce((select site_id::text from domains where hostname = '${HOST}'), 'none')"
 
 # ----------------------------------------------------------------------------------------------------- helpers
-rel_body() { docker exec "${PREFIX}app" curl -s -m 10 -H "Host: $1" "http://localhost:80$2"; }   # through the app, no edge
+# A value that comes from a function that can stop is always assigned first: inside another command's argument the stop
+# would end the "$(…)" only, and the run would go on with an empty value.
+rel_is() { # rel_is <label> <sql> <wanted>
+    local got
+    got=$(q "$2") || die "$1: không đọc được cơ sở dữ liệu"
+    expect "$1" "$got" "$3"
+}
+rel_get() { # rel_get <host> <path>: the body as the app serves it (no edge); anything but a 200 stops
+    local s
+    s=$(docker exec "${PREFIX}app" curl -s -m 10 -w '\n%{http_code}' -H "Host: $1" "http://localhost:80$2") || die "không gọi được $1$2"
+    [ "${s##*$'\n'}" = 200 ] || die "$1$2 trả ${s##*$'\n'}, cần 200"
+    printf '%s\n' "${s%$'\n'*}"
+}
 rel_same() { # rel_same <label> <now> <step 0>: a difference is said, not a stop (the owner may edit during the run)
     if [ "$2" = "$3" ]; then printf 'OK   %s\n' "$1: không đổi"; else printf 'LƯU Ý %s: khác trước khi lên. Anh hoặc ai đó vừa sửa thì đúng; nếu không, nhắn AI xem.\n' "$1"; fi
 }
-rel_robots() { local s; s=$(page /robots.txt) || die "không gọi được /robots.txt của ${HOST}"; sha256sum <<<"$s" | cut -c1-64; }
-rel_noindex() { local s; s=$(page /) || die "không gọi được trang chủ ${HOST}"; { grep -oF 'content="noindex' <<<"$s" || true; } | grep -c . || true; }
+rel_robots() { local s; s=$(rel_get "$HOST" /robots.txt) || die "không đọc được /robots.txt của ${HOST}"; sha256sum <<<"$s" | cut -c1-64; }
+rel_noindex() { local s; s=$(rel_get "$HOST" /) || die "không đọc được trang chủ ${HOST}"; { grep -oF 'content="noindex' <<<"$s" || true; } | grep -c . || true; }
 rel_slider() { # the home page's sliders as a visitor gets them: "<buttons>|<sha256 of the sections>"
-    local s; s=$(page /) || die "không gọi được trang chủ ${HOST}"
+    local s
+    s=$(rel_get "$HOST" /) || die "không đọc được trang chủ ${HOST}"
     s=$(sed -n '/<section class="sf-slider"/,/<\/section>/p' <<<"$s")
     printf '%s|%s\n' "$({ grep -oE '<a class="sf-slide__cta[ "]' <<<"$s" || true; } | grep -c . || true)" "$(sha256sum <<<"$s" | cut -c1-64)"
 }
@@ -165,30 +180,30 @@ rel_route_mw() { # method and address (without the host), then one middleware a 
     out=$(art route:list --name="$1" --json 2>&1) || { echo "route:list lỗi"; return 0; }
     jq -r --arg n "$1" '.[] | select(.name == $n) | .method + " " + .uri, .middleware[]' <<<"$out" 2>&1 || true
 }
-rel_absent() { expect "chưa có bảng, cột, chỉ mục, trigger nào của bản này" "$(q "$REL_PRESENT_SQL")" "none"; }
+rel_absent() { rel_is "chưa có bảng, cột, chỉ mục, trigger nào của bản này" "$REL_PRESENT_SQL" "none"; }
 rel_domains() {
     local n
-    expect "${HOST}: tên miền chính, HTTPS đang bật, đã xác minh, không hỏng" "$(q "$REL_PRIMARY_SQL")" "primary|active|verified|ok"
+    rel_is "${HOST}: tên miền chính, HTTPS đang bật, đã xác minh, không hỏng" "$REL_PRIMARY_SQL" "primary|active|verified|ok"
     n=$(curl -s -m 15 -o /dev/null -w '%{http_code} %{redirect_url}' "https://${REL_OLD_HOST}/lien-he" || true)
     expect "https://${REL_OLD_HOST}/lien-he chuyển sang ${HOST}" "$n" "301 https://${HOST}/lien-he"
 }
 rel_facts() { # what the eight files leave (step 4, and again in the smoke)
     local t
-    expect "bốn bảng mới: bật và ép RLS | app_user đọc, thêm, sửa, xoá | PUBLIC không đọc" "$(q "$REL_TABLES_SQL")" "$REL_TABLES_WANT"
+    rel_is "bốn bảng mới: bật và ép RLS | app_user đọc, thêm, sửa, xoá | PUBLIC không đọc" "$REL_TABLES_SQL" "$REL_TABLES_WANT"
     for t in "${REL_TABLES[@]}"; do
-        expect "policy của $t (một policy, FOR ALL, theo app.current_site_id)" "$(rel_policy "$t")" "${t}_site_isolation|*|true|${REL_POLICY_EXPR}|${REL_POLICY_EXPR}"
+        rel_is "policy của $t (một policy, FOR ALL, theo app.current_site_id)" "$(rel_policy_sql "$t")" "${t}_site_isolation|*|true|${REL_POLICY_EXPR}|${REL_POLICY_EXPR}"
     done
-    expect "app_user không TRUNCATE được consent_choice_daily" "$(q "select has_table_privilege('app_user', 'public.consent_choice_daily', 'TRUNCATE')::int")" "0"
-    expect "chỉ mục của bốn bảng mới (đủ, hợp lệ)" "$(q "$REL_INDEXES_SQL")" "$REL_INDEXES_WANT"
-    expect "khoá ngoại mới (đủ, đã VALIDATE)" "$(q "$REL_FKS_SQL")" "$REL_FKS_WANT"
-    expect "CHECK mới theo bảng (số CHECK/số chưa VALIDATE)" "$(q "$REL_CHECKS_SQL")" "$REL_CHECKS_WANT"
-    expect "ba cột mới của bảng cũ" "$(q "$REL_COLUMNS_SQL")" "$REL_COLUMNS_WANT"
-    expect "app_user trên consent_notices: thêm published_by | thêm id | sửa published_by" "$(q "$REL_PUBLISHED_BY_SQL")" "1|0|0"
-    expect "chỉ mục tên khách hàng" "$(rel_index tenants_name_vi_order_index)" 'CREATE INDEX tenants_name_vi_order_index ON public.tenants USING btree (name COLLATE "vi-VN-x-icu", id)|valid'
-    expect "chỉ mục tên website" "$(rel_index sites_name_vi_order_index)" 'CREATE INDEX sites_name_vi_order_index ON public.sites USING btree (name COLLATE "vi-VN-x-icu", id) WHERE (deleted_at IS NULL)|valid'
-    expect "chỉ mục số website của khách hàng" "$(rel_index tenants_live_site_count_order_index)" 'CREATE INDEX tenants_live_site_count_order_index ON public.tenants USING btree (live_site_count DESC, name COLLATE "vi-VN-x-icu", id) WHERE (deleted_at IS NULL)|valid'
-    expect "trigger đếm website: đang bật, đúng định nghĩa, chạy bằng quyền người ghi" "$(q "$REL_TRIGGER_SQL")" "$REL_TRIGGER_WANT"
-    expect "khách hàng có live_site_count khác số website thật" "$(q "$REL_DRIFT_SQL")" "0"
+    rel_is "app_user không TRUNCATE được consent_choice_daily" "select has_table_privilege('app_user', 'public.consent_choice_daily', 'TRUNCATE')::int" "0"
+    rel_is "chỉ mục của bốn bảng mới (đủ, hợp lệ)" "$REL_INDEXES_SQL" "$REL_INDEXES_WANT"
+    rel_is "khoá ngoại mới (đủ, đã VALIDATE)" "$REL_FKS_SQL" "$REL_FKS_WANT"
+    rel_is "CHECK mới theo bảng (số CHECK/số chưa VALIDATE)" "$REL_CHECKS_SQL" "$REL_CHECKS_WANT"
+    rel_is "ba cột mới của bảng cũ" "$REL_COLUMNS_SQL" "$REL_COLUMNS_WANT"
+    rel_is "app_user trên consent_notices: thêm published_by | thêm id | sửa published_by" "$REL_PUBLISHED_BY_SQL" "1|0|0"
+    rel_is "chỉ mục tên khách hàng" "$(rel_index_sql tenants_name_vi_order_index)" 'CREATE INDEX tenants_name_vi_order_index ON public.tenants USING btree (name COLLATE "vi-VN-x-icu", id)|valid'
+    rel_is "chỉ mục tên website" "$(rel_index_sql sites_name_vi_order_index)" 'CREATE INDEX sites_name_vi_order_index ON public.sites USING btree (name COLLATE "vi-VN-x-icu", id) WHERE (deleted_at IS NULL)|valid'
+    rel_is "chỉ mục số website của khách hàng" "$(rel_index_sql tenants_live_site_count_order_index)" 'CREATE INDEX tenants_live_site_count_order_index ON public.tenants USING btree (live_site_count DESC, name COLLATE "vi-VN-x-icu", id) WHERE (deleted_at IS NULL)|valid'
+    rel_is "trigger đếm website: đang bật, đúng định nghĩa, chạy bằng quyền người ghi" "$REL_TRIGGER_SQL" "$REL_TRIGGER_WANT"
+    rel_is "khách hàng có live_site_count khác số website thật" "$REL_DRIFT_SQL" "0"
 }
 
 # -------------------------------------------------------------------------------- one-offs (step 7, new code serving)
@@ -215,7 +230,8 @@ oneoff_consent_choices() { # fills the daily tally from the consent records; wit
             for i in 1 2 3; do
                 out=$(art consent:reconcile-choices 2>&1) || die "consent:reconcile-choices lỗi: $(tail -2 <<<"$out")"
                 note "lần $i: $(tail -1 <<<"$out")"
-                [ "$(oneoff_consent_choices preview | tail -n 1)" != 0 ] || break
+                n=$(oneoff_consent_choices preview) || die "không xem lại được bảng đếm lượt chọn cookie"
+                [ "$n" != 0 ] || break
             done ;;
         verify) note "bảng đếm lượt chọn cookie khớp với các lượt đã lưu" ;;
     esac
@@ -246,46 +262,55 @@ oneoff_slider_buttons() {
 }
 
 # ------------------------------------------------------------------------------------------------------- hooks
-release_guard() { # never stops anything: a line in the plan, then a reminder before every step once the slider one-off began to write
+release_guard() { # a line in the plan; then, before every step, the mark step 4 reads and a reminder once the slider one-off began to write
     if [ "$MODE" = plan ]; then note "!! Từ lúc bước 7 chạy slider_buttons: KHÔNG dùng \"rollback\" của bản này nữa, dù dòng cuối kế hoạch có nhắc; có lỗi thì sửa bằng bản mới"; return 0; fi
+    # Step 5 puts the new code on disk: from there a worker that restarts and the scheduler run it, before step 7
+    # reloads. The engine's own t7 comes later, and a rollback that stops in its build never writes it.
+    [ "$CUR" -lt 5 ] || date '+%F %T' > "$STATE/new-code"
     [ -s "$STATE/slider-moved" ] || return 0
     printf 'LƯU Ý %s\n' "$REL_FORWARD"
 }
 
 release_before() { # read-only, step 0, old code serving
+    local n
     # a resume from step 0 after the migrations finds them there: step 3 passed on their absence
     if [ -s "$STATE/s3-ok" ]; then note "bỏ qua kiểm «chưa có»: bước 3 đã qua lúc $(cat "$STATE/s3-ok")"; else rel_absent; fi
-    expect "có bộ sắp chữ tiếng Việt | khoá (site_id, id) của media | app_user sửa được tenants, tenants không RLS" "$(q "$REL_NEEDS_SQL")" "1|1|10"
-    expect "policy của entries in ra đúng chữ bước 4 chờ ở bốn bảng mới" "$(rel_policy entries)" "entries_site_isolation|*|true|${REL_POLICY_EXPR}|${REL_POLICY_EXPR}"
-    expect "Horizon đang chạy (horizon:status) trước khi lên" "$(rel_horizon_running)" "1"
+    rel_is "có bộ sắp chữ tiếng Việt | khoá (site_id, id) của media | app_user sửa được tenants, tenants không RLS" "$REL_NEEDS_SQL" "1|1|10"
+    rel_is "policy của entries in ra đúng chữ bước 4 chờ ở bốn bảng mới" "$(rel_policy_sql entries)" "entries_site_isolation|*|true|${REL_POLICY_EXPR}|${REL_POLICY_EXPR}"
+    n=$(rel_horizon_running)
+    expect "Horizon đang chạy (horizon:status) trước khi lên" "$n" "1"
     rel_domains
     rel_robots > "$STATE/robots-before"
     rel_noindex > "$STATE/noindex-before"
-    note "lượt chọn cookie đã lưu (một lần chạy consent_choices đếm lại): $(q "$REL_CONSENT_ROWS_SQL")"
+    n=$(q "$REL_CONSENT_ROWS_SQL") || die "không đếm được lượt chọn cookie đã lưu"
+    note "lượt chọn cookie đã lưu (một lần chạy consent_choices đếm lại): $n"
 }
 
 release_check() { rel_absent; }   # step 3, after the dump, before migrate
 
 release_schema() { # step 4, right after the migrations (old code serving)
     rel_facts
-    expect "dòng nào trong bảng mới, liên hệ bị giữ lại, thông báo cookie ghi tên người đăng (code cũ không ghi)" "$(q "$REL_ROWS_SQL")" "0"
+    # after a rollback this step meets rows the new code wrote: they stay, and the old code does not read them
+    if [ -s "$STATE/new-code" ]; then note "bỏ qua kiểm «code cũ không ghi»: code mới đã lên đĩa lúc $(cat "$STATE/new-code")"
+    else rel_is "dòng nào trong bảng mới, liên hệ bị giữ lại, thông báo cookie ghi tên người đăng (code cũ không ghi)" "$REL_ROWS_SQL" "0"; fi
 }
 
 release_smoke() {
-    local n out p s site
+    local h l n out p r s site u
     need_state robots-before 0
     need_state noindex-before 0
     rel_facts
     # the new tables and column read as the app reads them: one fresh process as app_user through PgBouncer, in
     # ${HOST}'s website context, READ ONLY and rolled back
-    site=$(q "$REL_SITE_SQL")
+    site=$(q "$REL_SITE_SQL") || die "không đọc được website của ${HOST}"
     [[ "$site" =~ ^[1-9][0-9]*$ ]] || die "không đọc được website của ${HOST}: '$site'"
     out=$(art tinker --execute='use App\Modules\Tenancy\Context\Tenancy as T; use Illuminate\Support\Facades\DB; DB::beginTransaction(); try { DB::statement("set transaction read only"); echo "ok ", app(T::class)->enter('"$site"', fn () => implode(" ", [DB::table("import_runs")->count(), DB::table("import_items")->count(), DB::table("consent_choice_daily")->count(), DB::table("lead_spam_seen")->count(), DB::table("form_submissions")->where("is_held", true)->count(), DB::table("tenants")->sum("live_site_count")])); } finally { DB::rollBack(); }' 2>&1 || true)
     note "tinker (đợt nhập, mục nhập, ngày đếm cookie, lần xem Thư rác, liên hệ bị giữ, tổng website): $(tail -3 <<<"$out" | tr '\n' ' ')"
     expect "app đọc được bảng và cột mới (app_user, trong website ${HOST}, chỉ đọc)" "$(tail -1 <<<"$out" | grep -cE '^ok( [0-9]+){6} *$' || true)" "1"
     out=$(docker exec "${PREFIX}scheduler" php artisan schedule:list 2>&1) || die "schedule:list lỗi: $(tail -2 <<<"$out")"
     expect "lịch có customers:reconcile-site-counts lúc 20:35 UTC" "$(grep -cE '^ *35 +20 +\* +\* +\* .*artisan customers:reconcile-site-counts' <<<"$out" || true)" "1"
-    expect "Horizon đang chạy sau khi khởi động lại" "$(rel_horizon_running)" "1"
+    n=$(rel_horizon_running)
+    expect "Horizon đang chạy sau khi khởi động lại" "$n" "1"
     expect "container horizon nạp được việc báo công cụ tìm kiếm (AnnounceSitePages)" "$(docker exec "${PREFIX}horizon" php -r 'require "/app/vendor/autoload.php"; echo class_exists("App\\Modules\\Storefront\\IndexNow\\AnnounceSitePages") ? 1 : 0;' 2>&1 || true)" "1"
 
     rel_domains
@@ -293,24 +318,41 @@ release_smoke() {
     expect "https://${HOST}/admin/login" "$n" "200"
     n=$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://${REL_CONSOLE}/login" || true)
     expect "https://${REL_CONSOLE}/login" "$n" "200"
-    expect "${HOST}/ không gửi X-Robots-Tag" "$(curl -sI -m 15 "https://${HOST}/" | grep -ciE '^x-robots-tag:' || true)" "0"
-    rel_same "robots.txt của ${HOST}" "$(rel_robots)" "$(cat "$STATE/robots-before")"
-    rel_same "số thẻ noindex của trang chủ ${HOST}" "$(rel_noindex)" "$(cat "$STATE/noindex-before")"
+    out=$(curl -sI -m 15 -w '\nstatus=%{http_code}\n' "https://${HOST}/") || die "không gọi được https://${HOST}/"
+    expect "https://${HOST}/ (chỉ hỏi phần đầu trả lời)" "$(sed -n 's/^status=//p' <<<"$out")" "200"
+    expect "${HOST}/ không gửi X-Robots-Tag" "$(grep -ciE '^x-robots-tag:' <<<"$out" || true)" "0"
+    s=$(rel_robots) || die "không so được robots.txt của ${HOST}"
+    rel_same "robots.txt của ${HOST}" "$s" "$(cat "$STATE/robots-before")"
+    s=$(rel_noindex) || die "không đếm được thẻ noindex của trang chủ ${HOST}"
+    rel_same "số thẻ noindex của trang chủ ${HOST}" "$s" "$(cat "$STATE/noindex-before")"
 
     # new addresses, the same answer whatever the data: the session's state for a guest, the website's own IndexNow
     # key (public by design, not printed), and two routes behind their sign-in and right
     for p in "$HOST /admin/session/state" "$REL_CONSOLE /session/state"; do
-        s=$(rel_body "${p% *}" "${p#* }") || die "không gọi được $p"
+        s=$(rel_get "${p% *}" "${p#* }") || die "không đọc được $p"
         expect "$p trả lời khách chưa đăng nhập" "$s" '{"signedIn":false,"token":null}'
     done
     out=$(art tinker --execute='echo "key=", App\Modules\Storefront\IndexNow\IndexNowKey::of('"$site"'), "\n";' 2>&1 || true)
     s=$(sed -nE 's/^key=([0-9a-f]{32}) *$/\1/p' <<<"$out")
     [ -n "$s" ] || die "không tính được mã IndexNow của ${HOST}: $(tail -2 <<<"$out")"
-    expect "địa chỉ mã IndexNow của ${HOST} trả đúng mã của website" "$([ "$(page "/$s.txt")" = "$s" ] && echo 1 || echo 0)" "1"
+    out=$(page "/$s.txt") || die "không gọi được địa chỉ mã IndexNow của ${HOST}"
+    expect "địa chỉ mã IndexNow của ${HOST} trả đúng mã của website" "$([ "$out" = "$s" ] && echo 1 || echo 0)" "1"
     s=$(rel_route_mw admin.settings.integrations.consent-preview)
     expect "đường xem trước thông báo cookie: cần đăng nhập, cần quyền settings.manage" "$(head -1 <<<"$s")|$(grep -cxE 'Illuminate.Auth.Middleware.(Authenticate|Authorize:settings\.manage)' <<<"$s" || true)" "GET|HEAD admin/settings/integrations/consent-preview|2"
     s=$(rel_route_mw platform.audit.export)
     expect "đường tải nhật ký: cần đăng nhập, chỉ người điều hành" "$(head -1 <<<"$s")|$(grep -cxE 'Illuminate.Auth.Middleware.Authenticate|App.Modules.Rbac.Http.Middleware.EnsurePlatformAccess' <<<"$s" || true)" "GET|HEAD audit/export|2"
+    # quick search, the admin's and the console's: a guest (no session) is sent to that host's sign-in page
+    # (redirectGuestsTo; shouldRenderJsonWhen covers api/* only), never answered with JSON
+    for p in "$HOST admin.search.quick admin/search/quick admin/login" "$REL_CONSOLE platform.search.quick search/quick login"; do
+        read -r h r u l <<<"$p"
+        s=$(rel_route_mw "$r")
+        expect "đường tìm nhanh $h/$u: cần đăng nhập" "$(head -1 <<<"$s")|$(grep -cxE 'Illuminate.Auth.Middleware.Authenticate' <<<"$s" || true)" "GET|HEAD $u|1"
+        n=$(curl -s -m 15 -H 'Accept: application/json' -w '\n%{http_code} %{redirect_url}' "https://$h/$u?q=ab") || die "không gọi được https://$h/$u"
+        n=${n##*$'\n'}   # the line curl adds after the body
+        expect "khách gọi tìm nhanh $h/$u (không phiên) nhận chuyển hướng, không có JSON" "${n%% *}" "302"
+        n=${n#* }
+        expect "khách gọi tìm nhanh $h/$u được chuyển sang trang đăng nhập" "${n#http*://}" "$h/$l"
+    done
     # the consent choice route now also counts the choice: a body of the wrong shape is refused, nothing stored
     n=$(docker exec "${PREFIX}app" curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Host: $HOST" -H 'Content-Type: text/plain' --data-binary '{}' "http://localhost:80/_consent")
     expect "POST /_consent với thân rỗng (không ghi gì)" "$n" "422"
@@ -318,22 +360,33 @@ release_smoke() {
     note "bản đồ chờ khách bấm trên /lien-he (chỉ báo): $({ grep -oF 'data-sf-map ' <<<"$s" || true; } | grep -c . || true)"
 
     out=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
+    RESUME=7   # a line already logged stays counted at 8: step 7 reads the log from its own moment
     expect "lỗi SQL về bảng, cột mới trong nhật ký app từ lúc nạp lại" "$(grep -acE 'SQLSTATE.*(live_site_count|is_held|published_by|lead_spam_seen|consent_choice_daily|import_runs|import_items)' <<<"$out" || true)" "0"
+    RESUME=
     note "chưa kiểm (cần phiên quản trị hay trình duyệt): nút riêng từng ảnh trong trình dựng, sửa lời thông báo cookie, «Bị giữ lại», «Chụp ảnh», bản đồ khi bấm, gợi ý tiêu đề Google"
     echo "     $REL_FORWARD"
     out=$(art config:show services.indexnow.enabled 2>&1) || die "config:show lỗi: $(tail -2 <<<"$out")"
-    if [ "$(grep -cE 'services\.indexnow\.enabled[ .]+true' <<<"$out" || true)" = 1 ]; then
-        echo "     Từ bây giờ, mỗi khi một website có tên miền riêng đang chạy đổi nội dung công khai, hệ thống tự báo cho công cụ tìm kiếm qua api.indexnow.org (lần đầu báo mọi trang trong sơ đồ trang); muốn tắt: đặt INDEXNOW_ENABLED=false trong .env của prod rồi nhắn AI nạp lại cấu hình."
-    else
-        echo "     Báo công cụ tìm kiếm qua api.indexnow.org đang TẮT trên prod (INDEXNOW_ENABLED=false trong .env)."
-    fi
+    s=$(sed -nE 's/^ *services\.indexnow\.enabled[ .]+(true|false) *$/\1/p' <<<"$out")
+    case "$s" in
+        true) echo "     Từ bây giờ, khi một website đổi nội dung công khai, khoảng 10 phút sau hệ thống tự báo cho Bing, Yandex và vài công cụ tìm kiếm khác (không có Google). Chỉ báo cho website đang chạy bằng tên miền riêng, đã bật HTTPS và cho phép công cụ tìm kiếm; lần đầu báo mọi trang trong sơ đồ trang. Muốn tắt: đặt INDEXNOW_ENABLED=false trong .env của prod rồi nhắn AI nạp lại cấu hình." ;;
+        false) echo "     Việc tự báo cho Bing, Yandex và vài công cụ tìm kiếm khác đang TẮT trên prod (INDEXNOW_ENABLED trong .env)." ;;
+        *) die "config:show không cho biết việc báo công cụ tìm kiếm đang bật hay tắt: $(tail -2 <<<"$out")" ;;
+    esac
 }
 
-release_rollback() { # printed after the engine has put the old code back
+release_rollback() { # after the engine has put the old code back: what the next step 7 repeats, then the words to go forward
+    local forward='"dump", rồi với "5"'
+    # The old code stores cookie choices without the daily count, and its editor writes a slider's buttons on the band
+    # again: these two one-offs must run again, and the home page's sliders are noted again before the second.
+    # site_counts does not: the trigger counts whichever code writes. slider-moved stays: the moved buttons are still
+    # on their slides, and it drives the warnings.
+    rm -f "$STATE/oneoff-consent_choices" "$STATE/oneoff-slider_buttons" "$STATE/slider-before"
+    [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     if [ -s "$STATE/slider-moved" ]; then
         printf '!!!!! Nút của băng chuyển ảnh đã chuyển vào từng ảnh: trên code cũ, băng chuyển ảnh đang KHÔNG hiện nút.\n'
-        printf '!!!!! Lên lại sớm: chạy dòng tmux với "dump", rồi với "5"; hoặc nhắn AI làm bản sửa. Lên xong AI chạy lại cms:slider-slide-buttons --dry-run.\n'
+        printf '!!!!! Lên lại sớm: chạy dòng tmux với %s; hoặc nhắn AI làm bản sửa.\n' "$forward"
     else
         note "băng chuyển ảnh nào được lưu bằng trình dựng mới từ lúc nạp lại bản mới thì không hiện nút trên code cũ: mở các trang có băng chuyển ảnh xem lại, nhắn AI nếu thiếu"
+        note "Lên lại: chạy dòng tmux với $forward"
     fi
 }
