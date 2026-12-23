@@ -104,6 +104,16 @@ final readonly class BranchMap
      */
     public static function callLink(): ?string
     {
+        return self::callLine()['href'] ?? null;
+    }
+
+    /**
+     * The same number with the words it is written in, for a sentence that shows it.
+     *
+     * @return array{label: string, href: string}|null
+     */
+    public static function callLine(): ?array
+    {
         $brand = request()->attributes->get('sf_brand');
         if (! is_array($brand)) {
             return null;
@@ -111,7 +121,7 @@ final readonly class BranchMap
         foreach (['hotline', 'phone'] as $field) {
             $value = trim(Cast::string($brand[$field] ?? null));
             if ($value !== '' && ($href = ButtonLink::tel($value)) !== null) {
-                return $href;
+                return ['label' => $value, 'href' => $href];
             }
         }
 
