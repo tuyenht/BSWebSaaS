@@ -1,5 +1,6 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Plans\Edit;
+    use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
     use App\Modules\Admin\Support\Plans\PlanFeatureText;
     use App\Modules\Tenancy\Registry\FeatureRegistry;
     use Illuminate\Support\Js;
@@ -133,6 +134,9 @@
                             @if (isset($numErrors[$key]))
                                 <p id="{{ $fid }}-e" class="{{ $err }} min-[720px]:col-span-2"><x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ $numErrors[$key] }}</p>
                             @endif
+                            @if (isset($impact[$key]))
+                                <x-bs-admin::alert color="warning" icon="ri-error-warning" role="status" class="min-w-0 min-[720px]:col-span-2"><span class="[overflow-wrap:anywhere]">{{ $impact[$key] }}</span></x-bs-admin::alert>
+                            @endif
                         </div>
                     @endforeach
                 </section>
@@ -161,13 +165,21 @@
                 </section>
                 <section class="{{ $card }}" aria-labelledby="plan-price-h">
                     <div class="border-b border-border px-4 py-3"><h2 id="plan-price-h" class="{{ $h3 }}">{{ __('admin.plans_price_title') }}</h2></div>
-                    <div class="flex flex-col gap-1.5 p-4">
-                        <label for="plan-price" class="{{ $label }}">{{ __('admin.plans_price_label') }}</label>
-                        <div class="flex items-center gap-2">
-                            <input id="plan-price" type="text" class="field {{ $input }} cursor-not-allowed bg-surface-muted" value="{{ __('admin.plans_price_off') }}" disabled aria-describedby="plan-price-h2">
-                            <span class="text-body text-text-muted">₫</span>
-                        </div>
-                        <p id="plan-price-h2" class="{{ $sub }}">{{ __('admin.plans_price_hint') }}</p>
+                    <div class="flex flex-col items-start gap-2.5 p-4">
+                        @if ($price['state'] === 'priced')
+                            <div class="[overflow-wrap:anywhere]"><b class="text-body font-semibold text-text-strong">{{ PricingIndex::money($price['price']) }}</b> <span class="{{ $sub }}">{{ __('admin.plans_price_month') }}</span></div>
+                            {{-- a price with no yearly figure is sold by the month only --}}
+                            @if ($price['yearly'] !== null)
+                                <p class="{{ $sub }}">{{ __('admin.plans_price_year', ['price' => PricingIndex::money($price['price'] * $price['yearly']), 'm' => $price['yearly']]) }}</p>
+                            @endif
+                        @else
+                            <p class="{{ $sub }}">{{ __('admin.plans_price_'.$price['state']) }}</p>
+                        @endif
+                        @if ($canPricing)
+                            <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('platform.pricing.index', ['tab' => 'prices'])">
+                                <x-bs-admin::icon name="ri-price-tag-3" :class="$glyph" /><span>{{ __('admin.plans_price_go_'.$price['state']) }}</span>
+                            </x-bs-admin::button>
+                        @endif
                     </div>
                 </section>
             </div>
