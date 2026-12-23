@@ -236,13 +236,14 @@ it('shows the banner, never a thank-you, when the connection drops inside the sa
     Bus::fake([SendLeadWebhook::class, SendLeadConversion::class]);
     Event::listen(LeadReceived::class, fn () => DB::select('select 1 as confirmation'));
     $drop = lsfDropOn(fn (string $sql): bool => str_contains($sql, $query));
+    RateLimiter::increment('lead-site:1', 3600, 10);   // what other leads of the hour used stays counted
 
     if ($extra === ['file']) {
         $extra = ['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")]];
     }
     lsfSend($extra)->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
 
-    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(0)
+    expect($drop->done)->toBeTrue()->and(lsfLeads())->toBe(0)->and(lsfCount('lead-site:1'))->toBe(10)
         ->and(Storage::disk('leads')->allFiles())->toBe([]);
     Bus::assertNothingDispatched();
 

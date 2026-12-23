@@ -53,8 +53,9 @@ use Throwable;
  * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
  * its own savepoint, is reported and falls back (no conversion, the ordinary thank-you card). A database
  * connection that drops during such a read takes the lead with it: the answer is the same banner. When the
- * drop is met between two reads, or the commit fails, the answer is the server's error page and the form
- * shows the banner when it is next opened. None of these ever leaves a thank-you.
+ * drop is met between two reads, by the statement that opens a savepoint, or after the save's last query,
+ * or when the commit fails, the answer is the server's error page and the form shows the banner when it is
+ * next opened. None of these ever leaves a thank-you.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
