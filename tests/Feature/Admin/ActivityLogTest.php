@@ -629,6 +629,42 @@ it('calls what the platform did by itself «Hệ thống», with no address and 
     $check(Livewire::test(ConsoleIndex::class));
 })->with(['system', 'scheduler', 'console']);
 
+it('shows the address of a visitor whose browser calls itself what a command does, here and on the console', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $row = actRow('cms.menu.saved', 1, ['actor_id' => $reader->id, 'ip_address' => '203.0.113.9', 'user_agent' => 'Symfony']);
+    $check = fn (Testable $page) => $page->assertSee('203.0.113.9 · '.__('admin.audit.device_other'))
+        ->call('openDetail', $row->ulid)->assertSeeHtml('203.0.113.9')->call('closeDetail');
+
+    actScreen($reader, function (Testable $page) use ($check): void {
+        $check($page);
+        expect($page->set('q', '203.0.113')->viewData('rows')->count())->toBe(1);
+    });
+    expect(actText(actCsv($reader)))->toContain('203.0.113.9');
+
+    $this->actingAs(actStaff('Phan Nền Tảng'));
+    $check(Livewire::test(ConsoleIndex::class));
+});
+
+it('names every chosen person whose rows are older than the people offered, the member and the support person', function (): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    [$old, $older, $support, $stranger] = array_map(fn (string $name): User => User::factory()->create(['name' => $name]), ['Đỗ Cũ', 'Lý Xưa', 'Phan Hỗ Trợ', 'Vũ Lạ']);
+    foreach ([['actor_id' => $old->id], ['actor_id' => $older->id], ['actor_id' => $reader->id, 'impersonator_id' => $support->id, 'impersonator_label' => 'Phan Hỗ Trợ']] as $who) {
+        actRow('cms.menu.saved', 1, [...$who, 'created_at' => now()->subHour()]);
+    }
+    actRow('cms.menu.saved', 2, ['actor_id' => $stranger->id]);
+    $rows = array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'action' => 'cms.menu.saved', 'site_id' => 1, 'actor_id' => $reader->id, 'meta' => '{}', 'created_at' => now()], range(1, Index::PEOPLE_SAMPLE));
+    DB::connection('pgsql_admin')->table('audit_logs')->insert($rows);
+
+    actScreen($reader, function (Testable $page) use ($old, $older, $support, $stranger): void {
+        $page->set('people', [$old->ulid, $older->ulid, $support->ulid, $stranger->ulid]);
+        foreach (['Đỗ Cũ', 'Lý Xưa', 'Phan Hỗ Trợ'] as $name) {
+            $page->assertSee(__('admin.audit.chip_person', ['name' => $name]));
+        }
+        $page->assertDontSee('Vũ Lạ');
+        expect($page->viewData('rows')->count())->toBe(3);
+    });
+});
+
 it('names a chosen person whose rows are older than the people offered', function (): void {
     $reader = actMember(1, 'Ngọc Anh');
     $old = User::factory()->create(['name' => 'Đỗ Cũ']);

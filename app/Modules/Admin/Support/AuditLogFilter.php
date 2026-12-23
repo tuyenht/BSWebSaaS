@@ -210,7 +210,7 @@ final readonly class AuditLogFilter
             $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);
         }
         foreach (['ip_address', 'user_agent'] as $column) {
-            $settled->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) OR user_agent = ? THEN NULL ELSE {$column} END AS {$column}", [...$ofNobody, ...$staff, AuditEntryView::COMMAND_AGENT]);
+            $settled->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) OR (user_agent = ? AND ip_address = ?) THEN NULL ELSE {$column} END AS {$column}", [...$ofNobody, ...$staff, AuditEntryView::COMMAND_AGENT, AuditEntryView::COMMAND_ADDRESS]);
         }
         $settled->where('site_id', $siteId)
             ->where(fn (TableQuery $w) => $w

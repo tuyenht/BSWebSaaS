@@ -22,8 +22,13 @@ final readonly class AuditEntryView
     /** What the platform writes as the person when it acted by itself; each reads «Hệ thống». */
     public const array SYSTEM_LABELS = ['console', 'system', 'scheduler'];
 
-    /** The browser name Laravel gives a command's own request, whose address (127.0.0.1) is nobody's either. */
+    /**
+     * What Laravel gives a command's own request: this browser name together with this address. The
+     * name alone proves nothing, because every visitor chooses their own.
+     */
     public const string COMMAND_AGENT = 'Symfony';
+
+    public const string COMMAND_ADDRESS = '127.0.0.1';
 
     /** The keys that name what the action was done to, the first one present wins. */
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
@@ -84,14 +89,14 @@ final readonly class AuditEntryView
     {
         $ip = Cast::string($row->getAttribute('ip_address'));
 
-        return $ip === '' || $this->ownWork($row) || $row->getAttribute('user_agent') === self::COMMAND_AGENT ? null : $ip;
+        return $ip === '' || $this->ownWork($row) || $this->byCommand($row) ? null : $ip;
     }
 
     /** "Chrome · Windows"; "Tự động" for work the system did by itself; "—" when nothing is known. */
     public function device(AuditLog $row): string
     {
         $agent = Cast::string($row->getAttribute('user_agent'));
-        if ($agent === '' || $agent === self::COMMAND_AGENT || $this->ownWork($row)) {
+        if ($agent === '' || $this->byCommand($row) || $this->ownWork($row)) {
             return $this->isSystem($row) ? __('admin.audit.automatic') : '—';
         }
 
@@ -206,6 +211,12 @@ final readonly class AuditEntryView
     private function ownWork(AuditLog $row): bool
     {
         return $row->getAttribute('actor_id') === null && in_array($row->getAttribute('actor_label'), self::SYSTEM_LABELS, true);
+    }
+
+    /** Written by a command: the address and the browser are the ones Laravel makes up for it. */
+    private function byCommand(AuditLog $row): bool
+    {
+        return $row->getAttribute('user_agent') === self::COMMAND_AGENT && $row->getAttribute('ip_address') === self::COMMAND_ADDRESS;
     }
 
     private function person(mixed $id, mixed $label): string
