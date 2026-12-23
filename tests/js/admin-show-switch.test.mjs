@@ -77,6 +77,32 @@ for (const how of ['resolves', 'rejects']) {
     });
 }
 
+test('focus taken away every time is left where it went after five asks', async (t) => {
+    const { root, sw, other, seen } = scene(t);
+    sw.addEventListener('focus', () => other.focus());
+    showSwitch(root, 'sw');
+    await settle();
+    looks(t, 80);
+    assert.equal(doc.activeElement, other);
+    assert.equal(seen.scrolls, 5);
+});
+
+test('a second press takes over from the first, still waiting for its answer', async (t) => {
+    const { root, sw, other, seen } = scene(t);
+    let answer;
+    showSwitch(root, 'sw', new Promise((ok) => { answer = ok; }));
+    showSwitch(root, 'sw');
+    await settle();
+    looks(t, 2);
+    assert.equal(doc.activeElement, sw);
+    other.focus();
+    answer();
+    await settle();
+    looks(t, 80);
+    assert.equal(doc.activeElement, other);
+    assert.equal(seen.scrolls, 1);
+});
+
 test('gives up after its tries', async (t) => {
     const { root, sw } = scene(t);
     sw.disabled = true;
