@@ -66,6 +66,13 @@ it('connects to the checked address, whatever the name answers a second time', f
         ->and($response->handlerStats()['primary_ip'] ?? null)->toBe('127.0.0.2');
 });
 
+it('refuses an address no request can be written for, though its name has an answer', function (): void {
+    $port = $this->server->ports['http'];
+
+    expect(connectionRefusal(fn () => loopbackGuard(['a b.test' => ['127.0.0.2']])->get("http://a b.test:{$port}/ok")))->toBe('url_invalid')
+        ->and($this->server->received())->toBe([]);
+});
+
 it('connects to an address written in the link', function (): void {
     $port = $this->server->ports['http'];
 

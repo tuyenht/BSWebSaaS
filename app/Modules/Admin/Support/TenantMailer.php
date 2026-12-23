@@ -311,6 +311,7 @@ final readonly class TenantMailer implements TenantMailConfigurator
             // A site's own server is reached at the address just checked, never looked up again.
             'mail.mailers.smtp.transport' => $siteOwn ? 'site_smtp' : 'smtp',
             'mail.mailers.smtp.address' => $address,
+            'mail.mailers.smtp.url' => null,    // a server given as one URL would win over the lines below
             'mail.mailers.smtp.host' => $smtp['host'] ?? null,
             'mail.mailers.smtp.port' => $port,
             // Pin the Symfony DSN scheme from the tenant's OWN encryption/port so the send never

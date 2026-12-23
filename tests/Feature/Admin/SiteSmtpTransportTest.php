@@ -59,6 +59,13 @@ it('sends to the checked address, whatever the name, with the certificate verifi
     expect($this->server->received())->toBe([['to' => '127.0.0.2', 'tls' => true]]);
 })->with(['STARTTLS' => 'smtp', 'TLS from the start' => 'smtps']);
 
+it('takes a server name that ends in a dot, and the timeout of the mailer', function (string $port): void {
+    siteSmtp($this->server, $port, 'vi-du.test.', '127.0.0.2')->send(siteSmtpMail());
+
+    expect($this->server->received())->toBe([['to' => '127.0.0.2', 'tls' => true]])
+        ->and(SiteSmtpTransport::fromConfig(['host' => 'vi-du.test', 'address' => '127.0.0.2', 'timeout' => 7])->getStream()->getTimeout())->toBe(7.0);
+})->with(['STARTTLS' => 'smtp', 'TLS from the start' => 'smtps']);
+
 it('refuses a certificate made for another name', function (string $port): void {
     // the system itself resolves localhost, so only the certificate can stop this one
     expect(fn () => siteSmtp($this->server, $port, 'localhost', '127.0.0.2')->send(siteSmtpMail()))->toThrow(TransportException::class);
@@ -75,6 +82,7 @@ it('hands the checked address to the mailer of a website’s own server', functi
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
     seedTenancy();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
+    config(['mail.mailers.smtp.url' => 'smtp://127.0.0.9:25']);
     app()->instance(MailHostGuard::class, new MailHostGuard(fn (string $host): array => $answers));
 
     app(Tenancy::class)->enter(1, function () use ($name, $stream): void {
@@ -87,6 +95,7 @@ it('hands the checked address to the mailer of a website’s own server', functi
         expect(app(TenantMailer::class)->apply())->toBeTrue();
         $transport = Mail::mailer()->getSymfonyTransport();
         expect($transport)->toBeInstanceOf(SiteSmtpTransport::class)
+            ->and(config('mail.mailers.smtp.url'))->toBeNull()
             ->and($transport->getUsername())->toBe('u')
             ->and($transport->getPassword())->toBe('p')
             ->and($transport->getStream()->getHost())->toBe($stream);

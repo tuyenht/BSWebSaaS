@@ -37,7 +37,7 @@ fflush(STDOUT);
 stream_set_blocking(STDIN, false);
 
 $servers = array_values(array_filter([$tcp, $tls, $unix, $v6]));
-$until = time() + 120;
+$until = time() + 1800;    // it stops with its input; this only ends one left behind
 
 while (time() < $until && ! feof(STDIN)) {
     $read = $servers;

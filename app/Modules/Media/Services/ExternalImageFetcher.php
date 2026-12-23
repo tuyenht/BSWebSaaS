@@ -79,7 +79,7 @@ class ExternalImageFetcher
 
     /**
      * GET through the shared SSRF guard (every redirect hop re-validated), the body up to the
-     * upload cap, ten seconds in all.
+     * upload cap, twenty seconds in all: enough for a full-size picture at 4 Mbit/s.
      *
      * @return array{0: string, 1: string} [bytes, final url]
      */
@@ -88,7 +88,7 @@ class ExternalImageFetcher
         $cap = UploadMedia::MAX_KB * 1024;
         try {
             ['response' => $response, 'url' => $url] = new SafeHttp($this->resolveHostIps(...))
-                ->get($url, ['Accept' => 'image/*'], timeout: 10, connectTimeout: 5, maxBytes: $cap);
+                ->get($url, ['Accept' => 'image/*'], timeout: 20, connectTimeout: 5, maxBytes: $cap);
         } catch (SafeHttpException $e) {
             throw new MediaRejectedException($e->reason);
         }

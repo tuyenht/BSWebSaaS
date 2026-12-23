@@ -27,7 +27,7 @@ fwrite(STDOUT, json_encode(['smtp' => $port($smtp), 'smtps' => $port($smtps)])."
 fflush(STDOUT);
 stream_set_blocking(STDIN, false);
 
-$until = time() + 120;
+$until = time() + 1800;    // it stops with its input; this only ends one left behind
 
 while (time() < $until && ! feof(STDIN)) {
     $read = [$smtp, $smtps];

@@ -8,12 +8,9 @@ use App\Modules\Shared\Http\SafeHttp;
 use Closure;
 
 /**
- * Keeps a site's typed-in SMTP server on the public internet. The server name and port come from a
- * site admin, and «Gửi thử» opens a connection to them, so without this a site could point the app
- * at the platform's own private services (database pool, cache, metadata endpoints) and read from
- * success, error or timeout what answers there. Checked when the settings are saved and again right
- * before each send (DNS can change in between); the send then connects to the address checked here
- * (SiteSmtpTransport), never to a second answer. Mail ports only.
+ * Keeps a site's typed-in SMTP server on the public internet and on a mail port. Checked when the
+ * settings are saved and again right before each send (DNS can change in between); the send then
+ * connects to the address checked here (SiteSmtpTransport), never to a second answer.
  *
  * A name that does not resolve is refused when saving (a typo, or a name that could answer a private
  * address later); at send time the caller lets it through with no address to connect to, so a passing
