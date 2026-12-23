@@ -483,6 +483,37 @@ test('words left in the phone search are asked when it is opened again', async (
     part.destroy();
 });
 
+test('the phone search asks while it is open, wherever its cursor is, and Tab keeps its list', async () => {
+    const { part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    part.show();
+    part.q = 'an vinh';
+    part.typed();
+    part.$refs.full.blur();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [false]);
+    part.drop = true;
+    part.key({ key: 'Tab' });
+    assert.equal(part.drop, true);
+    part.destroy();
+});
+
+test('a lost download shows its line in the box the member is at, and opens nothing once they have left', async () => {
+    for (const [at, drop] of [[(p) => p.$refs.input.focus(), true], [(p) => p.$refs.input.blur(), false], [(p) => p.show(), true]]) {
+        const { part } = await bar();
+        part.load = () => Promise.reject(new Error('lost'));
+        part.q = 'an vinh';
+        at(part);
+        await part.quick();
+        assert.equal(part.status, 'error');
+        assert.equal(part.drop, drop);
+        part.destroy();
+    }
+});
+
 test('once the part is there, words put in a field without the cursor are asked too', async () => {
     const { part } = await bar();
     const seen = [];

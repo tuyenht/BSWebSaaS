@@ -93,7 +93,7 @@ function bsTopSearch() {
             if (!this.quickUrl) {
                 return Promise.resolve(null);
             }
-            this.loading ??= import('./admin-search-quick.js').then((m) => {
+            this.loading ??= this.load().then((m) => {
                 this.ctl = m.attach(this);
 
                 return this.ctl;
@@ -116,13 +116,17 @@ function bsTopSearch() {
             this.ask(true);
         },
 
-        // Whether the cursor is in the box: the bar's field or the phone search's.
+        load() {
+            return import('./admin-search-quick.js');
+        },
+
+        // Whether the member is still at the box: in the bar's field, or with the phone search open.
         here() {
-            return [this.$refs.input, this.$refs.full].includes(document.activeElement);
+            return this.open || document.activeElement === this.$refs.input;
         },
 
         // The first time, the download may end after the member has clicked elsewhere: the list opens then only
-        // while the cursor is still in the box (the words stay, and are asked when it comes back).
+        // while the member is still at the box (the words stay, and are asked when the cursor comes back).
         ask(again = false) {
             const ready = this.ctl !== null;
             this.quick().then((ctl) => {
@@ -134,8 +138,8 @@ function bsTopSearch() {
 
         key(e) {
             if (e.key === 'Tab') {
-                // the error line's «Thử lại» is the next stop: the list stays open for it
-                if (!(this.status === 'error' && this.drop && !e.shiftKey && !this.open)) {
+                // the phone search keeps its list; in the bar the error line's «Thử lại» is the next stop: the list stays open for it
+                if (!this.open && !(this.status === 'error' && this.drop && !e.shiftKey)) {
                     this.drop = false;
                 }
 
