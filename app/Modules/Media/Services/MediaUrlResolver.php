@@ -10,6 +10,9 @@ namespace App\Modules\Media\Services;
  */
 final class MediaUrlResolver
 {
+    /** A master narrower than this ends its srcset whole, at its own size; a wider one ends at the last width it fills. */
+    private const int WHOLE_BELOW = 960;
+
     public function url(string $key, ?int $width = null): string
     {
         return match (config('media.driver')) {
@@ -32,8 +35,9 @@ final class MediaUrlResolver
     /**
      * A `srcset` value for the key at the given widths: `{url} {w}w` per width the Worker allows,
      * never wider than the master (the smallest width is always kept, so a small master still gets
-     * one candidate), with duplicate URLs dropped. A master between two widths ends the list whole:
-     * the next width's address answers it at its own size, so it is described with the master's width.
+     * one candidate), with duplicate URLs dropped. A master narrower than WHOLE_BELOW ends the list
+     * whole: the next width's address answers it untouched, so it is described with the master's width.
+     * A wider one does not, since the untouched file can weigh far more than its largest resized copy.
      * Null when fewer than two distinct URLs remain — the `static` driver ignores the width, so it
      * never prints a srcset. Pure.
      *
@@ -48,7 +52,7 @@ final class MediaUrlResolver
             $snapped = $this->snapWidth($width);
             $url = $this->url($key, $snapped);
             if ($index > 0 && $masterWidth !== null && $masterWidth > 0 && $snapped > $masterWidth) {
-                if ($masterWidth > $widest) {
+                if ($masterWidth > $widest && $masterWidth < self::WHOLE_BELOW) {
                     $candidates[$url] ??= $url.' '.$masterWidth.'w';
                 }
                 break;

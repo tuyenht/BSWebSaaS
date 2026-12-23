@@ -9,7 +9,7 @@ let load = 0;
 
 const frame = `<template id="sf-viewer"><dialog class="sf-viewer" aria-label="Xem ảnh"><button type="button" class="sf-viewer__close" aria-label="Đóng">×</button><figure class="sf-viewer__figure"><img class="sf-viewer__img" alt=""><figcaption class="sf-viewer__caption" aria-live="polite"><span class="sf-viewer__text"></span> <span class="sf-viewer__count"></span></figcaption></figure><button type="button" class="sf-viewer__nav sf-viewer__prev" aria-label="Ảnh trước"></button><button type="button" class="sf-viewer__nav sf-viewer__next" aria-label="Ảnh sau"></button></dialog></template>`;
 
-const picture = (n, caption = '', alt = '') => `<li><figure class="sf-gallery__item"><a class="sf-gallery__zoom" href="https://files.test/${n}.webp" data-sf-zoom="gallery"><img class="sf-gallery__img" src="https://files.test/${n}.webp" srcset="https://files.test/${n}.webp?w=640 640w" alt="${alt}"></a>${caption ? `<figcaption class="sf-gallery__caption">${caption}</figcaption>` : ''}</figure></li>`;
+const picture = (n, caption = '', alt = '') => `<li><figure class="sf-gallery__item"><a class="sf-gallery__zoom" href="https://files.test/${n}.webp" data-sf-zoom="gallery"><img class="sf-gallery__img" src="https://files.test/${n}.webp" srcset="https://files.test/${n}.webp?w=640 640w, https://files.test/${n}.webp?w=1280 1280w" alt="${alt}"></a>${caption ? `<figcaption class="sf-gallery__caption">${caption}</figcaption>` : ''}</figure></li>`;
 
 const gallery = `<ul>${picture(1, 'Xưởng một')}${picture(2, '', 'Máy phay')}${picture(3, 'Xưởng ba')}</ul>`;
 const portrait = '<div class="about__media"><a class="about__zoom" href="https://files.test/cert.webp" data-sf-zoom="single"><img class="about__image" src="https://files.test/cert.webp" alt="Chứng nhận"><span class="about__zoom-hint">Nhấn để xem ảnh lớn</span></a></div>';
@@ -56,8 +56,12 @@ test('a click on a gallery picture opens it in the viewer with its caption and "
     assert.equal(viewer(doc).open, true);
     assert.deepEqual(shown(doc), { src: 'https://files.test/2.webp', text: 'Máy phay', count: '2 / 3' });
     const img = viewer(doc).querySelector('.sf-viewer__img');
-    assert.equal(img.getAttribute('srcset'), 'https://files.test/2.webp?w=640 640w');
+    assert.equal(img.getAttribute('srcset'), 'https://files.test/2.webp?w=640 640w, https://files.test/2.webp?w=1280 1280w');
     assert.equal(img.getAttribute('sizes'), '100vw');
+    links[1].querySelector('img').setAttribute('srcset', 'https://files.test/2.webp?w=640 640w, https://files.test/2.webp?w=960 800w');
+    click(win, viewer(doc).querySelector('.sf-viewer__prev'));
+    click(win, viewer(doc).querySelector('.sf-viewer__next'));
+    assert.equal(img.getAttribute('sizes'), 'min(100vw, 800px)', 'a small photo is not drawn larger than it is');
     links[1].querySelector('img').removeAttribute('srcset');
     click(win, viewer(doc).querySelector('.sf-viewer__prev'));
     click(win, viewer(doc).querySelector('.sf-viewer__next'));
