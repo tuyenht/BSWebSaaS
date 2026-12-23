@@ -10,6 +10,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -31,6 +32,10 @@ use Throwable;
  *   counted change). A change committed before that statement is in both figures, one committed
  *   after it adds itself on top of the correction: never lost, and an upload is never kept waiting
  *   by the recount. Only totals that differ are written, so a second run reports 0.
+ * - Two runs at the same moment (one started by hand beside the nightly one) correct a website one
+ *   after the other: the transaction first takes the website's recount lock (LOCK), and the statement
+ *   after it reads what the other run left, so a difference is never added twice. Only recounts take
+ *   this lock; a page save or an upload never waits for it.
  * - A reconciler of day buckets (Shared\Contracts\SubjectCounterReconciler) is recounted the same
  *   way for each subject it names (the recent days), then its rows older than those are removed.
  * - A website that fails is logged (Log::error) and skipped; the others are still reconciled, and
@@ -38,6 +43,9 @@ use Throwable;
  */
 final class ReconcileCounters extends Command
 {
+    /** The advisory lock (with the website's id) that a recount holds while it corrects that website. */
+    public const string LOCK = 'counters_recount:';
+
     #[\Override]
     protected $signature = 'counters:reconcile {--chunk=5000 : Rows counted per step}';
 
@@ -97,9 +105,14 @@ final class ReconcileCounters extends Command
         return false;
     }
 
-    /** Recount the current website's totals against the stored ones in one snapshot and add each difference, logging it. */
+    /**
+     * Recount the current website's totals against the stored ones in one snapshot and add each difference,
+     * logging it. The lock is a statement of its own, before the recount: the recount's snapshot is then
+     * taken after any other run's correction has committed.
+     */
     private function correct(CounterReconciler $reconciler, int $siteId, int $subject): int
     {
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::LOCK.$siteId]);
         $counters = app(SiteCounters::class);
         $fixed = 0;
         foreach ($counters->drift($reconciler->metrics(), $reconciler->recount($subject), $subject) as $metric => $seen) {

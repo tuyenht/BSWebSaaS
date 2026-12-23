@@ -3,10 +3,12 @@
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Contracts\CounterReconciler;
+use App\Modules\Tenancy\Console\ReconcileCounters;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /*
@@ -69,6 +71,34 @@ it('leaves totals that already match untouched', function (): void {
 
     Log::shouldNotHaveReceived('warning');
     expect(rcTotals(1))->toBe([MediaStorage::BYTES => 400, MediaStorage::TRASH => 0]);
+});
+
+it('holds the lock of the website it corrects from before the recount to the end of the correction, and of no other', function (): void {
+    rcFile(1, 'a', 1000);
+
+    // what another run, on a connection of its own, would get when it asks for the lock at that moment
+    $free = fn (int $site): bool => (bool) DB::connection('pgsql_admin')
+        ->scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', [ReconcileCounters::LOCK.$site]);
+    $seen = [];
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$seen, $free): void {
+        $step = match (true) {
+            str_contains($query, 'r.m0 AS t0') && in_array(MediaStorage::BYTES, $bindings, true) => 'recount',
+            str_starts_with($query, 'INSERT INTO site_counters') => 'correction',
+            default => null,
+        };
+        if ($step !== null) {
+            $seen[] = [$step, 'site 1' => $free(1), 'site 2' => $free(2)];
+        }
+    });
+
+    $this->artisan('counters:reconcile')->assertSuccessful();
+
+    expect($seen)->toBe([
+        ['recount', 'site 1' => false, 'site 2' => true],
+        ['correction', 'site 1' => false, 'site 2' => true],
+    ])
+        ->and($free(1))->toBeTrue()
+        ->and(rcTotals(1))->toBe([MediaStorage::BYTES => 1000, MediaStorage::TRASH => 0]);
 });
 
 it('reports a website whose recount fails and still reconciles the others', function (): void {
