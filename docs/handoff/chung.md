@@ -26,6 +26,7 @@ Báo cáo: tiến độ và kết quả ghi bằng comment vào CHÍNH issue c�
 
 Không để một script làm sập cả phòng (19/12 09:50: một test node chạy thẳng trên máy chủ phình 3,2 GB, phòng TT2 bị tắt theo; phòng mở từ trước 19/12 10:00 vẫn còn kiểu tắt theo này cho tới lần mở lại kế tiếp):
 - node, jsdom, trình duyệt giả lập và mọi test tải chỉ chạy trong container có giới hạn: `timeout 120 docker run --rm --pull=never --memory=1g …` (build: 2g). Ghi dòng này vào mọi brief cho helper.
+- Phân tích mã đầy đủ (Larastan) trên máy chủ chỉ chạy qua `timeout 1500 bash /opt/bswebsaas/dev/plans/tools/stan.sh <worktree>`: mỗi lúc một lượt cho cả năm phòng, 3 CPU, 3 GB, có bộ nhớ đệm riêng cho từng worktree. Không gọi thẳng `vendor/bin/phpstan` cho cả dự án (23/12: ba lượt cùng lúc làm máy chỉ còn 1 GB trống). Ghi dòng này vào brief cho helper.
 - Helper ghi từng kết quả ra file ngay khi có (review: từng lỗi; viết mã: từng bước vào file ghi chú). Bị ngắt thì lượt sau đọc file đó rồi làm tiếp, không làm lại từ đầu.
 - Test JS không so sánh thẳng window, document hay một phần tử bằng `assert.equal`: khi đỏ, node in cả trang ra và phình bộ nhớ. Dùng `assert.ok(a === b)`.
 - Chạy test JS bằng `node --test --test-timeout=60000 …` (như CI). Thiếu giới hạn này, một test báo đỏ lúc mã nó nạp còn hẹn giờ lặp lại (băng chuyển ảnh tự chạy) sẽ không kết thúc (18–19/12: một lượt của phòng TT treo 17 giờ). Không dùng `--test-force-exit`: cờ đó che lỗi xảy ra ngay sau test cuối.

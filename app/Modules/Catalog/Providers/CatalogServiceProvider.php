@@ -12,10 +12,12 @@ use App\Modules\Catalog\Console\ReconcileDescriptionUsage;
 use App\Modules\Catalog\Console\UnpublishDueProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Observers\ProductBytesObserver;
 use App\Modules\Catalog\Observers\ProductCountsObserver;
 use App\Modules\Catalog\Observers\ProductTranslationCountsObserver;
 use App\Modules\Catalog\Policies\CatalogPolicy;
 use App\Modules\Catalog\Support\AppRoutePaths;
+use App\Modules\Catalog\Support\ProductBytesReconciler;
 use App\Modules\Catalog\Support\ProductCountsReconciler;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -46,6 +48,8 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->scoped(AppRoutePaths::class);
         // The product totals of "Tổng quan", recounted nightly by counters:reconcile.
         $this->app->tag([ProductCountsReconciler::class], CounterReconciler::TAG);
+        // What the products take of the plan's storage, recounted nightly too.
+        $this->app->tag([ProductBytesReconciler::class], CounterReconciler::TAG);
     }
 
     public function boot(): void
@@ -55,6 +59,9 @@ final class CatalogServiceProvider extends ServiceProvider
         Product::observe(ProductCountsObserver::class);
         // ... and its first language added or last removed, which moves a product on or off the website.
         ProductTranslation::observe(ProductTranslationCountsObserver::class);
+        // What the website's products take of its storage (ProductBytes), in the same transaction.
+        Product::observe(ProductBytesObserver::class);
+        ProductTranslation::observe(ProductBytesObserver::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, ReconcileDescriptionUsage::class, UnpublishDueProducts::class]);
