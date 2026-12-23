@@ -97,7 +97,7 @@
 @if (! empty($canonical))
     <link rel="canonical" href="{{ $canonical }}">
 @endif
-@if (($sfReadings = \App\Modules\Storefront\Markdown\PageReadings::of($canonical ?? null, $robots ?? null, $lang ?? null, ! empty($preview) || ! empty($notFound))) !== null)
+@if (($sfReadings = \App\Modules\Storefront\Markdown\PageReadings::of($canonical ?? null, $robots ?? null, $llmsUrl ?? null, ! empty($readableByAi) && empty($preview) && empty($notFound))) !== null)
     <link rel="alternate" type="text/markdown" title="Markdown" href="{{ $sfReadings['markdown'] }}">
     <link rel="describedby" type="text/plain" title="llms.txt" href="{{ $sfReadings['index'] }}">
 @endif
