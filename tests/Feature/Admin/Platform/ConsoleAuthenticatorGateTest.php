@@ -57,7 +57,7 @@ function cagWorkPages(): array
 
     return [
         '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains",
-        "/sites/{$site}/workflows", '/audit', '/support', '/support/back', '/notifications', '/plans',
+        "/sites/{$site}/workflows", '/audit', '/support', '/support/back', '/notifications', '/search', '/plans',
         '/plans/new', '/settings/email', '/settings/social', '/settings/security',
     ];
 }

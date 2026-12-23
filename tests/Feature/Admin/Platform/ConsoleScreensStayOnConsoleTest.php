@@ -93,7 +93,7 @@ it('answers 404 to every console screen\'s update sent under a website\'s host, 
     $tenant = trim(Tenant::query()->firstOrFail()->ulid);
     $site = trim(Site::query()->orderBy('id')->firstOrFail()->ulid);
     $pages = ['/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains", "/sites/{$site}/workflows",
-        '/audit', '/support', '/notifications', '/plans', '/plans/new', '/settings/email', '/settings/social', '/settings/security'];
+        '/audit', '/support', '/notifications', '/search?q=website', '/plans', '/plans/new', '/settings/email', '/settings/social', '/settings/security'];
 
     // every component drawn on the console's pages but the member's own account page and bell
     $snapshots = [];
@@ -108,8 +108,8 @@ it('answers 404 to every console screen\'s update sent under a website\'s host, 
             }
         }
     }
-    expect(array_keys($snapshots))->toContain('admin.email-settings', 'admin.social-settings', 'admin.login-security-settings', 'admin.platform.tenants.index');
-    expect(count($snapshots))->toBeGreaterThanOrEqual(16);
+    expect(array_keys($snapshots))->toContain('admin.email-settings', 'admin.social-settings', 'admin.login-security-settings', 'admin.platform.tenants.index', 'admin.platform.search-results');
+    expect(count($snapshots))->toBeGreaterThanOrEqual(17);
 
     $answered = [];
     foreach ($snapshots as $name => $snapshot) {

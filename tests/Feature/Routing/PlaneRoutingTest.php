@@ -200,7 +200,7 @@ it('never authenticates a non-operator on the platform plane at the TOTP challen
     // of session creation, not only at the login gate.
     $user = User::factory()->create(['two_factor_confirmed_at' => now()]);
     $this->app->instance('request', Request::create('http://platform.bswebsaas.test/two-factor/challenge', 'GET'));
-    session(['2fa.user_id' => $user->getKey()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('code', '000000')
@@ -214,7 +214,7 @@ it('never authenticates a non-operator on the platform plane at the TOTP challen
 it('never authenticates a non-operator on the platform plane at the email-OTP challenge', function (): void {
     $user = User::factory()->create();
     $this->app->instance('request', Request::create('http://platform.bswebsaas.test/otp/challenge', 'GET'));
-    session(['2fa.user_id' => $user->getKey()]);
+    stageSecondStep($user);
 
     Livewire::test(EmailOtpChallenge::class)
         ->set('code', '000000')
@@ -236,7 +236,7 @@ it('sends an operator who passes a second-factor step on the console straight to
         $secret = app(TwoFactorService::class)->generateSecret();
         app(TwoFactorService::class)->enable($user, $secret, totpCode($secret, -1));
         $this->app->instance('request', Request::create('http://platform.bswebsaas.test/two-factor/challenge', 'GET'));
-        session(['2fa.user_id' => $user->getKey()]);
+        stageSecondStep($user);
         $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret));
     } else {
         $this->app->instance('request', Request::create('http://platform.bswebsaas.test/otp/challenge', 'GET'));
@@ -247,7 +247,7 @@ it('sends an operator who passes a second-factor step on the console straight to
 
             return true;
         });
-        session(['2fa.user_id' => $user->getKey()]);
+        stageSecondStep($user);
         $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code);
     }
 
