@@ -27,8 +27,9 @@ use Illuminate\Support\Facades\Gate;
  * under the rules of SaveLegalDocument: the section on, the post's row locked first, the right to change
  * the post (EntryPolicy::update), a post filed under the section, one transaction. It takes PDF, JPEG,
  * PNG and WebP files of the current website that are not in the Trash, at most MAX_BYTES each, each once,
- * at most MAX_FILES; anything else refuses the whole call. A list that is already what of() reads writes
- * nothing.
+ * at most MAX_FILES; anything else refuses the whole call. A file the document already has is not judged
+ * again by type and size, so one the library replaced since never blocks a save. A list that is already
+ * what of() reads writes nothing.
  *
  * A file sent to the Trash keeps its row (the library still counts it as used) but of() leaves it out,
  * so the next one is the main file; taken back out, it is where it was, unless the list was changed
@@ -81,7 +82,7 @@ final readonly class LegalDocumentFiles
                 throw new LegalDocumentRejectedException('not_in_section');
             }
 
-            $this->write($entry, $this->accepted($mediaUlids));
+            $this->write($entry, $this->accepted($entry, $mediaUlids));
         });
     }
 
@@ -124,16 +125,17 @@ final readonly class LegalDocumentFiles
     }
 
     /**
-     * The ids of the files named, in the order named. Their rows are held FOR KEY SHARE until the
-     * transaction ends, so a move to the Trash or a delete for good waits for this write, and one that
-     * came first is seen here.
+     * The ids of the files named, in the order named; type and size are asked of the files the post does
+     * not have yet. Their rows are held FOR KEY SHARE until the transaction ends, so a move to the Trash
+     * or a delete for good (both take the file's row FOR UPDATE) waits for this write, and one that came
+     * first is seen here.
      *
      * @param  list<string>  $ulids
      * @return list<int>
      *
      * @throws LegalDocumentRejectedException
      */
-    private function accepted(array $ulids): array
+    private function accepted(Entry $entry, array $ulids): array
     {
         if (count($ulids) > self::MAX_FILES) {
             throw new LegalDocumentRejectedException('too_many_files');
@@ -147,15 +149,18 @@ final readonly class LegalDocumentFiles
 
         $found = Media::query()->whereIn('ulid', $ulids)->orderBy('id')->lock('for key share')
             ->get(['id', 'ulid', 'mime', 'size'])->keyBy('ulid');
+        $attached = self::rowsOf($entry)->pluck('media_id')->all();
 
         $ids = [];
         foreach ($ulids as $ulid) {
             $media = $found->get($ulid) ?? throw new LegalDocumentRejectedException('file_missing');
-            if (! in_array($media->mime, self::MIMES, true)) {
-                throw new LegalDocumentRejectedException('file_type');
-            }
-            if ($media->size > self::MAX_BYTES) {
-                throw new LegalDocumentRejectedException('file_size');
+            if (! in_array($media->id, $attached, true)) {
+                if (! in_array($media->mime, self::MIMES, true)) {
+                    throw new LegalDocumentRejectedException('file_type');
+                }
+                if ($media->size > self::MAX_BYTES) {
+                    throw new LegalDocumentRejectedException('file_size');
+                }
             }
             $ids[] = Cast::int($media->id);
         }
@@ -166,22 +171,17 @@ final readonly class LegalDocumentFiles
     /** @param  list<int>  $mediaIds */
     private function write(Entry $entry, array $mediaIds): void
     {
-        $rows = static fn (): Builder => Mediable::query()
-            ->where('mediable_type', 'entry')
-            ->where('mediable_id', $entry->id)
-            ->where('collection', self::COLLECTION);
-
         // what of() reads now: the rows of files that are not in the Trash
-        $shown = $rows()->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
+        $shown = self::rowsOf($entry)->whereIn('media_id', Media::query()->select('id'))->orderBy('sort_order')->orderBy('id')->pluck('media_id')->all();
         if (array_map(Cast::int(...), $shown) === $mediaIds) {
             return;
         }
 
-        $rows()->when($mediaIds !== [], static fn (Builder $query) => $query->where(
+        self::rowsOf($entry)->when($mediaIds !== [], static fn (Builder $query) => $query->where(
             static fn (Builder $gone) => $gone->whereNull('media_id')->orWhereNotIn('media_id', $mediaIds),
         ))->delete();
 
-        $kept = $rows()->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
+        $kept = self::rowsOf($entry)->get(['id', 'media_id', 'sort_order'])->keyBy('media_id');
         foreach ($mediaIds as $position => $mediaId) {
             $row = $kept->get($mediaId);
             if ($row === null) {
@@ -198,5 +198,14 @@ final readonly class LegalDocumentFiles
                 $row->save();
             }
         }
+    }
+
+    /** @return Builder<Mediable> the post's stored document rows */
+    private static function rowsOf(Entry $entry): Builder
+    {
+        return Mediable::query()
+            ->where('mediable_type', 'entry')
+            ->where('mediable_id', $entry->id)
+            ->where('collection', self::COLLECTION);
     }
 }

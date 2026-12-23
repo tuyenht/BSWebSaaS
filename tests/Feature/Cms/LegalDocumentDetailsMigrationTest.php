@@ -2,8 +2,11 @@
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\LegalDocumentList;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -180,19 +183,25 @@ it('serves the list and its issuer filter from their indexes for app_user under 
     });
 });
 
-it('pages on from a draft with no day issued along the index, for app_user under RLS on a filled table', function (): void {
+it('pages on along the index, from a dated document and from a draft with no day issued, for app_user under RLS on a filled table', function (string $where): void {
     $db = DB::connection('pgsql_admin');
     $db->statement("insert into entries (site_id, ulid, type, status, meta, created_at, updated_at)
         select 1, lpad(g::text, 26, '0'), 'post', 'draft', '{}', now(), now() from generate_series(1, 3000) g");
     $db->statement("insert into legal_document_details (entry_id, site_id, doc_number, issued_on, issuer)
         select id, 1, ulid, case when id % 10 = 0 then null else date '2026-01-01' - (id % 900)::int end, 'Chính phủ' from entries where site_id = 1");
-    $db->statement('analyze entries');
-    $db->statement('analyze legal_document_details');
-
     app(Tenancy::class)->enter(1, function (): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+        DB::insert('insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from entries where site_id = 1', [$category->id]);
+    });
+    foreach (['entries', 'legal_document_details', 'entry_taxonomies'] as $table) {
+        $db->statement("analyze {$table}");
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($where): void {
         $list = app(LegalDocumentList::class);
-        $after = $list->page('vi')['cursor'];
-        expect(LegalDocumentDetail::query()->whereIn('entry_id', Entry::query()->select('id')->where('ulid', $after))->firstOrFail()->issued_on)->toBeNull();
+        $from = LegalDocumentDetail::query()->whereRaw($where)->orderBy('entry_id')->offset(100)->firstOrFail()->entry_id;
+        $after = Entry::query()->whereKey($from)->valueOrFail('ulid');
 
         DB::enableQueryLog();
         $page = $list->page('vi', after: $after);
@@ -203,4 +212,7 @@ it('pages on from a draft with no day issued along the index, for app_user under
         expect($page['rows'])->toHaveCount(20)
             ->and($plan)->toContain('legal_document_details_site_issued_idx')->toMatch('/Index Cond: .*site_id = /')->not->toContain('Sort');
     });
-});
+})->with([
+    'a dated document' => "issued_on < '2025-01-01'",
+    'a draft with no day' => 'issued_on is null',
+]);

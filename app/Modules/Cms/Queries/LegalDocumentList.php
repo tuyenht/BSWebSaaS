@@ -7,6 +7,8 @@ namespace App\Modules\Cms\Queries;
 use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,7 +20,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Read side of the «Văn bản» section's documents (legal_document_details) of the current website.
  *
- * The list shows the documents with a day issued, newest first (the same day: by entry_id), then the
+ * The list shows the posts filed under the section now, by their main category as SectionResolver files
+ * them: a post moved to another section keeps its facts, and is listed again once it is back. It shows the
+ * documents with a day issued, newest first (the same day: by entry_id), then the
  * drafts with no day yet, by entry_id (none of them is public). It pages by keyset, never OFFSET and
  * with no count, on the table's index (site_id, issued_on DESC, entry_id): the dated part first, and the
  * undated part only when the dated one does not fill the page and the row past it. It filters by issuer,
@@ -27,10 +31,11 @@ use Illuminate\Support\Facades\DB;
  * be an index condition under RLS), by the year issued (a range on issued_on; no undated draft has one),
  * by state (LegalDocumentDetail::whereState()) and by category: the post's main category is that one or
  * one below it, as the posts list matches it. It selects only the columns a list shows, and loads the
- * posts (with their language's title and address) in two more queries, whatever the page holds: three
- * queries, four when the dated documents run out on the page; one more from the second page on (the
- * cursor is read first). A category filter adds one query per level of its branch, and a state by date
- * the website's time zone when not yet read. Posts in the Trash are left out.
+ * posts (with their language's title and address) in two more queries. The number of queries does not
+ * grow with the page: the section's categories (SectionResolver::categoriesOf()), then three, four when
+ * the dated documents run out on the page; one more from the second page on (the cursor is read first).
+ * A category filter adds one query per level of its branch, and a state by date the website's time zone
+ * when not yet read. Posts in the Trash are left out.
  *
  * The cursor is the ulid of the last post shown, so no bigint id leaves the server. An unknown cursor
  * (another website's, or a post purged since) gives an empty page, never a silent restart at page one.
@@ -48,6 +53,8 @@ final readonly class LegalDocumentList
     /** Columns of legal_document_details a list shows. */
     private const array COLUMNS = ['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity'];
 
+    public function __construct(private SectionResolver $sections) {}
+
     /**
      * @param  string|null  $after  the `cursor` of the previous page; null for the first page
      * @param  string|null  $state  `in_force`, `not_yet`, `partial` or `expired`
@@ -59,6 +66,14 @@ final readonly class LegalDocumentList
         $limit = max(1, min(self::MAX_PAGE, $limit));
         $empty = ['rows' => new Collection, 'cursor' => null];
         if ($year !== null && ($year < 1 || $year > 9998)) {
+            return $empty;
+        }
+
+        $categories = $this->sections->categoriesOf(LegalDocumentSection::KEY);
+        if ($category !== null) {
+            $categories = array_values(array_intersect($categories, array_keys(TaxonomyTree::branchOf($category))));
+        }
+        if ($categories === []) {
             return $empty;
         }
 
@@ -74,6 +89,11 @@ final readonly class LegalDocumentList
 
         $query = LegalDocumentDetail::query()
             ->whereHas('entry')
+            ->whereExists(static fn (QueryBuilder $primary) => $primary->selectRaw('1')->from('entry_taxonomies')
+                ->whereColumn('entry_taxonomies.site_id', 'legal_document_details.site_id')
+                ->whereColumn('entry_taxonomies.entry_id', 'legal_document_details.entry_id')
+                ->where('entry_taxonomies.position', 0)
+                ->whereIntegerInRaw('entry_taxonomies.taxonomy_id', $categories))
             ->orderByDesc('issued_on')
             ->orderBy('entry_id');
 
@@ -85,14 +105,6 @@ final readonly class LegalDocumentList
         }
         if ($state !== null) {
             LegalDocumentDetail::whereState($query, $state);
-        }
-        if ($category !== null) {
-            $branch = array_keys(TaxonomyTree::branchOf($category));
-            $query->whereExists(static fn (QueryBuilder $primary) => $primary->selectRaw('1')->from('entry_taxonomies')
-                ->whereColumn('entry_taxonomies.site_id', 'legal_document_details.site_id')
-                ->whereColumn('entry_taxonomies.entry_id', 'legal_document_details.entry_id')
-                ->where('entry_taxonomies.position', 0)
-                ->whereIn('entry_taxonomies.taxonomy_id', $branch));
         }
 
         // One row past the page answers "is there more?" without a count.

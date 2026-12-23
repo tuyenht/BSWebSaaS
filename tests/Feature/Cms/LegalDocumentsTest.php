@@ -397,7 +397,8 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
                 expect($row->entry?->translations->first()?->title)->toStartWith('Văn bản');   // loaded, no query
             }
         });
-        expect($first)->toBeLessThanOrEqual(3)
+        // three for the page, seven for the section's categories (two levels of them)
+        expect($first)->toBeLessThanOrEqual(10)
             ->and($page['rows']->pluck('doc_number')->all())->toBe(array_slice($expected, 0, 2))
             ->and($page['cursor'])->toBe($posts['10/2026/NĐ-CP']->ulid);
 
@@ -407,7 +408,7 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
                 expect($row->entry?->translations->first()?->title)->toStartWith('Văn bản');
             }
         });
-        expect($second)->toBeLessThanOrEqual(4)
+        expect($second)->toBeLessThanOrEqual(11)
             ->and($page['rows']->pluck('doc_number')->all())->toBe(array_slice($expected, 2, 2));
 
         $last = $list->page('vi', after: $page['cursor'], limit: 2);
@@ -416,8 +417,8 @@ it('pages the list newest first by keyset in a fixed number of queries, filtered
 
         // a whole page costs no more than two rows; one more query once the dated documents run out on it
         $titles = fn (int $limit): Closure => fn () => $list->page('vi', limit: $limit)['rows']->each(fn (LegalDocumentDetail $row) => $row->entry?->translations->first()?->title);
-        expect(countQueries($titles(4)))->toBeLessThanOrEqual(3)
-            ->and(countQueries($titles(5)))->toBeLessThanOrEqual(4);
+        expect(countQueries($titles(4)))->toBe($first)
+            ->and(countQueries($titles(5)))->toBe($first + 1);
 
         // filters: issuer as stored, year issued; an unknown cursor or year gives nothing
         expect($list->page('vi', issuer: 'Chính phủ')['rows']->pluck('doc_number')->all())->toBe(['10/2026/NĐ-CP', '11/2026/NĐ-CP', '90/2025/NĐ-CP'])
@@ -723,6 +724,53 @@ it('refuses the whole list for one file it does not take, and keeps what was the
     });
 });
 
+it('does not judge a file the document already has again, and holds the files it names until it is done', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $post = ldPost(ldSection(), 'Công văn');
+        [$scan, $annex] = [ldFile('ban-quet', 'image/jpeg'), ldFile('phu-luc')];
+        ldAttach($post, [$scan, $annex], $editor);
+
+        // the library put a picture of another type in the scan's place
+        $scan->update(['mime' => 'image/gif', 'size' => LegalDocumentFiles::MAX_BYTES + 1]);
+        ldAttach($post, [$scan, $annex], $editor);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        ldAttach($post, [$annex, $scan], $editor);
+        $log = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        expect(ldRows($post))->toBe([['media_id' => $annex->id, 'sort_order' => 0], ['media_id' => $scan->id, 'sort_order' => 1]])
+            ->and($log->filter(fn (string $sql): bool => str_contains($sql, 'from "media"') && str_ends_with($sql, 'for key share')))->toHaveCount(1);
+
+        // taken off, it is a new file like any other
+        ldAttach($post, [$annex], $editor);
+        expect(ldRejection(fn () => ldAttach($post, [$annex, $scan], $editor)))->toBe('file_type');
+    });
+});
+
+it('lists a document only while its post is filed under the section', function (): void {
+    ldSwitch(1, true);
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ldEditor();
+        $type = ldSection();
+        [$stays, $moves] = [ldPost($type, 'Ở lại'), ldPost($type, 'Chuyển đi')];
+        ldSave($stays, ldData('01/2026/QĐ-UBND'), $editor);
+        ldSave($moves, ldData('02/2026/QĐ-UBND'), $editor);
+        $news = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
+        $news->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-ds']);
+        $numbers = static fn (?int $category = null): array => app(LegalDocumentList::class)->page('vi', category: $category)['rows']->pluck('doc_number')->all();
+
+        $moves->assignCategories([$news->id, $type->id]);   // the main category decides, not a further one
+        expect($numbers())->toBe(['01/2026/QĐ-UBND'])
+            ->and($numbers($news->id))->toBe([]);
+
+        $moves->assignCategories([$type->id]);
+        expect($numbers())->toBe(['01/2026/QĐ-UBND', '02/2026/QĐ-UBND']);
+    });
+});
+
 it('writes files only for a member who may change a post of the section, with the section on, on the post\'s own website', function (): void {
     ldSwitch(1, true);
     ldSwitch(2, true);
@@ -773,7 +821,8 @@ it('leaves a file in the Trash out, drops it for good with the file, and keeps t
         $elsewhere = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
         $elsewhere->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc-ld']);
         $post->assignCategories([$elsewhere->id]);
-        expect(ldRows($post))->toHaveCount(2);
+        expect(ldRows($post))->toHaveCount(2)
+            ->and(app(MediaUsageLocator::class)->countsFor([$main]))->toBe([$main->id => 1]);   // still its file
         $post->assignCategories([$section->id]);
         expect(ldNames($post))->toBe(['chinh.pdf', 'phu-luc.pdf']);
 
