@@ -3099,6 +3099,7 @@
     "leads.spam_unread_band_both": ":n liên hệ trong Thư rác cần xem lại (:held bị giữ lại vì quá nhiều liên hệ cùng lúc, :bot do bộ lọc) — đừng bỏ sót khách.",
     "leads.spam_unread_band_held": ":n liên hệ trong Thư rác cần xem lại (:held bị giữ lại vì quá nhiều liên hệ cùng lúc) — đừng bỏ sót khách.",
     "leads.held_band": ":n liên hệ được giữ lại trong giờ qua vì website nhận quá nhiều liên hệ cùng lúc. Không phải thư rác — mở từng liên hệ và bấm «Đưa vào hộp thư».",
+    "leads.held_band_view": ":n liên hệ được giữ lại trong giờ qua vì website nhận quá nhiều liên hệ cùng lúc. Không phải thư rác — nhờ người quản lý website đưa các liên hệ này vào hộp thư, nếu không chúng tự dọn sau :days ngày.",
     "leads.spam_unread_go": "Xem Thư rác",
     "leads.spam_unread_title": ":n thư rác chưa xem lại",
     "leads.spam_unread_menu": ":n chưa xem lại",
