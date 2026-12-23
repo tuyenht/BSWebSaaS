@@ -109,13 +109,13 @@ final readonly class StorefrontController
 
         [$locale, $path, $redirectTo] = $this->localeContext($requestPath, $default);
 
-        if ($redirectTo !== null) {
-            // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
-            if ($dotted) {
-                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
-            }
-
+        if ($redirectTo !== null && ! $dotted) {
             return redirect()->to($redirectTo, 301);
+        }
+        // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
+        // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
+        if ($redirectTo !== null) {
+            [$locale, $path] = $this->localeContext(RedirectRules::withoutCode($requestPath, $default, every: true), $default);
         }
 
         // Render the page chrome (form block submit button, validation hints, 404) in the resolved
@@ -301,7 +301,8 @@ final readonly class StorefrontController
      * language, like routes). Another website's address is followed only while the website's switch
      * is on, and only as stored — exactly the form SafeLink::externalHttps() gives. Anything else
      * (`//host`, `/\\host`, a row under a sign-in or /admin address, an outside address with the
-     * switch off) is ignored: the request goes on as if there were no row.
+     * switch off) is ignored: the request goes on as if there were no row. So is a row that leads to its
+     * own old address, the default language's code in front of it or not: it would open that address again.
      */
     private function follow(?Redirect $redirect, string $locale): ?Response
     {
@@ -309,6 +310,11 @@ final readonly class StorefrontController
             return null;
         }
         if (SafeLink::isSitePath($redirect->to_path)) {
+            $target = $locale === $this->locale->default() ? RedirectRules::withoutCode($redirect->to_path, $locale, every: true) : $redirect->to_path;
+            if (RedirectRules::lookupPath($target) === RedirectRules::lookupPath($redirect->from_path)) {
+                return null;
+            }
+
             return redirect()->to($this->paths->publicUrl($redirect->to_path, $locale), $redirect->status_code);
         }
 

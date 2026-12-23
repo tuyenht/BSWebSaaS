@@ -6,6 +6,7 @@ use App\Modules\Media\Actions\PresignMediaUpload;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\PictureSize;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Shared\Http\SafeHttpException;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -18,24 +19,17 @@ use Illuminate\Support\Str;
  * Server-side fetch of an EXTERNAL image URL for the picker's "Ảnh từ URL" source. The admin
  * types an arbitrary URL and the APP fetches it, so it goes through the shared SSRF guard
  * (SafeHttp: http(s) only, no private/reserved IPs, every redirect hop re-validated); the body is
- * taken up to the upload cap and the real type sniffed from magic bytes. The verified bytes land on the SAME `_incoming/` staging as presigned uploads (one R2
- * lifecycle rule covers abandons) with the same ownership cache, so RegisterMediaUpload can
- * finalize an import through the existing hardened pipeline.
+ * taken up to the upload cap, the real type sniffed from magic bytes, and only the picture types
+ * the library takes are let in. The verified bytes land on the SAME `_incoming/` staging as
+ * presigned uploads (swept every hour by media:sweep-staged, with one R2 lifecycle rule behind it)
+ * with the same ownership cache, so RegisterMediaUpload can finalize an import through the
+ * existing hardened pipeline.
  *
  * NOT final on purpose: the tests subclass it to override resolveHostIps() and exercise the
  * DNS-rebind guard (a hostname resolving to a private address) without real DNS.
  */
 class ExternalImageFetcher
 {
-    /** What an <img> can render — pdf etc. stay out of the URL source. */
-    private const array IMAGE_MIME_EXT = [
-        'image/jpeg' => 'jpg',
-        'image/png' => 'png',
-        'image/webp' => 'webp',
-        'image/gif' => 'gif',
-        'image/avif' => 'avif',
-    ];
-
     public function __construct(private CurrentSite $current) {}
 
     /**
@@ -50,16 +44,16 @@ class ExternalImageFetcher
         [$bytes, $finalUrl] = $this->download($url);
 
         $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($bytes);
-        $ext = self::IMAGE_MIME_EXT[$mime] ?? null;
+        $ext = self::imageTypes()[$mime] ?? null;
         if ($ext === null) {
             throw new MediaRejectedException('not_an_image');
         }
 
-        $dimensions = @getimagesizefromstring($bytes);
+        [$width, $height] = PictureSize::of($bytes);
 
         // Same staging shape + ownership guard as the presigned flow (PresignMediaUpload):
         // `_incoming/` stays the left-anchored prefix so one lifecycle rule expires abandons.
-        $tempKey = MediaKey::STAGING_SEGMENT.'/'.Str::slug($siteName).'/url-'.Str::ulid().'.'.$ext;
+        $tempKey = MediaKey::STAGING_SEGMENT.'/'.(Str::slug($siteName) ?: 'site').'/url-'.Str::ulid().'.'.$ext;
         if (! Storage::disk(MediaKey::disk())->put($tempKey, $bytes)) {
             throw MediaRejectedException::storageFailed('fetch');
         }
@@ -72,9 +66,20 @@ class ExternalImageFetcher
             'filename' => $this->filenameFrom($finalUrl, $ext),
             'mime' => $mime,
             'size' => strlen($bytes),
-            'width' => $dimensions === false ? null : $dimensions[0],
-            'height' => $dimensions === false ? null : $dimensions[1],
+            'width' => $width,
+            'height' => $height,
         ];
+    }
+
+    /**
+     * The pictures the library itself takes: what the preview shows can then be kept. A server that
+     * offers several types for one address is asked for these only.
+     *
+     * @return array<string, string> type => extension
+     */
+    private static function imageTypes(): array
+    {
+        return array_filter(UploadMedia::MIME_EXT, static fn (string $mime): bool => str_starts_with($mime, 'image/'), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -88,7 +93,7 @@ class ExternalImageFetcher
         $cap = UploadMedia::MAX_KB * 1024;
         try {
             ['response' => $response, 'url' => $url] = new SafeHttp($this->resolveHostIps(...))
-                ->get($url, ['Accept' => 'image/*'], timeout: 20, connectTimeout: 5, maxBytes: $cap);
+                ->get($url, ['Accept' => implode(',', array_keys(self::imageTypes()))], timeout: 20, connectTimeout: 5, maxBytes: $cap);
         } catch (SafeHttpException $e) {
             throw new MediaRejectedException($e->reason);
         }
