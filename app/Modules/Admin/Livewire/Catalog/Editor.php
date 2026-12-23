@@ -108,7 +108,7 @@ use Livewire\Component;
  * (board 09, Concerns\TranslatesWithAi): an empty version filled by AI from the saved default-language
  * version, charged to the month's AI words exactly as the post editor's (Support\Catalog\ProductAiItem,
  * Support\Ai\AiTranslationRun), behind the same gate as a save (the catalog module, update on the
- * stored product); while the plan gives no AI words the bar shows the board's «Dịch — đang khóa».
+ * stored product); while the plan gives no AI words and no paid lot is live the bar shows the board's «Dịch — đang khóa».
  *
  * What AI writes is a DRAFT of that language (ProductTranslationDraft), never on the website. Opening
  * that language opens the draft, marked «Bản nháp» in the "Đăng" card; «Lưu nháp» saves it keeping it a

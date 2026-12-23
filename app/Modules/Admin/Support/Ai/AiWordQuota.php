@@ -83,16 +83,18 @@ final readonly class AiWordQuota
     /**
      * $state once the ledger answered that the month's use is now $used: the allowance pays first, then
      * the lots, as the ledger does. Computed, never read again: a paid call's answer must not depend on
-     * one more query.
+     * one more query. For display only: a lot or an allowance changed during the call shows at the next
+     * read, and a use lower than before is a month that has just turned, counted from nothing.
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state  read before the call
      * @return array{used: int, limit: int, left: int, from_lots: int, lots_left: int}
      */
     public static function charged(array $state, int $used): array
     {
-        $room = max(0, $state['limit'] - ($state['used'] - $state['from_lots']));
-        $byLots = min($state['lots_left'], max(0, $used - $state['used'] - $room));
-        $fromLots = $state['from_lots'] + $byLots;
+        [$before, $paid] = $used < $state['used'] ? [0, 0] : [$state['used'], $state['from_lots']];
+        $room = max(0, $state['limit'] - ($before - $paid));
+        $byLots = min($state['lots_left'], max(0, $used - $before - $room));
+        $fromLots = $paid + $byLots;
         $lotsLeft = $state['lots_left'] - $byLots;
 
         return [

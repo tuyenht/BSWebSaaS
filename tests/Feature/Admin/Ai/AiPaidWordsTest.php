@@ -411,6 +411,16 @@ it('says after a charge what the ledger keeps, the allowance paying before the l
     'a plan with no AI words' => [0, 470, 470, 30, 10],
 ]);
 
+it('counts another website\'s charge during the call, never pays more than the lots hold, and starts over when the month turned', function (array $state, int $used, array $said): void {
+    $shape = static fn (array $s): array => array_combine(['used', 'limit', 'left', 'from_lots', 'lots_left'], $s);
+
+    expect(AiWordQuota::charged($shape($state), $used))->toBe($shape($said));
+})->with([
+    'another website took the rest of the allowance' => [[90, 100, 510, 0, 500], 130, [130, 100, 470, 30, 470]],
+    'more used than the allowance and the lots hold' => [[100, 100, 30, 0, 30], 200, [200, 100, 0, 30, 0]],
+    'the month turned' => [[500, 100, 100, 400, 100], 30, [30, 100, 170, 0, 100]],
+]);
+
 it('marks the words as few at a fifth of what the month had, the paid ones counted', function (int $limit, int $used, int $fromLots, int $lot, bool $low): void {
     aiWordsPlan($limit);
     apwMonth($used, $fromLots);
