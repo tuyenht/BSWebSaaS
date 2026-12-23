@@ -32,7 +32,8 @@
 {{-- data-unsaved-skip: the block guards its own words (bsConsentLeave); the page's save bar around it does not count them --}}
 <section class="{{ $card }} @container/cn" aria-labelledby="cn-heading" data-unsaved-skip
          x-data
-         x-on:cn-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())">
+         x-on:cn-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())"
+         x-on:cn-compared.window="$nextTick(() => ($el.querySelector('#cn-loaded') ?? $el.querySelector('#cn-title'))?.focus())">
     {{-- leave guard and preview: lazy part, reads the redrawn [data-cn-dirty] span --}}
     <div x-ignore wire:ignore.self data-bs-lazy="bsConsentLeave"
          x-data="bsConsentLeave(@js(['title' => __('admin.int.cn.leave_title'), 'discard' => __('admin.int.cn.leave_discard'), 'stay' => __('admin.int.cn.leave_stay')]))">
@@ -50,7 +51,7 @@
                 <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status" class="mb-3">{{ $done }}</x-bs-admin::alert>
             @endif
             @if ($loaded !== null)
-                <x-bs-admin::alert color="warning" icon="ri-error-warning" role="status" class="mb-3">{{ $loaded['author'] !== ''
+                <x-bs-admin::alert id="cn-loaded" tabindex="-1" color="warning" icon="ri-error-warning" role="status" class="mb-3">{{ $loaded['author'] !== ''
                     ? __('admin.int.cn.loaded', ['name' => $loaded['author'], 'n' => $loaded['version'], 'time' => $loaded['time'], 'next' => $next])
                     : __('admin.int.cn.loaded_anon', ['n' => $loaded['version'], 'time' => $loaded['time'], 'next' => $next]) }}</x-bs-admin::alert>
             @endif
@@ -219,8 +220,8 @@
                         <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ $aiNote }}</span>
                     </p>
                 @endif
-                {{-- one block, after the AI found the language off or as soon as the screen sees it (the preview's reason) --}}
-                @if ($switchedOff === $tab || $previewLock === 'off')
+                {{-- drawn from the language's state now, so it goes when the language is switched on again --}}
+                @if ($previewLock === 'off')
                     <div wire:loading.remove wire:target="translate">
                         <x-bs-admin::alert id="cn-off-why" color="danger" icon="ri-error-warning" class="mt-2">{{ __('admin.int.cn.ai_off_lang', ['lang' => $tabName]) }}</x-bs-admin::alert>
                         {{-- a real reload: with words not published the browser asks its own question first (admin-leave.js) --}}
