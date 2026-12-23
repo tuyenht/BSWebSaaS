@@ -204,6 +204,20 @@ test('«Thử lại» puts the banner away and shows the main button sending; th
     assert.equal(doc.activeElement.id, 'name', 'a visitor who went back to a box stays there');
 });
 
+test('«Gửi lại» of the offline line, sent with no answer, leaves the keyboard on the main button', async () => {
+    const online = { value: false };
+    const { doc, submit } = await start(online);
+
+    submit('send');
+    online.value = true;
+    submit('again');
+    doc.activeElement.blur();
+    assert.deepEqual(state(doc), going);
+    mock.timers.tick(30000);
+    assert.deepEqual(state(doc), idle);
+    assert.equal(doc.activeElement.id, 'send');
+});
+
 test('the main button pressed under the banner sends without moving the view, and no banner appears where there was none', async () => {
     const { doc, shown, submit } = await start({ value: true });
     const failed = doc.getElementById('lf-contact--failed');

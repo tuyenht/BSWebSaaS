@@ -60,10 +60,14 @@ window.addEventListener('submit', (e) => {
     const failed = e.target.querySelector(':scope > .lead-form__fail:not([hidden])');
     if (failed) {
         failed.hidden = true;
-        failed.dataset.back = failed.contains(e.submitter) ? 'focus' : '';
+        failed.dataset.back = '';
         if (e.submitter !== send) {
             send.scrollIntoView({ block: 'center' });
         }
+    }
+    // pressed from a banner or line that is now hidden: the keyboard focus went with it
+    if (e.submitter && e.submitter !== send) {
+        send.dataset.focus = '';
     }
     waits.set(send, setTimeout(() => giveBack(send), WAIT));
 });
@@ -78,12 +82,13 @@ function giveBack(send) {
     const failed = form.querySelector('.lead-form__fail[data-back]');
     if (failed) {
         failed.hidden = false;
-        // «Thử lại» lost the keyboard focus when it was hidden: it has it again, unless the visitor moved on
-        if (failed.dataset.back && document.activeElement === document.body) {
-            failed.querySelector('button').focus();
-        }
         delete failed.dataset.back;
     }
+    // «Thử lại» has the focus again, or the main button after the offline line's, unless the visitor moved on
+    if ('focus' in send.dataset && document.activeElement === document.body) {
+        (failed?.querySelector('button') ?? send).focus();
+    }
+    delete send.dataset.focus;
 }
 
 // A page brought back from the back/forward cache is as it was left, mid-send: give the button back.

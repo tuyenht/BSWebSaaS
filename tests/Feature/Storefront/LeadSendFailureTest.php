@@ -204,8 +204,8 @@ function lsfDropOn(Closure $when): stdClass
         if (! $drop->done && $connection->getName() === 'pgsql' && $when($query)) {
             $drop->done = true;
             $pid = Cast::int($connection->scalar('select pg_backend_pid()'));
-            DB::connection('pgsql_admin')->select('select pg_terminate_backend(?)', [$pid]);
-            usleep(300_000);
+            DB::connection('pgsql_admin')->select('select pg_terminate_backend(?, 5000)', [$pid]);   // waits until it is gone
+            usleep(100_000);   // and for the pooler to notice
         }
     });
 
