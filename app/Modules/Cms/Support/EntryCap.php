@@ -28,13 +28,18 @@ final readonly class EntryCap
      */
     public function refusal(string $type, ?PageKind $kind = null): ?string
     {
-        $room = $this->trial->hasRoom(TrialRules::ENTRIES, static fn (int $cap): int => DB::query()
-            ->fromSub(Entry::withTrashed()->select('id')->limit($cap), 'held')->count());
+        $room = $this->trial->hasRoom(TrialRules::ENTRIES, $this->held(...));
 
         if (! $room) {
             return Cast::string(__('entries.err_cap_full', ['max' => $this->trial->entriesMax()]));
         }
 
         return $type === 'page' ? $this->pages->refusal($kind) : null;
+    }
+
+    /** The rows that count against the cap, the Trash included, never counted past $cap. No lock: refusal() takes it first. */
+    public function held(int $cap): int
+    {
+        return DB::query()->fromSub(Entry::withTrashed()->select('id')->limit($cap), 'held')->count();
     }
 }
