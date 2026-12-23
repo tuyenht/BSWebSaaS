@@ -14,6 +14,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
 
@@ -25,7 +26,10 @@ use Symfony\Component\Process\Process;
  *  - the roll moving an unpaid period past due first: the transfer for its renewal, confirmed meanwhile, is
  *    applied to that period (it still fits), and the next roll renews the plan;
  *  - a change of the next period written in the last moments of the period: the roll, which read the plan
- *    before that change committed, leaves it to the next pass, which moves it past due with the change kept.
+ *    before that change committed, leaves it to the next pass, which moves it past due with the change kept;
+ *  - a payment and the end of a plan unpaid on its promised day: whichever commits first stands. The payment
+ *    first: the roll that waited on it renews the plan. The end first: the money waits for staff;
+ *  - two passes on one plan at once: its customer is told once.
  *
  * The rival commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only once the
  * rival is about to commit (an advisory mark it takes then). Each side gives up after 20 s.
@@ -94,9 +98,10 @@ function rlrRunning(string $end): int
 
 /**
  * The rival: boots the application and either rolls subscription $argv[4] (`roll`), or, as user $argv[3],
- * moves website 1 down to plan.lpk from the next period (`schedule`). Just before its transaction commits
+ * moves website 1 down to plan.lpk from the next period (`schedule`) or confirms the transfer for the
+ * subscription's waiting renewal (`pay`). `end` rolls too, and holds once the plan ended unpaid. Just before its transaction commits
  * what it came for, it takes the mark $argv[5] and waits until another session waits on it; prints what it
- * got.
+ * got, and for a roll how many mails it sent.
  */
 const RLR_RIVAL = <<<'PHP'
     require $argv[1].'/vendor/autoload.php';
@@ -104,10 +109,16 @@ const RLR_RIVAL = <<<'PHP'
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
     [, , $mode, $user, $target, $mark] = $argv;
     $held = false;
+    $mails = 0;
+    Illuminate\Support\Facades\Event::listen(Illuminate\Notifications\Events\NotificationSent::class, function () use (&$mails): void {
+        $mails++;
+    });
     Illuminate\Support\Facades\Event::listen(Illuminate\Database\Events\TransactionCommitting::class, function () use (&$held, $mode, $target, $mark): void {
         $db = Illuminate\Support\Facades\DB::connection();
         $done = match ($mode) {
             'schedule' => $db->table('subscriptions')->where('site_id', 1)->whereNotNull('next_item_id')->exists(),
+            'pay' => $db->table('billing_checkouts')->where('subscription_id', (int) $target)->where('status', 'paid')->exists(),
+            'end' => $db->table('subscriptions')->where('id', (int) $target)->where('status', 'expired')->exists(),
             default => $db->table('subscriptions')->where('id', (int) $target)->where('status', 'past_due')->exists(),
         };
         if ($held || ! $done) {
@@ -132,7 +143,13 @@ const RLR_RIVAL = <<<'PHP'
         echo json_encode(match ($mode) {
             'schedule' => ['next' => app(App\Modules\Billing\Actions\SchedulePlanChange::class)
                 ->plan(App\Modules\Identity\Models\User::query()->findOrFail((int) $user), 'SITEA000000000000000000001', 'plan.lpk')?->itemId, 'held' => $held],
-            default => ['rolled' => app(App\Modules\Billing\Actions\RollPeriod::class)->handle((int) $target)['outcome'] ?? null, 'held' => $held],
+            'pay' => (function () use ($user, $target, &$held): array {
+                $order = Illuminate\Support\Facades\DB::table('billing_checkouts')->where('subscription_id', (int) $target)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
+
+                return ['paid' => app(App\Modules\Billing\Actions\ConfirmPayment::class)->handle(App\Modules\Identity\Models\User::query()->findOrFail((int) $user),
+                    $order->ulid, (int) $order->amount_vnd, 'FTRLRPAY', now())->result, 'held' => $held];
+            })(),
+            default => ['rolled' => app(App\Modules\Billing\Actions\RollPeriod::class)->handle((int) $target)['outcome'] ?? null, 'held' => $held, 'mails' => $mails],
         });
     } catch (App\Modules\Billing\Exceptions\CheckoutRefused $e) {
         echo json_encode(['refused' => $e->reason, 'held' => $held]);
@@ -185,30 +202,39 @@ function rlrRace(array $args, Closure $ours): array
     return ['ours' => $result, 'refused' => $refused, 'rival' => json_decode($rival->getOutput(), true) ?? $rival->getOutput().$rival->getErrorOutput()];
 }
 
+/**
+ * Subscription $sub's period over for $since (SQL interval), its renewal order unpaid; $promised (SQL): past
+ * due already, and the day it was promised.
+ */
+function rlrOver(int $sub, string $since, ?string $promised = null): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($sub, $since, $promised): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update(sprintf(<<<'SQL'
+            update subscriptions set current_period_start = now() - ?::interval - interval '1 month', current_period_end = now() - ?::interval %s
+            where id = ?
+            SQL, $promised === null ? '' : ", status = 'past_due', ending_reminded_at = now(), ends_unpaid_at = {$promised}"), [$since, $since, $sub]);
+        $admin->update(<<<'SQL'
+            update billing_checkouts
+            set composition = jsonb_set(composition, '{renewal,from}', to_jsonb(to_char((now() - ?::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+            where subscription_id = ? and purpose = 'renew'
+            SQL, [$since, $sub]);
+    });
+}
+
 it('applies to its period a renewal transfer confirmed while the roll moves that period past due, and the next roll renews the plan', function (): void {
     $staff = rlrStaff();
     $sub = rlrRunning("now() + interval '5 days'");
     app(OpenRenewal::class)->handle($sub);
     $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
     // the period ends with the order unpaid
-    DB::connection('pgsql_admin')->transaction(function ($admin) use ($sub): void {
-        $admin->statement('set local session_replication_role = replica');
-        $admin->update(<<<'SQL'
-            update subscriptions set current_period_start = now() - interval '1 minute' - interval '1 month', current_period_end = now() - interval '1 minute'
-            where id = ?
-            SQL, [$sub]);
-        $admin->update(<<<'SQL'
-            update billing_checkouts
-            set composition = jsonb_set(composition, '{renewal,from}', to_jsonb(to_char((now() - interval '1 minute') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
-            where subscription_id = ? and purpose = 'renew'
-            SQL, [$sub]);
-    });
+    rlrOver($sub, '1 minute');
 
     $race = rlrRace(['roll', '0', (string) $sub],
         fn () => app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTRLR1', now()));
     $next = app(RollPeriod::class)->handle($sub);
 
-    expect($race['rival'])->toBe(['rolled' => RollPeriod::PAST_DUE, 'held' => true])
+    expect($race['rival'])->toBe(['rolled' => RollPeriod::PAST_DUE, 'held' => true, 'mails' => 1])
         ->and($race['ours']?->result)->toBe(ConfirmedPayment::APPLIED)
         ->and($next['outcome'] ?? null)->toBe(RollPeriod::RENEWED)
         ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active')
@@ -234,4 +260,49 @@ it('leaves to its next pass a plan whose next period changed in the last moments
         ->and($race['ours'])->toBeNull()
         ->and($next['outcome'] ?? null)->toBe(RollPeriod::PAST_DUE)
         ->and(DB::table('subscriptions')->where('id', $sub)->first(['status', 'next_item_id']))->toEqual((object) ['status' => 'past_due', 'next_item_id' => rlrItem('plan.lpk')]);
+});
+
+it('renews a plan paid just before the pass that would have ended it: the payment committed first', function (): void {
+    $staff = rlrStaff();
+    $sub = rlrRunning("now() + interval '5 days'");
+    app(OpenRenewal::class)->handle($sub);
+    rlrOver($sub, '14 days', "now() - interval '1 second'");
+
+    $race = rlrRace(['pay', (string) $staff->getKey(), (string) $sub], fn () => app(RollPeriod::class)->handle($sub));
+
+    expect($race['rival'])->toBe(['paid' => ConfirmedPayment::APPLIED, 'held' => true])
+        ->and($race['ours']['outcome'] ?? null)->toBe(RollPeriod::RENEWED)
+        ->and(DB::table('subscriptions')->where('id', $sub)->first(['status', 'ends_unpaid_at', 'ending_reminded_at']))
+        ->toEqual((object) ['status' => 'active', 'ends_unpaid_at' => null, 'ending_reminded_at' => null])
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.expired_unpaid')->count())->toBe(0);
+});
+
+it('leaves to staff a transfer confirmed while the plan ends unpaid: the end committed first', function (): void {
+    $staff = rlrStaff();
+    $sub = rlrRunning("now() + interval '5 days'");
+    app(OpenRenewal::class)->handle($sub);
+    rlrOver($sub, '14 days', "now() - interval '1 second'");
+    $order = DB::table('billing_checkouts')->where('subscription_id', $sub)->where('purpose', 'renew')->sole(['ulid', 'amount_vnd']);
+
+    $race = rlrRace(['end', '0', (string) $sub],
+        fn () => app(ConfirmPayment::class)->handle($staff, $order->ulid, (int) $order->amount_vnd, 'FTRLR2', now()));
+
+    expect($race['rival'])->toBe(['rolled' => RollPeriod::EXPIRED, 'held' => true, 'mails' => 0])
+        ->and($race['ours']?->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('expired')
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->whereNull('resolved_at')->count())->toBe(1);
+});
+
+it('tells a customer once that its plan is past due when two passes meet on it', function (): void {
+    $sub = rlrRunning("now() + interval '5 days'");
+    app(OpenRenewal::class)->handle($sub);
+    rlrOver($sub, '1 minute');
+    Notification::fake();
+
+    $race = rlrRace(['roll', '0', (string) $sub], fn () => app(RollPeriod::class)->handle($sub));
+
+    expect($race['rival'])->toBe(['rolled' => RollPeriod::PAST_DUE, 'held' => true, 'mails' => 1])
+        ->and($race['ours'])->toBeNull()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.end_promised')->count())->toBe(1);
+    Notification::assertNothingSent();
 });
