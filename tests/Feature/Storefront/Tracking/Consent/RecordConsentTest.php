@@ -146,6 +146,35 @@ it('takes a withdrawal made on a page that still showed an older notice', functi
         ->and(rcRows()[0]['source'])->toBe('withdraw');
 });
 
+it('keeps what a choice takes back on a page that still shows an earlier notice, and grants nothing there', function (array $choices, string $left): void {
+    rcPost($this, rcJson(['choices' => ['analytics' => true, 'ads' => false, 'functional' => true]]))->assertNoContent();
+    rcPost($this, rcJson(['version' => 'v1', 'source' => 'settings', 'choices' => $choices]))->assertStatus(422);
+    rcPost($this, rcJson(['version' => 'v1', 'source' => 'settings', 'choices' => $choices]))->assertStatus(422); // sent again: nothing more to take back
+
+    $rows = rcRows();
+    $tally = (array) DB::connection('pgsql_admin')->selectOne('select sum(accepted)::int as accepted, sum(rejected)::int as rejected, sum(customized)::int as customized, sum(withdrawn)::int as withdrawn from consent_choice_daily where site_id = 1');
+    expect($rows)->toHaveCount(2)
+        ->and($rows[1])->toBe(['site_id' => 1, 'visitor_key' => RC_KEY, 'version' => 'v2', 'choices' => $left, 'gpc' => false, 'source' => 'withdraw'])
+        ->and($tally['withdrawn'])->toBe(1)
+        ->and($tally['accepted'] + $tally['rejected'] + $tally['customized'])->toBe(1);
+})->with([
+    'one group given back, one added' => [['analytics' => false, 'ads' => true, 'functional' => true], '{"ads": false, "analytics": false, "functional": true}'],
+    'one group given back, the other kept' => [['analytics' => true, 'ads' => false, 'functional' => false], '{"ads": false, "analytics": true, "functional": false}'],
+    'every group given back, one added' => [['analytics' => false, 'ads' => true, 'functional' => false], '{"ads": false, "analytics": false, "functional": false}'],
+]);
+
+it('stores nothing for a choice under an earlier notice that takes nothing back, or under a notice the website never had', function (): void {
+    rcPost($this, rcJson(['version' => 'v1']))->assertStatus(422); // a first choice: nothing was granted before
+    expect(rcRows())->toBe([]);
+
+    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson(['version' => 'v1', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => true]]))->assertStatus(422);
+    foreach (['v9', 'b1'] as $unknown) {
+        rcPost($this, rcJson(['version' => $unknown, 'choices' => ['analytics' => false, 'ads' => true, 'functional' => false]]))->assertStatus(422);
+    }
+    expect(rcRows())->toHaveCount(1);
+});
+
 it('records the platform’s default words as the notice a first choice answers, once, for a public language only', function (): void {
     DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('locale', 'vi')->delete();
     $version = ConsentNotices::defaultVersion('vi');

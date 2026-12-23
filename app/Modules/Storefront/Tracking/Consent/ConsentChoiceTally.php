@@ -22,8 +22,9 @@ use Illuminate\Support\Facades\DB;
  * Kept up by POST /_consent: record() runs right after the record's insert, in the same transaction
  * and after the visitor's advisory lock (lock order: advisory lock, then the day's row — no
  * deadlock), so the record and its count commit or roll back together. A choice that
- * stores nothing counts nothing; past the hourly ceiling the part of one that takes consent back is stored, and
- * counts as a withdrawal. `consent:reconcile-choices` calls rebuild();
+ * stores nothing counts nothing. Past the hourly ceiling, or on a page still showing an earlier
+ * notice, a choice that also grants what was not granted is stored as the withdrawal alone and counts
+ * as one; past the ceiling, one that only takes consent back is stored, and counts, as it was sent. `consent:reconcile-choices` calls rebuild();
  * `consent:prune` removes days past KEEP_DAYS. A later change of the website's timezone files new
  * choices under the new clock; only a rebuild moves the days already counted.
  */
