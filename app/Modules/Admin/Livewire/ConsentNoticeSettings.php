@@ -114,10 +114,6 @@ final class ConsentNoticeSettings extends Component
     /** @var array<string, ConsentNotice> the notices readNewest() read, by language: the words and what names them come from this one read */
     private array $read = [];
 
-    /** @var list<string> the languages opened since the reload that filled $compare: their boxes were on screen */
-    #[Locked]
-    public array $seen = [];
-
     /** The plain-language line of a publish the website refused for another reason than a conflict. */
     #[Locked]
     public string $failed = '';
@@ -165,7 +161,6 @@ final class ConsentNoticeSettings extends Component
         if (in_array($locale, $this->langs, true)) {
             $this->tab = $locale;
             $this->aiNote = '';
-            $this->seen = array_values(array_unique([...$this->seen, $locale]));
         }
     }
 
@@ -304,11 +299,13 @@ final class ConsentNoticeSettings extends Component
         if ($byLocale === []) {
             return;   // nothing to publish: the locked button says so (render)
         }
-        $unseen = array_diff(array_keys(array_intersect_key($byLocale, $this->compare)), $this->seen);
-        if ($unseen !== []) {
-            $this->selectTab(array_first($unseen));
+        foreach (array_keys($byLocale) as $locale) {
+            if ($this->unseen($locale)) {
+                $this->selectTab($locale);
+                $this->dispatch('cn-compared');
 
-            return;
+                return;
+            }
         }
         try {
             $version = app(ConsentNotices::class)->publishAll($byLocale, $this->next);
@@ -337,8 +334,9 @@ final class ConsentNoticeSettings extends Component
      * «Tải lại bản mới nhất»: the newest words and number under the typed ones. A part the member changed
      * keeps the words typed, now over the newest published ones (the member was told about the colleague's
      * publish); every other part takes the newest words. A part both changed is shown beside the words
-     * published for it (compare()). The newest version is named: it may be newer than the one the conflict
-     * named.
+     * published for it (compare()), and stands on them once they were on screen (render()): until then
+     * its old base stays, also in the draft, so the screen opened again shows the conflict again. The
+     * newest version is named: it may be newer than the one the conflict named.
      */
     #[Authorize('settings.manage')]
     public function reloadLatest(): void
@@ -349,7 +347,6 @@ final class ConsentNoticeSettings extends Component
             $clashes[$locale] = ConsentNoticeWords::rebase($locale, $this->text[$locale] ?? [], $this->base[$locale] ?? [], $newest[$locale])['clash'];
         }
         $this->standOn($newest);
-        $this->base = $newest;
         $this->conflict = null;
         $this->failed = '';
         foreach ($this->langs as $locale) {
@@ -359,11 +356,9 @@ final class ConsentNoticeSettings extends Component
                     $this->resetErrorBag('text.'.$locale.'.'.$part);   // not the member's words
                 }
             }
-            $this->keepDraft($locale);
         }
         $this->recount();
         $this->compare($clashes, $newest);
-        $this->seen = [$this->tab];
         // the version whose words were just loaded, never one published since they were read
         $last = collect($this->read)->sortByDesc('id')->first();
         $this->done = $last === null || $this->compare !== []
@@ -498,6 +493,13 @@ final class ConsentNoticeSettings extends Component
             $this->done = '';
         }
         $compared = $this->conflict !== null ? [] : $compared;
+        if (isset($compared[$this->tab]) && $this->unseen($this->tab)) {
+            // its boxes are on screen now: the words typed stand on the colleague's
+            foreach ($compared[$this->tab] as $part => $entry) {
+                $this->base[$this->tab][$part] = $entry['words'];
+            }
+            $this->keepDraft($this->tab);
+        }
         // the other languages are not the source's: switched off since the screen opened, not «no Home page»
         $off = ! in_array($this->tab, $live, true);
         if ($off) {
@@ -628,6 +630,12 @@ final class ConsentNoticeSettings extends Component
         }
 
         return $names;
+    }
+
+    /** Whether $locale holds a colleague's words the member has not had on screen: a compared field still on its old base. */
+    private function unseen(string $locale): bool
+    {
+        return array_any($this->compare[$locale] ?? [], fn (array $e, string $part): bool => ($this->base[$locale][$part] ?? '') !== $e['words']);
     }
 
     /** A compared field whose own words are now the published ones has nothing left to compare. */

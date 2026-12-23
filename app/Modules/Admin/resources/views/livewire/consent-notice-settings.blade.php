@@ -33,7 +33,7 @@
 <section class="{{ $card }} @container/cn" aria-labelledby="cn-heading" data-unsaved-skip
          x-data
          x-on:cn-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())"
-         x-on:cn-compared.window="$nextTick(() => ($el.querySelector('#cn-loaded') ?? $el.querySelector('#cn-title'))?.focus())">
+         x-on:cn-compared="$nextTick(() => ($el.querySelector('#cn-loaded') ?? $el.querySelector('#cn-conflict') ?? $el.querySelector('#cn-done'))?.focus())">
     {{-- leave guard and preview: lazy part, reads the redrawn [data-cn-dirty] span --}}
     <div x-ignore wire:ignore.self data-bs-lazy="bsConsentLeave"
          x-data="bsConsentLeave(@js(['title' => __('admin.int.cn.leave_title'), 'discard' => __('admin.int.cn.leave_discard'), 'stay' => __('admin.int.cn.leave_stay')]))">
@@ -48,7 +48,7 @@
     <div class="grid gap-5 px-5 py-4 @min-[45rem]/cn:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div class="min-w-0">
             @if ($done !== '')
-                <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status" class="mb-3">{{ $done }}</x-bs-admin::alert>
+                <x-bs-admin::alert id="cn-done" tabindex="-1" color="success" icon="ri-checkbox-circle" role="status" class="mb-3">{{ $done }}</x-bs-admin::alert>
             @endif
             @if ($loaded !== null)
                 <x-bs-admin::alert id="cn-loaded" tabindex="-1" color="warning" icon="ri-error-warning" role="status" class="mb-3">{{ $loaded['author'] !== ''
@@ -56,7 +56,7 @@
                     : __('admin.int.cn.loaded_anon', ['n' => $loaded['version'], 'time' => $loaded['time'], 'next' => $next]) }}</x-bs-admin::alert>
             @endif
             @if ($conflict !== null)
-                <x-bs-admin::alert id="cn-conflict" color="danger" icon="ri-error-warning">{{ $conflict['author'] !== ''
+                <x-bs-admin::alert id="cn-conflict" tabindex="-1" color="danger" icon="ri-error-warning">{{ $conflict['author'] !== ''
                     ? __('admin.int.cn.conflict', ['name' => $conflict['author'], 'n' => $conflict['version'], 'time' => $conflict['time']])
                     : __('admin.int.cn.conflict_anon', ['n' => $conflict['version'], 'time' => $conflict['time']]) }}</x-bs-admin::alert>
                 <button type="button" class="{{ $btnOutline }} mt-2" wire:click="reloadLatest" wire:loading.attr="aria-busy" wire:target="reloadLatest">
@@ -188,7 +188,7 @@
                         @if ($locked) aria-disabled="true" aria-describedby="{{ $conflict !== null ? 'cn-conflict' : 'cn-publish-why' }}" @endif
                         data-cn-confirm="{{ __('admin.int.cn.confirm_ok', ['n' => $next]) }}" data-cn-text="{{ $confirmText }}"
                         wire:loading.attr="aria-busy" wire:target="publish"
-                        x-on:click="$wire.$commit().then(() => $el.getAttribute('aria-disabled') !== 'true' && $bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: $el.dataset.cnText, confirm: $el.dataset.cnConfirm, cancel: @js(__('admin.cancel')), danger: false, icon: 'publish' }), () => false).then(ok => ok && $wire.publish())">
+                        x-on:click="$wire.$commit().then(() => $el.getAttribute('aria-disabled') !== 'true' && $bsConfirm({ title: @js(__('admin.int.cn.confirm_title')), text: $el.dataset.cnText, confirm: $el.dataset.cnConfirm, cancel: @js(__('admin.cancel')), danger: false, icon: 'publish', closed: true }), () => false).then(ok => ok && $wire.publish())">
                     <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
                 </button>
             </div>

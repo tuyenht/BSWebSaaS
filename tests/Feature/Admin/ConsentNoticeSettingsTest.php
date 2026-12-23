@@ -11,6 +11,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
+use App\Modules\Storefront\Tracking\Consent\ConsentNotice;
 use App\Modules\Storefront\Tracking\Consent\ConsentNoticeDraft;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
@@ -1577,7 +1578,8 @@ it('takes the compared words, version and author from one read, whatever is publ
             ->assertSet('compare.vi.title.version', '2')
             // the box would say «đang dùng» of a version already replaced: the newer publish is shown instead
             ->assertSet('conflict.version', '3')->assertSet('conflict.author', 'Trần Thị Bích Ngọc')
-            ->assertSee('Tải lại bản mới nhất')->assertDontSee('Ngọc v2');
+            ->assertSee('Tải lại bản mới nhất')->assertDontSee('Ngọc v2')
+            ->assertSet('base.vi.title', '');   // its box was not on screen: the typed words do not stand on it
         expect($armed)->toBeFalse();
 
         $c->call('publish')->assertSet('conflict.version', '3');
@@ -1612,14 +1614,36 @@ it('opens a language with a colleague\'s words never shown before it publishes o
         $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.en.title', 'My title');
         cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
         cnsetMeanwhile($binh, $me, ['en' => ['title' => 'Binh v3']]);
-        $c->call('publish')->call('reloadLatest')->assertDispatched('cn-compared')->assertSeeHtml('id="cn-loaded"')->assertSet('tab', 'vi')->assertSee('Ngọc v2')->assertDontSee('Binh v3');
+        $c->call('publish')->call('selectTab', 'en')->call('selectTab', 'vi')   // opened before the reload: does not count
+            ->call('reloadLatest')->assertDispatched('cn-compared')->assertSeeHtml('id="cn-loaded"')->assertSet('tab', 'vi')->assertSee('Ngọc v2')->assertDontSee('Binh v3');
+    });
+    // the page opened again from the drafts: the words shown are settled, the ones never shown are a conflict again
+    cnsetOpen($me, function (Testable $c): void {
+        $c->assertSet('conflict.version', '3')->assertSet('base.vi.title', 'Ngọc v2')->assertSet('base.en.title', '');
+        $c->call('publish');
+        expect(ConsentNotice::query()->count())->toBe(2);
 
-        $c->call('publish')->assertSet('tab', 'en')->assertSet('done', '')->assertSee('Binh v3');
+        $c->call('reloadLatest')->assertDontSee('Binh v3');
+        $c->call('publish')->assertDispatched('cn-compared')->assertSet('tab', 'en')->assertSet('done', '')->assertSee('Binh v3');
         expect(ConsentNotice::query()->count())->toBe(2);
 
         $c->call('publish')->assertSet('compare', []);
     });
     expect(cnsetWords())->toHaveCount(4)->and(implode(' ', cnsetWords()))->toContain('vi:4:Tiêu đề của tôi')->toContain('en:4:My title');
+});
+
+it('publishes at once after a too long field was put right in a language shown by the refusal', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->call('selectTab', 'en');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->set('text.vi.title', str_repeat('a', ConsentNoticeSettings::FIELDS['title'] + 1))->call('reloadLatest');
+        $c->call('publish')->assertDispatched('cn-first-error')->assertSet('tab', 'vi')->assertSee('Ngọc v2');
+        $c->set('text.vi.title', 'Tiêu đề ngắn')->call('publish')->assertSet('compare', []);
+        expect($c->get('done'))->not->toBe('');
+    });
 });
 
 it('drops the switched-off block once the language is on again', function (): void {
