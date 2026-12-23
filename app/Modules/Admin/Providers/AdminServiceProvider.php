@@ -88,6 +88,7 @@ use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\SiteSmtpTransport;
+use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
@@ -119,10 +120,12 @@ use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Mail\Transport\LogTransport;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
@@ -132,6 +135,7 @@ use Livewire\Blaze\Blaze;
 use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\Smtp\Auth\XOAuth2Authenticator;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+use Symfony\Component\Mailer\Transport\TransportInterface;
 
 use function Livewire\on;
 
@@ -361,6 +365,17 @@ final class AdminServiceProvider extends ServiceProvider
 
         // The server a website typed in, reached only at the address TenantMailer checked.
         Mail::extend('site_smtp', fn (array $config): SiteSmtpTransport => SiteSmtpTransport::fromConfig($config));
+
+        // The mailer of a mail no outbox could be set up for (TenantMailer): it sends nothing and writes
+        // nothing the mail says to any log. A developer's machine keeps the framework's log transport,
+        // so mails can be read in the application log there.
+        Mail::extend('log', function (array $config): TransportInterface {
+            $channel = $config['channel'] ?? null;
+
+            return app()->environment('local')
+                ? new LogTransport(Log::channel(is_string($channel) ? $channel : null))
+                : new UnsentTransport;
+        });
 
         // Stamp the tenant's reply-to onto outgoing mail so replies reach the customer, not the
         // shared platform inbox (stateless per-message — no Octane reply-to leak).
