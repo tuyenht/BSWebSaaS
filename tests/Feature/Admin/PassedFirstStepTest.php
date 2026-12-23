@@ -101,6 +101,12 @@ function pfMailedCode(User $user): string
     return $code;
 }
 
+/** Types $code and presses the button in one request, as the browser sends them. */
+function pfSubmit(Testable $page, string $code): Testable
+{
+    return $page->update([['method' => 'verify', 'params' => [], 'path' => '']], ['code' => $code]);
+}
+
 /** An open screen sends the member back to sign in; on another host Livewire already refuses the page's request (404). */
 function pfSentBack(Testable $page, string $how): void
 {
@@ -132,7 +138,7 @@ it('counts no mailed-code try and keeps the live code once the step has ended', 
     expect(app(EmailOtp::class)->send($user))->toBeTrue();
     $code = pfMailedCode($user);
 
-    pfSentBack($page->set('code', $code === '000000' ? '111111' : '000000')->call('verify'), $how);
+    pfSentBack(pfSubmit($page, $code === '000000' ? '111111' : '000000'), $how);
 
     $this->assertGuest();
     expect(RateLimiter::attempts('email-otp-verify:'.$user->getKey()))->toBe(0)
@@ -163,7 +169,7 @@ it('counts no app-code or recovery-code try once the step has ended, and takes n
     $page = Livewire::test(TwoFactorChallenge::class);
     pfEnd($how, $user);
 
-    pfSentBack($page->set('code', totpCode($secret))->call('verify'), $how);
+    pfSentBack(pfSubmit($page, totpCode($secret)), $how);
 
     $this->assertGuest();
     expect(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0);
