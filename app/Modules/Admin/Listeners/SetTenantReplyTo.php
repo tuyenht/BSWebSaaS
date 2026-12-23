@@ -18,9 +18,10 @@ use Illuminate\Mail\Events\MessageSending;
  * already carries an explicit Reply-To. Registered on Illuminate\Mail\Events\MessageSending.
  *
  * An account mail (a reset or verification link, a sign-in code, an invitation, a notice about the
- * sign-in itself: TenantMailer::applyPlatform()) never carries the website's Reply-To: a member
- * replying to it would quote the link or code to the website's owner. It carries the platform's, when
- * one is set.
+ * sign-in itself, or about access the platform gave to a website: TenantMailer::applyPlatform()) never
+ * carries the website's Reply-To: a member replying to it would quote the link or code to the website's
+ * owner, and an owner asking the platform about its notice would write to the website. It carries the
+ * platform's, when one is set.
  */
 final class SetTenantReplyTo
 {

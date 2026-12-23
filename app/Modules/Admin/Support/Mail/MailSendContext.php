@@ -18,10 +18,10 @@ namespace App\Modules\Admin\Support\Mail;
  *  - fallbackReason: why the log mailer was forced (`refused_host` or `config`).
  *  - reserved: a place on the website's day was reserved for this mail (counted already).
  *  - guarded: the mail is sent by a queued job under the MailQuota middleware, which can hold it back.
- *  - accountMail: applyPlatform() set it up, for a mail about the person's account, which opens every
- *    website they belong to. SetTenantReplyTo then never adds the website's Reply-To, so a reply
- *    quoting its link or code cannot reach the website's owner; and a daily limit of 0 does not hold
- *    it back (MailQuotaGate), as it has no other outbox to leave through.
+ *  - accountMail: applyPlatform() set it up, for a mail about who can sign in (which ones: see there).
+ *    SetTenantReplyTo then never adds the website's Reply-To, so a reply quoting its link or code
+ *    cannot reach the website's owner; and a daily limit of 0 does not hold it back (MailQuotaGate),
+ *    as it has no other outbox to leave through.
  */
 final class MailSendContext
 {

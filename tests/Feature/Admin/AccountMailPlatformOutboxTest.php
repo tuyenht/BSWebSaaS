@@ -9,7 +9,9 @@ use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\Mail\MailSendContext;
@@ -45,7 +47,8 @@ use Symfony\Component\Mime\Email;
  * The sign-in account is shared by every website. A mail about it — a reset link, a verification
  * link, a sign-in code, a code that changes the sign-in email, an invitation, the notice that the
  * sign-in email or the second step changed — leaves through the platform's outbox only, never a
- * website's own mail server.
+ * website's own mail server. So does the notice that the platform gave a website an owner again, or
+ * that its support staff signed in to one.
  * And a website's «Quên mật khẩu» / reset pages serve only the people who may enter that website.
  */
 
@@ -138,6 +141,8 @@ it('sends the account mails through the platform outbox, not the website\'s own'
     'member invitation' => [fn (User $user) => (new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [], null, '30/12/2026'))->toMail($user)],
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
+    'website owner restored' => [fn (User $user) => (new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026'))->toMail($user)],
+    'support staff signed in' => [fn (User $user) => (new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026'))->toMail($user)],
 ]);
 
 it('gives an account mail no website Reply-To, so a reply cannot carry its link or code to the website', function (Closure $send, ?string $platformReplyTo): void {
@@ -165,6 +170,8 @@ it('gives an account mail no website Reply-To, so a reply cannot carry its link 
     'member invitation' => [fn (User $user) => (new MemberInvitationNotification('https://a.test/moi/abc', 'Shop A', 'Lan', [], null, '30/12/2026'))->toMail($user)],
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
+    'website owner restored' => [fn (User $user) => (new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026'))->toMail($user)],
+    'support staff signed in' => [fn (User $user) => (new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026'))->toMail($user)],
 ])->with(['no platform reply-to' => [null], 'the platform\'s reply-to' => ['hotro@nen-tang.test']]);
 
 it('sends the verification link of a sign-in on a website through the platform outbox, without the website\'s Reply-To', function (): void {

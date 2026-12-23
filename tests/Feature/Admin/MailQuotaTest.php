@@ -286,6 +286,12 @@ it('lets an invitation leave with a limit of 0, up to the ceiling of the default
     mqRun(mqQueue(mqInvite()));
     expect($this->mqTransport->messages())->toHaveCount(1)
         ->and(mqDay()->held)->toBe(1);
+
+    // The operator is told the limit that ceiling was made from, not the 0 no ceiling comes from.
+    Event::assertDispatchedTimes(MailQuotaReached::class, 1);
+    Event::assertDispatched(MailQuotaReached::class, fn (MailQuotaReached $e): bool => $e->threshold === 'site_abuse'
+        && $e->count === $ceiling
+        && $e->limit === (int) FeatureRegistry::default(MailQuotaGate::FEATURE));
 });
 
 it('never holds a security mail past the ceiling', function (): void {

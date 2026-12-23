@@ -6,7 +6,9 @@ use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
 use App\Modules\Admin\Support\Mail\MailReason;
@@ -219,15 +221,17 @@ it('logs a queued account mail that failed for good under the platform outbox, a
         new MemberInvitationNotification('https://a.test/moi/abc', 'A', 'B', [], null, '30/12/2026'),
         new EmailChangedNotification('28/11/2026 10:00', 'l***@moi.test'),
         new TwoFactorDisabledNotification('28/11/2026 10:00'),
+        new OwnerRecoveredNotification('A', 'lan@example.test', 'Mất mật khẩu', '28/11/2026 10:00'),
+        new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '28/11/2026 10:00'),
         new DomainNoticeNotification('failing', ['a.test'], '01/01/2027'),
     ] as $note) {
         $note->tenantSiteId = 1;
         $note->failed(new TransportException('down'));
     }
 
-    expect(mlogRows()->pluck('via')->all())->toBe([...array_fill(0, 6, 'platform'), 'own'])
+    expect(mlogRows()->pluck('via')->all())->toBe([...array_fill(0, 8, 'platform'), 'own'])
         ->and(mlogRows()->pluck('status')->unique()->all())->toBe(['failed'])
-        ->and(mlogDay('platform')->failed)->toBe(6)
+        ->and(mlogDay('platform')->failed)->toBe(8)
         ->and(mlogDay('own')->failed)->toBe(1);
 });
 

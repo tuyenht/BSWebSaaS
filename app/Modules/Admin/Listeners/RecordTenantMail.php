@@ -22,8 +22,10 @@ use Throwable;
  * it is logged as failed, with that reason. Only the mail apply() set up is recorded: a test send
  * (no notification) and mail on another mailer (the operator notices) are not the website's.
  *
- * Any mail on the log mailer, a website's or not, also leaves a line in the application log: its kind
- * and the reason, never what it says or whom it was for.
+ * Any mail sent on the `log` mailer, a website's or not, also leaves a line in the application log: its
+ * kind and the reason, never what it says or whom it was for. A mail that only fell over to `log` from a
+ * `failover` mailer would carry that mailer's name and be missed here, so `log` is in no such list
+ * (config/mail.php).
  */
 final readonly class RecordTenantMail
 {

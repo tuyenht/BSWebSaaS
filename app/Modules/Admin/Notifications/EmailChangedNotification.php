@@ -8,6 +8,7 @@ use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -19,8 +20,10 @@ use Throwable;
  * demand to the old address, so no notification choice can turn it off and the account's new
  * address never receives it in the old one's place. Through the platform's outbox only: it is about
  * the account every website shares.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): sent on demand, its job carries the old address itself.
  */
-final class EmailChangedNotification extends Notification implements ShouldQueue
+final class EmailChangedNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;

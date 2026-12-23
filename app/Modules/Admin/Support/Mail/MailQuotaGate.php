@@ -106,7 +106,7 @@ final readonly class MailQuotaGate
         }
 
         if (! is_object($row)) {
-            $this->notice('site_abuse', $siteId, $day, $ceiling, $limit);
+            $this->notice('site_abuse', $siteId, $day, $ceiling, $allowance);
 
             throw new MailHeld('site', $this->nextLocalMidnight());
         }

@@ -108,11 +108,12 @@ return [
             'transport' => 'array',
         ],
 
+        // Never `log` here: it sends nothing, so a mail the server refused would count as sent. The entry
+        // itself stays, since the framework puts its own list (`smtp`, `log`) in place of a missing one.
         'failover' => [
             'transport' => 'failover',
             'mailers' => [
                 'smtp',
-                'log',
             ],
             'retry_after' => 60,
         ],

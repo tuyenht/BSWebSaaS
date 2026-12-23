@@ -7,7 +7,9 @@ use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -26,6 +28,9 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification as Notifications;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\Email;
 
 /*
@@ -113,6 +118,8 @@ it('logs only the kind and the reason of a mail no outbox could carry', function
     'sign-in email change code' => [fn () => new EmailChangeCodeNotification('739154', 10, true), 'email_change_code', ['739154']],
     'sign-in email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'), 'email_changed', ['l***@moi.test']],
     'second step switched off' => [fn () => new TwoFactorDisabledNotification('10:31 17/12/2026'), 'two_factor_disabled', ['10:31 17/12/2026']],
+    'website owner restored' => [fn () => new OwnerRecoveredNotification('Shop A', 'chu-moi@example.test', 'Lý do riêng', '10:31 17/12/2026'), 'owner_recovered', ['chu-moi@example.test', 'Lý do riêng']],
+    'support staff signed in' => [fn () => new SupportSignInNotification('Nhân viên Hoa', 'Lan', 'Lý do riêng', '10:31 17/12/2026'), 'support_sign_in', ['Nhân viên Hoa', 'Lý do riêng']],
 ]);
 
 it('logs the same on the platform console, where no website keeps a mail log', function (): void {
@@ -139,6 +146,24 @@ it('never writes a mail sent on the log mailer outside the website mails to a lo
 
     expect(umNotes($this->umLogged))->toBe([['kind' => 'other', 'reason' => 'config']])
         ->and(umLogText($this->umLogged))->not->toContain('noi-dung-rieng')->not->toContain('tieu-de-rieng');
+});
+
+it('fails a mail on the failover mailer when the mail server refuses it, never counting it as sent', function (): void {
+    Mail::extend('smtp', fn (): AbstractTransport => new class extends AbstractTransport
+    {
+        protected function doSend(SentMessage $message): void
+        {
+            throw new TransportException('down');
+        }
+
+        public function __toString(): string
+        {
+            return 'failing://';
+        }
+    });
+
+    expect(fn () => Mail::mailer('failover')->raw('noi-dung-rieng', fn ($m) => $m->to('ai-do@example.test')->subject('tieu-de-rieng')))
+        ->toThrow(TransportException::class);
 });
 
 it('still writes the whole mail to the log on a developer\'s machine', function (): void {
