@@ -50,7 +50,7 @@ final readonly class PresignMediaUpload
         // lifecycle rule on prefix `_incoming/` can expire every site's abandoned staging uploads.
         // Do NOT move the site slug ahead of `_incoming/`: that makes the key un-coverable by a single
         // rule (a nested `{site}/_incoming/` segment is not a left-anchored prefix).
-        // A name with no Latin letter (株式会社) has no slug: an empty segment would be signed as `//`, while
+        // A name that cannot be written in Latin letters (株式会社) has no slug: an empty segment would be signed as `//`, while
         // every later read of the key folds it to `/` and finds no file.
         $folder = Str::slug($siteName) ?: 'site';
         $tempKey = MediaKey::STAGING_SEGMENT.'/'.$folder.'/'.Str::ulid().'.'.$ext;

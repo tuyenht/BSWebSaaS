@@ -22,7 +22,8 @@ use LogicException;
  * be registered for 5 minutes and a link preview inserted for 30, so nothing older is waited for.
  * The folder holds no library file and no row names one, whichever website it was meant for; no
  * website's data is read. The listing is lazy (the bucket pages it). A file that could not be
- * deleted is counted in the log and tried again by the next run. Scheduled hourly.
+ * deleted is counted in the log and tried again by the next run. A key with an empty segment (`//`,
+ * no longer handed out) cannot be named through the disk, so it is left to the one-day rule. Scheduled hourly.
  */
 final class SweepStagedUploads extends Command
 {
@@ -47,7 +48,7 @@ final class SweepStagedUploads extends Command
         $deleted = 0;
         $kept = 0;
         foreach ($disk->getDriver()->listContents(MediaKey::STAGING_SEGMENT.'/', true) as $item) {
-            if (! $item->isFile() || ($item->lastModified() ?? $disk->lastModified($item->path())) > $before) {
+            if (! $item->isFile() || str_contains($item->path(), '//') || ($item->lastModified() ?? $disk->lastModified($item->path())) > $before) {
                 continue;
             }
             $disk->delete($item->path()) ? $deleted++ : $kept++;
