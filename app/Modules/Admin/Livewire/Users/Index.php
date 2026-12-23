@@ -90,6 +90,12 @@ final class Index extends Component
     /** Where this list's page size lives in the member's preferences. */
     public const string PREFS = 'site.members';
 
+    /** The members table's optional columns («Cột»), in the menu's order; all of them show by default. */
+    public const array MEMBER_COLS = ['email', 'status'];
+
+    /** The invitations table's optional columns, chosen apart from the members'. */
+    public const array INVITE_COLS = ['roles', 'by', 'sent'];
+
     /** Addresses one send may hold: more is refused with a message, never cut short in silence. */
     public const int INVITE_MAX = 50;
 
@@ -115,6 +121,12 @@ final class Index extends Component
     public string $before = '';
 
     public int $per = 20;
+
+    /** @var list<string> the optional columns the members table shows */
+    public array $memberCols = self::MEMBER_COLS;
+
+    /** @var list<string> the optional columns the invitations table shows */
+    public array $inviteCols = self::INVITE_COLS;
 
     /** The member whose roles the panel is changing (ulid), '' while it is closed. */
     public string $panelFor = '';
@@ -168,6 +180,8 @@ final class Index extends Component
         }
         $view = Cast::arr(Cast::arr(Cast::arr($this->actor()->preferences)['lists'] ?? null)[self::PREFS] ?? null);
         $this->per = in_array($view['per'] ?? null, MemberDirectory::PER_PAGE, true) ? Cast::int($view['per']) : 20;
+        $this->memberCols = is_array($view['cols'] ?? null) ? Cast::strings($view['cols']) : self::MEMBER_COLS;
+        $this->inviteCols = is_array($view['invite_cols'] ?? null) ? Cast::strings($view['invite_cols']) : self::INVITE_COLS;
         $this->clean();
 
         // ?mo=<member ulid> (the bell's "Mở thành viên" on an access request): that member's panel,
@@ -190,6 +204,12 @@ final class Index extends Component
         }
         if ($name === 'per') {
             UserPreferences::set($this->actor(), ['lists', self::PREFS, 'per'], $this->per);
+        }
+        if ($name === 'memberCols') {
+            UserPreferences::set($this->actor(), ['lists', self::PREFS, 'cols'], $this->memberCols);
+        }
+        if ($name === 'inviteCols') {
+            UserPreferences::set($this->actor(), ['lists', self::PREFS, 'invite_cols'], $this->inviteCols);
         }
         if ($name === 'panelRoles') {
             $this->panelError = '';
@@ -1370,6 +1390,9 @@ final class Index extends Component
         $this->invSort = in_array($this->invSort, InvitationDirectory::SORTS, true) ? $this->invSort : InvitationDirectory::SORT_SENT;
         $this->tab = $this->tab === 'loi-moi' ? 'loi-moi' : '';
         $this->state = in_array($this->state, InvitationDirectory::STATES, true) ? $this->state : 'pending';
+        // only known keys, in the menu's order, whatever the browser or the stored choice holds
+        $this->memberCols = array_values(array_intersect(self::MEMBER_COLS, Cast::strings($this->memberCols)));
+        $this->inviteCols = array_values(array_intersect(self::INVITE_COLS, Cast::strings($this->inviteCols)));
     }
 
     private static function ulidOr(string $value): string
