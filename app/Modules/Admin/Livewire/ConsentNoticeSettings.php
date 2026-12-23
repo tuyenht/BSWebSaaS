@@ -257,10 +257,10 @@ final class ConsentNoticeSettings extends Component
      * number the member confirmed. Refused, nothing written: when nothing changed (the button is locked
      * with its reason), while a colleague's publish is in the way (shown until «Tải lại bản mới nhất»),
      * when a field is too long (the first one gets the focus), while a language to publish holds a
-     * colleague's words the member has not had on screen (its tab opens instead, once), when another publish came first (its
-     * author and time shown), or when the website refuses it otherwise (a language switched off
-     * meanwhile: a plain line). The typed words stay in every refusal, and the last two keep the drafts
-     * again, as they tell the member to reload.
+     * colleague's words the member has not had on screen (its tab opens instead, once), when another
+     * publish came first (its author and time shown), or when the website refuses it otherwise (a
+     * language switched off meanwhile: a plain line). The typed words stay in every refusal, and the last
+     * two keep the drafts again, as they tell the member to reload.
      */
     #[Authorize('settings.manage')]
     public function publish(): void
@@ -299,7 +299,8 @@ final class ConsentNoticeSettings extends Component
         if ($byLocale === []) {
             return;   // nothing to publish: the locked button says so (render)
         }
-        foreach (array_keys($byLocale) as $locale) {
+        // a language switched off meanwhile has no boxes to open: the website's own refusal below says so
+        foreach (array_intersect(array_keys($byLocale), $this->enabledLangs()) as $locale) {
             if ($this->unseen($locale)) {
                 $this->selectTab($locale);
                 $this->dispatch('cn-compared');
@@ -335,7 +336,7 @@ final class ConsentNoticeSettings extends Component
      * keeps the words typed, now over the newest published ones (the member was told about the colleague's
      * publish); every other part takes the newest words. A part both changed is shown beside the words
      * published for it (compare()), and stands on them once they were on screen (render()): until then
-     * its old base stays, also in the draft, so the screen opened again shows the conflict again. The
+     * its old base stays, in the draft until the next typed word, so the screen opened again shows the conflict again. The
      * newest version is named: it may be newer than the one the conflict named.
      */
     #[Authorize('settings.manage')]
@@ -494,11 +495,11 @@ final class ConsentNoticeSettings extends Component
         }
         $compared = $this->conflict !== null ? [] : $compared;
         if (isset($compared[$this->tab]) && $this->unseen($this->tab)) {
-            // its boxes are on screen now: the words typed stand on the colleague's
+            // its boxes go to the page now: the words typed stand on the colleague's. Not in the draft: an
+            // answer that never arrives must not count as shown. The draft follows at the next typed word.
             foreach ($compared[$this->tab] as $part => $entry) {
                 $this->base[$this->tab][$part] = $entry['words'];
             }
-            $this->keepDraft($this->tab);
         }
         // the other languages are not the source's: switched off since the screen opened, not «no Home page»
         $off = ! in_array($this->tab, $live, true);

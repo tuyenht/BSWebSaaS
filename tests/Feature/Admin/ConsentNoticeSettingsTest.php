@@ -1617,9 +1617,9 @@ it('opens a language with a colleague\'s words never shown before it publishes o
         $c->call('publish')->call('selectTab', 'en')->call('selectTab', 'vi')   // opened before the reload: does not count
             ->call('reloadLatest')->assertDispatched('cn-compared')->assertSeeHtml('id="cn-loaded"')->assertSet('tab', 'vi')->assertSee('Ngọc v2')->assertDontSee('Binh v3');
     });
-    // the page opened again from the drafts: the words shown are settled, the ones never shown are a conflict again
+    // the page opened again from the drafts, as when the answer above was lost: both are a conflict again
     cnsetOpen($me, function (Testable $c): void {
-        $c->assertSet('conflict.version', '3')->assertSet('base.vi.title', 'Ngọc v2')->assertSet('base.en.title', '');
+        $c->assertSet('conflict.version', '3')->assertSet('base.vi.title', '')->assertSet('base.en.title', '');
         $c->call('publish');
         expect(ConsentNotice::query()->count())->toBe(2);
 
@@ -1630,6 +1630,50 @@ it('opens a language with a colleague\'s words never shown before it publishes o
         $c->call('publish')->assertSet('compare', []);
     });
     expect(cnsetWords())->toHaveCount(4)->and(implode(' ', cnsetWords()))->toContain('vi:4:Tiêu đề của tôi')->toContain('en:4:My title');
+});
+
+it('keeps a compared language settled in the draft once the member types on under the comparison', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish')->call('reloadLatest')->assertSee('Ngọc v2')->set('text.vi.title', 'Tiêu đề của tôi, sửa tiếp');
+    });
+    cnsetOpen($me, fn (Testable $c) => $c->assertSet('conflict', null)->assertSet('base.vi.title', 'Ngọc v2')->assertSet('text.vi.title', 'Tiêu đề của tôi, sửa tiếp'));
+});
+
+it('says plainly that publishing failed when a compared language not opened yet was switched off', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $binh = cnsetAdmin('Lê Văn Bình');
+    cnsetOpen($me, function (Testable $c) use ($me, $binh): void {
+        $c->set('text.vi.title', 'Tiêu đề của tôi')->set('text.en.title', 'My title');
+        cnsetMeanwhile($binh, $me, ['en' => ['title' => 'Binh v2']]);
+        $c->call('publish')->call('reloadLatest');
+        cnsetLanguage('en', false);
+        $c->call('publish')->assertSet('tab', 'vi')->assertSee('Chưa xuất bản được lúc này')->assertSet('text.en.title', 'My title');
+        expect(ConsentNotice::query()->count())->toBe(1);
+    });
+});
+
+it('gives the focus to the line that says what was loaded, else the conflict, else the published line', function (): void {
+    cnsetEnglish();
+    $me = cnsetAdmin();
+    $ngoc = cnsetAdmin('Trần Thị Bích Ngọc');
+    $focusable = static fn (Testable $c, string $id): int => preg_match('/<div\b(?=[^>]*\bid="'.$id.'")(?=[^>]*\btabindex="-1")/', $c->html());
+    cnsetOpen($me, function (Testable $c) use ($me, $ngoc, $focusable): void {
+        expect(preg_match('/x-on:cn-compared="[^"]*#cn-loaded[^"]*#cn-conflict[^"]*#cn-done[^"]*\.focus\(\)/', html_entity_decode($c->html())))->toBe(1);
+        $c->set('text.vi.title', 'Tiêu đề của tôi');
+        cnsetMeanwhile($ngoc, $me, ['vi' => ['title' => 'Ngọc v2']]);
+        $c->call('publish');
+        expect($focusable($c, 'cn-conflict'))->toBe(1);
+        $c->call('reloadLatest');
+        expect($focusable($c, 'cn-loaded'))->toBe(1);
+        $c->call('publish');
+        expect($focusable($c, 'cn-done'))->toBe(1);
+    });
 });
 
 it('publishes at once after a too long field was put right in a language shown by the refusal', function (): void {

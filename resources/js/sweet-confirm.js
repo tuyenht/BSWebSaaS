@@ -49,7 +49,8 @@ async function bsConfirm(opts = {}) {
     let gone;
     const closed = opts.closed ? new Promise((resolve) => (gone = resolve)) : null;
     const result = await Swal.fire({
-        ...(closed ? { didClose: gone } : {}),
+        // another dialog or a toast opened meanwhile takes this one's place without didClose
+        ...(closed ? { didClose: gone, didDestroy: gone } : {}),
         title: opts.title ?? '',
         // a note is a second line with its own icon, so the body is built as HTML from escaped text
         ...(opts.note
