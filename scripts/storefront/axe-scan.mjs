@@ -8,7 +8,7 @@
 //
 //   node scripts/storefront/axe-scan.mjs <url>... --save <file> --dir <dir> --exit [other axe options]
 import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -58,10 +58,13 @@ function main(args) {
         return 2;
     }
     const file = join(option('--dir'), option('--save'));
+    const first = join(option('--dir'), `first-scan-${option('--save')}`);
     const options = args.filter((arg) => !isUrl(arg));
+    // never read, nor upload, the result of an earlier run
+    [file, first].forEach((path) => rmSync(path, { force: true }));
 
     return gate(args.filter(isUrl), (urls) => {
-        rmSync(file, { force: true }); // never read the result of an earlier scan
+        if (existsSync(file)) renameSync(file, first); // the second scan keeps the first one's result beside its own
         const { status, error } = spawnSync('pnpm', ['exec', 'axe', ...urls, ...options], { stdio: 'inherit' });
         if (error) console.error(error.message);
         let results = null;

@@ -2,7 +2,7 @@
 // load is scanned once more and never counts as scanned. `node --test tests/js/axe-scan.test.mjs`.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -46,8 +46,9 @@ test('an error page without violations is no pass either', () => {
 test('a page that does not load twice fails, and the message names it and nothing else', () => {
     const r = run({ code: 1, results: [errorPage, clean(NEWS)] }, { code: 1, results: [errorPage] });
     assert.deepEqual([r.code, r.asked.length], [1, 2]);
-    assert.match(r.log, /did not load, twice/);
-    assert.ok(r.log.includes(HOME) && !r.log.includes(NEWS));
+    const twice = r.log.split('\n').filter((line) => line.includes('did not load, twice'));
+    assert.equal(twice.length, 1);
+    assert.ok(twice[0].includes(HOME) && !r.log.includes(NEWS));
 });
 
 test('a violation on a loaded page fails at once, even beside a page that did not load', () => {
@@ -68,7 +69,7 @@ test('no saved result, or one page short, never passes', () => {
     assert.equal(run({ code: 0, results: [clean(HOME)] }, { code: 0, results: [] }).code, 1);
 });
 
-test('the command hands axe every option, and does not read an earlier result file', () => {
+test('the command hands axe every option, never reads the first result as the second, and keeps it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'axe-scan-'));
     try {
         // a stand-in for `pnpm exec axe`: notes its arguments, saves an error page on the first call only
@@ -82,6 +83,8 @@ test('the command hands axe every option, and does not read an earlier result fi
         });
         assert.equal(r.status, 1);
         assert.match(r.stderr, /without saving a result/);
+        assert.ok(!existsSync(join(dir, 'r.json')));
+        assert.deepEqual(JSON.parse(readFileSync(join(dir, 'first-scan-r.json'), 'utf8')), [errorPage]);
         const call = `exec axe ${HOME} --tags wcag2a,wcag2aa --save r.json --dir ${dir} --exit`;
         assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [call, call]);
     } finally {
