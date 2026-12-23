@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 3134
+      "css": 3417
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -157,7 +157,7 @@
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 233,
+      "js": 539,
       "css": 0
     },
     "resources/js/sf-map.js": {

@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
@@ -17,7 +18,10 @@ use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Tenancy\Context\SiteResolver;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 /**
@@ -42,6 +46,10 @@ use Throwable;
  * per site_id by SubmitForm for a lead that passed the honeypot and the bot check, each file kept
  * counting one more) a person is never refused: the lead is held in «Thư rác» to review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
+ *
+ * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
+ * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
+ * again: a browser keeps none).
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
@@ -108,22 +116,33 @@ final readonly class FormSubmissionController
 
         $sent = array_sum(array_map(count(...), $files));
 
-        $lead = $this->submit->handle(
-            $form,
-            $data,
-            honeypot: $request->string('company_website')->toString(),
-            turnstileToken: $request->string('cf-turnstile-response')->toString(),
-            meta: [
-                'ip' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-                'source_url' => $request->headers->get('referer'),
-            ],
-            files: $files,
-            host: $request->getHost(),
-            // The lead and each file kept with it count toward the website's hour, once SubmitForm has
-            // found the lead clean: a post that fails the checks never uses the hour up.
-            ceilingWeight: 1,
-        );
+        try {
+            // A savepoint inside the request's tenant transaction: a fault part way through the save rolls
+            // all of it back, so the send can be tried again without ever giving two leads.
+            $lead = DB::transaction(fn (): FormSubmission => $this->submit->handle(
+                $form,
+                $data,
+                honeypot: $request->string('company_website')->toString(),
+                turnstileToken: $request->string('cf-turnstile-response')->toString(),
+                meta: [
+                    'ip' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                    'source_url' => $request->headers->get('referer'),
+                ],
+                files: $files,
+                host: $request->getHost(),
+                // The lead and each file kept with it count toward the website's hour, once SubmitForm has
+                // found the lead clean: a post that fails the checks never uses the hour up.
+                ceilingWeight: 1,
+            ));
+        } catch (ValidationException|HttpExceptionInterface $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            report($e);
+
+            // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
+            return back()->withInput()->with('form_send_failed', true);
+        }
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
         if ($failures !== null && $refused) {

@@ -8,7 +8,9 @@ import { JSDOM } from 'jsdom';
 
 const page = `<section class="lead-form" id="lf-contact"><form class="lead-form__form" method="POST" action="/forms/contact" novalidate>
     <input id="name" name="name" value="Lan">
+    <div class="lead-form__fail" id="lf-contact--failed" role="alert" hidden><button type="submit" id="retry" class="lead-form__fail-retry">Thử lại</button></div>
     <div class="lead-form__actions"><button type="submit" id="send" class="lead-form__submit">Gửi liên hệ</button></div>
+    <p class="lead-form__live" aria-live="polite" data-sending="Đang gửi…"></p>
     <div class="lead-form__alert" id="lf-contact--offline" hidden><p>Mạng đang chập chờn</p><button type="submit" id="again" class="lead-form__retry">Gửi lại</button></div>
 </form>
 <form id="other"><button type="submit" id="other-send">Gửi</button></form></section>`;
@@ -27,7 +29,8 @@ async function start(online) {
     const later = [];
     const sent = [];
     w.document.addEventListener('submit', (e) => later.push(e.target.id || e.target.className));
-    w.document.addEventListener('submit', (e) => {
+    // on window, after the script's own window listener, as the browser's send comes after every listener
+    w.addEventListener('submit', (e) => {
         if (!e.defaultPrevented) {
             sent.push(e.target.id || e.target.className);
         }
@@ -81,10 +84,71 @@ test('«Gửi lại» still goes out while the browser keeps saying offline, so 
     submit('again');
     assert.equal(doc.getElementById('lf-contact--offline').hidden, false, 'still offline, the line stays');
     assert.deepEqual(sent, ['lead-form__form'], 'the retry is not held a second time');
-    // The anti-spam check resends the form later, the browser still saying offline: it goes out too.
-    submit('send');
-    assert.deepEqual(sent, ['lead-form__form', 'lead-form__form']);
     online.value = true;
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('pageshow'));
     submit('send');
     assert.equal(doc.getElementById('lf-contact--offline').hidden, true, 'back online, the line hides');
+});
+
+const state = (doc) => ({
+    label: doc.getElementById('send').textContent,
+    off: doc.getElementById('send').getAttribute('aria-disabled'),
+    disabled: doc.getElementById('send').disabled,
+    spin: doc.querySelectorAll('#send > .lead-form__spin[aria-hidden="true"]').length,
+    live: doc.querySelector('.lead-form__live').textContent,
+});
+const idle = { label: 'Gửi liên hệ', off: null, disabled: false, spin: 0, live: '' };
+const going = { label: 'Đang gửi…', off: 'true', disabled: false, spin: 1, live: 'Đang gửi…' };
+
+test('a send that goes out says «Đang gửi…», and a second press sends nothing', async () => {
+    const { doc, later, sent, submit } = await start({ value: true });
+
+    submit('send');
+    assert.deepEqual(state(doc), going);
+    submit('send');
+    submit('again');
+    submit('retry');
+    assert.deepEqual(sent, ['lead-form__form']);
+    assert.deepEqual(later, ['lead-form__form'], 'the anti-spam check never sees the second press');
+});
+
+test('a page back from the back/forward cache gives the button back', async () => {
+    const { doc, sent, submit } = await start({ value: true });
+
+    submit('send');
+    assert.deepEqual(state(doc), going);
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('pageshow'));
+    assert.deepEqual(state(doc), idle);
+    submit('send');
+    assert.deepEqual(sent, ['lead-form__form', 'lead-form__form']);
+});
+
+test('a send the offline line holds does not say it is sending, and puts the server banner away', async () => {
+    const { doc, sent, submit } = await start({ value: false });
+    const failed = doc.getElementById('lf-contact--failed');
+    failed.hidden = false;
+
+    submit('retry');
+    assert.deepEqual(state(doc), idle);
+    assert.deepEqual(sent, []);
+    assert.equal(failed.hidden, true);
+    assert.equal(doc.activeElement.id, 'again');
+});
+
+test('a send the anti-spam check holds is not shown as going, and its resend goes out', async () => {
+    const { doc, sent, submit } = await start({ value: true });
+    let answered = false;
+    doc.addEventListener('submit', (e) => {
+        if (!answered) {
+            e.preventDefault();
+        }
+    });
+
+    submit('send');
+    assert.deepEqual(state(doc), idle);
+    assert.deepEqual(sent, []);
+    answered = true;
+    doc.querySelector('.lead-form__form').requestSubmit();
+    assert.deepEqual(state(doc), going);
+    assert.deepEqual(sent, ['lead-form__form']);
 });

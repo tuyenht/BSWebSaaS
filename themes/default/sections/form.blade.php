@@ -14,7 +14,10 @@
     the page, keeps what was typed and shows the hidden offline line with its «Gửi lại»; without the script the
     form sends as before.
 
-    States, all server-side: after a send the form gives way to a thank-you card with a link back to
+    A send that goes out shows «Đang gửi…» on the main button (sf-lead-form.js).
+
+    States, all server-side: a save that failed on the server gives the form back with a banner and its own
+    «Thử lại», a submit button of this form; after a send the form gives way to a thank-you card with a link back to
     an empty form; after a failed send one alert sits above the button (tied to it when the button is
     what takes the focus), each bad field carries its own
     message, what was typed comes back, and the first bad field (else the button) takes the focus.
@@ -76,6 +79,7 @@
             break;
         }
     }
+    $sfFailed = $sfMine && (bool) $sfSession?->get('form_send_failed');
     $sfAlert = $sfErr->first('form') ?: ($sfFirstBad !== null ? $sfFieldErr($sfFirstBad) : $sfErr->first());
     $sfKeys = array_column($fields, 'key');
     // The "phone or email" rule (StoreLeadRequest) is told once, under the later of the two fields.
@@ -144,6 +148,16 @@
         @else
         <form class="lead-form__form"@if (! $sfPreview) method="POST" action="{{ $action }}"@if ($sfFiles) enctype="multipart/form-data"@endif
 @endif novalidate>
+            @if ($sfFailed)
+                @php
+                    [$sfCallBefore, $sfCallAfter] = array_pad(explode('__PHONE__', __('forms.send_failed_call', ['phone' => '__PHONE__']), 2), 2, '');
+                @endphp
+                <div class="lead-form__fail lead-form__wide" id="{{ $sfFormId }}--failed" role="alert">
+                    <p class="lead-form__fail-title"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>{{ __('forms.send_failed_heading') }}</p>
+                    <p>@if (! empty($callLine)){{ $sfCallBefore }}<a href="{{ $callLine['href'] }}">{{ $callLine['label'] }}</a>{{ $sfCallAfter }}@else{{ __('forms.send_failed_wait') }}@endif</p>
+                    <button type="submit" class="lead-form__fail-retry" aria-describedby="{{ $sfFormId }}--failed" autofocus><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg>{{ __('forms.send_failed_retry') }}</button>
+                </div>
+            @endif
             {{-- The language the visitor is reading, so errors and the thank-you come back in it
                  (the POST URL carries no locale prefix). The server accepts only a public locale. --}}
             <input type="hidden" name="locale" value="{{ $locale ?? '' }}">
@@ -300,6 +314,8 @@
                     <p>{{ __('forms.offline') }}</p>
                     <button type="submit" class="lead-form__retry">{{ __('forms.retry') }}</button>
                 </div>
+                {{-- Read out by a screen reader when a send goes out; sf-lead-form.js writes it. --}}
+                <p class="lead-form__live sr-only" aria-live="polite" data-sending="{{ __('forms.sending') }}"></p>
                 @vite(['resources/js/sf-lead-form.js'])
             @endif
         </form>
