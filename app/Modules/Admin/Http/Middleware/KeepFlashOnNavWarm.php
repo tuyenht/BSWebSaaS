@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Support\SiteReopenedNotice;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -17,7 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
  * that finds such a message keeps it for the next request (reflash) and marks its answer
  * «X-Bs-Nav-Warm: skip»: the browser never hands that answer to Livewire (it carries the message, which
  * the next request shows again), and the page the user opens shows the message once.
- * A warm-up with nothing flashed, and every other request, pass through unchanged.
+ * The same mark goes on a warm-up of «Tổng quan» while a «Website đã mở lại» waits in the session
+ * (SiteReopenedNotice, which a warm-up does not use up). Every other warm-up, and every other request, pass through unchanged.
  */
 final class KeepFlashOnNavWarm
 {
@@ -28,10 +30,10 @@ final class KeepFlashOnNavWarm
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $keep = $request->isMethodSafe()
+        $warm = $request->isMethodSafe()
             && $request->headers->get(self::HEADER) === '1'
-            && $request->hasSession()
-            && $request->session()->get('_flash.old', []) !== [];
+            && $request->hasSession();
+        $keep = $warm && $request->session()->get('_flash.old', []) !== [];
 
         if ($keep) {
             $request->session()->reflash();
@@ -39,7 +41,8 @@ final class KeepFlashOnNavWarm
 
         $response = $next($request);
 
-        if ($keep) {
+        // asked after the page: the warm-up itself may be the request that opened the website again
+        if ($keep || ($warm && $request->routeIs('admin.dashboard') && SiteReopenedNotice::waiting())) {
             $response->headers->set(self::HEADER, 'skip');
         }
 

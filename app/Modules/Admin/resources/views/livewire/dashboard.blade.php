@@ -138,6 +138,15 @@
         :desc="$headDesc"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
+    {{-- The member's sign-in opened the paused website again (SiteReopenedNotice): said on one visit, until «Đã hiểu». --}}
+    @if ($reopened)
+        <x-bs-admin::alert color="success" role="status" data-state="site-reopened" class="border border-success-base/25"><div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" />
+            <span class="min-w-0 flex-[1_1_15rem]"><b>{{ __('dash.reopened') }}</b> {{ __('dash.reopened_text') }}@if ($reopenedIdleDays !== null) {{ __('dash.reopened_idle', ['days' => $reopenedIdleDays]) }}@endif</span>
+            <x-bs-admin::button variant="outline" color="neutral" wire:click="ackReopened" class="max-w-full shrink-0"><span>{{ __('admin.hint.ok') }}</span></x-bs-admin::button>
+        </div></x-bs-admin::alert>
+    @endif
+
     {{-- The free trial near or at a limit (Support\Dashboard\TrialRoom). Every meter the member may see, each with its own state. --}}
     @if ($room !== null)
         @php

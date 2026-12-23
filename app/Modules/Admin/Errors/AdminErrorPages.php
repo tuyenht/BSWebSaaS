@@ -9,8 +9,10 @@ use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
@@ -30,6 +32,7 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -51,8 +54,8 @@ use Throwable;
  * ours — a short random reference also written to the log.
  *
  * Tenancy: inside a request whose site is resolved, the page reads only what the admin frame reads
- * already (menu, roles of this site) and, on "Phiên đã hết hạn", the site's zone and day format, in
- * the request's own tenant transaction. With no site (the
+ * already (menu, roles of this site), on "Phiên đã hết hạn" the site's zone and day format, and on a paused
+ * website why it was paused, in the request's own tenant transaction. With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
  * tenant table: everything comes from config and the session.
  */
@@ -104,6 +107,8 @@ final class AdminErrorPages
         try {
             $this->applyLocale($request);
             $page = match (true) {
+                // a Livewire update keeps the plain page: only a page the member opened says why
+                $e instanceof SiteNotActive && ! $livewire && PausedRefusal::of($request) !== null => $this->sitePaused(PausedRefusal::of($request)),
                 $e instanceof SiteNotActive => $this->siteClosed($e->siteStatus),
                 $e instanceof AdminAddressNotAllowed => $this->addressNotAllowed(),
                 $e instanceof ModuleNotEnabled => $this->locked($e->module),
@@ -178,7 +183,7 @@ final class AdminErrorPages
         return array_merge([
             'key' => $key, 'tone' => '', 'icon' => 'ri-error-warning', 'num' => null, 'title' => $title, 'line' => $line,
             'groups' => [], 'primary' => null, 'secondary' => [], 'why' => null, 'code' => null, 'support' => null,
-            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null, 'exit' => null,
+            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null, 'exit' => null, 'card' => null,
         ], $extra);
     }
 
@@ -234,6 +239,80 @@ final class AdminErrorPages
                 'tone' => 'muted', 'icon' => 'ri-pause-circle', ...self::callSupport(),
             ]),
         };
+    }
+
+    /**
+     * A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
+     * «Tạm dừng» states), as a card in the admin frame: what holds it, what to do next, and the support
+     * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
+     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades and there is a
+     * mailbox to ask; otherwise the line names the support desk, never a plan nobody offers.
+     *
+     * @return array<string, mixed>
+     */
+    private function sitePaused(PausedRefusal $refusal): array
+    {
+        $card = ['next' => '', 'upgrade' => null, 'call' => self::supportLink()];
+        if ($refusal === PausedRefusal::NotReopened) {
+            return self::page('paused-failed', __('errors.paused.failed_title'), __('errors.paused.failed'), [
+                'icon' => 'ri-error-warning', 'inShell' => true,
+                'primary' => self::action(__('errors.retry'), 'ri-refresh', null, 'reload'),
+                'card' => ['next' => __('errors.paused.failed_next')] + $card,
+            ]);
+        }
+
+        $line = match ($refusal) {
+            PausedRefusal::OwnerOtherTrial => __('errors.paused.other_owner'),
+            PausedRefusal::AdminOtherTrial => __('errors.paused.other_admin'),
+            PausedRefusal::OwnerTrialUsed => __('errors.paused.used_owner'),
+            PausedRefusal::AdminTrialUsed => __('errors.paused.used_admin'),
+            PausedRefusal::Member => __('errors.paused.member'),
+        };
+        $days = app(PauseReason::class)->idleDays(app(CurrentSite::class)->id());
+        if ($days !== null) {
+            $line = __('errors.paused.because_idle', ['days' => $days, 'rest' => $line]);
+        }
+        if ($refusal === PausedRefusal::Member) {
+            return self::page('paused-member', __('errors.paused.title'), $line, [
+                'icon' => 'ri-lock', 'inShell' => true, 'card' => ['next' => __('errors.paused.member_ask')] + $card,
+            ]);
+        }
+
+        $mailto = SupportChannels::all()['mailto'];
+        $upgrade = $mailto !== '' && self::invitesUpgrades() ? $mailto : null;
+
+        return self::page('paused-trial', __('errors.paused.title'), $line, [
+            'icon' => 'ri-zzz', 'inShell' => true,
+            'card' => ['next' => __($upgrade !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade] + $card,
+        ]);
+    }
+
+    /** Whether the platform invites upgrades, read in a savepoint: when it cannot be read, no plan is offered. */
+    private static function invitesUpgrades(): bool
+    {
+        try {
+            return DB::transaction(static fn (): bool => app(UpgradeInvitation::class)->isOn());
+        } catch (QueryException $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    /**
+     * «Gọi hỗ trợ <number>», else the first other channel that is set, else null.
+     *
+     * @return array{label: string, icon: string, href: string|null, action: string|null}|null
+     */
+    private static function supportLink(): ?array
+    {
+        $support = SupportChannels::all();
+        if ($support['tel'] !== '') {
+            return self::action(__('errors.paused.call', ['phone' => $support['phone']]), 'ri-phone', $support['tel']);
+        }
+        $first = SupportChannels::links()[0] ?? null;
+
+        return $first === null ? null : self::action($first['label'], $first['icon'], $first['href']);
     }
 
     /**
