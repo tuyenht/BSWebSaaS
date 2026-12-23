@@ -17,13 +17,13 @@
     $ver = 'flex flex-col rounded-md border border-border';
     $verRow = 'flex justify-between gap-2 border-t border-border-soft px-3 py-2.5 first:border-t-0 text-caption';
     $pill = 'shrink-0 self-start whitespace-nowrap rounded-full bg-success-soft px-2 py-0.5 text-caption font-semibold text-success-text';
+    // the languages the screen opened with: its tabs ($many counts one switched on since)
     $multi = count($langs) > 1;
     $tabName = Locales::label($tab);
     $defaults = ConsentNotices::defaultText($tab);
     // words the server has not seen yet are the open language's
     $dirtyNames = implode(', ', array_map(fn (string $l): string => Locales::label($l), $dirty === [] ? [$tab] : $dirty));
     $locked = $dirty === [] || $conflict !== null;
-    $cmp = $compare[$tab] ?? [];
     $border = fn (string $part, bool $bad): string => $bad ? 'border-danger-text' : (isset($cmp[$part]) ? 'border-warning-text ring-1 ring-inset ring-warning-text' : 'border-border-input');
     $describes = fn (string $part, bool $bad): string => trim(($bad ? 'cn-'.$part.'-err ' : '').(isset($cmp[$part]) ? 'cn-'.$part.'-cmp' : ''));
     $pillPart = 'max-w-[50%] shrink-0 self-start rounded-full bg-info-soft px-2 py-0.5 text-right text-caption font-semibold text-info-text';
@@ -49,7 +49,7 @@
             @if ($done !== '')
                 <x-bs-admin::alert color="success" icon="ri-checkbox-circle" role="status" class="mb-3">{{ $done }}</x-bs-admin::alert>
             @endif
-            @if ($loaded !== null && $conflict === null)
+            @if ($loaded !== null)
                 <x-bs-admin::alert color="warning" icon="ri-error-warning" role="status" class="mb-3">{{ $loaded['author'] !== ''
                     ? __('admin.int.cn.loaded', ['name' => $loaded['author'], 'n' => $loaded['version'], 'time' => $loaded['time'], 'next' => $next])
                     : __('admin.int.cn.loaded_anon', ['n' => $loaded['version'], 'time' => $loaded['time'], 'next' => $next]) }}</x-bs-admin::alert>
@@ -164,7 +164,7 @@
                         <x-bs-admin::icon name="ri-eye" class="{{ $small }}" />{{ __('admin.int.cn.preview') }}
                     </a>
                 @else
-                    <button type="button" wire:key="cn-preview-locked" class="{{ $btnLocked }}" aria-disabled="true" aria-describedby="cn-preview-why">
+                    <button type="button" wire:key="cn-preview-locked" class="{{ $btnLocked }}" aria-disabled="true" aria-describedby="{{ $previewLock === 'off' ? 'cn-off-why' : 'cn-preview-why' }}">
                         <x-bs-admin::icon name="ri-eye-off" class="{{ $small }}" />{{ __('admin.int.cn.preview') }}
                     </button>
                 @endif
@@ -191,7 +191,7 @@
                     <x-bs-admin::icon name="ri-send-plane" class="{{ $small }}" />{{ __('admin.int.cn.publish') }}
                 </button>
             </div>
-            @if ($previewLock !== null)
+            @if ($previewLock === 'home' || $previewLock === 'perm')
                 <p id="cn-preview-why" class="{{ $why }}">
                     <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ $previewLock === 'home' ? __('admin.int.cn.preview_no_home', ['lang' => $tabName]) : __('admin.int.cn.preview_no_perm') }}</span>
                 </p>
@@ -219,11 +219,12 @@
                         <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ $aiNote }}</span>
                     </p>
                 @endif
-                @if ($switchedOff === $tab)
+                {{-- one block, after the AI found the language off or as soon as the screen sees it (the preview's reason) --}}
+                @if ($switchedOff === $tab || $previewLock === 'off')
                     <div wire:loading.remove wire:target="translate">
-                        <x-bs-admin::alert color="danger" icon="ri-error-warning" class="mt-2">{{ __('admin.int.cn.ai_off_lang', ['lang' => $tabName]) }}</x-bs-admin::alert>
+                        <x-bs-admin::alert id="cn-off-why" color="danger" icon="ri-error-warning" class="mt-2">{{ __('admin.int.cn.ai_off_lang', ['lang' => $tabName]) }}</x-bs-admin::alert>
                         {{-- a real reload: with words not published the browser asks its own question first (admin-leave.js) --}}
-                        <button type="button" class="{{ $btnOutline }} mt-2" x-on:click="window.location.reload()">
+                        <button type="button" class="{{ $btnOutline }} mt-2" x-on:click="$wire.keepDrafts().catch(() => {}).finally(() => window.location.reload())">
                             <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ __('admin.int.cn.reload_page') }}
                         </button>
                     </div>
@@ -233,7 +234,7 @@
 
         <div class="min-w-0">
             <div class="flex items-start gap-2 rounded-md bg-info-soft px-3 py-2.5 text-caption leading-normal text-text">
-                <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ __($multi ? 'admin.int.cn.note_multi' : 'admin.int.cn.note') }}</span>
+                <x-bs-admin::icon name="ri-information" class="{{ $small }} mt-0.5" /><span>{{ __($many ? 'admin.int.cn.note_multi' : 'admin.int.cn.note') }}</span>
             </div>
 
             <h3 class="{{ $lab }}">{{ __('admin.int.cn.versions') }}</h3>
@@ -248,7 +249,7 @@
                         <span>{{ __('admin.int.cn.ver_default') }}</span><span class="{{ $pill }}">{{ __('admin.int.cn.ver_in_use') }}</span>
                     </div>
                 @endforelse
-                @if ($versions !== [] && $older === 0)
+                @if ($versions !== [] && ($older === 0 || $onPlatform))
                     <div class="{{ $verRow }}">
                         <span>{{ __('admin.int.cn.ver_platform') }}</span><span class="{{ ['used' => $pill, 'part' => $pillPart, 'replaced' => $gone][$platform['state']] }}">{{ $platform['label'] }}</span>
                     </div>
