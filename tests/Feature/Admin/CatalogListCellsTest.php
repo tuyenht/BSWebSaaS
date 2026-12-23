@@ -282,7 +282,7 @@ it('opens a written language to read for a member who may only view, says why an
             ->and($html)->toContain('title="'.e(__('entries.lc_view_source', ['lang' => $main])).'"')
             ->and($html)->not->toContain(__('entries.lc_edit_source', ['lang' => $main]))
             ->and(substr_count($html, '<button type="button" class="list-lc"'))->toBe(2)
-            ->and($html)->toContain(__('entries.lc_why_view_only', ['noun' => __('catalog.noun')]));
+            ->and($html)->toContain(__('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]));
 
         $product->translations()->create(['locale' => 'en', 'name' => 'Read only', 'slug' => 'read-only']);
         expect($page->call('$refresh')->html())->toContain('href="'.$edit.'?locale=en"');
@@ -290,6 +290,26 @@ it('opens a written language to read for a member who may only view, says why an
         $trash = Livewire::actingAs(cellManager())->test(Index::class)->set('tab', 'trash')->html();
         expect($trash)->toContain('list-lc"')->not->toContain('list-lmiss')->not->toContain('data-for="lmiss"')
             ->and($trash)->toContain(__('entries.lc_why_trashed'))->not->toContain('wire:navigate class="list-lc"');
+    });
+});
+
+it('names the versions «Xem» in the language menu of a website with more than four languages, for a member who may only view', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        foreach (['en', 'ja', 'zh', 'ko'] as $locale) {
+            SiteLocale::query()->create(['locale' => $locale, 'is_default' => false, 'enabled' => true]);
+        }
+        cellProduct('Năm thứ tiếng')->translations()->create(['locale' => 'en', 'name' => 'Five', 'slug' => 'five']);
+
+        $viewer = User::factory()->create();
+        grantRole($viewer, 'cat-viewer', ['catalog.view']);
+        $actions = function (User $member): array {
+            preg_match_all('/<span class="list-mi-act">([^<]+)</', Livewire::actingAs($member)->test(Index::class)->html(), $found);
+
+            return array_values(array_unique($found[1]));
+        };
+
+        expect($actions($viewer->fresh()))->toBe([__('admin.view')])
+            ->and($actions(cellManager()))->toBe([__('entries.edit_action'), __('entries.add_translation')]);
     });
 });
 

@@ -346,7 +346,7 @@
                         $langHas = $product->translations->pluck('locale')->all();
                         // each language opens its own version in the editor: to write it, or to read a written one for a member
                         // who may only view; a trashed row and a version not written yet (for that member) say why not
-                        $langWhy = $trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $noun]);
+                        $langWhy = $trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]);
                         $langHref = $trashed ? null : fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid] + ($lc === $locale ? [] : ['locale' => $lc]));
                         $imageCount = $num((int) $product->getAttribute('images_n'));
                         // the address PathBuilder composes for this product (the site's permalink preset), in the default language

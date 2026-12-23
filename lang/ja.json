@@ -3842,6 +3842,7 @@
     "catalog.tab_archived": "サイトから外した商品",
     "catalog.count_over": "10,000件以上",
     "catalog.noun": "商品",
+    "catalog.noun_one": "商品",
     "catalog.list_label": "商品一覧",
     "catalog.col_product": "商品",
     "catalog.sort_updated": "最近編集した順",

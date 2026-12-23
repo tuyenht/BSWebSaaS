@@ -3842,6 +3842,7 @@
     "catalog.tab_archived": "Taken off the website",
     "catalog.count_over": "over 10,000",
     "catalog.noun": "products",
+    "catalog.noun_one": "product",
     "catalog.list_label": "Product list",
     "catalog.col_product": "Product",
     "catalog.sort_updated": "Recently edited",

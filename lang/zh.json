@@ -3842,6 +3842,7 @@
     "catalog.tab_archived": "已从网站下架",
     "catalog.count_over": "超过 10,000",
     "catalog.noun": "件商品",
+    "catalog.noun_one": "商品",
     "catalog.list_label": "商品列表",
     "catalog.col_product": "商品",
     "catalog.sort_updated": "最近编辑",
