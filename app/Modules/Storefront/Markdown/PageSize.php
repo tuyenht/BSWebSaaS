@@ -21,17 +21,19 @@ final class PageSize
     /** The most tags that may stand open at once. */
     private const int MAX_OPEN = 2_000;
 
+    /** The shapes of a drawing, which close themselves with `/>` there and nowhere else. */
+    private const array SHAPES = ['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use'];
+
     private const array VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
 
     /**
      * What stands in a page, read as a browser reads it so that nothing in a comment, a script or an
-     * attribute passes for a closing tag: a comment · an icon made of shapes alone · an element whose content
-     * is text (`held`) · a tag (`end`, `name`). Whatever is left open runs to the end of the page, as it does
+     * attribute passes for a closing tag: a comment · an element whose content is text (`held`) · a tag
+     * (`end`, `name`). Whatever is left open runs to the end of the page, as it does
      * for a browser, so no part is ever read twice.
      */
     private const string PART = '~(?(DEFINE)(?<rest>(?:[\s/]++|[^\s/>][^\s/>=]*+(?:\s*+=\s*+(?:"[^"]*+(?:"|\z)|\'[^\']*+(?:\'|\z)|[^\s>]*+))?+)*+(?:>|\z)))'
         .'<!--(?:-?>|.*?(?:--!?>|\z))|<(?:[!?]|/[^a-z>])[^>]*+(?:>|\z)'
-        .'|<svg\b[^<>]*+>(?:\s*+<(?:path|circle|ellipse|rect|line|polyline|polygon|use)\b[^<>]*+>(?:(?<=/>)|</[a-z]+>))*+\s*+</svg>'
         .'|<(?<raw>script|style|textarea|title|xmp|iframe|noembed|noframes)(?=[\s/>])(?&rest)(?<held>.*?)(?:</\k<raw>(?=[\s/>])(?&rest)|\z)'
         .'|<(?<end>/?)(?<name>[a-z][^\s/>]*+)(?&rest)~is';
 
@@ -49,13 +51,16 @@ final class PageSize
             $name = strtolower((string) $part['name'][0]);
             if ($name === '') {
                 // inside a drawing such an element holds real ones, so what opens in it counts
-                $depth += (int) preg_match_all('~<[a-z]~i', (string) $part['held'][0]);
+                if (($open['svg'] ?? 0) + ($open['math'] ?? 0) > 0) {
+                    $depth += (int) preg_match_all('~<[a-z]~i', (string) $part['held'][0]);
+                }
             } elseif ($part['end'][0] === '/') {
                 if (($open[$name] ?? 0) > 0) {
                     $open[$name]--;
                     $depth--;
                 }
-            } elseif (! in_array($name, self::VOID, true)) {
+            } elseif (! in_array($name, self::VOID, true)
+                && ! (($open['svg'] ?? 0) > 0 && in_array($name, self::SHAPES, true) && str_ends_with((string) $part[0][0], '/>'))) {
                 $open[$name] = ($open[$name] ?? 0) + 1;
                 $depth++;
             }

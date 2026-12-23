@@ -3,6 +3,7 @@
 use App\Modules\Storefront\Markdown\MarkdownWriter;
 use App\Modules\Storefront\Markdown\PageDocument;
 use App\Modules\Storefront\Markdown\PageFormat;
+use App\Modules\Storefront\Markdown\PageSize;
 use Dom\HTMLDocument;
 
 /*
@@ -127,6 +128,21 @@ it('reads no page nested or filled past what the process can take', function (st
     'three thousand icons and pictures' => [fn (): string => str_repeat('<p><svg viewBox="0 0 24 24"><path d="M0 0"/><circle r="2"></circle></svg><img src="/a.webp" alt=""><br></p>', 3000), true],
     'fifty thousand open tags' => [fn (): string => str_repeat('<b>', 50_000).'x', false],
     'five thousand parts side by side' => [fn (): string => str_repeat('<p>x</p>', 5000), true],
+]);
+
+it('judges the size of a page by the tags that stand open at once', function (string $html, bool $fits): void {
+    expect(PageSize::fits($html))->toBe($fits);
+})->with([
+    'two thousand levels' => [fn (): string => str_repeat('<div>', 2000), true],
+    'one more' => [fn (): string => str_repeat('<div>', 2001), false],
+    'levels between closing tags of nothing' => [fn (): string => str_repeat('<div></x>', 2001), false],
+    'levels between closing tags in a comment, an attribute or a script' => [fn (): string => str_repeat('<div title="</div>"><!-- </div> --><script></div></script>', 2001), false],
+    'shapes closed by another name' => [fn (): string => '<svg>'.str_repeat('<path></x>', 2001).'</svg>', false],
+    'shapes outside a drawing' => [fn (): string => '<svg-x>'.str_repeat('<path/>', 2001).'</svg>', false],
+    'drawings opened inside an attribute\'s own sign' => [fn (): string => str_repeat('<svg title="></svg>">', 2001), false],
+    'elements in the style of a drawing' => [fn (): string => '<svg><style>'.str_repeat('<g>', 2001).'</style></svg>', false],
+    'one drawing of many shapes' => [fn (): string => '<svg>'.str_repeat('<path d="M0 0"/><circle r="2"></circle>', 3000).'</svg>', true],
+    'a script with many comparisons' => [fn (): string => '<script>'.str_repeat('i<n;', 5000).'</script>', true],
 ]);
 
 it('adds the reading to an address that may carry a query', function (): void {
