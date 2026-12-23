@@ -8,8 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 /**
- * The host a signed-in session belongs to. Every website and the console share one account table and
- * one session store, so the session itself names the host it was signed in on and holds nowhere else.
+ * The host a signed-in session belongs to: the one it was signed in on. It holds nowhere else.
  *
  * The host is written on the sign-in event (TrackSignedInDevice::signedIn), so no way of signing in
  * can leave it out; a session that names none does not hold. HoldSessionToHost asks on every page

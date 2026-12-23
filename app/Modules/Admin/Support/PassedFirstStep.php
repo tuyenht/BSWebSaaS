@@ -14,7 +14,7 @@ use App\Modules\Shared\Support\Cast;
  * It holds for `auth.second_step_timeout` seconds from the first step (using the page does not
  * lengthen it), on the host it was made on, and while the password is the one it was made under. Every
  * way of the second step asks member() before it counts a try, mails a code or burns one, so a step
- * that has ended touches nothing of the account: the member signs in again.
+ * that has ended touches nothing of the account: the member signs in again, and the sign-in page says so.
  */
 final class PassedFirstStep
 {
@@ -46,6 +46,7 @@ final class PassedFirstStep
             : null;
         if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($step['password'] ?? null))) {
             self::end();
+            session()->flash('status', __('auth.step2_ended'));
 
             return null;
         }

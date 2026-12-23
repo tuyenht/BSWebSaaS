@@ -16,8 +16,8 @@ use Throwable;
 
 /**
  * Ends a signed-in session shown on a host it does not belong to (SessionHost) and lets the request go
- * on as a visitor's: the pages behind `auth` then answer as for any guest, and a Livewire update or
- * another change sent from a page of that session is refused by TrackSignedInDevice. In the `web`
+ * on as a visitor's: the pages behind `auth` then answer as for any guest, and where TrackSignedInDevice
+ * runs, a Livewire update or another change sent from a page of that session is refused. In the `web`
  * group, ordered before every middleware that asks who is signed in (bootstrap/app.php), so a route
  * cannot be added without it. The storefront's pages start their session themselves and ask
  * SignedInSession instead.
@@ -52,7 +52,7 @@ final readonly class HoldSessionToHost
             $code = app(SupportSession::class)->current()['session_ulid'] ?? null;
             $member = Auth::user();
             if ($code !== null && $member instanceof User) {
-                app(SupportSignIn::class)->endAsMember($member, $code, 'another_site');
+                app(SupportSignIn::class)->endAsMember($member, $code, 'another_host');
             }
         } catch (Throwable $e) {
             report($e);

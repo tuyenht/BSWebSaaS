@@ -12,7 +12,9 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Route as RouteItem;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -22,9 +24,8 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
 /*
- * A signed-in session holds on the host it was signed in on. Every website and the platform console
- * share one account table and one session store, so the session itself names its host and every page
- * that starts a session compares it with the request's before anything else asks who is signed in: on
+ * A signed-in session holds on the host it was signed in on. The session itself names its host, and every
+ * page that starts a session compares it with the request's before anything else asks who is signed in: on
  * another host, or when it names none, it is ended there and the request goes on as a visitor's.
  */
 
@@ -177,7 +178,8 @@ it('answers a Livewire request of a session from another host with the expired p
 it('lets a Livewire request of the same host through to its component', function (): void {
     $sid = shSignIn(shMember(), 'a.test');
 
-    expect(shSend($this, $sid, 'http://a.test/livewire/update', 'POST', ['X-Livewire' => '1'])->getStatusCode())->not->toBe(419);
+    // an empty update names no component
+    shSend($this, $sid, 'http://a.test/livewire/update', 'POST', ['X-Livewire' => '1'])->assertNotFound();
     $this->assertAuthenticated();
 });
 
@@ -235,6 +237,16 @@ it('signs out once a session that names no host; the next sign-in stays', functi
     shSend($this, shSignIn($member, 'a.test'), 'http://a.test/admin/account')->assertOk();
 });
 
+it('gives a page of a session that names no host the expired answer', function (): void {
+    $sid = shSignIn(shMember(), 'a.test');
+    $data = json_decode(shStored($sid), true);
+    unset($data['signed_in_host']);
+    app('session.store')->getHandler()->write($sid, (string) json_encode($data));
+
+    shSend($this, $sid, 'http://a.test/livewire/update', 'POST', ['X-Livewire' => '1'])->assertStatus(419);
+    $this->assertGuest();
+});
+
 it('ends a support session shown on another host, on record on its own website, once', function (): void {
     $member = shMember();
     $staff = shOperator();
@@ -268,22 +280,23 @@ it('ends a support session shown on another host, on record on its own website, 
     $end = AuditLog::query()->where('action', 'support.session.ended')->sole();
     expect($end->site_id)->toBe(1)
         ->and($end->support_session_ulid)->toBe($code)
-        ->and($end->meta)->toBe(['why' => 'another_site']);
+        ->and($end->meta)->toBe(['why' => 'another_host']);
 
-    // a copy of it shown again ends without a second row
+    // shown again, it ends without a second row
     shSend($this, $open(), 'http://b.test/admin')->assertRedirect('http://b.test/admin/login');
     expect(AuditLog::query()->where('action', 'support.session.ended')->count())->toBe(1);
 });
 
-it('compares the host before any page asks who is signed in, on every route that starts a session', function (): void {
+it('compares the host before a route\'s middleware asks who is signed in, on every route of the session middleware', function (): void {
     $late = collect(Route::getRoutes()->getRoutes())
         ->map(fn (RouteItem $route): array => [$route->uri(), array_map(fn (mixed $m): string => is_string($m) ? Str::before($m, ':') : 'closure', app('router')->gatherRouteMiddleware($route))])
         ->filter(fn (array $r): bool => in_array(StartSession::class, $r[1], true))
         ->filter(function (array $r): bool {
             $host = array_search(HoldSessionToHost::class, $r[1], true);
-            $auth = array_search(Authenticate::class, $r[1], true);
+            $before = array_slice($r[1], 0, $host === false ? 0 : $host);
 
-            return $host === false || $host < array_search(StartSession::class, $r[1], true) || ($auth !== false && $auth < $host);
+            return $host === false || ! in_array(StartSession::class, $before, true)
+                || array_intersect([Authenticate::class, AuthenticateSession::class, ThrottleRequests::class], $before) !== [];
         })
         ->pluck(0)->all();
 
@@ -303,7 +316,7 @@ it('reads the signed-in member once per page', function (): void {
     expect($users)->toBe(1);
 });
 
-it('writes the host in the session at every sign-in, whichever way it came', function (): void {
+it('writes the host in the session on the sign-in event, in lower case', function (): void {
     $hosts = [];
     Event::listen(Login::class, function () use (&$hosts): void {
         $hosts[] = session('signed_in_host');

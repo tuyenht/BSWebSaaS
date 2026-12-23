@@ -140,7 +140,7 @@ return [
     |
     | The number of seconds a passed first step (a right password, or a Google/Facebook sign-in)
     | waits for the second one (Admin\Support\PassedFirstStep). Longer than an emailed code
-    | lives (10 minutes), so the code just sent can still be typed.
+    | lives (10 minutes), so the first code sent can be typed for as long as it lives.
     |
     */
 
