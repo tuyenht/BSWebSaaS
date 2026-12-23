@@ -654,7 +654,9 @@ it('refuses in the dialog a default-language old address the website would cut b
         Livewire::actingAs($admin)->test(Redirects::class)
             ->assertSee('/en/da-luu')
             ->call('openEdit', $old->ulid)->call('save')->assertHasErrors($refused)->call('closeEditor')
-            ->call('switchCode', $old->ulid)
+            ->call('switchCode', $old->ulid);
+        expect($old->refresh()->status_code)->toBe(302);
+        Livewire::actingAs($admin)->test(Redirects::class)
             ->call('trashOne', $old->ulid)
             ->call('askPurge', $old->ulid)->call('purgeNow');
     });
