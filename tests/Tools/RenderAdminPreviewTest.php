@@ -630,9 +630,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
         ->call('edit', 'locales.max')->set('value', '1')->call('save')->assertSet('tried', true);
-    $snapshot = (fn () => $this->lastState->getSnapshot())->call($override);
-    $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $override->html(), 1);
-    expect($root)->toContain('wire:snapshot=');
     $featuresPage = (string) file_get_contents($dir.'/site-features.html');
     expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.features/', $featuresPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
     $from = $found[0][1];
@@ -647,7 +644,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         }
     }
     expect($to)->not->toBeNull();
-    file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
+    // and «Hoàn tác» that could not put the value back: the error message, which stays until it is closed
+    $this->flushSession();
+    $refused = Livewire::actingAs($top)->test(SiteFeaturesTab::class, [
+        'ulid' => $siteUlid,
+        'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
+    ])->call('undoClear')->assertSet('toastTone', 'error');
+    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+        $snapshot = (fn () => $this->lastState->getSnapshot())->call($component);
+        $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $component->html(), 1);
+        expect($root)->toContain('wire:snapshot=');
+        file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
+    }
     // «Đăng nhập hỗ trợ» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
@@ -2364,5 +2372,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 229);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 230);
 });
