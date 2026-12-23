@@ -1208,7 +1208,8 @@ final class Editor extends Component
     /**
      * A button save a field stopped: how many fields need fixing, in a message that stays until it is
      * closed, and the cursor in the first of them (the page opens «Thêm tùy chọn» and the price card
-     * when the field is inside them).
+     * when the field is inside them). Not when the website's plan takes no product write: commit() said so,
+     * and no field fixed would let the save through.
      */
     private function sayWhatToFix(MessageBag $errors): void
     {
@@ -1216,7 +1217,7 @@ final class Editor extends Component
         foreach ($errors->keys() as $key) {
             $fields[Str::before($key, '.')] = true;
         }
-        if (! $this->saveFailed || $fields === []) {
+        if (! $this->saveFailed || $fields === [] || ! app(PlanWrites::class)->productsWritable()) {
             return;
         }
 

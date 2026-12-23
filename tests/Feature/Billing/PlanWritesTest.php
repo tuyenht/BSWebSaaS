@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Catalog\Index as ProductIndex;
 use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
 use App\Modules\Admin\Livewire\Entries\Index as EntryIndex;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Catalog\Actions\ChangeProductExpiry;
 use App\Modules\Catalog\Actions\ChangeProductMainCategory;
@@ -15,6 +16,7 @@ use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Actions\UnpublishExpiredProduct;
 use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\CreateEntryDraft;
@@ -30,6 +32,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Identity\Models\User;
@@ -37,10 +40,12 @@ use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Database\Seeders\BillingCatalogSeeder;
@@ -51,6 +56,8 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Fixtures\ContentPacks;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * What a website's plan lets it write (PlanWrites), while config('tenancy.writes_by_plan') is on: with no
@@ -359,6 +366,65 @@ describe('products in a plan without them', function (): void {
         });
     });
 
+    it('says only the plan\'s sentence when a field is wrong too: no count of fields to fix', function (string $button): void {
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product, $button): void {
+            $inEnglish = $button === 'publishDraft';
+            if ($inEnglish) {
+                SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+                app()->forgetScopedInstances();
+                app(Tenancy::class)->enter(1, fn () => ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Fixture', 'slug' => 'fixture']));
+            }
+            app(Tenancy::class)->enter(1, function () use ($member, $product, $button, $inEnglish): void {
+                $form = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => $inEnglish ? 'en' : 'vi'])->assertSet('screen', 'form');
+                $form = $inEnglish
+                    ? $form->assertSet('langDraft', true)->set('name', '!!!')->set('slug', '')->assertHasErrors('slug')
+                    : $form->set('price', 'giá sai')->assertHasErrors('price');
+                $toasts = array_values(array_filter($form->call($button)->effects['dispatches'] ?? [], static fn (array $event): bool => $event['name'] === 'bs-toast'));
+
+                expect(array_column(array_column($toasts, 'params'), 'text'))->toBe([__('catalog.err_plan_read_only')]);
+            });
+        });
+    })->with(['save', 'publish', 'publishDraft']);
+
+    it('refuses to translate a product with AI before a word is sent or counted', function (): void {
+        resetAiLedger();
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+        TextTranslationAgent::fake(static fn (string $prompt): array => ['translations' => array_map(static fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))]);
+        $member = plwMember();
+        $product = plwProduct();
+        app(Tenancy::class)->enter(1, function (): void {
+            SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+            SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
+        });
+        $used = static fn (): int => (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
+        $before = plwStored();
+
+        plwIn(1, function () use ($member, $product, $used): void {
+            $open = fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]);
+            $open()->call('aiTranslate', 'en')->assertDispatched('bs-toast', text: __('catalog.err_plan_read_only'));
+            // the two the browser calls for an answer, not a page: refused, no answer
+            foreach ([['aiTranslatePlan', ['en']], ['aiTranslatePart', 'en']] as [$call, $with]) {
+                $asked = $open()->call($call, $with);
+                expect($asked->effects['returns'][0] ?? null)->toBeNull($call)
+                    ->and($asked->effects['returnsMeta'][0]['status'] ?? null)->toBe(500, $call);
+            }
+            expect($used())->toBe(0);
+        });
+        TextTranslationAgent::assertNeverPrompted();
+        expect(plwStored())->toBe($before);
+
+        // the same call goes through once the website may write products, so it was the plan that stopped it
+        app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]));
+        plwIn(1, function () use ($member, $product, $used): void {
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])->call('aiTranslate', 'en');
+            expect(ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', 'en')->exists())->toBeTrue()
+                ->and($used())->toBeGreaterThan(0);
+        });
+    });
+
     it('opens no form for a new product', function (): void {
         $member = plwMember();
 
@@ -448,6 +514,23 @@ describe('the number of pages', function (): void {
         });
     });
 
+    it('leaves out one Home page only, the one at «/» in the default language', function (): void {
+        plwIn(1, function (): void {
+            SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+            $at = static fn (Entry $page, string $locale): bool => DB::table('routes')->insert(['site_id' => 1, 'locale' => $locale, 'path' => '/', 'entry_id' => $page->id, 'created_at' => now(), 'updated_at' => now()]);
+            $at(plwPage(PageKind::Home), 'vi');
+            foreach (range(1, PLW_PAGES - 1) as $n) {
+                plwPage();
+            }
+            expect(app(PageCap::class)->refusal())->toBeNull();
+
+            // another page holding «/» in English stays a page of the website's own
+            $other = plwPage();
+            $at($other, 'en');
+            expect(app(PageCap::class)->refusal())->toBe(plwPagesFull());
+        });
+    });
+
     it('still takes a new post and a new legal text at the number, and saves the pages it has', function (): void {
         $member = plwMember();
         plwIn(1, function () use ($member): void {
@@ -522,7 +605,10 @@ describe('the number of pages', function (): void {
             $folded = $live->fresh();
             expect($folded->page_kind)->toBe(PageKind::Legal)
                 ->and($folded->template_override)->toBe(PageKind::templateOf(PageKind::Legal))
-                ->and($folded->translationFor('vi')?->title)->toBe('Tên chờ duyệt');
+                ->and($folded->translationFor('vi')?->title)->toBe('Tên chờ duyệt')
+                // the kind left out is named, as a language left out is
+                ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->sole()->meta)
+                ->toMatchArray(['locales' => ['vi'], 'skipped_locales' => [], 'skipped_page_kind' => 'about']);
         });
     });
 
@@ -540,5 +626,46 @@ describe('the number of pages', function (): void {
             plwPage();
             expect(app(PageCap::class)->refusal())->toBe(plwPagesFull(1));
         });
+    });
+});
+
+describe('a content pack', function (): void {
+    beforeEach(function (): void {
+        StorefrontCards::reset();
+        StorefrontCards::pinMediaConfig();
+        ContentPacks::use();
+        $this->packSite = ContentPacks::site();
+    });
+
+    afterEach(fn () => ContentPacks::cleanup());
+
+    it('is refused whole, in the plan\'s words, when it adds a page or a product the plan does not take', function (array $grants, Closure $words): void {
+        plwPlan($this->packSite, $grants);
+        $stored = static fn (): array => array_map(
+            static fn (string $table): array => DB::connection('pgsql_admin')->table($table)->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all(),
+            ['entries', 'entry_translations', 'products', 'product_translations', 'taxonomies', 'routes', 'site_settings'],
+        );
+        if (is_int($grants['site.pages_max'] ?? null) && $grants['site.pages_max'] < FeatureRegistry::LIMIT_MAX) {
+            plwIn($this->packSite, fn (): Entry => plwPage());   // the one page of its own
+        }
+        $before = $stored();
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load();
+
+        expect($exit)->toBe(1)
+            ->and($output)->toContain('rolled back; nothing was changed')->toContain($words())
+            ->and($stored())->toEqual($before);
+    })->with([
+        'a page past the number' => [['module.catalog' => true, 'site.pages_max' => 1], fn (): string => plwPagesFull(1)],
+        'a product' => [['module.catalog' => false, 'site.pages_max' => FeatureRegistry::LIMIT_MAX], fn (): string => __('catalog.err_plan_read_only')],
+    ]);
+
+    it('loads in a plan that takes both', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX]);
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
     });
 });
