@@ -199,8 +199,7 @@ export function attach(view, env = {}) {
         wanted = '';
         strikes += 1;
         view.wait = Math.min(120, Math.max(seconds, 2 ** strikes));
-        view.status = 'limit';
-        view.drop = true;
+        view.status = 'limit'; // a list closed meanwhile stays closed
         tick();
     };
 

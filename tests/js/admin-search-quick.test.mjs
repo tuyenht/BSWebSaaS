@@ -351,7 +351,12 @@ async function bar() {
     const w = dom.window;
     let factory = null;
     w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    w.ResizeObserver = class { observe() {} disconnect() {} };
+    const observed = new Map();
+    w.ResizeObserver = class {
+        constructor(fn) { this.fn = fn; }
+        observe(el) { observed.set(el, this.fn); }
+        disconnect() {}
+    };
     for (const name of ['window', 'document', 'navigator', 'ResizeObserver', 'getComputedStyle']) {
         Object.defineProperty(globalThis, name, { value: name === 'window' ? w : w[name], configurable: true, writable: true });
     }
@@ -363,7 +368,7 @@ async function bar() {
     Object.assign(part, { $refs: { input: d.getElementById('input'), full: d.getElementById('full') }, $root: d.getElementById('root'), $nextTick: (fn) => fn() });
     part.init();
 
-    return { w, d, part };
+    return { w, d, part, seenBy: (el) => observed.get(el)() };
 }
 
 test('Esc: the phone search closes and the magnifier gets the focus back; from 640px the list closes and the words stay', async () => {
@@ -459,14 +464,58 @@ test('a download that ends after the cursor left the field opens nothing; the cu
     part.destroy();
 });
 
+test('words left in the phone search are asked when it is opened again', async () => {
+    const { part } = await bar();
+    const seen = [];
+    let arrive;
+    part.quick = () => new Promise((resolve) => { arrive = () => resolve({ input: (again) => seen.push(again) }); });
+    part.show();
+    part.q = 'an vinh';
+    part.typed();
+    part.hide();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, []);
+    part.show();
+    arrive();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [true]);
+    part.destroy();
+});
+
+test('once the part is there, words put in a field without the cursor are asked too', async () => {
+    const { part } = await bar();
+    const seen = [];
+    part.ctl = { input: (again) => seen.push(again), destroy() {} };
+    part.quick = () => Promise.resolve(part.ctl);
+    part.typed();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [false]);
+    part.destroy();
+});
+
+test('a 429 that comes after the list was closed does not open it', async () => {
+    const h = harness();
+    h.type('an vinh');
+    h.advance(WAIT);
+    h.view.drop = false;
+    h.calls[0].resolve(h.json({}, 429));
+    await h.flush();
+    assert.equal(h.view.status, 'limit');
+    assert.equal(h.view.drop, false);
+});
+
 test('the placeholder is the longest form that fits the field shown, the phone search\'s included', async () => {
-    const { w, d, part } = await bar();
+    const { w, d, part, seenBy } = await bar();
     w.HTMLCanvasElement.prototype.getContext = () => ({ measureText: (text) => ({ width: text.length * 10 }) });
     part.full = ['Ví dụ: tên khách hàng, tên miền', 'Tìm kiếm…', 'Tìm…'];
     const width = (id, value) => Object.defineProperty(d.getElementById(id), 'clientWidth', { value, configurable: true });
     width('full', 120);
     part.show();
     assert.equal(d.getElementById('full').placeholder, 'Tìm kiếm…');
+    width('full', 60); // the phone is turned
+    seenBy(d.getElementById('full'));
+    assert.equal(d.getElementById('full').placeholder, 'Tìm…');
     part.hide();
     width('input', 400);
     part.fit();

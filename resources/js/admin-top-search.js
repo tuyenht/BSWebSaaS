@@ -100,7 +100,7 @@ function bsTopSearch() {
             }, () => {
                 this.loading = null;
                 this.status = 'error';
-                this.drop = String(this.q).trim().length > 1;
+                this.drop = this.here() && String(this.q).trim().length > 1;
 
                 return null;
             });
@@ -116,11 +116,17 @@ function bsTopSearch() {
             this.ask(true);
         },
 
-        // The list opens only while the cursor is still in the box: the first time, the download may end after
-        // the member has clicked elsewhere (the words stay, and are asked when the cursor comes back).
+        // Whether the cursor is in the box: the bar's field or the phone search's.
+        here() {
+            return [this.$refs.input, this.$refs.full].includes(document.activeElement);
+        },
+
+        // The first time, the download may end after the member has clicked elsewhere: the list opens then only
+        // while the cursor is still in the box (the words stay, and are asked when it comes back).
         ask(again = false) {
+            const ready = this.ctl !== null;
             this.quick().then((ctl) => {
-                if ([this.$refs.input, this.$refs.full].includes(document.activeElement)) {
+                if (ready || this.here()) {
                     ctl?.input(again);
                 }
             });
@@ -228,6 +234,12 @@ function bsTopSearch() {
             this.$nextTick(() => {
                 this.$refs.full?.focus();
                 this.fit();
+                if (this.$refs.full) {
+                    this.observer?.observe(this.$refs.full); // turning the phone fits the hint again
+                }
+                if (String(this.q).trim() !== '') {
+                    this.ask(true); // the words of the last time, still in the field
+                }
             });
         },
 
