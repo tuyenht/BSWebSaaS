@@ -153,7 +153,7 @@
                 <span class="{{ $chip }} {{ $tones[$room['full'] ? 'danger' : 'warn'] }}"><x-bs-admin::icon name="ri-error-warning" class="size-ic-sm" />{{ __('dash.tr_chip_'.$roomWord) }}</span>
             </div>
             <div class="flex min-w-0 flex-col items-start gap-3 p-4">
-                <p class="m-0 leading-[1.55]">{{ __('dash.tr_text_'.$roomWord.$roomWay) }}</p>
+                <p class="m-0 text-body leading-[1.55]">{{ __('dash.tr_text_'.$roomWord.$roomWay) }}</p>
                 <div class="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-x-5 gap-y-3">
                     @foreach ($room['rows'] as $row)
                         @php
