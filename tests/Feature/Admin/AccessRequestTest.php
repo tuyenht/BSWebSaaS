@@ -406,5 +406,6 @@ it('offers to ask again when the request that asked is rolled back', function ()
     }
 
     expect($state)->toBe('sent')
+        ->and(RateLimiter::attempts('access-request:1:'.$member->id))->toBe(0)
         ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready');
 });

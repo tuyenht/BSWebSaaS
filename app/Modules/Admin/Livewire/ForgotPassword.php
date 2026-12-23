@@ -209,8 +209,8 @@ final class ForgotPassword extends Component
                         $user->notify($notification);
                     } catch (Throwable $e) {
                         // the same reply as for every other address; the failure is in the log
-                        LimiterGiveBack::apply($accountKey, 1);
                         report($e);
+                        rescue(static fn () => LimiterGiveBack::apply($accountKey, 1));
                     }
                 };
                 DB::afterRollBack(static fn () => rescue(static fn () => LimiterGiveBack::apply($accountKey, 1)));

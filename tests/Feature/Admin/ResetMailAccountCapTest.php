@@ -224,7 +224,7 @@ it('gives the count back when the mail cannot be queued, logs the failure and an
             throw new RuntimeException('mail transport down');
         }
     });
-    rmcAsk($user->email, '203.0.113.3');
+    rmcReply(rmcAsk($user->email));
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'mail transport down');
     expect(rmcCount($user))->toBe(2);
 

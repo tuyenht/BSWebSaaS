@@ -18,6 +18,9 @@ final class RecordingQueue extends SyncQueue
     /** @var list<object|string> */
     public array $pushed = [];
 
+    /** Set to make every push fail with it. */
+    public ?\Throwable $fault = null;
+
     /** Makes it the default queue of this test. */
     public static function install(): self
     {
@@ -48,6 +51,9 @@ final class RecordingQueue extends SyncQueue
     #[\Override]
     protected function executeJob($job, $data = '', $queue = null): int
     {
+        if ($this->fault !== null) {
+            throw $this->fault;
+        }
         $this->pushed[] = $job;
 
         return 0;
