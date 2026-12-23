@@ -22,7 +22,7 @@
 @endphp
 <div>
     @if ($label)
-        <label @if ($inputId) for="{{ $inputId }}" @endif class="mb-1.5 block text-sm font-medium text-body-text">{{ $label }}</label>
+        <label @if ($inputId) for="{{ $inputId }}" @endif class="mb-1.5 block text-body font-medium text-body-text">{{ $label }}</label>
     @endif
     <input
         type="{{ $type }}"
@@ -33,6 +33,6 @@
         {{ $attributes->except('aria-describedby')->merge(['class' => 'field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60']) }}
     >
     @if ($errorId)
-        <p id="{{ $errorId }}" class="mt-1 text-sm text-danger-text">{{ $message }}</p>
+        <p id="{{ $errorId }}" class="mt-1 text-body text-danger-text">{{ $message }}</p>
     @endif
 </div>

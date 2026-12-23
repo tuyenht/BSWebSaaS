@@ -180,14 +180,14 @@
                     @if ($pickerTrash)
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button" wire:click="restorePickerSelection"
-                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-success/30 bg-surface px-[11px] py-1.5 text-xs font-medium text-admin-success-text">
+                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-success/30 bg-surface px-[11px] py-1.5 text-caption font-medium text-admin-success-text">
                                 <x-bs-admin::icon name="ri-refresh" class="size-[13px]" />{{ __('media.picker_trash_restore') }}
                             </button>
                         @endcanany
                         @can('media.purge')
                             <button type="button"
                                     @if ($supportLocked) aria-disabled="true" title="{{ __('admin.support.locked') }}" @else x-on:click="$bsConfirm({ icon: 'trash-danger', text: @js(__('media.picker_trash_purge_confirm', ['count' => count($pickerSelected)])), confirm: @js(__('media.picker_trash_purge')), cancel: @js(__('media.picker_cancel')) }).then(ok => ok && $wire.purgePickerSelection())" @endif
-                                    class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-[7px] border border-danger-base/25 bg-surface px-[11px] py-1.5 text-xs text-danger-text">
+                                    class="aria-disabled:opacity-60 inline-flex items-center gap-1.5 rounded-[7px] border border-danger-base/25 bg-surface px-[11px] py-1.5 text-caption text-danger-text">
                                 <x-bs-admin::icon name="ri-delete-bin" class="size-[13px]" />{{ __('media.picker_trash_purge') }}
                             </button>
                         @endcan
@@ -195,7 +195,7 @@
                         @can('media.upload')
                             <div class="relative" x-data="{ open: false }" x-on:click.outside="open = false">
                                 <button type="button" x-on:click="open = !open"
-                                        class="inline-flex items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-xs text-body-text">
+                                        class="inline-flex items-center gap-1.5 rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-caption text-body-text">
                                     <x-bs-admin::icon name="ri-folder-transfer" class="size-[13px]" />{{ __('media.picker_move') }}
                                 </button>
                                 <div class="absolute right-0 top-full z-10 mt-1 max-h-56 w-48 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-card" x-show="open" x-cloak>
@@ -211,13 +211,13 @@
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button"
                                     x-on:click="$bsConfirm({ icon: 'trash', text: @js(__('media.picker_delete_confirm', ['count' => count($pickerSelected)])), confirm: @js(__('media.picker_delete')), cancel: @js(__('media.picker_cancel')) }).then(ok => ok && $wire.pickerBulkDelete())"
-                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-danger/20 bg-surface px-[11px] py-1.5 text-xs text-admin-danger-text">
+                                    class="inline-flex items-center gap-1.5 rounded-[7px] border border-admin-danger/20 bg-surface px-[11px] py-1.5 text-caption text-admin-danger-text">
                                 <x-bs-admin::icon name="ri-delete-bin" class="size-[13px]" />{{ __('media.picker_delete') }}
                             </button>
                         @endcanany
                     @endif
                     <button type="button" wire:click="clearPickerSelection"
-                            class="rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-xs text-body-muted">{{ __('media.picker_clear') }}</button>
+                            class="rounded-[7px] border border-border-strong bg-surface px-[11px] py-1.5 text-caption text-body-muted">{{ __('media.picker_clear') }}</button>
                 </div>
             </div>
         @endif
@@ -368,7 +368,7 @@
         {{-- Server-side pager --}}
         @if ($mp['page']->lastPage() > 1)
             <div class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2">
-                <span class="text-xs text-body-muted">{{ __('media.picker_page_of', ['page' => $mp['page']->currentPage(), 'pages' => $mp['page']->lastPage()]) }}</span>
+                <span class="text-caption text-body-muted">{{ __('media.picker_page_of', ['page' => $mp['page']->currentPage(), 'pages' => $mp['page']->lastPage()]) }}</span>
                 <button type="button" wire:click="pickerPrev" aria-disabled="{{ $mp['page']->onFirstPage() ? 'true' : 'false' }}" title="{{ __('media.picker_prev') }}"
                         class="pager-link border border-border-strong text-text-muted aria-disabled:opacity-40">
                     <x-bs-admin::icon name="chevron-left" class="size-3.5" />

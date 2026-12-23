@@ -45,7 +45,7 @@
                           style="background: {{ $source['color'] }}1a; color: {{ $source['color'] }};">
                         <x-bs-admin::icon :name="$source['icon']" class="size-[22px]" />
                     </span>
-                    <span class="mp-srclbl max-w-full truncate text-center text-xs font-medium leading-snug text-text">{{ $source['label'] }}</span>
+                    <span class="mp-srclbl max-w-full truncate text-center text-caption font-medium leading-snug text-text">{{ $source['label'] }}</span>
                 </button>
                 </div>
             @endforeach
@@ -73,7 +73,7 @@
                 </button>
             </div>
             @error('pickerUrlInput')
-                <div class="mx-auto mt-2 flex w-full max-w-[640px] items-center gap-1.5 text-xs text-admin-danger-text">
+                <div class="mx-auto mt-2 flex w-full max-w-[640px] items-center gap-1.5 text-caption text-admin-danger-text">
                     <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ $message }}
                 </div>
             @enderror

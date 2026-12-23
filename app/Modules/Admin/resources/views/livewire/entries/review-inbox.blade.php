@@ -119,7 +119,7 @@
     {{-- «Đang tải»: the two panes as grey bars while the list is read again --}}
     <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
         <x-bs-admin::card>
-            <x-slot:header><span class="text-sm font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
+            <x-slot:header><span class="text-body font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
             <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
                 @foreach (range(1, 4) as $skeleton)
                     <div class="flex flex-col gap-[7px] px-4 py-3.5">
@@ -645,7 +645,7 @@
                 </p>
                 @error('inbox') <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ $message }}</x-bs-admin::alert> @enderror
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-note" class="text-xs font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
+                    <label for="inbox-note" class="text-caption font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
                     <textarea id="inbox-note" x-ref="note" wire:model="note" x-on:input="bad = false" rows="4" maxlength="2000" required
                               aria-describedby="inbox-note-err"
                               x-bind:aria-invalid="(bad || {{ $errors->has('note') ? 'true' : 'false' }}).toString()"
@@ -653,11 +653,11 @@
                               x-bind:class="bad ? 'border-danger-text ring-[3px] ring-danger-base/15' : 'border-border'"
                               placeholder="{{ __('admin.inbox.note_placeholder') }}"></textarea>
                     <div id="inbox-note-err">
-                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                             <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ __('admin.wfb.note_missing') }}
                         </p>
                         @error('note')
-                            <p x-show="! bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                            <p x-show="! bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                                 <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ $message }}
                             </p>
                         @enderror
@@ -665,7 +665,7 @@
                 </div>
                 @if (! ($noteDialog['live'] ?? false) && ($noteDialog['members'] ?? []) !== [])
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-assign" class="text-xs font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
+                    <label for="inbox-assign" class="text-caption font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
                     <select id="inbox-assign" wire:model="assignTo" aria-describedby="inbox-assign-err" class="field w-full rounded border border-border bg-surface px-2.5 text-text focus:border-primary-text">
                         <option value="">{{ __('admin.wfb.assign_none') }}</option>
                         @foreach ($noteDialog['members'] as $member)
@@ -673,7 +673,7 @@
                         @endforeach
                     </select>
                     <div id="inbox-assign-err">
-                        @error('assignTo') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                        @error('assignTo') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </div>
                 @endif

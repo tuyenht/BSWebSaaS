@@ -22,7 +22,7 @@
              class="fixed inset-y-0 end-0 z-50 flex w-80 max-w-full flex-col bg-surface shadow-card">
         {{-- Navy header: focus rings follow its white ink (the page accent is this very navy). --}}
         <header class="flex items-center gap-2 bg-primary px-4 py-3 text-white [--color-focus:currentColor]">
-            <h2 class="text-sm font-semibold">{{ __('admin.customize_theme') }}</h2>
+            <h2 class="text-body font-semibold">{{ __('admin.customize_theme') }}</h2>
             <button type="button" @click="$store.adminTheme.open = false" aria-label="{{ __('admin.close') }}"
                     class="hit-area ms-auto grid size-control place-items-center rounded transition-colors hover:bg-white/10">
                 <x-bs-admin::icon name="x" class="size-4" />
@@ -32,7 +32,7 @@
         <div class="flex-1 space-y-5 overflow-y-auto p-4">
             <fieldset>
                 <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_scheme') }}</legend>
-                <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_scheme_desc') }}</p>
+                <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_scheme_desc') }}</p>
                 <div class="grid grid-cols-2 gap-3">
                     <x-bs-admin::theme-option axis="scheme" value="light" name="ct-scheme" :label="__('admin.theme_light')" store />
                     <x-bs-admin::theme-option axis="scheme" value="dark" name="ct-scheme" :label="__('admin.theme_dark')" store />
@@ -42,12 +42,12 @@
             @unless ($planeIsPlatform)
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_layout_width') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_layout_width_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_layout_width_desc') }}</p>
                     <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
                         <template x-for="opt in ['fluid', 'boxed']" :key="opt">
                             <button type="button" @click="$store.adminTheme.set('layout_width', opt)"
                                     :class="$store.adminTheme.state.layout_width === opt ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
+                                    class="rounded px-3 py-1.5 text-caption font-medium transition-colors"
                                     x-text="opt === 'fluid' ? @js(__('admin.theme_fluid')) : @js(__('admin.theme_boxed'))"></button>
                         </template>
                     </div>
@@ -55,7 +55,7 @@
 
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_topbar') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_topbar_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_topbar_desc') }}</p>
                     <div class="grid grid-cols-3 gap-3">
                         <x-bs-admin::theme-option axis="topbar" value="auto" name="ct-topbar" :label="__('admin.theme_auto')" store />
                         <x-bs-admin::theme-option axis="topbar" value="light" name="ct-topbar" :label="__('admin.theme_light')" store />
@@ -65,12 +65,12 @@
 
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar_size') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_size_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_sidebar_size_desc') }}</p>
                     <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
                         <template x-for="opt in ['lg', 'sm']" :key="opt">
                             <button type="button" @click="$store.adminTheme.set('sidebar_size', opt)"
                                     :class="$store.adminTheme.state.sidebar_size === opt ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
+                                    class="rounded px-3 py-1.5 text-caption font-medium transition-colors"
                                     x-text="opt === 'lg' ? @js(__('admin.theme_size_default')) : @js(__('admin.theme_size_compact'))"></button>
                         </template>
                     </div>
@@ -78,7 +78,7 @@
 
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_sidebar_desc') }}</p>
                     <div class="grid grid-cols-2 gap-3">
                         <x-bs-admin::theme-option axis="sidebar" value="dark" name="ct-sidebar" :label="__('admin.theme_dark')" store />
                         <x-bs-admin::theme-option axis="sidebar" value="light" name="ct-sidebar" :label="__('admin.theme_light')" store />
@@ -91,7 +91,7 @@
 
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_sidebar_image') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_sidebar_image_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_sidebar_image_desc') }}</p>
                     <div class="grid grid-cols-5 gap-2">
                         <template x-for="img in ['none', 'img-1', 'img-2', 'img-3', 'img-4']" :key="img">
                             <button type="button" @click="$store.adminTheme.set('sidebar_image', img)"
@@ -106,12 +106,12 @@
 
                 <fieldset>
                     <legend class="text-small font-semibold uppercase tracking-wider text-body-muted">{{ __('admin.theme_position') }}</legend>
-                    <p class="mb-2 mt-0.5 text-xs text-body-muted">{{ __('admin.theme_position_desc') }}</p>
+                    <p class="mb-2 mt-0.5 text-caption text-body-muted">{{ __('admin.theme_position_desc') }}</p>
                     <div class="mt-2 inline-flex rounded border border-border-strong p-0.5">
                         <template x-for="pos in ['fixed', 'scrollable']" :key="pos">
                             <button type="button" @click="$store.adminTheme.set('position', pos)"
                                     :class="$store.adminTheme.state.position === pos ? 'bg-admin-primary text-white' : 'text-body-muted hover:bg-surface-hover'"
-                                    class="rounded px-3 py-1.5 text-xs font-medium transition-colors"
+                                    class="rounded px-3 py-1.5 text-caption font-medium transition-colors"
                                     x-text="pos === 'fixed' ? @js(__('admin.theme_fixed')) : @js(__('admin.theme_scrollable'))"></button>
                         </template>
                     </div>
@@ -121,7 +121,7 @@
 
         <footer class="border-t border-border p-3">
             <button type="button" @click="$store.adminTheme.reset()"
-                    class="w-full rounded border border-border-strong px-3 py-2 text-sm font-medium text-body-text transition-colors hover:bg-surface-hover">
+                    class="w-full rounded border border-border-strong px-3 py-2 text-body font-medium text-body-text transition-colors hover:bg-surface-hover">
                 {{ __('admin.theme_reset') }}
             </button>
         </footer>

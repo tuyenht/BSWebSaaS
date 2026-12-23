@@ -48,5 +48,5 @@
             <span class="mx-1.5 h-1.5 w-2/3 rounded-full" style="background: {{ $bar }}"></span>
         </span>
     </span>
-    <span class="mt-1.5 block text-center text-xs font-medium text-body-muted transition-colors group-has-[:checked]:text-accent">{{ $label }}</span>
+    <span class="mt-1.5 block text-center text-caption font-medium text-body-muted transition-colors group-has-[:checked]:text-accent">{{ $label }}</span>
 </label>

@@ -12,7 +12,7 @@
     <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: color-mix(in srgb, var(--color-success-base) 10%, transparent); color: var(--color-success-base);">
         <x-bs-admin::icon name="ri-camera" class="size-4" />
     </span>
-    <span class="text-sm font-semibold text-text-strong">{{ __('media.picker_source_camera') }}</span>
+    <span class="text-body font-semibold text-text-strong">{{ __('media.picker_source_camera') }}</span>
 </div>
 
 <div class="p-6" wire:ignore x-data="pickerCamera" data-picker-camera>

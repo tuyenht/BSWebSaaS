@@ -39,16 +39,16 @@
     <x-bs-admin::card>
         <x-slot:header>
             <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <x-bs-admin::icon name="ri-flow-chart" class="size-4 text-accent" />
-                <span class="text-sm font-semibold text-heading">{{ __('admin.wfb.title') }}</span>
+                <x-bs-admin::icon name="ri-flow-chart" class="size-4 text-accent shrink-0" />
+                <span class="text-body font-semibold text-heading">{{ __('admin.wfb.title') }}</span>
                 @if ($workflow['is_live'])
                     <span class="inline-flex min-h-[22px] items-center gap-1 rounded-full bg-success-base/10 px-2.5 text-caption font-bold text-success-text">
-                        <x-bs-admin::icon name="ri-global" class="size-3" />{{ __('admin.wfb.live_chip') }}
+                        <x-bs-admin::icon name="ri-global" class="size-3 shrink-0" />{{ __('admin.wfb.live_chip') }}
                     </span>
                 @endif
                 @if ($workflow['assignee'] !== null)
                     <span class="ml-auto inline-flex min-h-[22px] items-center gap-1 rounded-full bg-admin-primary/10 px-2.5 text-caption font-bold text-accent">
-                        <x-bs-admin::icon name="ri-user-follow" class="size-3" />{{ __('admin.wfb.assigned_to', ['name' => $workflow['assignee']]) }}
+                        <x-bs-admin::icon name="ri-user-follow" class="size-3 shrink-0" />{{ __('admin.wfb.assigned_to', ['name' => $workflow['assignee']]) }}
                     </span>
                 @endif
             </div>
@@ -58,11 +58,11 @@
             {{-- Step headline --}}
             <div class="flex flex-wrap items-baseline gap-2">
                 <span class="inline-flex items-center gap-1 text-small font-bold text-accent">
-                    <x-bs-admin::icon :name="$stepIcon($current)" class="size-3.5" />
+                    <x-bs-admin::icon :name="$stepIcon($current)" class="size-3.5 shrink-0" />
                     {{ __('admin.wfb.step_of', ['n' => $workflow['current']['index'] + 1, 'total' => $stepCount, 'label' => $workflow['current']['label']]) }}
                 </span>
                 <span class="inline-flex items-center gap-1 text-caption text-body-muted">
-                    <x-bs-admin::icon name="ri-flow-chart" class="size-3" />{{ $workflow['name'] }}
+                    <x-bs-admin::icon name="ri-flow-chart" class="size-3 shrink-0" />{{ $workflow['name'] }}
                 </span>
             </div>
 
@@ -85,7 +85,7 @@
                                 'border-success-base/45 bg-surface text-success-text' => ! $done && ! $cur && $pub,
                                 'border-border bg-surface text-body-muted' => ! $done && ! $cur && ! $pub,
                             ])>
-                                <x-bs-admin::icon :name="$done ? 'ri-check' : $stepIcon($step)" class="size-3.5" />
+                                <x-bs-admin::icon :name="$done ? 'ri-check' : $stepIcon($step)" class="size-3.5 shrink-0" />
                             </span>
                             <span class="h-0.5 flex-1 {{ $i === $stepCount - 1 ? 'invisible' : '' }} {{ $done ? 'bg-admin-primary' : 'bg-border' }}"></span>
                         </span>
@@ -136,15 +136,15 @@
                             @endphp
                             @if ($action['to_published'])
                                 <x-bs-admin::button color="primary" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
-                                    <x-bs-admin::icon name="ri-check-double" class="size-4" />{{ $action['label'] }}
+                                    <x-bs-admin::icon name="ri-check-double" class="size-4 shrink-0" />{{ $action['label'] }}
                                 </x-bs-admin::button>
                             @elseif ($action['note'])
                                 <x-bs-admin::button color="danger" variant="outline" x-on:click="open({{ \Illuminate\Support\Js::from($action['key']) }})" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
-                                    <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" />{{ $action['label'] }}
+                                    <x-bs-admin::icon name="ri-arrow-go-back" class="size-4 shrink-0" />{{ $action['label'] }}
                                 </x-bs-admin::button>
                             @else
                                 <x-bs-admin::button color="light" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
-                                    <x-bs-admin::icon name="ri-send-plane" class="size-4" />{{ $action['label'] }}
+                                    <x-bs-admin::icon name="ri-send-plane" class="size-4 shrink-0" />{{ $action['label'] }}
                                 </x-bs-admin::button>
                             @endif
                         @endforeach
@@ -166,14 +166,14 @@
     <x-bs-admin::card>
         <x-slot:header>
             <div class="flex min-w-0 flex-1 items-center gap-2">
-                <x-bs-admin::icon name="ri-history" class="size-4 text-body-muted" />
-                <span class="text-sm font-semibold text-heading">{{ __('admin.wfb.trail_title') }}</span>
+                <x-bs-admin::icon name="ri-history" class="size-4 text-body-muted shrink-0" />
+                <span class="text-body font-semibold text-heading">{{ __('admin.wfb.trail_title') }}</span>
                 <span class="ml-auto text-caption text-body-muted">{{ __('admin.wfb.trail_count', ['count' => $trailTotal]) }}</span>
             </div>
         </x-slot:header>
 
         @if ($trail === [])
-            <p class="text-sm leading-relaxed text-body-muted">{{ __('admin.wfb.trail_empty') }}</p>
+            <p class="text-body leading-relaxed text-body-muted">{{ __('admin.wfb.trail_empty') }}</p>
         @else
             <ol class="space-y-0">
                 @foreach ($trail as $row)
@@ -201,7 +201,7 @@
             </ol>
             @if ($trailCursor !== null)
                 <x-bs-admin::button color="light" size="sm" wire:click="loadMoreTrail" wire:loading.attr="disabled">
-                    <x-bs-admin::icon name="ri-arrow-down" class="size-4" />{{ __('admin.wfb.trail_more', ['count' => $trailTotal - count($trail)]) }}
+                    <x-bs-admin::icon name="ri-arrow-down" class="size-4 shrink-0" />{{ __('admin.wfb.trail_more', ['count' => $trailTotal - count($trail)]) }}
                 </x-bs-admin::button>
             @endif
         @endif
@@ -213,8 +213,8 @@
             <div class="absolute inset-0 bg-gray-900/50" x-on:click="close()"></div>
             <div class="relative flex max-h-[calc(100vh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-md bg-surface shadow-[0_5px_20px_rgba(56,65,74,.28)]">
                 <div class="flex items-center gap-2 border-b border-border-soft px-4 py-3.5">
-                    <x-bs-admin::icon :name="$action['key'] === 'retract' ? 'ri-eye-off' : 'ri-arrow-go-back'" class="size-4 text-danger-text" />
-                    <span class="text-sm font-semibold text-heading">{{ $action['label'] }}</span>
+                    <x-bs-admin::icon :name="$action['key'] === 'retract' ? 'ri-eye-off' : 'ri-arrow-go-back'" class="size-4 text-danger-text shrink-0" />
+                    <span class="text-body font-semibold text-heading">{{ $action['label'] }}</span>
                     <button type="button" class="hit-area ml-auto flex size-control shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover" x-on:click="close()" aria-label="{{ __('admin.close') }}">
                         <x-bs-admin::icon name="ri-close" class="size-5" />
                     </button>
@@ -225,20 +225,20 @@
                         <span>{{ $workflow['is_live'] && ! $action['to_published'] ? __('admin.wfb.modal_retract') : __('admin.wfb.modal_return', ['label' => $action['to_label']]) }}</span>
                     </p>
                     <p class="text-small leading-relaxed text-body-muted">{{ __('admin.wfb.modal_hint') }}</p>
-                    @error('workflow') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                    @error('workflow') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     <div class="flex flex-col gap-1.5">
-                        <label class="text-xs font-semibold text-body-text" for="wf-note-{{ $action['key'] }}">{{ __('admin.wfb.note_label') }} <span class="text-admin-danger-text">*</span></label>
+                        <label class="text-caption font-semibold text-body-text" for="wf-note-{{ $action['key'] }}">{{ __('admin.wfb.note_label') }} <span class="text-admin-danger-text">*</span></label>
                         <textarea id="wf-note-{{ $action['key'] }}" x-model="note" x-on:input="bad = false" rows="4"
                                   class="w-full rounded border px-3 py-2.5 text-small text-body-text"
                                   :class="bad ? 'border-admin-danger-text ring-[3px] ring-admin-danger/15' : 'border-border focus:border-accent'"
                                   placeholder="{{ __('admin.wfb.note_placeholder') }}"></textarea>
-                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
-                            <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ __('admin.wfb.note_missing') }}
+                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
+                            <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ __('admin.wfb.note_missing') }}
                         </p>
-                        @error('transitionNote') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                        @error('transitionNote') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     </div>
                     <div class="flex flex-col gap-1.5">
-                        <label class="text-xs font-semibold text-body-text" for="wf-who-{{ $action['key'] }}">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-body-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
+                        <label class="text-caption font-semibold text-body-text" for="wf-who-{{ $action['key'] }}">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-body-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
                         <select id="wf-who-{{ $action['key'] }}" wire:model="assignTo" class="field w-full rounded border border-border bg-surface px-2.5 text-text focus:border-primary-text">
                             <option value="">{{ __('admin.wfb.assign_none') }}</option>
                             @foreach ($action['members'] as $member)
@@ -246,7 +246,7 @@
                             @endforeach
                         </select>
                         <p class="text-caption leading-relaxed text-body-muted">{{ __('admin.wfb.assign_hint') }}</p>
-                        @error('assignTo') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                        @error('assignTo') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </div>
                 <div class="flex flex-wrap justify-end gap-2 border-t border-border-soft bg-surface-muted px-4 py-3">

@@ -61,7 +61,7 @@
              (minus a 16px gutter each side) on any smaller screen — 768, 1280, 1920 all fit
              with no horizontal overflow. Below 600px (design 13, phones) it fills the screen with
              no gutter, edge or rounding. Inner panes carry their own breakpoints. --}}
-        <div x-trap="! shut" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
+        <div x-trap="! shut" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-body text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
 
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
@@ -71,7 +71,7 @@
                     </div>
                     <div class="flex flex-col gap-px">
                         <span class="text-lead font-semibold leading-tight text-heading">{{ __('media.picker_title') }}</span>
-                        <span class="text-xs text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
+                        <span class="text-caption text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
                     </div>
                 </div>
                 <button type="button" x-on:click="close()" title="{{ __('admin.dismiss') }}"

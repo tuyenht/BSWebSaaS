@@ -25,7 +25,7 @@
         @if ($flag($current['code']))
             <img src="{{ $flag($current['code']) }}" alt="{{ $current['label'] }}" class="size-5 rounded-full object-cover">
         @else
-            <span class="text-xs font-semibold uppercase">{{ $current['code'] }}</span>
+            <span class="text-caption font-semibold uppercase">{{ $current['code'] }}</span>
         @endif
     </x-bs-admin::topbar-button>
     <div x-show="langOpen" @click.outside="langOpen = false" x-transition x-cloak role="menu"

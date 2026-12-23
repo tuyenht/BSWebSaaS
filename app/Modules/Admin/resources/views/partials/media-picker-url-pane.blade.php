@@ -10,7 +10,7 @@
     <span class="flex size-[30px] items-center justify-center rounded-lg" style="background: #6559cc1a; color: #6559cc;">
         <x-bs-admin::icon name="ri-link" class="size-4" />
     </span>
-    <span class="text-sm font-semibold text-heading">{{ __('media.picker_url_source') }}</span>
+    <span class="text-body font-semibold text-heading">{{ __('media.picker_url_source') }}</span>
 </div>
 
 <div class="mx-auto flex w-full max-w-[560px] flex-col gap-3.5 p-[22px]">
@@ -27,7 +27,7 @@
         </button>
     </div>
     @error('pickerUrlInput')
-        <div class="flex items-center gap-1.5 text-xs text-admin-danger-text">
+        <div class="flex items-center gap-1.5 text-caption text-admin-danger-text">
             <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ $message }}
         </div>
     @enderror

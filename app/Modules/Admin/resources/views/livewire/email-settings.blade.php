@@ -1,20 +1,20 @@
 <x-bs-admin::settings-shell :active="$scope === 'platform' ? 'system-email' : 'email'" :head="false" :unsaved="$changes" :invalid="count($errors->keys())">
     {{-- Flash + OAuth-connect errors --}}
     @if (session('status'))
-        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-sm text-admin-success-text">{{ session('status') }}</div>
+        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-body text-admin-success-text">{{ session('status') }}</div>
     @endif
     @error('oauth')
-        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-sm text-danger-text">{{ $message }}</div>
+        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-body text-danger-text">{{ $message }}</div>
     @enderror
     @if ($oauthError = \App\Modules\Admin\Support\OAuthError::messageFor(request()->query('oauth_error')))
-        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-sm text-danger-text">{{ $oauthError }}</div>
+        <div class="rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-body text-danger-text">{{ $oauthError }}</div>
     @endif
     @if (request('oauth') === 'connected')
-        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-sm text-admin-success-text">{{ __('admin.oauth_connected_ok') }}</div>
+        <div class="rounded border border-admin-success/30 bg-admin-success/10 px-4 py-3 text-body text-admin-success-text">{{ __('admin.oauth_connected_ok') }}</div>
     @endif
 
     @if ($scope === 'platform')
-        <div class="rounded border border-admin-warning/40 bg-admin-warning/10 px-4 py-3 text-sm text-admin-warning-text">{{ __('admin.system_default_warning') }}</div>
+        <div class="rounded border border-admin-warning/40 bg-admin-warning/10 px-4 py-3 text-body text-admin-warning-text">{{ __('admin.system_default_warning') }}</div>
     @endif
 
     @if ($scope !== 'platform')
@@ -271,7 +271,7 @@
                     <x-bs-admin::input id="em-smtp-host" :label="__('admin.smtp_host')" wire:model.live.blur="smtpHost" placeholder="smtp.gmail.com" />
                     <x-bs-admin::input id="em-smtp-port" :label="__('admin.smtp_port')" type="number" wire:model.live.blur="smtpPort" placeholder="587" />
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-body-text">{{ __('admin.smtp_encryption') }}</label>
+                        <label class="mb-1.5 block text-body font-medium text-body-text">{{ __('admin.smtp_encryption') }}</label>
                         <select wire:model.live="smtpEncryption" class="field block w-full rounded border border-border-strong bg-surface px-3 text-text focus:border-primary-text">
                             <option value="tls">{{ __('admin.encryption_tls') }}</option>
                             <option value="ssl">{{ __('admin.encryption_ssl') }}</option>
@@ -283,7 +283,7 @@
                         <x-bs-admin::input id="em-smtp-password" :label="__('admin.smtp_password')" type="password" wire:model.live.blur="smtpPassword" autocomplete="new-password"
                                         :placeholder="$smtpPasswordSet ? __('admin.secret_stored') : ''" />
                         @if ($smtpPasswordSet)
-                            <p class="mt-1 text-xs text-body-muted">{{ __('admin.leave_blank_keep') }}</p>
+                            <p class="mt-1 text-caption text-body-muted">{{ __('admin.leave_blank_keep') }}</p>
                         @endif
                     </div>
                 </div>
@@ -299,9 +299,9 @@
             <div class="flex flex-wrap items-center gap-3 border-t border-border-soft pt-5">
                 <x-bs-admin::button type="button" variant="outline" wire:click="sendTest" wire:loading.attr="disabled" wire:target="sendTest">{{ __('admin.send_test_email') }}</x-bs-admin::button>
                 @if ($testResult === 'ok')
-                    <span class="text-sm text-admin-success-text">{{ __('admin.test_email_sent') }}</span>
+                    <span class="text-body text-admin-success-text">{{ __('admin.test_email_sent') }}</span>
                 @elseif ($testResult === 'error')
-                    <span class="text-sm text-admin-danger-text">{{ __('admin.test_email_failed') }}</span>
+                    <span class="text-body text-admin-danger-text">{{ __('admin.test_email_failed') }}</span>
                 @endif
             </div>
         </div>
