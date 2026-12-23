@@ -85,5 +85,5 @@ it('keeps the post editor within its page weight', function (): void {
         // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row); 1,499 with its red
         // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
         // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1503);
+        ->and($weight['elements'])->toBeLessThanOrEqual(1513);
 });
