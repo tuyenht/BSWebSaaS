@@ -117,6 +117,7 @@
     --color-info-text: #39a8e8;
     --color-warning-text: var(--color-warning-base);   /* the fill itself reads 6.28+ here */
     --color-danger-text: #ff7355;
+    --color-toast-danger: var(--color-danger);         /* the message box is light in this scheme */
     --color-secondary-text: #6e9df5;                   /* secondary as text/soft, lightened: 5.09 surface · 4.58 soft tint */
     --color-admin-dark-text: #dce0e6;                  /* neutral "dark" soft as text on the dark tint: 10.46 · legacy-token-ok: no new name carries this value yet (app.css) */
 

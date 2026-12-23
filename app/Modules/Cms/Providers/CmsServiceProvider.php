@@ -170,12 +170,15 @@ final class CmsServiceProvider extends ServiceProvider
         // Deleting a shared block drops its body's usage rows (polymorphic, no FK cascade).
         ContentBlock::observe(ContentBlockObserver::class);
 
+        // These three read the current website, so each is built by the request's own application when the
+        // event fires: named by class, the dispatcher would build it from the application Octane booted,
+        // which knows no website.
         // A member's category limits on a site follow their roles there (left the site, or never limited).
-        Event::listen(SiteMembershipChanged::class, ForgetMemberCategoryScopes::class);
+        Event::listen(static fn (SiteMembershipChanged $event) => app(ForgetMemberCategoryScopes::class)->handle($event));
         // An accepted invitation's category limits become the new member's, in the accepting transaction.
-        Event::listen(InvitationAccepted::class, CopyInvitationCategoryScopes::class);
+        Event::listen(static fn (InvitationAccepted $event) => app(CopyInvitationCategoryScopes::class)->handle($event));
         // A limited actor never makes a custom role work on their axis when it did not before.
-        Event::listen(CustomRolePermissionsAdding::class, KeepCustomRolesWithinCategoryScope::class);
+        Event::listen(static fn (CustomRolePermissionsAdding $event) => app(KeepCustomRolesWithinCategoryScope::class)->handle($event));
 
         // "Tự thêm trang mới": a published page joins the menus that asked for new pages.
         Event::listen(EntryPublished::class, AddPublishedPageToMenu::class);
