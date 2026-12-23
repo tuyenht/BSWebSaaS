@@ -39,9 +39,10 @@ use stdClass;
  *
  * What one unit grants (`grants`: FeatureRegistry key → switch or whole number, billing_item_grants,
  * §2.2 a2) is given whole: keys left out are no longer granted. On a plan item a grant is the plan's
- * fixed value. A number here, a plan's included AI and an AI pack's units are at most FeatureRegistry::LIMIT_MAX,
- * the most a plan's table takes: a larger one would refuse every later change of the plan. A gift key (FeatureRegistry::isGift: what staff give one website for free beside what it
- * bought) is never granted: staff set it on the website alone, so it is refused (gift_key, `key`). A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
+ * fixed value. A number here and a plan's included AI are at most FeatureRegistry::LIMIT_MAX, the most
+ * a plan's table takes; an AI pack's units, which become a customer's credit, keep the same maximum.
+ * A gift key (FeatureRegistry::isGift: what staff give one website for free beside what it bought) is
+ * never granted: staff set it on the website alone, so it is refused (gift_key, `key`). A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
  * Every composed plan whose table depends on what changed — its own grants or AI, a component's
  * grants, a feature in every plan, or that feature's «Sắp có» (a feature in every plan that is «Sắp
  * có» grants nothing yet) — gets it derived again in the same transaction (PlanComposition),
