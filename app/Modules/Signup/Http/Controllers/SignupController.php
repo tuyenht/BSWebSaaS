@@ -409,7 +409,7 @@ final readonly class SignupController
      */
     private static function backToForm(Request $request): RedirectResponse
     {
-        $typed = array_filter($request->only(['name', 'email', 'phone', 'terms', 'marketing']), is_string(...));
+        $typed = self::kept($request, ['name', 'email', 'phone', 'terms', 'marketing']);
 
         return redirect()->route('signup.start')->withInput($typed);
     }
@@ -572,6 +572,26 @@ final readonly class SignupController
         $value = $request->input($key);
 
         return is_string($value) ? $value : '';
+    }
+
+    /**
+     * The typed values that go back into a sign-up form after a refusal: these fields only, text only, each cut to
+     * twice the longest of them.
+     *
+     * @param  list<string>  $keys
+     * @return array<string, string>
+     */
+    public static function kept(Request $request, array $keys): array
+    {
+        $kept = [];
+        foreach ($keys as $key) {
+            $value = $request->input($key);
+            if (is_string($value)) {
+                $kept[$key] = mb_substr($value, 0, 508);
+            }
+        }
+
+        return $kept;
     }
 
     /**

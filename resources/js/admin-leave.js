@@ -4,7 +4,8 @@
 // the screen's own question about leaving for url (null when the event names none), and go() leaves
 // after all. A move back or forward through the history is let through, as Livewire has already
 // changed the address by then. Returns the function that takes the guard off (the screen's
-// destroy()).
+// destroy()). When the page it let go to could not be opened and the member stays, or the browser brings
+// this page back from its own cache (bs-nav-stay, admin-nav-loading.js), the guard is on again.
 //
 // Two guards on one page (a settings page and a block in it that guards its own words) ask one after
 // the other: the first one dirty takes the link, the others leave that event alone, and the go() of the
@@ -44,12 +45,15 @@ export function guardLeave({ dirty, ask = null, win = window, doc = document, na
             }
         }, url);
     };
+    const stay = () => (self.leaving = false);
     win.addEventListener('beforeunload', unload);
+    win.addEventListener('bs-nav-stay', stay);
     if (ask) {
         doc.addEventListener('livewire:navigate', nav);
     }
     return () => {
         win.removeEventListener('beforeunload', unload);
+        win.removeEventListener('bs-nav-stay', stay);
         doc.removeEventListener('livewire:navigate', nav);
     };
 }

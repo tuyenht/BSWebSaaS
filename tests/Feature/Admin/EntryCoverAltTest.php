@@ -9,10 +9,13 @@ use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\EntryBytes;
+use App\Modules\Cms\Support\EntryBytesReconciler;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +62,15 @@ function coverAltOtherMedia(): Media
 {
     return Media::query()->firstOrCreate(['storage_key' => 'a/library/kho-dddddddddddd.png'], [
         'collection' => 'library', 'slug' => 'kho', 'hash' => str_repeat('d', 64), 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+    ]);
+}
+
+/** @return array{int, int} what site 1's pages and posts take of its storage: the total kept, and a recount */
+function coverAltBytes(): array
+{
+    return app(Tenancy::class)->enter(1, fn (): array => [
+        app(SiteCounters::class)->read([EntryBytes::METRIC])['values'][EntryBytes::METRIC],
+        app(EntryBytesReconciler::class)->count(500)[EntryBytes::METRIC],
     ]);
 }
 
@@ -168,6 +180,10 @@ describe('the editor', function (): void {
                 ->call('clearCover')->call('save')->assertHasNoErrors();
             expect(coverAltOf($page))->toBeNull()->and(coverAltOfIn($page, 'en'))->toBeNull();
         });
+
+        // the words cleared in the other language left the website's used storage too
+        [$kept, $true] = coverAltBytes();
+        expect($kept)->toBe($true)->toBeGreaterThan(0);
     });
 
     it('puts back the words kept on this device', function (): void {
@@ -353,6 +369,28 @@ describe('versions across languages', function (): void {
                 ->and(coverAltOf($page))->toBe('Thợ đứng máy')
                 ->and(coverAltOfIn($page, 'en'))->toBeNull();
         });
+    });
+
+    it('takes the words a restored version clears in the other language off the website\'s used storage', function (): void {
+        $user = coverAltEditor();
+        $in = fn (Closure $work): mixed => app(Tenancy::class)->enter(1, $work);
+        $page = $in(function () use ($user): Entry {
+            $page = coverAltPage(coverAltMedia(), 'Thợ đứng máy');
+            app(RecordEntryRevision::class)->forLocale($page->fresh(), $page->translationFor('vi'), RevisionKind::Edit, $user);
+
+            return $page;
+        });
+        $in(function () use ($page): void {
+            Entry::query()->findOrFail($page->id)->update(['cover_media_id' => coverAltOtherMedia()->id]);
+            coverAltEnglish($page, 'Steel pipes');
+        });
+        [$before] = coverAltBytes();
+
+        $in(fn () => app(RestoreEntryRevision::class)->handle(EntryRevision::query()->where('entry_id', $page->id)->orderBy('id')->firstOrFail(), $user));
+
+        expect($in(fn (): ?string => coverAltOfIn($page, 'en')))->toBeNull();
+        [$kept, $true] = coverAltBytes();
+        expect($kept)->toBe($true)->toBe($before - strlen('Steel pipes'));
     });
 });
 
