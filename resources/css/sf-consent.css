@@ -7,10 +7,13 @@
  * Colours are the website's roles, so the buttons take its brand: a filled button is the brand fill
  * with the text ThemeResolver picks for AA (--color-on-primary); an outlined one and every link use the
  * readable brand text (--color-primary-text). Sizes are in rem, so the website's text size (Vừa / Lớn /
- * Cực lớn) scales them. The bar is fixed over the page, so showing it moves nothing (CLS 0); while it
+ * Cực lớn) scales them. The bar is fixed over the page, so showing it moves nothing of the page; while it
  * shows, --sf-consent-h (set by sf-consent.js) lifts the floating contact buttons above it and
  * .sf-cookie-room keeps the end of the page scrollable clear of it. On a phone whose page has the bottom
- * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip.
+ * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The bar
+ * itself moves once when the script's measured heights differ from the first guesses below. Layout shift
+ * measured with and without a strip of three channels: 0 at the normal text size from 320x640 up, at most
+ * 0.04 in a 320x256 window and 0.15 with the text at 200% on a phone.
  */
 
 .sf-cookie,
@@ -163,6 +166,19 @@
 }
 
 @media (max-width: 767.98px) {
+    /* At most 60% of the screen, the contact strip included. Only where that would show less than two lines of
+       the words or cut a button (large text, a short window) the sheet takes the height those need
+       (--sf-cookie-min: the title, two lines and the buttons, measured by sf-consent.js, with a first guess
+       until then; the 2.625rem and 1px are its padding, gap and border), up to the whole height above the
+       strip. A window with less room than that scrolls the sheet itself. */
+    .sf-cookie {
+        --sf-dock: 0px;
+        --sf-need: calc(var(--sf-cookie-min, 8rem) + 2.625rem + 1px + env(safe-area-inset-bottom, 0px));
+
+        max-height: max(60vh - var(--sf-dock), min(var(--sf-need), 100vh - var(--sf-dock)));
+        max-height: max(60dvh - var(--sf-dock), min(var(--sf-need), 100dvh - var(--sf-dock)));
+    }
+
     /* Words too long for the sheet scroll above the buttons, which stay in sight. The 4px keep a focused
        link's ring inside the scrolling box. */
     .sf-cookie__text {
@@ -173,27 +189,32 @@
     }
 
     /* The bottom contact strip's height: measured by sf-consent.js; until then the strip's own sums (its
-       56px or disc, gap, label and padding, and its border). */
+       56px or the larger disc of a cell of 100px or more, gap, label and padding, and its border). */
     .sf-cookie--dock,
     .sf-cookie-toast--dock {
-        --sf-dock: var(--sf-dock-h, calc(max(56px, 43px + 0.9rem) + 1px + env(safe-area-inset-bottom, 0px)));
+        --sf-dock: var(--sf-dock-h, calc(max(56px, 47px + 0.9rem) + 1px + env(safe-area-inset-bottom, 0px)));
     }
 
     .sf-cookie--dock {
         bottom: var(--sf-dock);
-        max-height: calc(60vh - var(--sf-dock));
-        max-height: calc(60dvh - var(--sf-dock));
         padding-bottom: 1rem;
     }
 }
 
 @media (min-width: 768px) {
+    /* The words beside the buttons, or above them where that would leave the words less than 18rem (a large
+       text size, long button words). A row of a wrapping flex box is as tall as its tallest item, so centring
+       never pushes the title above the point where the bar's scrolling starts. */
     .sf-cookie {
-        flex-direction: row;
+        flex-flow: row wrap;
         align-items: center;
-        gap: 1.5rem;
+        gap: 0.75rem 1.5rem;
         padding: 1.125rem 1.5rem calc(1.125rem + env(safe-area-inset-bottom, 0px));
         border-radius: 0;
+    }
+
+    .sf-cookie__text {
+        flex-basis: 18rem;
     }
 
     .sf-cookie__title {
@@ -207,7 +228,7 @@
     }
 
     .sf-cookie__actions {
-        flex-wrap: nowrap;
+        flex: 0 1 auto;
         gap: 0.625rem;
     }
 

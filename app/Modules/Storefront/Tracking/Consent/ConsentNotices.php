@@ -71,6 +71,31 @@ final class ConsentNotices
      */
     private const array AROUND_POLICY = ['policy_before', 'policy_after'];
 
+    /**
+     * The default words of the parts a website may type itself, as they read before today's, by language
+     * and part. A published snapshot holds the default words of its day for the parts the website left
+     * blank, so these tell such a part from words the website typed. When a default of one of these
+     * parts changes, its old words are added here.
+     */
+    private const array EARLIER_DEFAULTS = [
+        'vi' => [
+            'body' => ['Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie để đếm lượt xem và hiện quảng cáo phù hợp. Đổi lựa chọn bất cứ lúc nào ở «Cài đặt cookie» cuối trang.'],
+            'accept' => ['Đồng ý tất cả'],
+        ],
+        'en' => [
+            'body' => ['Essential cookies keep the site working. With your consent we also use cookies to count visits and show relevant ads. Change your choice any time under “Cookie settings” at the bottom of the page.'],
+            'accept' => ['Accept all'],
+        ],
+        'ja' => [
+            'body' => ['必須の Cookie はサイトの動作に必要です。同意いただいた場合は、閲覧数の計測と関連する広告の表示のために追加の Cookie を使用します。ページ下部の「Cookie 設定」からいつでも選択を変更できます。'],
+            'accept' => ['すべて同意'],
+        ],
+        'zh' => [
+            'body' => ['必要的 Cookie 用于保证网站正常运行。如您同意，我们还会使用 Cookie 统计访问量并展示相关广告。您可随时在页面底部的“Cookie 设置”中更改选择。'],
+            'accept' => ['全部同意'],
+        ],
+    ];
+
     /** The groups a visitor chooses on the banner, as TrackingProviders names a tool's consent group. */
     public const array GROUPS = ['analytics' => 'analytics', 'ads' => 'marketing'];
 
@@ -322,6 +347,23 @@ final class ConsentNotices
     }
 
     /**
+     * Every default the platform has or had in $locale, by part: today's, then the earlier ones. A
+     * language without words of its own takes the fallback language's, as defaultText() does.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function defaultsEver(string $locale): array
+    {
+        $earlier = self::EARLIER_DEFAULTS[$locale] ?? self::EARLIER_DEFAULTS[app()->getFallbackLocale()] ?? [];
+        $ever = [];
+        foreach (self::defaultText($locale) as $part => $word) {
+            $ever[$part] = [$word, ...($earlier[$part] ?? [])];
+        }
+
+        return $ever;
+    }
+
+    /**
      * The version label of the platform's default words in $locale with $tools in use.
      *
      * @param  array<string, list<string>>  $tools
@@ -456,6 +498,12 @@ final class ConsentNotices
     /**
      * What a page of $locale shows with $tools, and the published notice that holds exactly that
      * (null when it is the platform's version).
+     *
+     * One exception to «a version names everything shown»: a notice published before a part existed
+     * (`accept_all`, `saved_all`, `saved_choice`) does not hold that part. The page fills it (the
+     * dialog's accept word from the notice's own `accept`, the lines said after a choice from today's
+     * default words) and keeps the notice's version, so its visitors are not asked again over words
+     * that do not change what they agreed to. Publishing again puts the part in the snapshot.
      *
      * @param  array<string, list<string>>  $tools
      * @return array{version: string, text: array<string, string>, notice: ConsentNotice|null}

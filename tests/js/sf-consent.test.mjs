@@ -47,7 +47,7 @@ const BOOT = bootScript();
 const ADS = 'AW-123456789';
 
 /** The groups' names and the saved line's words, as lang/<locale>.json holds them (storefront.cookie.*). */
-const WORDS = Object.fromEntries(['vi', 'en'].map((lang) => {
+const WORDS = Object.fromEntries(['vi', 'en', 'ja', 'zh'].map((lang) => {
     const all = JSON.parse(readFileSync(new URL(`../../lang/${lang}.json`, import.meta.url), 'utf8'));
     return [lang, (part) => all[`storefront.cookie.${part}`]];
 }));
@@ -71,9 +71,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * $gpc / $others (more cookies); $status is what the website answers a choice (a number, 'offline',
  * 'abort' or 'hold'); $platform marks a platform subdomain (`s`); $view, when given, is all the page can read of its cookies; $bar false is the page of a visitor with a session (no bar, the dialog only); $wait is how
  * long a grant waits for its answer; $inert marks the admin's preview of the notice (`i`); $boot false leaves out the bar's early script (a browser that blocked
- * it), $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
+ * it), $observer is the page's ResizeObserver, $strip is the height of the phone's bottom contact strip on the page (0: printed, not shown), and $run false never starts the island (what the early script alone did).
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, boot = true, run = true } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, boot = true, run = true } = {}) {
     const say = WORDS[lang] ?? WORDS.vi;
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
@@ -81,13 +81,13 @@ function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, c
         `<!doctype html><head><script data-sf-gtag="${tag}">${INIT}</script></head><body>
 <a class="sf-skip" href="#main">Bỏ qua</a>
 ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" data-sf-consent-bar hidden>
-  <p>Website dùng cookie <a href="/chinh-sach">Chính sách</a></p>
-  <button type="button" data-sf-consent-do="options">Tùy chọn</button>
+  <div class="sf-cookie__text"><p class="sf-cookie__title">Website dùng cookie</p><p class="sf-cookie__body" style="line-height: 21px">Cookie <a href="/chinh-sach">Chính sách</a></p></div>
+  <div class="sf-cookie__actions"><button type="button" data-sf-consent-do="options">Tùy chọn</button>
   <button type="button" data-sf-consent-do="reject">Từ chối</button>
-  <button type="button" data-sf-consent-do="accept">Đồng ý</button>
+  <button type="button" data-sf-consent-do="accept">Đồng ý</button></div>
 </div>
 ${boot ? `<script data-sf-consent-boot="${lang}:${version}"${platform ? ' data-s' : ''}>${BOOT}</script>` : ''}` : ''}
-<header>h</header><main id="main">m</main>
+<header>h</header><main id="main" tabindex="-1">m</main>
 <footer><button type="button" data-sf-consent-open>Cài đặt cookie</button></footer>
 ${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" data-sf-consent="${cfg}">
@@ -132,6 +132,7 @@ ${strip === undefined ? '' : '<div class="sf-fc-bar sf-fc-bar--ghost"></div><nav
         }
         return Promise.resolve({ ok: answer.status < 300, status: answer.status });
     };
+    win.ResizeObserver = observer;
     if (strip !== undefined) {
         const nav = win.document.querySelector('nav.sf-fc-bar');
         nav.getBoundingClientRect = () => ({ height: strip.now });
@@ -1081,17 +1082,14 @@ test('the notice’s preview (`i`) deletes no cookie when it starts and takes no
 for (const [lang, said] of Object.entries({
     vi: { none: 'Đã lưu: chỉ dùng cookie cần thiết.', all: 'Đã lưu: cho phép mọi loại cookie.', analytics: 'Đã lưu lựa chọn: Cần thiết + Đo lường.', both: 'Đã lưu lựa chọn: Cần thiết + Đo lường + Quảng cáo.' },
     en: { none: 'Saved: essential cookies only.', all: 'Saved: all cookies allowed.', analytics: 'Choice saved: Essential + Analytics.', both: 'Choice saved: Essential + Analytics + Advertising.' },
+    ja: { none: '保存しました：必須の Cookie のみを使用します。', all: '保存しました：すべての Cookie を許可します。', analytics: '選択を保存しました：必須 + 計測。', both: '選択を保存しました：必須 + 計測 + 広告。' },
+    zh: { none: '已保存：仅使用必要的 Cookie。', all: '已保存：允许所有 Cookie。', analytics: '已保存选择：必要 + 统计。', both: '已保存选择：必要 + 统计 + 广告。' },
 })) {
-    test(`what was saved is said after each choice, without taking the focus (${lang})`, async () => {
+    test(`what was saved is said after each choice, in a status line (${lang})`, async () => {
         const after = async (...clicks) => {
             const p = page({ lang });
-            p.$('footer button').focus();
-            const at = p.d.activeElement;
             for (const selector of clicks) await p.click(selector);
             assert.equal(p.$('.sf-cookie-toast').getAttribute('role'), 'status');
-            assert.equal(p.$('.sf-cookie-toast').contains(p.d.activeElement), false);
-            // closing the dialog unsaved gives the focus back to what opened it
-            assert.equal(p.d.activeElement, clicks.at(-1).includes('close') ? p.$(clicks[0]) : at, 'the focus is where it was');
             return p.line();
         };
         const open = '.sf-cookie [data-sf-consent-do="options"]';
@@ -1108,6 +1106,149 @@ for (const [lang, said] of Object.entries({
         assert.equal(await after(open, analytics, '#sf-cookie-dlg [data-sf-consent-do="close"]'), null, 'closing saves nothing');
     });
 }
+
+test('a choice made with the focus in the bar moves it to the page’s content, scrolling nothing; a focus elsewhere stays', async () => {
+    const button = (what) => `.sf-cookie [data-sf-consent-do="${what}"]`;
+    const save = '#sf-cookie-dlg [data-sf-consent-do="save"]';
+    // [what has the focus, what is clicked, where the focus is then, how often the content was focused]
+    for (const [from, clicks, to, moved] of [
+        [button('reject'), [button('reject')], 'main', 1],
+        [button('accept'), [button('accept')], 'main', 1],
+        [button('options'), [button('options'), save], 'main', 1],
+        [button('options'), [button('options'), '#sf-cookie-dlg [data-sf-consent-do="close"]'], button('options'), 0],
+        ['footer button', [button('reject')], 'footer button', 0],
+        ['footer button', ['footer button', save], 'footer button', 0],
+    ]) {
+        const p = page();
+        const main = p.$('main');
+        const focus = main.focus;
+        const calls = [];
+        main.focus = (options) => {
+            calls.push(options);
+            focus.call(main);
+        };
+        p.$(from).focus();
+        for (const selector of clicks) {
+            // a real modal dialog holds the focus while it is open
+            if (selector.startsWith('#sf-cookie-dlg')) p.$(selector).focus();
+            await p.click(selector);
+        }
+        assert.equal(p.d.activeElement, p.$(to), `${from} → ${clicks}`);
+        assert.deepEqual(calls, Array(moved).fill({ preventScroll: true }));
+    }
+});
+
+test('a bar the early script showed goes with the focus in it: the focus moves to the page’s content', () => {
+    const p = page({ run: false });
+    p.$('.sf-cookie [data-sf-consent-do="reject"]').focus();
+    p.d.cookie = `__Host-bs_consent=${V('110')}; Path=/; Secure`;
+    p.go();
+    assert.equal(p.bar.hidden, true);
+    assert.equal(p.d.activeElement, p.$('main'));
+});
+
+test('a browser that keeps no cookie: a refusal takes effect on the page, and nothing is said to be saved', async () => {
+    const p = page({ view: '' });
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(p.bar.hidden, true);
+    assert.deepEqual(p.updates(), [NO]);
+    assert.equal(p.posts.length, 1);
+    assert.equal(p.line(), null);
+
+    const q = page({ view: '' });
+    await q.click('.sf-cookie [data-sf-consent-do="accept"]');
+    assert.equal(q.bar.hidden, true, 'a recorded grant counts on this page');
+    assert.deepEqual(q.configs(), [ADS]);
+    assert.equal(q.line(), null);
+    // taking it back reloads the page, and leaves no line for the page after it
+    await q.click('[data-sf-consent-open]');
+    await q.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.deepEqual(q.updates().at(-1), NO);
+    assert.equal(q.reloads.length, 1);
+    assert.equal(q.win.sessionStorage.getItem('bs_consent_said'), null);
+});
+
+test('a cookie that keeps an older choice instead of the new one: nothing is said to be saved', async () => {
+    const p = page({ view: `__Host-bs_consent=${V('110')}` });
+    await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.deepEqual(p.updates().at(-1), NO);
+    assert.equal(p.reloads.length, 1);
+    assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), null);
+});
+
+test('after a reload whose page finds no choice for its notice, nothing is said to be saved', () => {
+    for (const cookie of [undefined, V('000', ['vi:older'])]) {
+        const p = page({ cookie, said: '000' });
+        assert.equal(p.line(), null);
+        assert.equal(p.bar.hidden, false, 'the bar asks');
+        assert.equal(p.win.sessionStorage.getItem('bs_consent_said'), null, 'taken all the same');
+    }
+});
+
+/** A ResizeObserver whose `fire(el)` runs the callbacks watching $el. */
+function observerStub() {
+    const all = [];
+    const Observer = class {
+        constructor(run) {
+            this.run = run;
+            this.seen = [];
+            all.push(this);
+        }
+
+        observe(el) {
+            this.seen.push(el);
+        }
+
+        disconnect() {
+            this.seen = [];
+        }
+    };
+    return { Observer, fire: (el) => all.filter((o) => o.seen.includes(el)).map((o) => o.run()).length };
+}
+
+test('the strip’s height follows its ResizeObserver: set when it shows, changed with it, taken back when it goes', () => {
+    const strip = { now: 62.4 };
+    const { Observer, fire } = observerStub();
+    const p = page({ strip, observer: Observer });
+    const nav = p.$('nav.sf-fc-bar');
+    const height = () => p.d.documentElement.style.getPropertyValue('--sf-dock-h');
+    for (const [now, expected] of [[62.4, '62.4px'], [76.8, '76.8px'], [0, '']]) {
+        strip.now = now;
+        assert.equal(fire(nav), 1);
+        assert.equal(height(), expected);
+    }
+    strip.now = 50;
+    p.win.dispatchEvent(new p.win.Event('resize'));
+    assert.equal(height(), '', 'the observer alone is listened to');
+});
+
+test('the bar passes on the height its title, two lines and buttons need, again when one of them changes, until it goes', async () => {
+    const { Observer, fire } = observerStub();
+    const p = page({ observer: Observer, run: false });
+    const size = (selector, name, value) => Object.defineProperty(p.$(selector), name, { configurable: true, get: () => value });
+    size('.sf-cookie__title', 'offsetTop', 14);
+    size('.sf-cookie__body', 'offsetTop', 42);
+    size('.sf-cookie__actions', 'offsetHeight', 44);
+    size('.sf-cookie', 'offsetHeight', 199);
+    p.go();
+    const need = () => p.bar.style.getPropertyValue('--sf-cookie-min');
+    assert.equal(need(), '114px', '28 for the title, 2 × 21, 44');
+    assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '199px');
+
+    size('.sf-cookie__actions', 'offsetHeight', 96);
+    assert.equal(fire(p.$('.sf-cookie__actions')), 1);
+    assert.equal(need(), '166px');
+    size('.sf-cookie__body', 'offsetTop', 68);
+    assert.equal(fire(p.$('.sf-cookie__title')), 1);
+    assert.equal(need(), '192px');
+    size('.sf-cookie', 'offsetHeight', 250);
+    assert.equal(fire(p.bar), 1);
+    assert.equal(p.d.documentElement.style.getPropertyValue('--sf-consent-h'), '250px');
+
+    await p.click('.sf-cookie [data-sf-consent-do="reject"]');
+    assert.equal(fire(p.bar), 0, 'no longer watched');
+});
 
 test('the saved line goes after 4 seconds, and a later one starts its own 4', async () => {
     const p = page();

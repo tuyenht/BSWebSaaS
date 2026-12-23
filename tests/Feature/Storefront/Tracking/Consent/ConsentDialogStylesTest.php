@@ -40,7 +40,7 @@ it('lays the bar’s buttons in one row on a phone, the filled one the widest, e
 it('gives the bar’s boxed buttons 132px and 48px from 768px, the text link its own width', function (): void {
     [, , $wide] = ccsParts();
 
-    expect(ccsRule($wide, '.sf-cookie__actions'))->toContain('flex-wrap: nowrap;')
+    expect(ccsRule($wide, '.sf-cookie__actions'))->toContain('flex: 0 1 auto;')
         ->and(ccsRule($wide, '.sf-cookie__btn'))->toContain('min-width: 132px;')->toContain('min-height: 48px;')
         ->and($wide)->toMatch('/\.sf-cookie__btn--link,\s*\.sf-cookie__btn--link:hover \{\s*min-width: 0;/');
 });
@@ -65,8 +65,25 @@ it('stands the bar on the phone’s bottom contact strip, the saved line 12px ab
     [$base, $phone] = ccsParts();
 
     expect(ccsRule($base, '.sf-cookie'))->toContain('max-height: 60dvh;')->toContain('overflow: auto;')
-        ->and(ccsRule($phone, '.sf-cookie--dock'))->toContain('bottom: var(--sf-dock);')->toContain('max-height: calc(60dvh - var(--sf-dock));')
+        ->and(ccsRule($phone, '.sf-cookie--dock'))->toContain('bottom: var(--sf-dock);')->not->toContain('max-height')
         ->and($phone)->toMatch('/\.sf-cookie-toast--dock \{\s*bottom: calc\(var\(--sf-dock\) \+ 12px\);/')
         // the strip's measured height, with a first guess before the script has it
-        ->and($phone)->toContain('--sf-dock: var(--sf-dock-h, calc(');
+        ->and($phone)->toContain('--sf-dock: var(--sf-dock-h, calc(max(56px, 47px + 0.9rem) + 1px + ');
+});
+
+/* What these rules do on a screen (what shows at which size) is measured in a browser, not here. */
+it('lifts the phone sheet’s 60% only to the height its title, two lines and buttons need, and never past the strip', function (): void {
+    [, $phone] = ccsParts();
+
+    expect(ccsRule($phone, '.sf-cookie'))
+        ->toContain('--sf-need: calc(var(--sf-cookie-min, 8rem) + 2.625rem + 1px + ')
+        ->toContain('max-height: max(60dvh - var(--sf-dock), min(var(--sf-need), 100dvh - var(--sf-dock)));')
+        ->and(ccsRule($phone, '.sf-cookie__text'))->toContain('overflow: auto;');
+});
+
+it('wraps the wide bar’s buttons under the words when the column is narrow, so centring never hides the title', function (): void {
+    [, , $wide] = ccsParts();
+
+    expect(ccsRule($wide, '.sf-cookie'))->toContain('flex-flow: row wrap;')->toContain('align-items: center;')
+        ->and(ccsRule($wide, '.sf-cookie__text'))->toContain('flex-basis: 18rem;');
 });

@@ -53,10 +53,15 @@
 //    other websites and stay;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
-//  - after a choice took effect the page says what was saved for 4 seconds (role=status, focus stays where
-//    it is), after the reload when there is one: nothing beyond the essential, everything, or the groups
+//  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
+//    focus), after the reload when there is one: nothing beyond the essential, everything, or the groups
 //    now on by name. «Đồng ý» says everything only when every group the page offers was granted (not when
-//    GPC held Advertising back). A grant the website did not record says nothing;
+//    GPC held Advertising back). A grant the website did not record says nothing, and neither does a choice
+//    the browser did not keep (no cookie to read back: it holds for this page alone);
+//  - the focus never falls out of the page with the bar: a choice made with the focus in the bar, or in the
+//    dialog the bar opened, moves it to the page's content (where the skip link leads), scrolling nothing;
+//  - on a phone the height the bar needs for its title, two lines and its buttons goes into --sf-cookie-min
+//    (sf-consent.css lifts the bar's 60% cap to it);
 //  - where the page has the phone's bottom contact strip, the bar and that line stand on it: its height goes
 //    into --sf-dock-h (sf-consent.css has a first guess until then);
 //  - on the cookie notice's preview in the admin (`i` in the page's config) the bar is inert: it always
@@ -98,6 +103,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const bar = d.querySelector('[data-sf-consent-bar]');
     const root = d.documentElement;
     const room = d.querySelector('.sf-cookie-room');
+    const [title, body, actions] = ['title', 'body', 'actions'].map((part) => bar?.querySelector(`.sf-cookie__${part}`));
     const toast = d.querySelector('.sf-cookie-toast__box');
     const words = toast?.querySelector('[data-all]');
     const none = words?.textContent;
@@ -232,7 +238,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         return google(groups).length < had.length;
     };
 
-    const measure = () => root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
+    const measure = () => {
+        const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
+        bar.style.setProperty('--sf-cookie-min', `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight)}px`);
+        root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
+    };
+    // where the focus goes when the bar it was in goes
+    const toPage = () => d.querySelector('main[tabindex]')?.focus({ preventScroll: true });
     const showBar = () => {
         bar.hidden = false;
         if (room) {
@@ -241,7 +253,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         measure();
         if (typeof w.ResizeObserver === 'function') {
             watch = new w.ResizeObserver(measure);
-            watch.observe(bar);
+            // the title and the buttons too: their heights can change while the bar's stays at its cap
+            [bar, title, actions].forEach((el) => watch.observe(el));
         } else {
             w.addEventListener('resize', measure);
         }
@@ -250,7 +263,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         if (!bar) {
             return;
         }
+        const inside = bar.contains(d.activeElement);
         bar.hidden = true;
+        if (inside) {
+            toPage();
+        }
         if (room) {
             room.hidden = true;
         }
@@ -342,10 +359,15 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             withdraw(choice);
             hideBar();
             shut();
+            // only what the browser kept is said to be saved
+            const now = stored();
+            const kept = now !== null && now.n.includes(here) && digits(now) === key;
             if (stale) {
-                put(SAID, saved);
+                if (kept) {
+                    put(SAID, saved);
+                }
                 reload();
-            } else {
+            } else if (kept) {
                 say(saved);
             }
         };
@@ -485,7 +507,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         }
     });
     dialog.addEventListener('close', () => {
-        if (opener && opener.isConnected && !opener.closest('[hidden]')) {
+        if (opener?.closest('[hidden]')) {
+            // it was in the bar, which went with the choice
+            toPage();
+        } else if (opener?.isConnected) {
             opener.focus();
         }
         opener = null;
@@ -531,7 +556,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         }
     }
-    if (said) {
+    if (said && stored()?.n.includes(here)) {
         say(said);
     }
 }
