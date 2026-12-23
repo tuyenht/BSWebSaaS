@@ -368,6 +368,7 @@ final class ConsentNoticeSettings extends Component
         $this->done = $last === null || $this->compare !== []
             ? ''
             : $this->versionLine($last->version, $this->stamp($last->created_at ?? now()), $this->authors([$last])[$last->published_by ?? 0] ?? '');
+        $this->readFor = [];   // the version list is drawn from what is published at that moment
         $this->dispatch('cn-compared');   // the button that asked for this is gone: the focus goes to the line that says what was loaded
     }
 
@@ -384,6 +385,7 @@ final class ConsentNoticeSettings extends Component
         $this->invalid = 0;
         $this->failed = '';
         $this->compare = [];
+        $this->readFor = [];   // as after reloadLatest()
     }
 
     /**
