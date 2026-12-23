@@ -1283,8 +1283,17 @@ test('a grant the website did not record says nothing', async () => {
 });
 
 test('after a reload the page says what the page before it saved', () => {
-    for (const [said, words] of [['000', 'Đã lưu: chỉ dùng cookie cần thiết.'], ['all', 'Đã lưu: cho phép mọi loại cookie.'], ['010', 'Đã lưu lựa chọn: Cần thiết + Quảng cáo.'], ['1', 'Đã lưu: chỉ dùng cookie cần thiết.']]) {
-        assert.equal(page({ cookie: V('110'), memo: memoOf(), said }).line(), words);
+    for (const [cookie, said, words] of [
+        ['000', '000', 'Đã lưu: chỉ dùng cookie cần thiết.'],
+        ['110', 'all', 'Đã lưu: cho phép mọi loại cookie.'],
+        ['010', '010', 'Đã lưu lựa chọn: Cần thiết + Quảng cáo.'],
+        // the cookie holds another choice by now, or the note is none this script writes
+        ['000', 'all', null],
+        ['100', 'all', null],
+        ['110', '000', null],
+        ['000', '1', null],
+    ]) {
+        assert.equal(page({ cookie: V(cookie), memo: memoOf(), said }).line(), words, `${cookie} after ${said}`);
     }
 });
 

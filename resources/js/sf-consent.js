@@ -556,7 +556,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         }
     }
-    if (said && stored()?.n.includes(here)) {
+    // said only while the cookie still holds that choice: another tab may have saved a later one
+    const now = said ? stored() : null;
+    if (now?.n.includes(here) && (said === digits(now) || (said === 'all' && cfg.g.every((group) => now[group])))) {
         say(said);
     }
 }

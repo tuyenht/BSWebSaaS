@@ -409,3 +409,19 @@ it('reads the current own notice of many languages in one query', function (): v
         ->and($current['en']->text['title'])->toBe('A')
         ->and(cnsAs(1, fn (ConsentNotices $n) => $n->currentMany([])))->toBe([]);
 });
+
+/*
+ * A published notice holds the default words of its day. When one of these five changes, first add its old
+ * words to ConsentNotices::EARLIER_DEFAULTS (the admin screen tells a blank part by them), then the new
+ * hash here.
+ */
+it('keeps the earlier default words when a default a website may replace changes', function (string $locale, string $hash): void {
+    $words = array_map(fn (string $part): string => ConsentNotices::defaultText($locale)[$part], ['title', 'body', 'options', 'reject', 'accept']);
+
+    expect(substr(hash('sha256', implode("\n", $words)), 0, 16))->toBe($hash);
+})->with([
+    'vi' => ['vi', '8cb45d125d468341'],
+    'en' => ['en', '5863215079c0e1ab'],
+    'ja' => ['ja', '7b70c6ae81d2ee3c'],
+    'zh' => ['zh', '465b0d6d89f34541'],
+]);
