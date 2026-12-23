@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Import\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\JoinClause;
 
 /**
  * What stands at the current website's addresses now, asked for a whole list in one read each: the
@@ -18,7 +23,7 @@ use Illuminate\Database\Eloquent\Builder;
  */
 final readonly class SiteAddresses
 {
-    public function __construct(private SiteLocale $locales) {}
+    public function __construct(private SiteLocale $locales, private StorefrontSettings $settings) {}
 
     /**
      * Where the storefront looks for $path when a visitor opens it: a path of the default language that
@@ -39,8 +44,9 @@ final readonly class SiteAddresses
 
     /**
      * Those of $places a page answers at: a published page or post (not past its end time, the Home page
-     * aside), a category or tag, a published product, each with its text in that language, or the
-     * website's search page. The address of a draft, or of an item taken down or in the Trash, is not one.
+     * aside), a category, a tag a published post carries, a published product not past its end time, each
+     * with its text in that language, or the website's search page while search is on. The address of a
+     * draft, or of an item taken down or in the Trash, is not one.
      * Whether visitors may open the language yet is not asked.
      *
      * @param  list<array{0: string, 1: string}>  $places  language, path
@@ -60,8 +66,20 @@ final readonly class SiteAddresses
                     ->where(static fn (Builder $end) => $end->whereNull('expires_at')->orWhere('expires_at', '>', now())->orWhereRaw("routes.path = '/'"))
                     ->whereHas('translations', $published('entry_translations')))
                 ->orWhereHas('taxonomy', static fn (Builder $taxonomy) => $taxonomy
-                    ->whereHas('translations', static fn (Builder $text) => $text->whereColumn('taxonomy_translations.locale', 'routes.locale')))
+                    ->whereHas('translations', static fn (Builder $text) => $text->whereColumn('taxonomy_translations.locale', 'routes.locale'))
+                    ->where(static fn (Builder $kind) => $kind
+                        ->where('vocabulary', '!=', Taxonomy::TAG)
+                        ->orWhereExists(Entry::query()
+                            ->join('entry_taxonomies as tagged', static fn (JoinClause $join) => $join
+                                ->on('tagged.entry_id', '=', 'entries.id')->on('tagged.site_id', '=', 'entries.site_id'))
+                            ->whereColumn('tagged.taxonomy_id', 'taxonomies.id')
+                            ->where('tagged.position', '>=', Entry::FACET_POSITION_BASE)
+                            ->where('entries.type', 'post')
+                            ->where('entries.status', 'published')
+                            ->whereHas('translations', $published('entry_translations'))
+                            ->toBase())))
                 ->orWhereExists(Product::query()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')
+                    ->where(static fn (Builder $end) => $end->whereNull('expires_at')->orWhere('expires_at', '>', now()))
                     ->whereHas('translations', static fn (Builder $text) => $text->whereColumn('product_translations.locale', 'routes.locale'))->toBase()))
             ->get(['locale', 'path']);
 
@@ -69,9 +87,10 @@ final readonly class SiteAddresses
         foreach ($found as $route) {
             $live[self::key($route->locale, $route->path)] = true;
         }
-        foreach ($places as [$locale, $path]) {
-            if ($path === PathBuilder::SEARCH_PATH) {
-                $live[self::key($locale, $path)] = true;
+        $search = array_filter($places, static fn (array $place): bool => $place[1] === PathBuilder::SEARCH_PATH);
+        if ($search !== [] && StorefrontChrome::searchOn($this->settings->get('storefront', 'header'))) {
+            foreach ($search as $place) {
+                $live[self::key(...$place)] = true;
             }
         }
 

@@ -41,7 +41,8 @@ use Throwable;
  * only, whatever the website's switch says, because the list comes from outside. A lasting redirect
  * (301), which browsers remember, must lead to a page that is live now; a temporary one (302) may wait
  * for its page. An old address that is told apart by its query is refused, since a redirect knows the
- * path only, and one that is a live page here is left out as not needed: the page would answer first.
+ * path only, one that is a live page here is left out as not needed (the page would answer first), and
+ * one that starts with a language the storefront takes off before it looks is refused.
  *
  * Two lists for one website run one after the other (RedirectImport::takeTurn, before anything is read).
  *
@@ -150,7 +151,7 @@ final readonly class ImportRedirects
         foreach ($rows as $index => $row) {
             $item = $batch->items[$index];
             if ($row->status === 'created') {
-                $problem = isset($gone[$index]) ? (string) __('import.redirect_deleted') : self::left(ImportLedger::sameText($row, self::textHash($item)));
+                $problem = $gone[$index] ?? self::left(ImportLedger::sameText($row, self::textHash($item)));
                 $settled[] = ['id' => $row->id, 'status' => 'created', 'problem' => $problem];
                 $results[$index] = new ImportItemResult($index + 1, $item->from, ImportOutcome::Skipped, $problem, $row->ulid);
 
@@ -182,6 +183,13 @@ final readonly class ImportRedirects
         }
         $this->ledger->settle($runId, $settled);
         foreach ($again as $index => $stands) {
+            if ($results[$stands]->outcome === ImportOutcome::Failed) {
+                // nothing came of the first one, so this row is not one imported before
+                $results[$index] = new ImportItemResult($index + 1, $batch->items[$index]->from, ImportOutcome::Failed,
+                    (string) __('import.repeat_of_refused', ['line' => $stands + 1]));
+
+                continue;
+            }
             // what was said of the address itself holds for its second row too
             $said = isset($gone[$stands]) || ($unfit[$stands][0] ?? null) === ImportOutcome::Skipped ? $results[$stands]->problem : null;
             $results[$index] = new ImportItemResult($index + 1, $batch->items[$index]->from, ImportOutcome::Skipped,
@@ -193,12 +201,14 @@ final readonly class ImportRedirects
     }
 
     /**
-     * The rows imported before whose redirect is no longer in service here, read in one go. Each is
-     * looked for at the address it was imported from, as its row keeps it.
+     * What is to be said of the rows imported before whose redirect is no longer in service here, read
+     * in one go: a page that is live at the old address now (a page that moves there takes the redirect
+     * away) makes it not needed, else it is no longer here. Each is looked for at the address it was
+     * imported from, as its row keeps it.
      *
      * @param  array<int, ImportItem>  $rows
      * @param  list<string>  $hosts  this website's own names
-     * @return array<int, true>
+     * @return array<int, string>
      */
     private function gone(array $rows, array $hosts): array
     {
@@ -210,14 +220,19 @@ final readonly class ImportRedirects
             }
         }
         $held = $this->addresses->redirected(array_values($places));
+        $pages = array_map(
+            fn (array $place): array => $this->addresses->place(...$place),
+            array_filter($places, static fn (array $place): bool => ! isset($held[SiteAddresses::key(...$place)])),
+        );
+        $live = $this->addresses->live(array_values($pages));
 
-        return array_map(static fn (): bool => true, array_filter($places, static fn (array $place): bool => ! isset($held[SiteAddresses::key(...$place)])));
+        return array_map(static fn (array $page): string => (string) __(isset($live[SiteAddresses::key(...$page)]) ? 'import.redirect_not_needed' : 'import.redirect_deleted'), $pages);
     }
 
     /**
      * What is to be said of the new rows whose addresses do not fit this website's live pages, all pages
-     * read in one go: an old address told apart by its query, one that is a live page here, a lasting
-     * redirect to where no page is live. Everything else about a row is RedirectImport's to say.
+     * read in one go: an old address told apart by its query, one that starts with a language the
+     * storefront takes off, one that is a live page here, a lasting redirect to where no page is live. Everything else about a row is RedirectImport's to say.
      *
      * @param  ImportBatch<ImportedRedirect>  $batch
      * @param  array<int, array{locale: string, address: SourceAddress}>  $new
@@ -234,6 +249,11 @@ final readonly class ImportRedirects
                 $item = $batch->items[$index];
                 $old = $this->book->oldPath($item->from, $locale, $hosts);
                 $leads = $this->book->oldPath($item->to, $locale, $hosts);
+                if ($old !== null && $this->addresses->place($locale, $old) !== [$locale, $old]) {
+                    $unfit[$index] = [ImportOutcome::Failed, (string) __('import.address_prefixed')];
+
+                    continue;
+                }
                 if ($old !== null) {
                     $from[$index] = $this->addresses->place($locale, $old);
                 }

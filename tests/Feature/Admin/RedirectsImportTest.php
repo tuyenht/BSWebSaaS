@@ -564,3 +564,38 @@ it('adds nothing at an address taken meanwhile, leaving the import’s transacti
 
     expect(array_column(rimpRows(1), 'to', 'from'))->toBe(['/da-co' => '/a', '/moi' => '/c']);
 });
+
+/** Runs $step while another list holds website 1's turn; a wait with no bound of its own ends at 8s. */
+function rimpWhileAnotherListRuns(Closure $step): void
+{
+    config(['database.connections.rimp_rival' => config('database.connections.pgsql_admin')]);
+    $rival = DB::connection('rimp_rival');
+    $rival->beginTransaction();
+    $rival->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['redirects:1']);
+    try {
+        rimpIn(function () use ($step): void {
+            DB::statement("set local statement_timeout = '8s'");
+            $before = DB::scalar("select current_setting('lock_timeout')");
+            $step();
+            expect(DB::scalar("select current_setting('lock_timeout')"))->toBe($before);
+        });
+    } finally {
+        $rival->rollBack();
+        DB::purge('rimp_rival');
+    }
+}
+
+it('gives up on a preview, an import and a saved row while another list is being written, and says so', function (): void {
+    $user = blockLibraryUser(1, 'super_admin');
+
+    rimpWhileAnotherListRuns(function () use ($user): void {
+        Livewire::actingAs($user)->test(Redirects::class)
+            ->call('openCsv')->set('csvFile', rimpFile("vi,/cu,/moi,301\n"))
+            ->assertSet('csvError', __('admin.settings.busy'))->assertSet('csvReady', false);
+        Livewire::actingAs($user)->test(Redirects::class)
+            ->call('openAdd')->set('edFrom', '/cu')->set('edTo', '/moi')->call('save')
+            ->assertSet('toast', __('admin.settings.busy'))->assertSet('edOpen', true)->assertSet('edFrom', '/cu');
+    });
+
+    expect(rimpRows(1))->toBe([]);
+});

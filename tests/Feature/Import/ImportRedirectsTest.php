@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -64,6 +65,20 @@ function imrPage(string $path, int $site = 1, string $locale = 'vi', string $tex
         SiteRoute::query()->create(['locale' => $locale, 'path' => $path, 'entry_id' => $page->id]);
 
         return $page;
+    });
+}
+
+/** A tag of website 1 with its page at $path, on $post when one is given. */
+function imrTag(string $path, ?Entry $post = null): void
+{
+    app(Tenancy::class)->enter(1, function () use ($path, $post): void {
+        $slug = basename($path);
+        $tag = Taxonomy::query()->create(['vocabulary' => Taxonomy::TAG, 'position' => 0]);
+        $tag->translations()->create(['locale' => 'vi', 'name' => $slug, 'slug' => $slug]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => $path, 'taxonomy_id' => $tag->id]);
+        if ($post !== null) {
+            DB::table('entry_taxonomies')->insert(['site_id' => 1, 'entry_id' => $post->id, 'taxonomy_id' => $tag->id, 'position' => Entry::FACET_POSITION_BASE, 'created_at' => now()]);
+        }
     });
 }
 
@@ -227,14 +242,18 @@ it('adds a lasting redirect only to where a page is live, and one more try does 
         $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
         $category->translations()->create(['locale' => 'vi', 'name' => 'Tin', 'slug' => 'tin']);
         SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tin', 'taxonomy_id' => $category->id]);
-        foreach (['published', 'draft'] as $status) {
-            $product = Product::query()->create(['status' => $status, 'published_at' => now()]);
-            $product->translations()->create(['locale' => 'vi', 'name' => $status, 'slug' => $status]);
-            SiteRoute::query()->create(['locale' => 'vi', 'path' => '/hang/'.$status, 'product_id' => $product->id]);
+        foreach (['published' => ['published', null], 'draft' => ['draft', null], 'het-han' => ['published', now()->subMinute()]] as $slug => [$status, $ends]) {
+            $product = Product::query()->create(['status' => $status, 'published_at' => now()->subDay(), 'expires_at' => $ends]);
+            $product->translations()->create(['locale' => 'vi', 'name' => $slug, 'slug' => $slug]);
+            SiteRoute::query()->create(['locale' => 'vi', 'path' => '/hang/'.$slug, 'product_id' => $product->id]);
         }
     });
-    $live = [['vi', '/1', '/tin?page=2'], ['vi', '/2', '/hang/published/'], ['vi', '/3', '/en/about'], ['en', '/4', '/en/about#x'], ['vi', '/5', '/tim-kiem'], ['vi', '/6', 'https://a.test/Moi']];
-    $dead = array_map(static fn (string $to): array => ['vi', '/cu'.str_replace('/', '-', $to), $to], ['/ha-xuong', '/nhap', '/het-han', '/thung-rac', '/chi-b', '/hang/draft', '/about', '/khong-co']);
+    // a tag has a page only while a published post in that language carries it
+    imrTag('/the/co-bai', imrPage('/bai-co-the', entry: ['type' => 'post']));
+    imrTag('/the/nhap', imrPage('/bai-nhap-co-the', text: 'draft', entry: ['type' => 'post']));
+    imrTag('/the/trong');
+    $live = [['vi', '/1', '/tin?page=2'], ['vi', '/2', '/hang/published/'], ['vi', '/3', '/en/about'], ['en', '/4', '/en/about#x'], ['vi', '/5', '/tim-kiem'], ['vi', '/6', 'https://a.test/Moi'], ['vi', '/7', '/the/co-bai']];
+    $dead = array_map(static fn (string $to): array => ['vi', '/cu'.str_replace('/', '-', $to), $to], ['/ha-xuong', '/nhap', '/het-han', '/thung-rac', '/chi-b', '/hang/draft', '/about', '/khong-co', '/hang/het-han', '/the/trong', '/the/nhap']);
 
     expect(array_unique(imrSaid(imrImport($live, $admin)), SORT_REGULAR))->toBe([['created', null]])
         ->and(array_unique(imrSaid(imrImport($dead, $admin)), SORT_REGULAR))->toBe([['failed', __('import.target_not_live')]])
@@ -314,7 +333,7 @@ it('waits its turn behind another list for the same website, before it takes any
     $hurry = true;
     Event::listen(TransactionBeginning::class, function (TransactionBeginning $e) use (&$hurry): void {
         if ($hurry && $e->connectionName === 'pgsql') {
-            $e->connection->statement("set local lock_timeout = '300ms'");
+            $e->connection->statement("set local statement_timeout = '8s'");
         }
     });
     $asked = [];
@@ -341,4 +360,37 @@ it('waits its turn behind another list for the same website, before it takes any
     $asked = [];
     expect(imrSaid(imrImport([['vi', '/a', '/moi']], $admin)))->toBe([['created', null]])
         ->and($asked[0])->toBe('pg_advisory_xact_lock');
+});
+
+it('refuses an old address that starts with a language the website takes off before it looks', function (string $from): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+
+    expect(imrSaid(imrImport([['', $from, '/moi']], imrMember())))->toBe([['failed', __('import.address_prefixed')]])
+        ->and(imrRows('redirects'))->toBe([]);
+})->with(['another language' => ['/en/about-us'], 'the default language' => ['/vi/x']]);
+
+it('counts the search page as live only while the website has search on', function (): void {
+    $admin = imrMember();
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('storefront', 'header', ['search' => false]));
+
+    expect(imrSaid(imrImport([['vi', '/a', '/tim-kiem'], ['vi', '/tim-kiem', '/moi']], $admin)))
+        ->toBe([['failed', __('import.target_not_live')], ['created', null]]);
+});
+
+it('says of a second row for a refused address that its first one was not imported', function (): void {
+    $report = imrImport([['vi', '/a', '/khong-co'], ['vi', '/a', '/moi']], imrMember());
+
+    expect(imrSaid($report))->toBe([['failed', __('import.target_not_live')], ['failed', __('import.repeat_of_refused', ['line' => 1])]])
+        ->and(imrRows('redirects'))->toBe([]);
+});
+
+it('calls a redirect taken away by a page at its old address not needed, not deleted', function (): void {
+    $admin = imrMember();
+    $rows = [['vi', '/cu', '/moi'], ['vi', '/cu', '/moi']];
+    imrImport($rows, $admin);
+    // as a page that moves to the old address does: the redirect is removed for good
+    app(Tenancy::class)->enter(1, fn () => Redirect::query()->where('from_path', '/cu')->forceDelete());
+    imrPage('/cu');
+
+    expect(imrSaid(imrImport($rows, $admin)))->toBe([['skipped', __('import.redirect_not_needed')], ['skipped', __('import.redirect_not_needed')]]);
 });

@@ -37,13 +37,16 @@ use Throwable;
  * written is checked to belong to it: a row can never land in another site.
  *
  * Two lists for one website run one after the other (takeTurn), so the second is checked against all the
- * first one wrote.
+ * first one wrote. The wait for that turn is at most LOCK_TIMEOUT, then a QueryException
+ * (SQLSTATE 55P03) and nothing is written.
  */
 final readonly class RedirectImport
 {
     public const int MAX_BYTES = 1_048_576;
 
     public const int MAX_ROWS = 500;
+
+    public const string LOCK_TIMEOUT = '5s';
 
     /** A cell longer than this is cut (an address column is at most RedirectBook::PATH_MAX). */
     private const int CELL_MAX = 2048;
@@ -158,11 +161,15 @@ final readonly class RedirectImport
     /**
      * Wait until no other list is being written to the current website, and hold its turn to the end of
      * the transaction. run() takes it before it reads anything; a caller that locks rows of its own for
-     * the list takes it before them, so every list takes its locks in one order.
+     * the list takes it before them, so every list takes its locks in one order. Call it inside a
+     * transaction; the transaction's own lock_timeout is put back once the turn is taken.
      */
     public function takeTurn(): void
     {
+        $previous = DB::scalar("select current_setting('lock_timeout')");
+        DB::statement("set local lock_timeout = '".self::LOCK_TIMEOUT."'");
         DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['redirects:'.$this->site->id()]);
+        DB::select("select set_config('lock_timeout', ?, true)", [is_string($previous) ? $previous : '0']);
     }
 
     /**
