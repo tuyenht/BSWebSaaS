@@ -163,17 +163,31 @@ it('keeps what a choice takes back on a page that still shows an earlier notice,
     'every group given back, one added' => [['analytics' => false, 'ads' => true, 'functional' => false], '{"ads": false, "analytics": false, "functional": false}'],
 ]);
 
-it('stores nothing for a choice under an earlier notice that takes nothing back, or under a notice the website never had', function (): void {
+it('stores nothing for a choice under a notice not in force that takes nothing back', function (): void {
     rcPost($this, rcJson(['version' => 'v1']))->assertStatus(422); // a first choice: nothing was granted before
     expect(rcRows())->toBe([]);
 
     rcPost($this, rcJson())->assertNoContent();
     rcPost($this, rcJson(['version' => 'v1', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => true]]))->assertStatus(422);
-    foreach (['v9', 'b1'] as $unknown) {
-        rcPost($this, rcJson(['version' => $unknown, 'choices' => ['analytics' => false, 'ads' => true, 'functional' => false]]))->assertStatus(422);
-    }
+    rcPost($this, rcJson(['version' => 'v9', 'choices' => ['analytics' => true, 'ads' => true, 'functional' => true]]))->assertStatus(422);
     expect(rcRows())->toHaveCount(1);
 });
+
+it('keeps what a choice takes back under a version no record names, by the notice the consent was given for', function (string $version, bool $keeps): void {
+    rcPost($this, rcJson(['choices' => ['analytics' => true, 'ads' => false, 'functional' => true]]))->assertNoContent();
+    foreach ([1, 2] as $time) { // sent again: nothing more to take back
+        rcPost($this, rcJson(['version' => $version, 'choices' => ['analytics' => $keeps, 'ads' => false, 'functional' => false]]))->assertStatus(422);
+    }
+
+    $rows = rcRows();
+    expect($rows)->toHaveCount(2)
+        ->and($rows[1])->toBe(['site_id' => 1, 'visitor_key' => RC_KEY, 'version' => 'v2', 'choices' => '{"ads": false, "analytics": '.($keeps ? 'true' : 'false').', "functional": false}', 'gpc' => false, 'source' => 'withdraw'])
+        ->and(DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('version', $version)->exists())->toBeFalse();
+})->with([
+    'a page nobody chose on, one group kept' => ['default-0000000000', true],
+    'a page nobody chose on, every group given back' => ['default-0000000000', false],
+    'another website’s notice' => ['b1', true],
+]);
 
 it('records the platform’s default words as the notice a first choice answers, once, for a public language only', function (): void {
     DB::connection('pgsql_admin')->table('consent_notices')->where('site_id', 1)->where('locale', 'vi')->delete();
@@ -291,13 +305,13 @@ it('refuses a body over the cap, by its length and by reading no further than th
     expect(rcRows())->toHaveCount(1);
 });
 
-it('takes one visitor’s choices one at a time, locking that visitor on this website before it checks for a repeat', function (): void {
+it('takes one visitor’s choices one at a time, locking that visitor on this website before it reads the latest one', function (string $version, int $status): void {
     $queries = [];
     DB::listen(function (QueryExecuted $q) use (&$queries): void {
         $queries[] = [$q->sql, $q->bindings];
     });
 
-    rcPost($this, rcJson())->assertNoContent();
+    rcPost($this, rcJson(['version' => $version]))->assertStatus($status);
 
     $key = rcChoice()['visitor_key'];
     $lock = array_search(true, array_map(fn (array $q): bool => str_contains($q[0], 'pg_advisory_xact_lock') && $q[1] === ['consent:1:'.$key], $queries), true);
@@ -305,7 +319,7 @@ it('takes one visitor’s choices one at a time, locking that visitor on this we
     expect($lock)->toBeInt()
         ->and($read)->toBeInt()
         ->and($lock)->toBeLessThan($read);
-});
+})->with(['the notice in force' => ['v2', 204], 'an earlier notice' => ['v1', 422]]);
 
 it('takes a choice from a visitor who brings the session cookie, such as one who has just sent a form', function (): void {
     rcPost($this, rcJson(), cookies: [(string) config('session.cookie') => 'anything'])->assertNoContent();

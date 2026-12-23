@@ -38,8 +38,9 @@ use Symfony\Component\HttpFoundation\Response;
  *    website (ConsentNotices::answered()): what its pages of that language show now, words and
  *    tools in use (the platform's version is recorded on first use); or, for a withdrawal (nothing
  *    granted), any earlier notice of that language, so a page opened before a newer notice can
- *    still take consent back. A choice under such an earlier notice that grants anything stays 422,
- *    and what it takes back from the visitor's latest record is stored all the same (takenBack()).
+ *    still take consent back. Under any other version nothing is granted and the answer is 422, yet
+ *    what the choice takes back from the visitor's latest record is stored (takenBack()): that row
+ *    stands under the notice the consent was given for, so the page's own need not be known.
  *    The website's script writes a grant only once this answered 204;
  *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
  *    within DEDUPE_SECONDS stores nothing; any other is one new row (at most
@@ -95,13 +96,11 @@ final readonly class RecordConsent
         $withdrawal = ! in_array(true, $choice['choices'], true);
         $notice = $notices->answered($choice['locale'], $choice['version'], $withdrawal);
         if ($notice === null) {
-            // under an earlier notice nothing is granted, yet the part taken back holds
-            if (! $withdrawal && $notices->answered($choice['locale'], $choice['version'], true) !== null) {
-                $this->lockVisitor($site->id(), $choice['visitor_key']);
-                $row = $this->takenBack($choice);
-                if ($row !== null) {
-                    $this->store($choice, $row, $tally);
-                }
+            // nothing is granted, yet the part taken back holds
+            $this->lockVisitor($site->id(), $choice['visitor_key']);
+            $row = $this->takenBack($choice);
+            if ($row !== null) {
+                $this->store($choice, $row, $tally);
             }
 
             return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -229,7 +228,9 @@ final readonly class RecordConsent
     /**
      * The withdrawal inside $choice: what the visitor's latest record still allows once the groups $choice says no
      * to are gone, under the notice that consent was given for (a group $choice adds is in force under none). Null
-     * when it takes nothing back. At most one row a group for each grant stored, so the hourly ceiling bounds these too.
+     * when it takes nothing back. A group is taken back once for each grant stored, so the hourly ceiling bounds these
+     * too; withdrawals that began before a grant and waited for its lock may each add a row (created_at is the start of
+     * the transaction), which MAX_ATTEMPTS bounds.
      *
      * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}}  $choice
      * @return array{notice_id: int, choices: array{analytics: bool, ads: bool, functional: bool}, source: string}|null
