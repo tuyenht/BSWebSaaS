@@ -56,9 +56,9 @@ function newestPostPlans(Closure $read): array
  *
  * @return array{0: Taxonomy, 1: list<Entry>}
  */
-function newestPostSet(): array
+function newestPostSet(?int $parentId = null): array
 {
-    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+    $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $parentId, 'position' => 0]);
     $category->translations()->create(['locale' => 'vi', 'name' => 'Tin', 'slug' => 'tin']);
     $posts = [];
     foreach (range(1, 6) as $n) {
@@ -107,5 +107,22 @@ it('reads a post\'s related, previous, next and recent posts from the same index
         expect($found['previous']['title'] ?? null)->toBe('Bài 2')
             ->and($found['next']['title'] ?? null)->toBe('Bài 4')
             ->and(newestPostPlans($read))->toBe([['walks' => 4, 'sorts' => false]]);
+    });
+});
+
+it('ends a tab of the grid with the post without a time, as the plain list does', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $parent = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $parent->translations()->create(['locale' => 'vi', 'name' => 'Tất cả', 'slug' => 'tat-ca']);
+        $second = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1, 'parent_id' => $parent->id]);
+        $second->translations()->create(['locale' => 'vi', 'name' => 'Khác', 'slug' => 'khac']);
+        newestPostSet($parent->id);
+        $other = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()]);
+        $other->translations()->create(['locale' => 'vi', 'title' => 'Bài khác', 'slug' => 'bai-khac', 'status' => 'published']);
+        $other->assignCategories([$second->id]);
+
+        $tabs = app(EntryGridComponent::class)->data(['taxonomy_slug' => 'tat-ca', 'limit' => 7, 'locale' => 'vi', 'variant' => 'news-cards', 'tabs' => 'auto'])['tabs'];
+        expect(array_column($tabs[0]['items'], 'title'))
+            ->toBe(['Bài 6', 'Bài 5', 'Bài 4', 'Bài 3', 'Bài 2', 'Bài 1', 'Bài không ngày']);
     });
 });
