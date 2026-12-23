@@ -34,6 +34,16 @@ export function badgeExpired(until, zone, now = Date.now()) {
     return Number.isNaN(at) || at < now;
 }
 
+// The last day a badge shows, for its date field: a saved end is an instant, so its day is read on the
+// website's clock; a day just typed stays as it is, and an end that cannot be read leaves the field empty.
+export function badgeDay(until, zone) {
+    if (!until || /^\d{4}-\d{2}-\d{2}$/.test(until)) {
+        return until || '';
+    }
+    const at = Date.parse(until);
+    return Number.isNaN(at) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
 // The keys of the rows under a hidden row, at any level (`items` in display order, parents first).
 export function underHidden(items) {
     const hidden = new Set();
@@ -1654,6 +1664,9 @@ if (typeof window !== 'undefined' && window.Alpine) {
             },
             badgeExpired(it) {
                 return !!it.options.badge && badgeExpired(it.options.badge.until, cfg.zone);
+            },
+            badgeDay(it) {
+                return it.options.badge ? badgeDay(it.options.badge.until, cfg.zone) : '';
             },
             badgeLive(it) {
                 return !!it.options.badge && !this.badgeExpired(it);

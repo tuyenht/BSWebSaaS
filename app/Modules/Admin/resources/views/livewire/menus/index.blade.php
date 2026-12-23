@@ -696,7 +696,7 @@
                                                 <template x-if="r.it.options.badge">
                                                     <span class="flex min-w-0 flex-[1_1_260px] flex-wrap items-center gap-2.5">
                                                         <label><span class="sr-only">{{ $u('f_badge_until') }}</span>
-                                                            <input type="date" class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted w-auto" title="{{ $u('f_badge_until') }}" :value="r.it.options.badge.until || ''" x-on:change="setBadgeUntil(r.k, $event.target.value)" /></label>
+                                                            <input type="date" class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted w-auto" title="{{ $u('f_badge_until') }}" :value="badgeDay(r.it)" x-on:change="setBadgeUntil(r.k, $event.target.value)" /></label>
                                                         <span class="min-w-0 flex-[1_1_180px] text-caption leading-normal text-text-muted" x-text="r.it.options.badge.until ? @js($u('badge_until_on')) : @js($u('badge_until_off'))"></span>
                                                     </span>
                                                 </template>
