@@ -3,8 +3,11 @@
 // any other submit listener (the anti-spam check's) runs; online, the send goes on and the line hides again.
 // `node --test tests/js/sf-lead-form.test.mjs`.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { JSDOM } from 'jsdom';
+
+// the script's own wait only: time passes when a test says so
+mock.timers.enable({ apis: ['setTimeout'] });
 
 const page = `<section class="lead-form" id="lf-contact"><form class="lead-form__form" method="POST" action="/forms/contact" novalidate>
     <input id="name" name="name" value="Lan">
@@ -23,6 +26,11 @@ async function start(online) {
     for (const name of ['window', 'document', 'navigator']) {
         Object.defineProperty(globalThis, name, { value: name === 'window' ? w : w[name], configurable: true, writable: true });
     }
+    // jsdom lays nothing out: which elements were brought into view, in order
+    const shown = [];
+    w.Element.prototype.scrollIntoView = function () {
+        shown.push(this.id);
+    };
     load += 1;
     await import(`../../resources/js/sf-lead-form.js?run=${load}`);
     // A listener added after the script, like the anti-spam check's, and the browser's own send (the default).
@@ -38,7 +46,7 @@ async function start(online) {
     });
     const submit = (id) => w.document.getElementById(id).click();
 
-    return { doc: w.document, later, sent, submit };
+    return { doc: w.document, later, sent, shown, submit };
 }
 
 test('offline, the send stays on the page, keeps what was typed and shows the line as an alert', async () => {
@@ -151,4 +159,53 @@ test('a send the anti-spam check holds is not shown as going, and its resend goe
     doc.querySelector('.lead-form__form').requestSubmit();
     assert.deepEqual(state(doc), going);
     assert.deepEqual(sent, ['lead-form__form']);
+});
+
+test('a send stopped with no new page gives the form back after 30 seconds', async () => {
+    const { doc, sent, submit } = await start({ value: true });
+
+    submit('send');
+    mock.timers.tick(29000);
+    assert.deepEqual(state(doc), going);
+    mock.timers.tick(1000);
+    assert.deepEqual(state(doc), idle);
+    submit('send');
+    assert.deepEqual(sent, ['lead-form__form', 'lead-form__form']);
+    // the second send waits its own 30 seconds, whatever was left of an earlier one
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('pageshow'));
+    submit('send');
+    mock.timers.tick(29000);
+    assert.deepEqual(state(doc), going);
+    mock.timers.tick(1000);
+    assert.deepEqual(state(doc), idle);
+});
+
+test('«Thử lại» puts the banner away and shows the main button sending; the banner is back if nothing came', async () => {
+    const { doc, sent, shown, submit } = await start({ value: true });
+    const failed = doc.getElementById('lf-contact--failed');
+    failed.hidden = false;
+
+    submit('retry');
+    assert.deepEqual(state(doc), going);
+    assert.equal(failed.hidden, true);
+    assert.deepEqual(shown, ['send']);
+    assert.notEqual(doc.activeElement.id, 'send', 'the view moves, the keyboard focus is not sent there');
+    assert.deepEqual(sent, ['lead-form__form']);
+
+    mock.timers.tick(30000);
+    assert.deepEqual(state(doc), idle);
+    assert.equal(failed.hidden, false);
+});
+
+test('the main button pressed under the banner sends without moving the view, and no banner appears where there was none', async () => {
+    const { doc, shown, submit } = await start({ value: true });
+    const failed = doc.getElementById('lf-contact--failed');
+
+    submit('send');
+    mock.timers.tick(30000);
+    assert.equal(failed.hidden, true);
+    failed.hidden = false;
+    submit('send');
+    assert.equal(failed.hidden, true);
+    assert.deepEqual(shown, []);
 });

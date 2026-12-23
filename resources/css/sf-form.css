@@ -587,7 +587,7 @@
     line-height: 1.5;
 }
 
-/* Put away while the offline line speaks. */
+/* Put away while the offline line speaks and while a send is going. */
 .lead-form__fail[hidden] {
     display: none;
 }
@@ -621,7 +621,8 @@
     gap: 0.5rem;
     min-height: 2.75rem;
     padding: 0.4rem 1rem;
-    border: 1.5px solid var(--color-border-input);
+    /* not --lf-border: the banner is a light box on every section colour set */
+    border: 1.5px solid color-mix(in srgb, var(--color-text) 70%, white);
     border-radius: 0.375rem;
     background: var(--color-surface, #fff);
     color: var(--color-text-strong, #0f172a);

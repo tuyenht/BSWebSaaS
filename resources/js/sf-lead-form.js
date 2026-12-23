@@ -36,6 +36,11 @@ document.addEventListener('submit', (e) => {
     }
 }, true);
 
+// How long a send may go on with no new page before the form is given back: the browser's Stop leaves the page
+// as it is and tells no one.
+const WAIT = 30000;
+const waits = new WeakMap();
+
 // On window, so it runs after every other listener: a send one of them held (the anti-spam check waiting for
 // its answer) is not shown as going; the check's own resend is a new submit and comes through here.
 window.addEventListener('submit', (e) => {
@@ -51,14 +56,33 @@ window.addEventListener('submit', (e) => {
     send.setAttribute('aria-disabled', 'true');
     send.replaceChildren(spin, line.dataset.sending);
     line.textContent = line.dataset.sending;
+    // «Chưa gửi được» goes away while it sends, and its «Thử lại» with it: whoever pressed that sees the main button.
+    const failed = e.target.querySelector(':scope > .lead-form__fail:not([hidden])');
+    if (failed) {
+        failed.hidden = true;
+        failed.dataset.back = '';
+        if (e.submitter !== send) {
+            send.scrollIntoView({ block: 'center' });
+        }
+    }
+    waits.set(send, setTimeout(() => giveBack(send), WAIT));
 });
+
+function giveBack(send) {
+    clearTimeout(waits.get(send));
+    send.textContent = send.dataset.label;
+    delete send.dataset.label;
+    send.removeAttribute('aria-disabled');
+    const form = send.closest('form');
+    form.querySelector('.lead-form__live').textContent = '';
+    const failed = form.querySelector('.lead-form__fail[data-back]');
+    if (failed) {
+        failed.hidden = false;
+        delete failed.dataset.back;
+    }
+}
 
 // A page brought back from the back/forward cache is as it was left, mid-send: give the button back.
 window.addEventListener('pageshow', () => {
-    for (const send of document.querySelectorAll('.lead-form__submit[data-label]')) {
-        send.textContent = send.dataset.label;
-        delete send.dataset.label;
-        send.removeAttribute('aria-disabled');
-        send.closest('form').querySelector('.lead-form__live').textContent = '';
-    }
+    document.querySelectorAll('.lead-form__submit[data-label]').forEach(giveBack);
 });

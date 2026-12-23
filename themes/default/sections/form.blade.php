@@ -14,7 +14,7 @@
     the page, keeps what was typed and shows the hidden offline line with its «Gửi lại»; without the script the
     form sends as before.
 
-    A send that goes out shows «Đang gửi…» on the main button (sf-lead-form.js).
+    A send that goes out shows «Đang gửi…» on the main button and puts the «Chưa gửi được» banner away (sf-lead-form.js).
 
     States, all server-side: a save that failed on the server gives the form back with a banner and its own
     «Thử lại», a submit button of this form; after a send the form gives way to a thank-you card with a link back to
@@ -308,7 +308,7 @@
             </div>
             @if (! $sfPreview)
                 {{-- Shown by sf-lead-form.js when the device is offline at the send: the page stays, with what was
-                     typed, and «Gửi lại» sends again. After the main button, which stays the one Enter presses. The
+                     typed, and «Gửi lại» sends again. After the main button, so it is never the one Enter presses (that is the form's first submit button: the banner's «Thử lại» while it shows, else the main one). The
                      script makes it an alert as it shows it, so the page's one alert stays the failed send's. --}}
                 <div class="lead-form__alert" id="{{ $sfFormId }}--offline" hidden>
                     <p>{{ __('forms.offline') }}</p>

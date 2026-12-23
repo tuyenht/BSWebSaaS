@@ -86,7 +86,7 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2490
+      "css": 2499
     },
     "resources/css/sf-consent.css": {
       "js": 0,
@@ -157,7 +157,7 @@
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 539,
+      "js": 700,
       "css": 0
     },
     "resources/js/sf-map.js": {

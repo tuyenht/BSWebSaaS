@@ -49,7 +49,9 @@ use Throwable;
  *
  * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
  * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
- * again: a browser keeps none).
+ * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
+ * its own savepoint, is reported and falls back (no conversion, the ordinary thank-you card). Should the
+ * request's transaction still roll back at its end, the visitor gets the same banner, never a thank-you.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
  * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
@@ -146,12 +148,17 @@ final readonly class FormSubmissionController
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
         if ($failures !== null && $refused) {
-            RateLimiter::hit($failures, self::DECAY_SECONDS);
+            try {
+                RateLimiter::hit($failures, self::DECAY_SECONDS);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
         // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
-        // A fault here must never cost the visitor their saved lead or their confirmation.
+        // A fault here must never cost the visitor their saved lead or their confirmation: capture() runs
+        // each of its queries in a savepoint (none may fail outside one), and what it queued stays queued.
         try {
             $this->conversions->capture($request, $lead);
         } catch (Throwable $e) {
@@ -160,7 +167,7 @@ final readonly class FormSubmissionController
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {
-            return redirect()->to($thankYou, 303);
+            return $this->unlessLost($request, redirect()->to($thankYou, 303));
         }
 
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
@@ -170,7 +177,24 @@ final readonly class FormSubmissionController
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
         $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
-        return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
+        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back);
+    }
+
+    /**
+     * $thanks, turned into the «Chưa gửi được» answer if the request's transaction rolls back after all (its
+     * commit failed, or a failed query was swallowed): the lead is gone then, and the session, which is saved
+     * after the transaction, would otherwise show the thank-you card on the next page.
+     */
+    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks): RedirectResponse
+    {
+        $form = url()->previous();
+        DB::afterRollBack(static function () use ($request, $thanks, $form): void {
+            $request->session()->forget(['form_success', 'form_success_key', 'form_files_missed']);
+            $thanks->setTargetUrl($form)->setStatusCode(302);
+            $thanks->withInput()->with('form_send_failed', true);
+        });
+
+        return $thanks;
     }
 
     /** Back to the form, keeping what was typed, with the wait the bound $throttle has left. */
@@ -225,7 +249,8 @@ final readonly class FormSubmissionController
     /**
      * The thank-you page's path in the visitor's language: only a ulid that PageLinks resolves to a
      * published page of this site (another site's ulid, a post, a draft, a trashed page or any other value
-     * resolves to nothing), and only a path on this site — never an absolute or `//host` link.
+     * resolves to nothing), and only a path on this site — never an absolute or `//host` link. Read in a
+     * savepoint: when it fails, the lead stays and the visitor gets the ordinary thank-you card.
      */
     private function thankYouPath(Form $form): ?string
     {
@@ -233,12 +258,17 @@ final readonly class FormSubmissionController
         if (! is_string($ulid) || $ulid === '') {
             return null;
         }
-        $path = $this->pages->paths([$ulid], app()->getLocale())[$ulid] ?? null;
-        // PageLinks answers for any published entry; only a page may be a thank-you page, never a post
-        if (! SafeLink::isSitePath($path) || ! Entry::query()->where('ulid', $ulid)->where('type', 'page')->exists()) {
+        try {
+            return DB::transaction(function () use ($ulid): ?string {
+                $path = $this->pages->paths([$ulid], app()->getLocale())[$ulid] ?? null;
+
+                // PageLinks answers for any published entry; only a page may be a thank-you page, never a post
+                return SafeLink::isSitePath($path) && Entry::query()->where('ulid', $ulid)->where('type', 'page')->exists() ? $path : null;
+            });
+        } catch (Throwable $e) {
+            report($e);
+
             return null;
         }
-
-        return $path;
     }
 }

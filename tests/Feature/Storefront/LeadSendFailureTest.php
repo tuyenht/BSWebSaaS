@@ -1,17 +1,28 @@
 <?php
 
+use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Notifications\LeadsHeldNotification;
+use App\Modules\Forms\Notifications\NewLeadNotification;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Cache\RateLimiter as Limiter;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 
@@ -19,6 +30,7 @@ use Illuminate\Testing\TestResponse;
  * A lead whose save fails on the server: the visitor gets the form back with what was typed and the
  * «Chưa gửi được» banner with its own retry, nothing of the lead is kept, and the retry stores one.
  * The failed read is a real database error (division by zero), made after the lead's row is written.
+ * A fault after the save never undoes the lead, and a lead that is undone never leaves a thank-you.
  */
 
 beforeEach(function (): void {
@@ -27,7 +39,8 @@ beforeEach(function (): void {
     Storage::fake('leads');
     Cache::flush();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
-    config(['services.turnstile.secret_key' => '']);
+    config(['services.turnstile.secret_key' => '', 'forms.file_kinds' => ['cad', 'cv', 'img']]);
+    enableFormAttachments(1);
 
     foreach ([1, 2] as $site) {
         app(Tenancy::class)->enter($site, function (): void {
@@ -37,6 +50,7 @@ beforeEach(function (): void {
                 ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Điện thoại'], 'is_required' => true, 'sort_order' => 2],
                 ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Bản vẽ'], 'is_required' => false, 'sort_order' => 3,
                     'options' => ['accept' => 'cad'], 'validation' => ['max_files' => 1]],
+                ['key' => 'email', 'type' => 'email', 'label' => ['vi' => 'Email'], 'is_required' => false, 'sort_order' => 4],
             ]);
             $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
             $entry->translations()->create(['locale' => 'vi', 'title' => 'Liên hệ', 'slug' => 'lien-he', 'status' => 'published',
@@ -146,4 +160,195 @@ it('still answers a refused send with its field messages, not the banner', funct
     expect(lsfPage())
         ->toContain('<p class="lead-form__field-error" id="lf-contact__name--error">Vui lòng nhập họ tên.</p>')
         ->not->toContain('lead-form__fail');
+});
+
+/** The next $times queries $when picks fail with a real database error. */
+function lsfFailOn(int $times, Closure $when): stdClass
+{
+    $fault = (object) ['left' => $times];
+    DB::beforeExecuting(function (string $query) use ($fault, $when): void {
+        if ($fault->left > 0 && $when($query)) {
+            $fault->left--;
+            DB::select('select 1/0');
+        }
+    });
+
+    return $fault;
+}
+
+/** Site 1's form sends its visitors to a published thank-you page; its path. */
+function lsfThankYou(): string
+{
+    app(Tenancy::class)->enter(1, function (): void {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Cảm ơn', 'slug' => 'cam-on', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/cam-on', 'entry_id' => $entry->id]);
+        Form::query()->sole()->update(['settings' => ['redirect_entry' => $entry->ulid]]);
+    });
+
+    return 'http://a.test/cam-on';
+}
+
+function lsfCount(string $key): int
+{
+    return Cast::int(RateLimiter::attempts($key));
+}
+
+it('keeps the lead, its thank-you and its webhook when the consent read after the save fails', function (): void {
+    Exceptions::fake();
+    Bus::fake([SendLeadWebhook::class]);
+    $fault = lsfFailOn(1, fn (string $query): bool => str_contains($query, 'site_integrations'));
+
+    test()->withHeaders(['Cookie' => 'bs_consent=v2.111.vi:abc; __Host-bs_consent=v2.111.vi:abc']);
+    lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_success')->assertSessionMissing('form_send_failed');
+
+    expect($fault->left)->toBe(0)->and(lsfLeads())->toBe(1);
+    Exceptions::assertReported(QueryException::class);
+    Bus::assertDispatchedTimes(SendLeadWebhook::class, 1);
+});
+
+it('keeps the lead and falls back to the thank-you card when the thank-you page cannot be read', function (): void {
+    Exceptions::fake();
+    $page = lsfThankYou();
+    $fault = lsfFailOn(1, fn (string $query): bool => str_contains($query, '"entries"."ulid"'));
+
+    lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_success');
+    expect($fault->left)->toBe(0)->and(lsfLeads())->toBe(1);
+    Exceptions::assertReported(QueryException::class);
+
+    lsfSend()->assertStatus(303)->assertRedirect($page);
+    expect(lsfLeads())->toBe(2);
+});
+
+it('keeps the lead when a failed query is swallowed on the way to the visitor\'s confirmation mail', function (): void {
+    Exceptions::fake();
+    Event::listen(LeadReceived::class, fn () => DB::select('select 1/0'));
+
+    lsfSend(['email' => 'lan@khach.test'])->assertSessionHas('form_success')->assertSessionMissing('form_send_failed');
+
+    expect(lsfLeads())->toBe(1);
+    Exceptions::assertReported(QueryException::class);
+});
+
+it('keeps a lead filed as spam when the failure counter is down', function (): void {
+    Exceptions::fake();
+    app()->instance(Limiter::class, new class(Cache::store()) extends Limiter
+    {
+        #[Override]
+        public function hit($key, $decaySeconds = 60)
+        {
+            return str_starts_with($key, 'lead-submit:') ? throw new RuntimeException('counter store down') : parent::hit($key, $decaySeconds);
+        }
+    });
+    RateLimiter::clearResolvedInstance(Limiter::class);
+
+    lsfSend(['company_website' => 'http://spam.test'])->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_success');
+
+    expect(lsfLeads())->toBe(1);
+    Exceptions::assertReported(RuntimeException::class);
+});
+
+it('gives the weight of a failed save back to the website\'s hour, files counted', function (): void {
+    Exceptions::fake();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 3]);
+    $fault = lsfFailOn(3, fn (string $query): bool => str_contains($query, 'from "users"'));
+
+    foreach (range(1, 3) as $try) {
+        lsfSend(['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")]])->assertSessionHas('form_send_failed');
+        expect(lsfCount('lead-site:1'))->toBe(0)->and(lsfCount('lead-owner-mail:1'))->toBe(0);
+    }
+    expect($fault->left)->toBe(0);
+
+    lsfSend()->assertSessionHas('form_success');
+    $lead = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->sole());
+    expect($lead->status)->toBe('new')->and($lead->is_held)->toBeFalse()->and(lsfCount('lead-site:1'))->toBe(1);
+});
+
+it('still sends the hour\'s digest when the first held lead was rolled back', function (): void {
+    Exceptions::fake();
+    config(['forms.lead_ceilings.submissions_per_site_per_hour' => 0]);
+    $fault = lsfFailOn(1, fn (): bool => Cache::has('lead-owner-digest:1:mail'));
+
+    lsfSend()->assertSessionHas('form_send_failed');
+    expect($fault->left)->toBe(0)->and(Cache::has('lead-owner-digest:1:mail'))->toBeFalse();
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 0);
+
+    lsfSend()->assertSessionHas('form_success');
+    Notification::assertSentOnDemandTimes(LeadsHeldNotification::class, 1);
+});
+
+it('shows the banner, never a thank-you, after a commit that failed, and gives every count back', function (): void {
+    Exceptions::fake();
+    $fault = lsfFailOn(1, fn (string $query): bool => str_contains($query, 'INSERT INTO site_counters'));
+    $mailbox = hash('sha256', SendLeadAcknowledgement::mailbox('lan@khach.test'));
+
+    lsfSend(['email' => 'lan@khach.test'])->assertStatus(500);
+
+    expect($fault->left)->toBe(0)->and(lsfLeads())->toBe(0)
+        ->and(lsfCount('lead-site:1'))->toBe(0)
+        ->and(lsfCount('lead-owner-mail:1'))->toBe(0)
+        ->and(lsfCount('lead-ack:1:'.$mailbox))->toBe(0)
+        ->and(lsfCount('lead-ack:any:'.$mailbox))->toBe(0)
+        ->and(lsfCount('lead-ack:any-day:'.$mailbox))->toBe(0);
+    Notification::assertSentOnDemandTimes(NewLeadNotification::class, 0);
+    expect(lsfPage())->toContain('Chưa gửi được')->toContain('value="Khách Lan"')->not->toContain('lead-form__sent');
+
+    lsfSend(['email' => 'lan@khach.test'])->assertSessionHas('form_success');
+    expect(lsfLeads())->toBe(1);
+    // counted once, so the retry's confirmation is not refused as a second one
+    expect(lsfCount('lead-ack:1:'.$mailbox))->toBe(1)->and(lsfCount('lead-ack:any-day:'.$mailbox))->toBe(1)->and(lsfCount('lead-site:1'))->toBe(1);
+});
+
+it('answers with the banner, not the thank-you page, when a swallowed error aborted the transaction', function (): void {
+    lsfThankYou();
+    $seen = (object) ['page' => false, 'aborted' => false];
+    DB::beforeExecuting(function (string $query) use ($seen): void {
+        $seen->page = $seen->page || (str_contains($query, 'exists(select * from "entries"') && str_contains($query, '"type" = ?'));
+    });
+    Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use ($seen): void {
+        if ($seen->page && ! $seen->aborted && $event->connection->transactionLevel() === 1) {
+            $seen->aborted = true;
+            try {
+                DB::select('select 1/0');
+            } catch (QueryException) {
+                // swallowed, as careless code would
+            }
+        }
+    });
+
+    lsfSend()->assertRedirect('http://a.test/lien-he')->assertSessionHas('form_send_failed')->assertSessionMissing('form_success');
+    expect($seen->aborted)->toBeTrue()->and(lsfLeads())->toBe(0);
+});
+
+it('reports a failed insert without the visitor\'s name, phone or words', function (): void {
+    foreach (['pgsql', 'pgsql_ledger', 'pgsql_admin'] as $connection) {
+        expect(config("database.connections.{$connection}.mask_bindings_in_exception_messages"))->toBeTrue();
+    }
+    $reported = '';
+    try {
+        app(Tenancy::class)->enter(1, fn () => Form::query()->sole()->submissions()->create([
+            'name' => 'Khách Lan', 'phone' => '0912000111', 'data' => ['message' => 'Cần gấp 200 bánh răng'], 'status' => 'nope',
+        ]));
+    } catch (QueryException $e) {
+        $reported = (string) $e;
+    }
+
+    expect($reported)->toContain('insert into "form_submissions"')
+        ->not->toContain('Khách Lan')->not->toContain('0912000111')->not->toContain('200 b');
+});
+
+it('answers with the banner and takes the retry when the rolled back lead\'s file cannot be deleted either', function (): void {
+    Exceptions::fake();
+    $disk = Mockery::mock(Storage::disk('leads'))->makePartial();
+    $disk->shouldReceive('delete')->andThrow(new RuntimeException('storage down'));
+    Storage::set('leads', $disk);
+    lsfFailOn(1, fn (string $query): bool => str_contains($query, 'from "users"'));
+
+    lsfSend(['drawing' => [UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n")]])->assertSessionHas('form_send_failed');
+    // both faults are told, the storage one does not hide the first
+    Exceptions::assertReported(QueryException::class);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'storage down');
+
+    lsfSend()->assertSessionHas('form_success');
+    expect(lsfLeads())->toBe(1);
 });
