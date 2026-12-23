@@ -16,6 +16,8 @@
      button and its «Lọc ảnh» sheet; its count says how many differ from how the picker opened. --}}
 @php($typeDefault = $imagePickerMode === 'single' ? 'image' : 'all')
 @php($filterOn = ($pickerSort !== 'recent' ? 1 : 0) + ($pickerType !== $typeDefault ? 1 : 0) + ($pickerFormat !== 'all' ? 1 : 0))
+{{-- Several may be chosen in a gallery and in the Trash; elsewhere a choice replaces the one before (togglePickerItem). --}}
+@php($multi = $imagePickerMode === 'gallery' || $pickerTrash ? 'true' : 'false')
 <div class="flex min-h-0 flex-1" x-data="{ sheet: false }">
 
     {{-- Folder sidebar — a rail ≥640px, collapsed into the toolbar dropdown below on narrow screens. --}}
@@ -228,16 +230,19 @@
                     <div class="mt-2.5 text-[13.5px] text-body-muted">{{ $pickerTrash ? __('media.picker_trash_empty_state') : __('media.picker_empty') }}</div>
                 </div>
             @elseif ($pickerView === 'grid')
-                <div class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3">
+                {{-- The «Chi tiết» buttons lie over their tiles from a layer beside the listbox: an option may hold no control. --}}
+                <div wire:key="mp-grid" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
+                <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_grid_label') }}"
+                     class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3">
                     @foreach ($mp['page'] as $m)
                         @php($picked = in_array($m->id, $pickedIds ?? [], true))
                         @php($selected = in_array($m->id, $pickerSelected, true))
-                        {{-- The tile is a real button (Enter and Space pick it, a keyboard reaches it); the ⓘ detail
-                             button and the manage-mode check sit beside it in the same square, never inside it. --}}
-                        <div wire:key="mp-item-{{ $m->id }}" @class(['relative aspect-square', 'pointer-events-none opacity-60' => $picked])>
-                            <button type="button" wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" title="{{ $m->original_filename }}"
-                                    @unless ($manage) aria-pressed="{{ $selected ? 'true' : 'false' }}" @endunless @disabled($picked)
-                                    class="absolute inset-0 cursor-pointer overflow-hidden rounded-[11px] border border-border bg-surface-hover">
+                        {{-- The square is the listbox option (a click, Enter or Space picks it; bsPickList moves between
+                             options). --}}
+                        <div wire:key="mp-item-{{ $m->id }}" @class(['relative aspect-square cursor-pointer rounded-[11px]', 'pointer-events-none opacity-60' => $picked])
+                             role="option" aria-selected="{{ $selected ? 'true' : 'false' }}" aria-label="{{ $m->original_filename }}" data-mpid="{{ $m->ulid }}" tabindex="{{ $loop->first ? '0' : '-1' }}" title="{{ $m->original_filename }}"
+                             @if ($picked) aria-disabled="true" @else wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" @endif>
+                            <div class="absolute inset-0 overflow-hidden rounded-[11px] border border-border bg-surface-hover">
                             @if (str_starts_with($m->mime, 'image/'))
                                 <img src="{{ $mp['urls']->url($m->storage_key, 320) }}" alt="{{ $m->original_filename }}" loading="lazy"
                                      class="absolute inset-0 size-full object-cover"
@@ -261,17 +266,7 @@
                                 <span class="pointer-events-none absolute inset-0 rounded-[11px] bg-admin-primary/10"></span>
                                 <span class="pointer-events-none absolute inset-0 rounded-[11px] ring-2 ring-inset ring-admin-primary/60"></span>
                             @endif
-                            </button>
-                            {{-- ⓘ only in the picker (manage-mode tile click already opens detail; trash hides it). --}}
-                            @unless ($pickerTrash || $manage)
-                                <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" title="{{ __('media.picker_detail') }}"
-                                        aria-label="{{ __('media.picker_detail') }}"
-                                        class="group absolute start-[3px] top-[3px] grid size-control any-pointer-coarse:size-hit place-items-center">
-                                    <span class="grid size-[calc(1.375rem+var(--user-text-boost))] place-items-center rounded-md bg-black/30 text-white transition-colors group-hover:bg-black/50">
-                                        <x-bs-admin::icon name="ri-information" class="size-3.5" />
-                                    </span>
-                                </button>
-                            @endunless
+                            </div>
                             @php($checkClass = 'absolute right-[7px] top-[7px] flex size-[22px] items-center justify-center rounded-full border-2 transition-transform '.($selected || $picked ? 'scale-110 border-white bg-admin-primary text-white shadow-md' : 'border-white bg-black/25 text-white/0'))
                             @if ($manage)
                                 {{-- Manage mode: the checkbox is the SELECT affordance (tile click = detail). --}}
@@ -284,6 +279,24 @@
                         </div>
                     @endforeach
                 </div>
+                    {{-- ⓘ only in the picker (manage-mode tile click already opens detail; trash hides it). The same grid as
+                         the tiles, so each button keeps its corner. --}}
+                    @unless ($pickerTrash || $manage)
+                        <div class="pointer-events-none absolute inset-0 grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] content-start gap-3">
+                            @foreach ($mp['page'] as $m)
+                                <div wire:key="mp-info-{{ $m->id }}" @class(['relative aspect-square', 'opacity-60' => in_array($m->id, $pickedIds ?? [], true)])>
+                                    <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" data-mp-of="{{ $m->ulid }}" title="{{ __('media.picker_detail') }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                            aria-label="{{ __('media.picker_detail') }}"
+                                            class="group pointer-events-auto absolute start-[3px] top-[3px] grid size-control any-pointer-coarse:size-hit place-items-center">
+                                        <span class="grid size-[calc(1.375rem+var(--user-text-boost))] place-items-center rounded-md bg-black/30 text-white transition-colors group-hover:bg-black/50">
+                                            <x-bs-admin::icon name="ri-information" class="size-3.5" />
+                                        </span>
+                                    </button>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endunless
+                </div>
             @else
                 <div class="flex flex-col gap-0.5">
                     <div class="flex items-center gap-3 px-2.5 py-[7px] text-[11px] font-semibold uppercase tracking-[.03em] text-body-muted">
@@ -293,22 +306,22 @@
                         <span class="w-[70px]">{{ __('media.picker_col_size') }}</span>
                         <span class="w-[52px]">{{ __('media.picker_col_type') }}</span>
                     </div>
+                    <div wire:key="mp-list" x-data="bsPickList" x-on:focusin="focusin($event)" x-on:focusout="focusout($event)" x-on:keydown="keydown($event)" class="relative">
+                    <div role="listbox" aria-multiselectable="{{ $multi }}" aria-label="{{ __('media.picker_list_label') }}" class="flex flex-col gap-0.5">
                     @foreach ($mp['page'] as $m)
                         @php($picked = in_array($m->id, $pickedIds ?? [], true))
                         @php($selected = in_array($m->id, $pickerSelected, true))
                         @php($viewing = ($pickerDetailUlid ?? null) === $m->ulid)
-                        {{-- As the tile: the row's name part is the button; the manage-mode check and ⓘ sit beside it. --}}
                         <div wire:key="mp-row-{{ $m->id }}"
-                                @class(['flex items-center gap-3 rounded-[9px] px-2.5 py-2 text-left', 'bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]' => $selected, 'bg-primary/5 shadow-[inset_2px_0_0_var(--color-primary)]' => $viewing && ! $selected, 'hover:bg-surface-hover' => ! $selected && ! $viewing, 'pointer-events-none opacity-60' => $picked])>
+                                role="option" aria-selected="{{ $selected ? 'true' : 'false' }}" aria-label="{{ $m->original_filename }}" data-mpid="{{ $m->ulid }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                @if ($picked) aria-disabled="true" @else wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}" @endif
+                                @class(['flex cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-2 text-left', 'bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]' => $selected, 'bg-primary/5 shadow-[inset_2px_0_0_var(--color-primary)]' => $viewing && ! $selected, 'hover:bg-surface-hover' => ! $selected && ! $viewing, 'pointer-events-none opacity-60' => $picked])>
                             @php($rowCheckClass = 'flex size-[22px] shrink-0 items-center justify-center rounded-md border-[1.5px] '.($selected || $picked ? 'border-admin-primary bg-admin-primary text-white' : 'border-placeholder bg-surface text-transparent'))
                             @if ($manage)
                                 <button type="button" wire:click.stop="togglePickerItem({{ $m->id }})" class="{{ $rowCheckClass }}">
                                     <x-bs-admin::icon name="ri-check" class="size-3" />
                                 </button>
                             @endif
-                            <button type="button" wire:click="{{ $manage ? "openPickerDetail('{$m->ulid}')" : "togglePickerItem({$m->id})" }}"
-                                    @unless ($manage) aria-pressed="{{ $selected ? 'true' : 'false' }}" @endunless @disabled($picked)
-                                    class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left">
                             @unless ($manage)
                                 <span class="{{ $rowCheckClass }}"><x-bs-admin::icon name="ri-check" class="size-3" /></span>
                             @endunless
@@ -326,17 +339,26 @@
                             <span class="w-[100px] text-[12.5px] text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
                             <span class="w-[70px] text-[12.5px] text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
                             <span class="w-[52px]"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-[10px] font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
-                            </button>
-                            @unless ($pickerTrash)
-                                <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" title="{{ __('media.picker_detail') }}"
-                                        class="hit-area flex size-control-row shrink-0 items-center justify-center rounded text-text-muted hover:text-primary-text">
-                                    <x-bs-admin::icon name="ri-information" class="size-4" />
-                                </button>
-                            @else
-                                <span class="w-control-row shrink-0"></span>
-                            @endunless
+                            {{-- the ⓘ's place (none in the Trash): the button itself is in the layer beside the listbox --}}
+                            <span class="size-control-row shrink-0"></span>
                         </div>
                     @endforeach
+                    </div>
+                        {{-- As the grid's: beside the listbox, one equal share per row. --}}
+                        @unless ($pickerTrash)
+                            <div class="pointer-events-none absolute inset-0 flex flex-col gap-0.5">
+                                @foreach ($mp['page'] as $m)
+                                    <div wire:key="mp-info-{{ $m->id }}" @class(['flex flex-1 items-center justify-end px-2.5', 'opacity-60' => in_array($m->id, $pickedIds ?? [], true)])>
+                                        <button type="button" wire:click.stop="openPickerDetail('{{ $m->ulid }}')" data-mp-of="{{ $m->ulid }}" title="{{ __('media.picker_detail') }}" tabindex="{{ $loop->first ? '0' : '-1' }}"
+                                                aria-label="{{ __('media.picker_detail') }}"
+                                                class="hit-area pointer-events-auto flex size-control-row shrink-0 items-center justify-center rounded text-text-muted hover:text-primary-text">
+                                            <x-bs-admin::icon name="ri-information" class="size-4" />
+                                        </button>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endunless
+                    </div>
                 </div>
             @endif
         </div>
@@ -345,12 +367,12 @@
         @if ($mp['page']->lastPage() > 1)
             <div class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2">
                 <span class="text-xs text-body-muted">{{ __('media.picker_page_of', ['page' => $mp['page']->currentPage(), 'pages' => $mp['page']->lastPage()]) }}</span>
-                <button type="button" wire:click="pickerPrev" @disabled($mp['page']->onFirstPage()) title="{{ __('media.picker_prev') }}"
-                        class="pager-link border border-border-strong text-text-muted disabled:opacity-40">
+                <button type="button" wire:click="pickerPrev" aria-disabled="{{ $mp['page']->onFirstPage() ? 'true' : 'false' }}" title="{{ __('media.picker_prev') }}"
+                        class="pager-link border border-border-strong text-text-muted aria-disabled:opacity-40">
                     <x-bs-admin::icon name="chevron-left" class="size-3.5" />
                 </button>
-                <button type="button" wire:click="pickerNext" @disabled(! $mp['page']->hasMorePages()) title="{{ __('media.picker_next') }}"
-                        class="pager-link border border-border-strong text-text-muted disabled:opacity-40">
+                <button type="button" wire:click="pickerNext" aria-disabled="{{ $mp['page']->hasMorePages() ? 'false' : 'true' }}" title="{{ __('media.picker_next') }}"
+                        class="pager-link border border-border-strong text-text-muted aria-disabled:opacity-40">
                     <x-bs-admin::icon name="chevron-right" class="size-3.5" />
                 </button>
             </div>

@@ -135,6 +135,10 @@ final class Library extends Component
 
     public bool $askTrashOpen = false;
 
+    /** How many places of the website stop showing a picture when the files that will really move go. */
+    #[Locked]
+    public int $trashPlaces = 0;
+
     /** How many chosen files stay out of that Trash move (someone else's, in use, or a brand image): the question's wording. */
     #[Locked]
     public int $trashKept = 0;
@@ -935,7 +939,11 @@ final class Library extends Component
 
         // only what this person may send: someone else's file (or one in use, for «own») stays
         // only the ones still out of the Trash go (and count): one by one, through TrashMedia
-        $rows = app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get());
+        $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get();
+        // counted before the move, over the files that do move
+        $counts = app(MediaUsageLocator::class)->countsFor($going);
+        $rows = app(TrashMedia::class)->trash($going);
+        $places = (int) array_sum(array_intersect_key($counts, $rows->keyBy('id')->all()));
         // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen
         if ($this->single) {
             $this->closeDetail();
@@ -947,7 +955,10 @@ final class Library extends Component
         $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->trashGoUsed = false;
-        $this->say(__('media.lib.trashed', ['n' => $rows->count()]));
+        $this->trashPlaces = 0;
+        $this->say($places > 0
+            ? trans_choice('media.lib.trashed_places', $places, ['n' => $rows->count(), 'places' => $places])
+            : __('media.lib.trashed', ['n' => $rows->count()]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
     }
 
@@ -959,6 +970,7 @@ final class Library extends Component
         $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->trashGoUsed = false;
+        $this->trashPlaces = 0;
         $this->single = false;
     }
 
@@ -989,12 +1001,16 @@ final class Library extends Component
         $this->trashKept = $chosen - $mine;
         $this->trashKeptBrand = min($brand, $this->trashKept);
         $this->trashGo = $mine;
+        $this->trashPlaces = 0;
         if ($this->trashKept > 0) {
             // with «any» a file that goes may be in use elsewhere (with «own» it never is): the question warns
             if (MediaDeleteRights::any()) {
                 $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()));
                 app(MediaUsageLocator::class)->constrain($going, true);
                 $this->trashGoUsed = $going->exists();
+                if ($this->trashGoUsed) {
+                    $this->trashPlaces = $this->placesOfTargets();
+                }
             }
             $this->askTrashOpen = true;
 
@@ -1003,11 +1019,20 @@ final class Library extends Component
         $used = Media::query()->whereIn('ulid', $this->targets());
         app(MediaUsageLocator::class)->constrain($used, true);
         if ($used->exists()) {
+            $this->trashPlaces = $this->placesOfTargets();
             $this->askTrashOpen = true;
 
             return;
         }
         $this->confirmTrash();
+    }
+
+    /** Places of the website that use the files which would move now, counted in one statement for all of them. */
+    private function placesOfTargets(): int
+    {
+        $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get(['id']);
+
+        return (int) array_sum(app(MediaUsageLocator::class)->countsFor($going));
     }
 
     /** "Hoàn tác" on the toast after a move to Trash. */

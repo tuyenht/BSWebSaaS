@@ -6,6 +6,7 @@ namespace App\Modules\Media\Support;
 
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ContentBytes;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -82,7 +83,7 @@ final readonly class MediaStorage
             return;
         }
         if (! $this->counters->tryAdd(self::BYTES, $size, $this->room())) {
-            throw new MediaRejectedException('storage_full');
+            throw $this->refusal($size);
         }
     }
 
@@ -109,7 +110,7 @@ final readonly class MediaStorage
             return;
         }
         if (! $this->counters->tryAdd(self::BYTES, $more, $this->room())) {
-            throw new MediaRejectedException('storage_full');
+            throw $this->refusal($new);
         }
     }
 
@@ -125,6 +126,19 @@ final readonly class MediaStorage
         $usage = $this->usage();
 
         return $usage['limit'] >= $usage['used'] + $bytes;
+    }
+
+    /**
+     * The refusal of a file of $size bytes for want of room (storage_full): while the website still
+     * has some space, its sentence names the file's size and the space left; with none left it says
+     * the storage is used up.
+     */
+    public function refusal(int $size): MediaRejectedException
+    {
+        $usage = $this->usage();
+        $left = $usage['limit'] - $usage['used'];
+
+        return new MediaRejectedException('storage_full', $left > 0 ? ['size' => Bytes::size($size), 'left' => Bytes::size($left)] : []);
     }
 
     /** $bytes went into the Trash. */

@@ -14,6 +14,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -391,4 +392,32 @@ it('says how many files the library’s purge really deleted', function (): void
     });
 
     expect($done)->toBe(['files' => 1, 'bytes' => $b->size]);
+});
+
+it('refuses every road with the size and the room left, and as used up only when nothing is left', function (): void {
+    config(['media.storage_enforce' => true]);
+    mscLimitMb(1, 1); // 1 MB
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - 50));
+    $bytes = mscPng(str_repeat('g', 3000));
+    $said = fn (Closure $road): string => (function () use ($road): string {
+        try {
+            $road();
+        } catch (MediaRejectedException $e) {
+            expect($e->reason)->toBe('storage_full');
+
+            return $e->userMessage();
+        } finally {
+            mscLook();
+        }
+
+        return 'accepted';
+    })();
+    $expected = fn (int $size): string => __('media.err_quota_left', ['size' => Bytes::size($size), 'left' => Bytes::size(50)]);
+
+    expect($said(fn () => app(Tenancy::class)->enter(1, fn () => app(PresignMediaUpload::class)->handle('a.png', 'image/png', 5000, 'a'))))->toBe($expected(5000))
+        ->and($said(fn () => mscRegister(1, '_incoming/x/01g.png', $bytes)))->toBe($expected(strlen($bytes)))
+        ->and($said(fn () => mscUpload(1, 'h.png', $bytes)))->toBe($expected(strlen($bytes)));
+
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 50));
+    expect($said(fn () => app(Tenancy::class)->enter(1, fn () => app(PresignMediaUpload::class)->handle('a.png', 'image/png', 5000, 'a'))))->toBe(__('media.err_storage_full'));
 });
