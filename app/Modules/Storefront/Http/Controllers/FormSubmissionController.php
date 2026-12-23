@@ -50,7 +50,8 @@ use Throwable;
  * (a page under the same registrable domain, e.g. another website on the same platform base) passes
  * only with an `Origin` that is one of this website's own hosts; with no or an opaque `Origin` it
  * refuses, as the form itself always posts same-origin. The refusal gives the form back on this
- * website with what was typed and one plain sentence, never filed silently.
+ * website with one plain sentence, never filed silently. What was typed comes back with every refusal,
+ * within the bounds of StoreLeadRequest.
  */
 final readonly class FormSubmissionController
 {
@@ -154,7 +155,7 @@ final readonly class FormSubmissionController
         return $missed > 0 ? $back->with('form_files_missed', $missed) : $back;
     }
 
-    /** Back to the form, keeping what was typed, with the wait the bound $throttle has left. */
+    /** Back to the form, with what StoreLeadRequest keeps of the answers and the wait the bound $throttle has left. */
     private function rateLimited(string $throttle): RedirectResponse
     {
         return back()->withInput()->withErrors([
