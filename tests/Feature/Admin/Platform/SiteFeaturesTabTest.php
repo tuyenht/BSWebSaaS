@@ -246,11 +246,16 @@ it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', f
     // another member gives the website a new value meanwhile: «Tắt», the same as its plan
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
 
+    $before = $tab->get('toastSeq');
     // said as an error, without «Hoàn tác», until it is closed; the row shows the value that holds
     $tab->call('undoClear')->assertSet('undo', null)
         ->assertSet('toast', __('admin.psites.feat_undo_changed'))->assertSet('toastTone', 'error')
         ->assertSeeHtml('data-tone="error"')->assertDontSeeHtml('data-toast-undo')->assertDontSeeHtml('this.arm(')
         ->assertSee(__('admin.psites.feat_src_own'));
+    // the focus goes to the row's «Sửa», and the message before it, hiding late, leaves this one
+    expect(json_encode($tab->effects['xjs'] ?? [], JSON_UNESCAPED_SLASHES))->toContain('data-sf-edit=')->toContain('rbac.custom_roles');
+    $tab->call('dismissToast', $before)->assertSet('toast', __('admin.psites.feat_undo_changed'))
+        ->call('dismissToast', $tab->get('toastSeq'))->assertSet('toast', '');
     expect(sftState('rbac.custom_roles'))->toBe([false, false])
         ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
 });
