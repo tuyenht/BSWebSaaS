@@ -265,8 +265,9 @@ oneoff_slider_buttons() {
 release_guard() { # a line in the plan; then, before every step, the mark step 4 reads and a reminder once the slider one-off began to write
     if [ "$MODE" = plan ]; then note "!! Từ lúc bước 7 chạy slider_buttons: KHÔNG dùng \"rollback\" của bản này nữa, dù dòng cuối kế hoạch có nhắc; có lỗi thì sửa bằng bản mới"; return 0; fi
     # Step 5 puts the new code on disk: from there a worker that restarts and the scheduler run it, before step 7
-    # reloads. The engine's own t7 comes later, and a rollback that stops in its build never writes it.
-    [ "$CUR" -lt 5 ] || date '+%F %T' > "$STATE/new-code"
+    # reloads. The engine's own t7 comes later, and a rollback that stops in its build never writes it. Without s4-ok
+    # step 5 stops before it touches the code, so nothing is marked; the first time stays.
+    [ "$CUR" -lt 5 ] || [ ! -s "$STATE/s4-ok" ] || [ -s "$STATE/new-code" ] || date '+%F %T' > "$STATE/new-code"
     [ -s "$STATE/slider-moved" ] || return 0
     printf 'LƯU Ý %s\n' "$REL_FORWARD"
 }
@@ -290,7 +291,7 @@ release_check() { rel_absent; }   # step 3, after the dump, before migrate
 
 release_schema() { # step 4, right after the migrations (old code serving)
     rel_facts
-    # after a rollback this step meets rows the new code wrote: they stay, and the old code does not read them
+    # after a rollback this step meets rows the new code wrote: they stay, and the old code does not read the new tables and columns
     if [ -s "$STATE/new-code" ]; then note "bỏ qua kiểm «code cũ không ghi»: code mới đã lên đĩa lúc $(cat "$STATE/new-code")"
     else rel_is "dòng nào trong bảng mới, liên hệ bị giữ lại, thông báo cookie ghi tên người đăng (code cũ không ghi)" "$REL_ROWS_SQL" "0"; fi
 }
@@ -360,8 +361,10 @@ release_smoke() {
     note "bản đồ chờ khách bấm trên /lien-he (chỉ báo): $({ grep -oF 'data-sf-map ' <<<"$s" || true; } | grep -c . || true)"
 
     out=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
+    # only what a wrong schema, right or value gives (42xxx, 0A000, 23502, 23514): a lead insert names is_held whatever
+    # makes it fail, a visitor's bad bytes or a connection cut by the PgBouncer restart included
     RESUME=7   # a line already logged stays counted at 8: step 7 reads the log from its own moment
-    expect "lỗi SQL về bảng, cột mới trong nhật ký app từ lúc nạp lại" "$(grep -acE 'SQLSTATE.*(live_site_count|is_held|published_by|lead_spam_seen|consent_choice_daily|import_runs|import_items)' <<<"$out" || true)" "0"
+    expect "lỗi SQL về bảng, cột mới trong nhật ký app từ lúc nạp lại" "$(grep -acE 'SQLSTATE\[(42[0-9A-Z]{3}|0A000|23502|23514)\].*(live_site_count|is_held|published_by|lead_spam_seen|consent_choice_daily|import_runs|import_items)' <<<"$out" || true)" "0"
     RESUME=
     note "chưa kiểm (cần phiên quản trị hay trình duyệt): nút riêng từng ảnh trong trình dựng, sửa lời thông báo cookie, «Bị giữ lại», «Chụp ảnh», bản đồ khi bấm, gợi ý tiêu đề Google"
     echo "     $REL_FORWARD"
