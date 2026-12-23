@@ -20,9 +20,11 @@ use App\Modules\Storefront\Tracking\Consent\ConsentChoiceTally;
 use App\Modules\Storefront\Tracking\Consent\ConsentNoticeConflict;
 use App\Modules\Storefront\Tracking\Consent\ConsentNoticeDraft;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
+use App\Modules\Storefront\Tracking\Consent\ConsentPreviewHome;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -100,6 +102,18 @@ final class ConsentNoticeSettings extends Component
     #[Locked]
     public string $done = '';
 
+    /** @var array{version: string, time: string, author: string}|null the publish «Tải lại bản mới nhất» loaded, while a field is compared with it */
+    #[Locked]
+    public ?array $loaded = null;
+
+    /** @var array<string, array<string, array{version: string, author: string, words: string}>> by language then part: the published words of a field both the member and a colleague changed, until published */
+    #[Locked]
+    public array $compare = [];
+
+    /** The language a translation found switched off since the screen opened. */
+    #[Locked]
+    public string $switchedOff = '';
+
     /** The plain-language line of a publish the website refused for another reason than a conflict. */
     #[Locked]
     public string $failed = '';
@@ -147,6 +161,7 @@ final class ConsentNoticeSettings extends Component
         if (in_array($locale, $this->langs, true)) {
             $this->tab = $locale;
             $this->aiNote = '';
+            $this->switchedOff = '';
         }
     }
 
@@ -298,19 +313,30 @@ final class ConsentNoticeSettings extends Component
             return;
         }
         $this->standOn($this->readNewest());
-        $this->done = Cast::string(__('admin.int.cn.published', ['n' => $version]));
+        $this->compare = [];
+        $this->loaded = null;
+        $changed = array_keys($byLocale);
+        $kept = array_values(array_diff($this->enabledLangs(), $changed));
+        $this->done = Cast::string($kept === []
+            ? __('admin.int.cn.published', ['n' => $version])
+            : __('admin.int.cn.published_some', ['n' => $version, 'changed' => $this->names($changed)]));
     }
 
     /**
      * «Tải lại bản mới nhất»: the newest words and number under the typed ones. A part the member changed
      * keeps the words typed, now over the newest published ones (the member was told about the colleague's
-     * publish); every other part takes the newest words. The newest version is named: it may be newer than
-     * the one the conflict named.
+     * publish); every other part takes the newest words. A part both changed is shown beside the words
+     * published for it (compare()). The newest version is named: it may be newer than the one the conflict
+     * named.
      */
     #[Authorize('settings.manage')]
     public function reloadLatest(): void
     {
         $newest = $this->readNewest();
+        $clashes = [];
+        foreach ($this->langs as $locale) {
+            $clashes[$locale] = ConsentNoticeWords::rebase($locale, $this->text[$locale] ?? [], $this->base[$locale] ?? [], $newest[$locale])['clash'];
+        }
         $this->standOn($newest);
         $this->base = $newest;
         $this->conflict = null;
@@ -325,8 +351,12 @@ final class ConsentNoticeSettings extends Component
             $this->keepDraft($locale);
         }
         $this->recount();
-        $last = app(ConsentNotices::class)->versions(1)[0] ?? null;
-        $this->done = $last === null ? '' : $this->versionLine($last['version'], $this->stamp($last['published_at']), $last['author'] ?? '');
+        $versions = app(ConsentNotices::class)->versions(self::VERSIONS);
+        $this->compare($clashes, $newest, $versions);
+        $last = $versions[0] ?? null;
+        $this->loaded = $last === null || $this->compare === [] ? null
+            : ['version' => $last['version'], 'time' => $this->clock($last['published_at']), 'author' => $last['author'] ?? ''];
+        $this->done = $last === null || $this->compare !== [] ? '' : $this->versionLine($last['version'], $this->stamp($last['published_at']), $last['author'] ?? '');
     }
 
     /** «Bỏ thay đổi» of the leave dialog: the newest published words back, the drafts dropped. */
@@ -341,13 +371,16 @@ final class ConsentNoticeSettings extends Component
         $this->conflict = null;
         $this->invalid = 0;
         $this->failed = '';
+        $this->compare = [];
+        $this->loaded = null;
     }
 
     /**
      * «Dịch từ <ngôn ngữ mặc định> (AI)» on another language's tab: the default language's own words
      * (never the platform's), for that language's blank fields only (ConsentNoticeAiRun). Refused, nothing
      * sent or charged, while a field to send is over its length, or when the language was switched off
-     * since the screen opened (its words could be neither kept nor published). A field that holds the
+     * since the screen opened (its words could be neither kept nor published; the screen then asks for a
+     * reload, so the drafts are kept again). A field that holds the
      * platform's own words is not blank here: it would be sent and charged again on every press. After a
      * publish or a reload it is blank again (the website has no words of its own there), so a press then
      * sends it once more. Nothing is published.
@@ -357,12 +390,14 @@ final class ConsentNoticeSettings extends Component
     {
         app(SupportSession::class)->forbid();
         $this->aiNote = '';
+        $this->switchedOff = '';
         $to = $this->tab;
         if ($to === $this->source || ! in_array($to, $this->langs, true)) {
             return;
         }
         if (! app(SiteLocale::class)->isEnabled($to)) {
-            $this->aiNote = Cast::string(__('admin.int.cn.ai_failed'));
+            $this->switchedOff = $to;
+            $this->keepDrafts();
 
             return;
         }
@@ -414,19 +449,128 @@ final class ConsentNoticeSettings extends Component
                 [app(CurrentSite::class)->id(), ConsentNotices::DEFAULT_PREFIX.'%'],
             )) - self::VERSIONS;
         }
+        $multi = count($this->langs) > 1;
+        $live = $this->enabledLangs();
+        // the version each enabled language is shown now; a language without one shows the platform's
+        $current = $versions === [] ? [] : $notices->currentMany($live);
         $rows = [];
         foreach ($versions as $v) {
-            $rows[] = ['version' => $v['version'], 'line' => $this->versionLine($v['version'], $this->stamp($v['published_at']), $v['author'] ?? '')];
+            $locales = $this->inOrder($v['locales']);
+            $used = array_values(array_filter($locales, fn (string $l): bool => isset($current[$l]) && $current[$l]->version === $v['version']));
+            $when = $this->stamp($v['published_at']);
+            $author = $v['author'] ?? '';
+            $rows[] = [
+                'version' => $v['version'],
+                'line' => $multi ? $this->languagesLine($v['version'], $locales, $when, $author) : $this->versionLine($v['version'], $when, $author),
+                ...$this->usage($used, ! $multi || count($used) === count($locales)),
+            ];
         }
+        $onPlatform = array_values(array_filter($live, fn (string $l): bool => ! isset($current[$l])));
+        $dirty = array_values(array_filter($this->langs, fn (string $l): bool => $this->changed($l)));
+        $kept = array_values(array_diff($live, $dirty));
+        $home = app(ConsentPreviewHome::class)->find($this->tab);
 
         return view('admin::livewire.consent-notice-settings', [
             'versions' => $rows,
             'older' => max(0, $older),
-            'dirty' => array_values(array_filter($this->langs, fn (string $l): bool => $this->changed($l))),
+            'platform' => $this->usage($onPlatform, ! $multi || count($onPlatform) === count($live)),
+            'dirty' => $dirty,
+            'confirmText' => Cast::string($multi && $dirty !== [] && $kept !== []
+                ? __('admin.int.cn.confirm_text_some', ['changed' => $this->names($dirty), 'kept' => $this->names($kept)])
+                : __('admin.int.cn.confirm_text')),
+            'previewLock' => $home === null ? 'home' : (Gate::allows('preview', $home) ? null : 'perm'),
             'pages' => $this->pages(),
             'ai' => $this->aiState(),
+            'aiOut' => ConsentNoticeAiRun::outMessage(),
             'sourceName' => Locales::label($this->source),
         ]);
+    }
+
+    /**
+     * A version's state from the languages it is still shown in: none, all of its own, or only some.
+     *
+     * @param  list<string>  $used
+     * @return array{state: 'used'|'part'|'replaced', label: string}
+     */
+    private function usage(array $used, bool $all): array
+    {
+        if ($used === []) {
+            return ['state' => 'replaced', 'label' => Cast::string(__('admin.int.cn.ver_replaced'))];
+        }
+
+        return $all
+            ? ['state' => 'used', 'label' => Cast::string(__('admin.int.cn.ver_in_use'))]
+            : ['state' => 'part', 'label' => Cast::string(__('admin.int.cn.ver_in_use_for', ['langs' => $this->names($used)]))];
+    }
+
+    /** @return list<string> the website's languages still switched on */
+    private function enabledLangs(): array
+    {
+        $locales = app(SiteLocale::class);
+
+        return array_values(array_filter($this->langs, fn (string $l): bool => $locales->isEnabled($l)));
+    }
+
+    /**
+     * $codes in the website's order of languages, any it no longer has last.
+     *
+     * @param  array<string>  $codes
+     * @return list<string>
+     */
+    private function inOrder(array $codes): array
+    {
+        return array_values([...array_intersect($this->langs, $codes), ...array_diff($codes, $this->langs)]);
+    }
+
+    /**
+     * «Tiếng Việt và English».
+     *
+     * @param  array<string>  $codes
+     */
+    private function names(array $codes): string
+    {
+        return collect($this->inOrder($codes))->map(Locales::label(...))->join(', ', ' '.Cast::string(__('admin.domains_and')).' ');
+    }
+
+    /**
+     * After a reload: each field both the member and a colleague changed keeps the published words of its
+     * language beside it, with their version and author, also across a later reload while the typed words
+     * still differ from them.
+     *
+     * @param  array<string, list<string>>  $clashes
+     * @param  array<string, array<string, string>>  $newest
+     * @param  list<array{version: string, locales: list<string>, published_at: CarbonImmutable, author: string|null}>  $versions
+     */
+    private function compare(array $clashes, array $newest, array $versions): void
+    {
+        $current = app(ConsentNotices::class)->currentMany($this->langs);
+        $authors = array_column($versions, 'author', 'version');
+        $compare = [];
+        foreach ($this->langs as $locale) {
+            $own = ConsentNoticeWords::own($locale, $this->text[$locale]);
+            $version = isset($current[$locale]) ? $current[$locale]->version : null;
+            foreach (array_keys(self::FIELDS) as $part) {
+                $held = isset($this->compare[$locale][$part]) && $own[$part] !== $newest[$locale][$part];
+                if ($version !== null && ($held || in_array($part, $clashes[$locale], true))) {
+                    $compare[$locale][$part] = ['version' => $version, 'author' => $authors[$version] ?? '', 'words' => $newest[$locale][$part]];
+                }
+            }
+        }
+        $this->compare = $compare;
+    }
+
+    /**
+     * «Bản 3 · Tiếng Việt, English · 12/12/2026 21:40 · Nguyễn Văn An».
+     *
+     * @param  list<string>  $locales
+     */
+    private function languagesLine(string $version, array $locales, string $when, string $author): string
+    {
+        $langs = implode(', ', array_map(Locales::label(...), $locales));
+
+        return Cast::string($author !== ''
+            ? __('admin.int.cn.ver_row_langs', ['n' => $version, 'langs' => $langs, 'when' => $when, 'author' => $author])
+            : __('admin.int.cn.ver_row_langs_anon', ['n' => $version, 'langs' => $langs, 'when' => $when]));
     }
 
     /** Whether the member's own words of $locale differ from the published ones they stand on. */

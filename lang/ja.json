@@ -11814,5 +11814,21 @@
     "admin.int.cn.reload": "再読み込み",
     "admin.int.cn.nothing": "公開する変更はまだありません。",
     "admin.int.cn.publish_failed": "今は公開できませんでした。Web サイトの言語が変わったか、同時に誰かが公開しました。10 分以内にページを再読み込みして(編集した文字は残ります)、もう一度公開してください。",
-    "admin.int.cn.ai_too_long": ":lang 版に長すぎる欄があります。翻訳の前に短くしてください。AI の語数は消費されていません。"
+    "admin.int.cn.ai_too_long": ":lang 版に長すぎる欄があります。翻訳の前に短くしてください。AI の語数は消費されていません。",
+    "admin.int.cn.loaded": ":name さんの第 :n 版(:time)を読み込みました。オレンジ枠の欄は双方が編集した欄です。欄にはあなたの文字が残り、第 :n 版の文字はすぐ下に表示されます。選んだら第 :next 版を公開してください。",
+    "admin.int.cn.loaded_anon": "他の人の第 :n 版(:time)を読み込みました。オレンジ枠の欄は双方が編集した欄です。欄にはあなたの文字が残り、第 :n 版の文字はすぐ下に表示されます。選んだら第 :next 版を公開してください。",
+    "admin.int.cn.cmp_head": "使用中の第 :n 版(:name):",
+    "admin.int.cn.cmp_head_anon": "使用中の第 :n 版(他の人):",
+    "admin.int.cn.cmp_blank": "第 :n 版はこの欄が空です。バーにはプラットフォームの既定の文が使われます。",
+    "admin.int.cn.confirm_text_some": ":changed で閲覧する訪問者には、次回の訪問時に Cookie について再度確認します。:kept で閲覧する訪問者の選択はそのままです。元に戻せません。使用中の版は証拠として保存されます。",
+    "admin.int.cn.published_some": ":changed の第 :n 版を公開しました。:changed で閲覧する訪問者には次回の訪問から再度確認します。",
+    "admin.int.cn.note_multi": "新しい版を公開すると、編集した言語で閲覧する訪問者に再度確認します。旧版は訪問者が何に同意したかの証拠として保存されます。何も変更していないサイトはプラットフォームの既定の文を使います。",
+    "admin.int.cn.ver_row_langs": "第 :n 版 · :langs · :when · :author",
+    "admin.int.cn.ver_row_langs_anon": "第 :n 版 · :langs · :when",
+    "admin.int.cn.ver_in_use_for": ":langs で使用中",
+    "admin.int.cn.ai_out_ask": "今月の AI 語数を使い切りました。手入力は引き続きできます。AI 翻訳を続けるには、サイトの支払い担当者に AI 語数の追加購入を依頼してください。",
+    "admin.int.cn.ai_off_lang": "翻訳できませんでした:このサイトで :lang がオフになりました。AI の語数は消費されていません。サイトで :lang をオンに戻してから、このページを再読み込みして翻訳してください。",
+    "admin.int.cn.reload_page": "ページを再読み込み",
+    "admin.int.cn.preview_no_home": "プレビューできません:サイトに :lang のホームページがありません。ホームページの :lang 版を作成してからプレビューしてください。",
+    "admin.int.cn.preview_no_perm": "プレビューできません:プレビューはホームページを開きますが、あなたの権限グループではページの閲覧と編集ができません。メンバー管理者に権限の追加を依頼してください。文言の編集は通常どおり使えます。"
 }
