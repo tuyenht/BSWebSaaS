@@ -3,9 +3,11 @@
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -204,13 +206,18 @@ it('keeps the chunks already deleted when a later one fails, goes on with the ne
     $admin = DB::connection('pgsql_admin');
     foreach ([1 => 205, 2 => 3] as $site => $count) {
         $admin->table('entries')->insert(array_map(fn (int $i): array => [
-            'ulid' => (string) Str::ulid(), 'site_id' => $site, 'type' => 'post', 'status' => 'draft', 'meta' => '{}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old,
+            'ulid' => (string) Str::ulid(), 'site_id' => $site, 'type' => 'post', 'status' => 'draft', 'meta' => '{"card": "Thẻ"}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old,
         ], range(1, $count)));
     }
     $last = (int) $admin->table('entries')->where('site_id', 1)->max('id');
     Entry::deleting(function (Entry $entry) use (&$last): void {
         throw_if($entry->id === $last, RuntimeException::class, 'the last post of the first website cannot go');
     });
+
+    $this->artisan('counters:reconcile')->assertSuccessful();   // the rows above were written past the models
+    $stored = fn (int $site): int => app(Tenancy::class)->enter($site, fn (): int => app(SiteCounters::class)->read([EntryBytes::METRIC])['values'][EntryBytes::METRIC]);
+    $each = strlen('{"card": "Thẻ"}');
+    expect([$stored(1), $stored(2)])->toBe([205 * $each, 3 * $each]);
 
     $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 203 post(s)')->assertFailed();
 
@@ -219,7 +226,8 @@ it('keeps the chunks already deleted when a later one fails, goes on with the ne
     expect($admin->table('entries')->where('site_id', 1)->count())->toBe(5)
         ->and($admin->table('entries')->where('site_id', 2)->count())->toBe(0)
         ->and($audited(1))->toBe([200])
-        ->and($audited(2))->toBe([3]);
+        ->and($audited(2))->toBe([3])
+        ->and([$stored(1), $stored(2)])->toBe([5 * $each, 0]);   // the failed chunk took nothing off, here or on the next website
 
     $last = 0;
     $this->artisan('entries:purge-trash')->expectsOutputToContain('Purged 5 post(s)')->assertSuccessful();
