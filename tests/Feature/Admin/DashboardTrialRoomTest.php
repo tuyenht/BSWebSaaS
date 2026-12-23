@@ -300,7 +300,8 @@ it('says nothing of an upgrade to whoever runs the settings when none can be ask
     dtrRows(Entry::class, 8);
     $owner = dtrMember(['settings.manage', 'entries.view']);
     app(UpgradeInvitation::class)->set($invites);
-    config(['support.mailbox' => $mailbox]);
+    // a blank mailbox falls back to the platform's sender address
+    config(['support.mailbox' => $mailbox, 'mail.from.address' => '']);
 
     expect(dtrCard($owner))->toContain(__('dash.tr_text_near_own'))->not->toContain('data-plan-lock-cta');
 
