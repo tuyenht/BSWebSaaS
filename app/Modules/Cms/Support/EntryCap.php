@@ -28,7 +28,7 @@ final readonly class EntryCap
      */
     public function refusal(int $planned = 0): ?string
     {
-        $room = $this->trial->hasRoom(TrialRules::ENTRIES, $this->held(...));
+        $room = $this->trial->hasRoom(TrialRules::ENTRIES, fn (int $cap): int => $planned + $this->held($cap));
 
         return $room ? null : Cast::string(__('entries.err_cap_full', ['max' => $this->trial->entriesMax()]));
     }
