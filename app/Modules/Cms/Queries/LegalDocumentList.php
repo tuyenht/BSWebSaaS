@@ -151,7 +151,8 @@ final readonly class LegalDocumentList
      * order (the filter's and the form's suggestions), at most $limit of them. Saves keep one spelling
      * per issuer; should two ever be stored, the one of a draft with no day issued is offered, else of
      * the document issued last.
-     * A draft with no issuer yet offers none.
+     * A draft with no issuer yet offers none. They are the whole website's, for the form: one used only by
+     * posts in the Trash or moved out of the section is offered too, and filters the list to nothing.
      *
      * @return list<string>
      */

@@ -183,7 +183,7 @@ it('serves the list and its issuer filter from their indexes for app_user under 
     });
 });
 
-it('pages on along the index, from a dated document and from a draft with no day issued, for app_user under RLS on a filled table', function (string $where): void {
+it('pages on along the index, from a dated document and from a draft with no day issued, for app_user under RLS on a filled table', function (string $where, string $start): void {
     $db = DB::connection('pgsql_admin');
     $db->statement("insert into entries (site_id, ulid, type, status, meta, created_at, updated_at)
         select 1, lpad(g::text, 26, '0'), 'post', 'draft', '{}', now(), now() from generate_series(1, 3000) g");
@@ -198,7 +198,7 @@ it('pages on along the index, from a dated document and from a draft with no day
         $db->statement("analyze {$table}");
     }
 
-    app(Tenancy::class)->enter(1, function () use ($where): void {
+    app(Tenancy::class)->enter(1, function () use ($where, $start): void {
         $list = app(LegalDocumentList::class);
         $from = LegalDocumentDetail::query()->whereRaw($where)->orderBy('entry_id')->offset(100)->firstOrFail()->entry_id;
         $after = Entry::query()->whereKey($from)->valueOrFail('ulid');
@@ -210,9 +210,9 @@ it('pages on along the index, from a dated document and from a draft with no day
         $plan = implode("\n", array_map(fn ($r): string => (string) ((array) $r)['QUERY PLAN'], DB::select('explain '.$query['query'], $query['bindings'])));
 
         expect($page['rows'])->toHaveCount(20)
-            ->and($plan)->toContain('legal_document_details_site_issued_idx')->toMatch('/Index Cond: .*site_id = /')->not->toContain('Sort');
+            ->and($plan)->toContain('legal_document_details_site_issued_idx')->toMatch("/Index Cond: .*site_id = .*{$start}/")->not->toContain('Sort');
     });
 })->with([
-    'a dated document' => "issued_on < '2025-01-01'",
-    'a draft with no day' => 'issued_on is null',
+    'a dated document' => ["issued_on < '2025-01-01'", 'issued_on <= '],
+    'a draft with no day' => ['issued_on is null', 'issued_on IS NULL'],
 ]);
