@@ -16,6 +16,7 @@ use App\Modules\Import\Enums\ImportChannel;
 use App\Modules\Import\Enums\ImportedKind;
 use App\Modules\Import\Enums\ImportSource;
 use App\Modules\Import\Exceptions\ImportFault;
+use App\Modules\Import\Exceptions\ImportTeamMismatch;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -518,6 +519,30 @@ describe('two websites and two imports', function (): void {
             ->and(iedRows('entries'))->toHaveCount(1)
             ->and(iedRows('import_items'))->toHaveCount(1);
     });
+});
+
+it('reads the website\'s languages again for each item', function (): void {
+    $writer = iedMember();
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    // switched off by someone else while the first item is written
+    iedWhenWritten('About', static fn () => DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]));
+
+    $report = iedImport([iedPage('en/about', 'About', locale: 'en'), iedPage('en/contact', 'Contact', locale: 'en')], $writer);
+
+    expect(array_column(iedSaid($report), 0))->toBe(['created', 'failed'])
+        ->and(iedRows('entries'))->toHaveCount(1);
+});
+
+it('writes nothing while the rights would be read for another website', function (): void {
+    $elsewhere = iedMember(site: 2);
+    app(TeamContext::class)->force(2);
+    try {
+        expect(fn () => iedImport([iedPage('a')], $elsewhere))->toThrow(ImportTeamMismatch::class);
+    } finally {
+        app(TeamContext::class)->forget();
+    }
+
+    expect(iedRows('import_runs'))->toBe([])->and(iedRows('entries'))->toBe([]);
 });
 
 it('asks the database a fixed number of things per item', function (): void {

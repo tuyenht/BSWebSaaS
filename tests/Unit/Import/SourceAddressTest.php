@@ -65,3 +65,10 @@ it('reads a host name in one form', function (): void {
         ->and(SourceAddress::host('old.example/a'))->toBeNull()
         ->and(SourceAddress::host(''))->toBeNull();
 });
+
+it('says whether an address has a query that counts', function (string $url, bool $has): void {
+    expect(SourceAddress::of($url)?->hasQuery)->toBe($has);
+})->with([
+    ['https://old.example/?p=12', true], ['https://old.example/a?utm_source=x&id=3', true], ['https://old.example/a', false],
+    ['https://old.example/a?', false], ['https://old.example/a?utm_source=x&fbclid=y#b', false],
+]);

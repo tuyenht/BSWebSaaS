@@ -14,7 +14,7 @@ use Normalizer;
  * The same page: with http or https, with or without «www.», the host in any case (and in letters or in
  * its xn-- form), with or without a trailing slash, an anchor or a tracking parameter, and with its
  * letters typed («giới-thiệu», «会社») or percent-encoded. Every other parameter counts: `?p=12` and
- * `?p=13` are two pages. Only text is compared: no address is ever opened.
+ * `?p=13` are two pages, and `hasQuery` says there is one. Only text is compared: no address is ever opened.
  */
 final readonly class SourceAddress
 {
@@ -26,6 +26,7 @@ final readonly class SourceAddress
     private function __construct(
         public string $url,
         public string $key,
+        public bool $hasQuery,
     ) {}
 
     /** Null when it is not a full http or https address with a host (or is too long, or not readable text). */
@@ -56,7 +57,7 @@ final readonly class SourceAddress
             }
         }
 
-        return new self($url, hash('sha256', $host.$port.$path.($query === [] ? '' : '?'.implode('&', $query))));
+        return new self($url, hash('sha256', $host.$port.$path.($query === [] ? '' : '?'.implode('&', $query))), $query !== []);
     }
 
     /** A host name in lower case, without «www.»; null when it is not one. */

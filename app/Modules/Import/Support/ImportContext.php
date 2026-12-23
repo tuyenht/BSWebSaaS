@@ -7,9 +7,11 @@ namespace App\Modules\Import\Support;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Exceptions\ImportFault;
+use App\Modules\Import\Exceptions\ImportTeamMismatch;
 use App\Modules\Import\Exceptions\TrialFinished;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
@@ -19,14 +21,16 @@ use Illuminate\Contracts\Database\LostConnectionDetector;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use RuntimeException;
+use Spatie\Permission\PermissionRegistrar;
 use Throwable;
 
 /**
  * How an import goes into the website it writes to: one short transaction in the website's context per
  * step (Tenancy::enter), never one around a batch. Each step finds the website open now (a paused,
- * closed or archived one is SiteNotActive) and reads the member's rights again: what this process
- * remembers of platform roles and category limits is dropped first. A trial's step runs the same work
- * and is rolled back. Holds no state.
+ * closed or archived one is SiteNotActive) and reads the member's rights and the website's languages
+ * again: what this process remembers of platform roles, category limits and languages is dropped first.
+ * The rights are read in this website's permission team only. A trial's step runs the same work and is
+ * rolled back. Holds no state.
  */
 final readonly class ImportContext
 {
@@ -36,6 +40,7 @@ final readonly class ImportContext
         private Entitlement $entitlement,
         private PlatformAccess $platform,
         private CategoryScopes $scopes,
+        private SiteLocale $locales,
         private LostConnectionDetector $lost,
     ) {}
 
@@ -47,6 +52,7 @@ final readonly class ImportContext
      * @param  Closure(): TReturn  $work
      * @return TReturn
      *
+     * @throws ImportTeamMismatch
      * @throws SiteNotActive
      * @throws Throwable whatever $work throws
      */
@@ -55,12 +61,17 @@ final readonly class ImportContext
         /** @var ArrayObject<int, TReturn> $done */
         $done = new ArrayObject;
         try {
-            $this->write($siteId, function () use ($actor, $work, $keep, $done): void {
+            $this->write($siteId, function () use ($siteId, $actor, $work, $keep, $done): void {
+                $team = app(PermissionRegistrar::class)->getPermissionsTeamId();
+                if ($team !== $siteId) {
+                    throw new ImportTeamMismatch($siteId, $team);
+                }
                 if (! $this->entitlement->siteIsActive()) {
                     throw new SiteNotActive($this->entitlement->siteStatus() ?? 'unknown');
                 }
                 $this->platform->forgetMemo();
                 $this->scopes->forget();
+                $this->locales->forget();
                 $actor->unsetRelation('roles')->unsetRelation('permissions');
                 $done[0] = $work();
                 if (! $keep) {

@@ -35,6 +35,9 @@ use Throwable;
  * Every row is stamped with the current site as the Redirect model would (the site scope and RLS);
  * the transaction starts only when the database session's site is the current site, and every row
  * written is checked to belong to it: a row can never land in another site.
+ *
+ * Two lists for one website run one after the other (takeTurn), so the second is checked against all the
+ * first one wrote.
  */
 final readonly class RedirectImport
 {
@@ -153,6 +156,16 @@ final readonly class RedirectImport
     }
 
     /**
+     * Wait until no other list is being written to the current website, and hold its turn to the end of
+     * the transaction. run() takes it before it reads anything; a caller that locks rows of its own for
+     * the list takes it before them, so every list takes its locks in one order.
+     */
+    public function takeTurn(): void
+    {
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['redirects:'.$this->site->id()]);
+    }
+
+    /**
      * Check every row and write the good ones, in one transaction: committed when $write, rolled
      * back otherwise (the preview: what an import would do now, row by row). `errors` holds a sentence
      * for each refused row that names its line, `problems` the reasons alone, by line.
@@ -178,6 +191,7 @@ final readonly class RedirectImport
         $connection = DB::connection();
         $connection->beginTransaction();
         try {
+            $this->takeTurn();
             // the redirects the rows' checks follow, read in a few queries rather than per row and step
             $wanted = [];
             foreach ($rows as $row) {

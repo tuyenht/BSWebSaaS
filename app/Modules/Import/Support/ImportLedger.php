@@ -58,7 +58,7 @@ final readonly class ImportLedger
         $keys = array_map(static fn (array $item): string => self::bytes($item['address']->key), array_values($wanted));
         $found = ImportItem::query()->where('item_kind', $kind)->whereIn('locale', $locales)->whereIn('source_key', $keys)
             ->orderBy('locale')->orderBy('source_key')->lockForUpdate()
-            ->select(['id', 'ulid', 'locale', 'entry_id', 'last_run_id', 'status'])
+            ->select(['id', 'ulid', 'locale', 'source_url', 'entry_id', 'last_run_id', 'status'])
             ->selectRaw("encode(source_key, 'hex') as key_hex, encode(source_text_hash, 'hex') as text_hex")
             ->get();
         foreach ($found as $row) {
@@ -87,7 +87,7 @@ final readonly class ImportLedger
      * `created`, with the reason this import left it alone. `entryId` and `hash` are given only for an
      * item written now; what a row already holds is kept otherwise.
      *
-     * @param  list<array{id: int, status: 'created'|'failed', problem: string|null, entryId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows
+     * @param  list<array{id: int, status: 'created'|'skipped'|'failed', problem: string|null, entryId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows
      */
     public function settle(?int $runId, array $rows): void
     {

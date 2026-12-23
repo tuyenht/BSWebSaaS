@@ -9,7 +9,7 @@ enum ImportOutcome: string
 {
     case Created = 'created';
 
-    /** Imported before: nothing was written over what is here. */
+    /** Nothing written, and nothing to put right: imported before, or a redirect this website does not need. */
     case Skipped = 'skipped';
 
     case Failed = 'failed';

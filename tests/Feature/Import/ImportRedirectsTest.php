@@ -1,6 +1,12 @@
 <?php
 
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectImport;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Actions\ImportRedirects;
 use App\Modules\Import\Data\ImportBatch;
@@ -10,10 +16,14 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportChannel;
 use App\Modules\Import\Enums\ImportSource;
 use App\Modules\Import\Exceptions\ImportFault;
+use App\Modules\Import\Exceptions\ImportTeamMismatch;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -22,7 +32,8 @@ use Illuminate\Validation\ValidationException;
 /*
  * An old website's addresses added as redirects through the redirect file's own checks: only by a member
  * who may change the settings, each old address once per language, one that is here never changed, a
- * refused one kept with its reason, never to another website, and a trial that leaves nothing.
+ * refused one kept with its reason, never to another website nor for good to where no page is live, one
+ * list at a time, and a trial that leaves nothing.
  */
 
 beforeEach(function (): void {
@@ -32,6 +43,8 @@ beforeEach(function (): void {
     app(TeamContext::class)->forget();
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
     app()->setLocale('vi');
+    imrPage('/moi');
+    imrPage('/khac');
 });
 
 function imrMember(array $permissions = ['settings.manage'], int $site = 1): User
@@ -40,6 +53,18 @@ function imrMember(array $permissions = ['settings.manage'], int $site = 1): Use
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'imr-admin-'.$site, $permissions));
 
     return $user->fresh() ?? $user;
+}
+
+/** A page or post standing at $path on website $site, live unless $entry says otherwise. */
+function imrPage(string $path, int $site = 1, string $locale = 'vi', string $text = 'published', array $entry = []): Entry
+{
+    return app(Tenancy::class)->enter($site, function () use ($path, $locale, $text, $entry): Entry {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()->subDay(), ...$entry]);
+        $page->translations()->create(['locale' => $locale, 'title' => 'Trang '.$path, 'slug' => trim(str_replace('/', '-', $path), '-') ?: 'home', 'status' => $text]);
+        SiteRoute::query()->create(['locale' => $locale, 'path' => $path, 'entry_id' => $page->id]);
+
+        return $page;
+    });
 }
 
 /** @param  list<array{0: string, 1: string, 2: string, 3?: string}>  $rows */
@@ -87,6 +112,7 @@ it('adds the good addresses, says what is wrong with the others, and keeps both 
 
 it('skips what it added before, never changing it, and tries a refused one again', function (): void {
     $admin = imrMember();
+    imrPage('/dung');
     imrImport([['vi', '/a', '/moi'], ['vi', '/b', 'https://evil.example/x']], $admin);
 
     expect(imrSaid(imrImport([['vi', 'https://www.old.example/a/', '/moi'], ['vi', '/a', '/moi'], ['vi', '/b', '/dung']], $admin)))
@@ -98,7 +124,7 @@ it('skips what it added before, never changing it, and tries a refused one again
 
 it('tries the list out and leaves nothing', function (): void {
     $admin = imrMember();
-    $rows = [['vi', '/a', '/b'], ['vi', '/b', '/a'], ['vi', '/c', '']];
+    $rows = [['vi', '/a', '/b', '302'], ['vi', '/b', '/a', '302'], ['vi', '/c', '']];
 
     $trial = imrImport($rows, $admin, trial: true);
     $left = array_map(static fn (string $table): array => imrRows($table), ['redirects', 'import_items', 'import_runs', 'audit_logs']);
@@ -123,6 +149,7 @@ it('asks for the right to change the settings of this very website, an open one,
 });
 
 it('keeps the same old address apart on two websites', function (): void {
+    imrPage('/b-moi', 2);
     imrImport([['vi', '/a', '/b-moi']], imrMember(site: 2), site: 2);
 
     expect(imrSaid(imrImport([['vi', '/a', '/moi']], imrMember())))->toBe([['created', null]])
@@ -159,4 +186,159 @@ it('takes a full list with the same few reads as a short one', function (): void
 
     // one write per redirect; the addresses already here are looked up in blocks
     expect($long - $short)->toBeLessThanOrEqual(490 + 2);
+});
+
+it('refuses an old address told apart by what follows its «?», but not one that only carries a tracking mark', function (): void {
+    $admin = imrMember();
+    $rows = [['vi', '/?p=12', '/moi'], ['vi', 'https://a.test/?p=13&utm_source=zalo', '/khac'], ['vi', '/bai?utm_source=zalo#dau', '/moi']];
+
+    expect(imrSaid(imrImport($rows, $admin)))->toBe([['failed', __('import.address_query')], ['failed', __('import.address_query')], ['created', null]])
+        ->and(array_column(imrRows('redirects'), 'from_path'))->toBe(['/bai'])
+        ->and(array_column(imrRows('import_items'), 'status'))->toEqualCanonicalizing(['failed', 'failed', 'created']);
+});
+
+it('says a redirect it added is gone when it was deleted here, and does not add it again', function (): void {
+    $admin = imrMember();
+    imrImport([['vi', '/a', '/moi'], ['vi', 'a.test/b', '/moi'], ['vi', 'https://a.test/c/', '/moi'], ['vi', 'a.test/d', '/moi']], $admin);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(RedirectBook::class)->trash([Redirect::query()->where('from_path', '/a')->sole()->ulid]);
+        Redirect::query()->where('from_path', '/b')->sole()->forceDelete();
+    });
+
+    $rows = [['vi', '/a', '/moi'], ['vi', '/a', '/khac'], ['vi', 'https://a.test/b', '/khac'], ['vi', 'a.test/c', '/moi'], ['vi', 'https://www.a.test/d', '/khac']];
+    $said = [['skipped', __('import.redirect_deleted')], ['skipped', __('import.redirect_deleted')], ['skipped', __('import.redirect_deleted')],
+        ['skipped', __('import.already_here')], ['skipped', __('import.redirect_changed')]];
+    expect(imrSaid(imrImport($rows, $admin, trial: true)))->toBe($said)
+        ->and(imrSaid(imrImport($rows, $admin)))->toBe($said)
+        ->and(array_column(array_filter(imrRows('redirects'), static fn (object $r): bool => $r->deleted_at === null), 'from_path'))->toBe(['/c', '/d'])
+        ->and(collect(imrRows('import_items'))->pluck('problem', 'source_url')->all())->toMatchArray(['https://old.example/a' => __('import.redirect_deleted'), 'https://a.test/c/' => __('import.already_here')]);
+});
+
+it('adds a lasting redirect only to where a page is live, and one more try does once the page is', function (): void {
+    $admin = imrMember();
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    imrPage('/about', locale: 'en');
+    imrPage('/ha-xuong', entry: ['status' => 'archived']);
+    $draft = imrPage('/nhap', text: 'draft');
+    imrPage('/het-han', entry: ['expires_at' => now()->subMinute()]);
+    imrPage('/thung-rac', entry: ['deleted_at' => now()]);
+    imrPage('/chi-b', 2);
+    app(Tenancy::class)->enter(1, function (): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin', 'slug' => 'tin']);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/tin', 'taxonomy_id' => $category->id]);
+        foreach (['published', 'draft'] as $status) {
+            $product = Product::query()->create(['status' => $status, 'published_at' => now()]);
+            $product->translations()->create(['locale' => 'vi', 'name' => $status, 'slug' => $status]);
+            SiteRoute::query()->create(['locale' => 'vi', 'path' => '/hang/'.$status, 'product_id' => $product->id]);
+        }
+    });
+    $live = [['vi', '/1', '/tin?page=2'], ['vi', '/2', '/hang/published/'], ['vi', '/3', '/en/about'], ['en', '/4', '/en/about#x'], ['vi', '/5', '/tim-kiem'], ['vi', '/6', 'https://a.test/Moi']];
+    $dead = array_map(static fn (string $to): array => ['vi', '/cu'.str_replace('/', '-', $to), $to], ['/ha-xuong', '/nhap', '/het-han', '/thung-rac', '/chi-b', '/hang/draft', '/about', '/khong-co']);
+
+    expect(array_unique(imrSaid(imrImport($live, $admin)), SORT_REGULAR))->toBe([['created', null]])
+        ->and(array_unique(imrSaid(imrImport($dead, $admin)), SORT_REGULAR))->toBe([['failed', __('import.target_not_live')]])
+        ->and(imrRows('redirects'))->toHaveCount(count($live))
+        // a temporary one may wait for its page
+        ->and(imrSaid(imrImport([['vi', '/tam', '/khong-co', '302']], $admin)))->toBe([['created', null]]);
+
+    app(Tenancy::class)->enter(1, fn () => $draft->translations()->update(['status' => 'published']));
+    expect(imrSaid(imrImport([$dead[1]], $admin)))->toBe([['created', null]]);
+});
+
+it('leaves out an old address that is a live page here as not needed, until the page is not', function (): void {
+    $admin = imrMember();
+    $page = imrPage('/bang-gia');
+    $rows = [['vi', '/bang-gia/', '/moi'], ['vi', '/bang-gia', '/khac']];
+    $said = [['skipped', __('import.redirect_not_needed')], ['skipped', __('import.redirect_not_needed')]];
+
+    $trial = imrImport($rows, $admin, trial: true);
+    expect(imrSaid($trial))->toBe($said)
+        ->and($trial->items[0]->itemUlid)->toBeNull()
+        ->and(imrSaid(imrImport($rows, $admin)))->toBe($said)
+        ->and(array_column(imrRows('import_items'), 'status'))->toBe(['skipped'])
+        ->and(imrRows('redirects'))->toBe([]);
+
+    app(Tenancy::class)->enter(1, fn () => $page->update(['status' => 'archived']));
+    expect(imrSaid(imrImport([$rows[0]], $admin)))->toBe([['created', null]]);
+});
+
+it('reads the live pages, and the redirects still here, once for the whole list', function (): void {
+    $admin = imrMember();
+    $rows = array_map(static fn (int $n): array => ['vi', '/cu-'.$n, $n % 2 === 0 ? '/moi' : '/khong-co-'.$n], range(1, 200));
+    $reads = ['routes' => 0, 'redirects' => 0];
+    DB::listen(function (QueryExecuted $query) use (&$reads): void {
+        foreach (array_keys($reads) as $table) {
+            $reads[$table] += (int) str_contains($query->sql, 'from "'.$table.'"');
+        }
+    });
+
+    imrImport($rows, $admin);
+    $first = $reads;
+    $reads = ['routes' => 0, 'redirects' => 0];
+    imrImport(array_values(array_filter($rows, static fn (array $row): bool => $row[2] === '/moi')), $admin);
+
+    expect($first['routes'])->toBe(1)
+        ->and($reads)->toBe(['routes' => 0, 'redirects' => 1]);
+});
+
+it('takes no kind but 301, 302 or none, and neither keeps nor repeats another one', function (string $code): void {
+    $report = imrImport([['vi', '/a', '/moi', $code], ['vi', '/b', '/moi', '302']], imrMember());
+
+    expect(imrSaid($report))->toBe([['failed', __('import.redirect_kind')], ['created', null]])
+        ->and($report->items[0]->itemUlid)->toBeNull()
+        ->and(imrRows('import_items'))->toHaveCount(1);
+})->with(['another number' => ['307'], 'a space' => [' 301'], 'a long text' => [str_repeat('x', 5000)]]);
+
+it('writes nothing while the rights would be read for another website', function (): void {
+    $elsewhere = imrMember(site: 2);
+    app(TeamContext::class)->force(2);
+    try {
+        expect(fn () => imrImport([['vi', '/a', '/moi']], $elsewhere))->toThrow(ImportTeamMismatch::class);
+    } finally {
+        app(TeamContext::class)->forget();
+    }
+
+    expect(imrRows('import_runs'))->toBe([])->and(imrRows('redirects'))->toBe([]);
+});
+
+it('waits its turn behind another list for the same website, before it takes anything', function (): void {
+    Exceptions::fake();
+    $admin = imrMember();
+    $other = imrMember(site: 2);
+    imrPage('/moi', 2);
+    config(['database.connections.imr_rival' => config('database.connections.pgsql_admin')]);
+    $rival = DB::connection('imr_rival');
+    $rival->beginTransaction();
+    $rival->select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['redirects:1']);
+    $hurry = true;
+    Event::listen(TransactionBeginning::class, function (TransactionBeginning $e) use (&$hurry): void {
+        if ($hurry && $e->connectionName === 'pgsql') {
+            $e->connection->statement("set local lock_timeout = '300ms'");
+        }
+    });
+    $asked = [];
+    DB::listen(function (QueryExecuted $query) use (&$asked): void {
+        if ($query->connectionName === 'pgsql' && preg_match('/pg_advisory_xact_lock|(?:into|from) "(?:import_items|redirects|routes)"/', $query->sql, $m) === 1) {
+            $asked[] = $m[0];
+        }
+    });
+
+    try {
+        expect(imrSaid(imrImport([['vi', '/a', '/moi']], $admin)))->toBe([['failed', __('import.fault')]])
+            ->and($asked)->toBe([]);
+        Exceptions::assertReported(fn (ImportFault $e): bool => str_contains($e->getMessage(), '[55P03]'));
+        // the redirect file waits for the same turn, and another website's list does not
+        expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RedirectImport::class)->run([['line' => 1, 'cells' => ['vi', '/a', '/moi', '']]], ['a.test'], external: false, write: true)))
+            ->toThrow(QueryException::class, 'lock timeout')
+            ->and(imrSaid(imrImport([['vi', '/a', '/moi']], $other, site: 2)))->toBe([['created', null]]);
+    } finally {
+        $hurry = false;
+        $rival->rollBack();
+        DB::purge('imr_rival');
+    }
+
+    $asked = [];
+    expect(imrSaid(imrImport([['vi', '/a', '/moi']], $admin)))->toBe([['created', null]])
+        ->and($asked[0])->toBe('pg_advisory_xact_lock');
 });
