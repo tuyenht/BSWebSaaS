@@ -320,6 +320,37 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
 }
 
+/** $units AI words customer $tenant bought beside its plan's, usable for 30 more days (committed at once). */
+function aiWordsBought(int $units, int $tenant = 1): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $ulid = (string) Str::ulid();
+    $item = (int) $admin->table('billing_items')->insertGetId([
+        'code' => 'bought.'.Str::lower(Str::random(12)), 'kind' => 'ai_pack', 'recurrence' => 'once',
+        'scope' => 'account', 'book' => 'words', 'units' => $units, 'valid_months' => 12,
+    ]);
+    // one transaction: a purchase is checked against its lines when it commits
+    $checkout = $admin->transaction(function () use ($admin, $ulid, $tenant, $item): int {
+        $id = (int) $admin->table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => Str::upper(Str::random(10)), 'tenant_id' => $tenant, 'site_id' => null, 'purpose' => 'topup',
+            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
+        ]);
+        $admin->table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000,
+            'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0,
+        ]);
+
+        return $id;
+    });
+    $admin->table('ai_credit_lots')->insert([
+        'ulid' => $ulid, 'tenant_id' => $tenant, 'checkout_id' => $checkout, 'book' => 'words',
+        'units_total' => $units, 'units_left' => $units,
+        'expires_at' => now('UTC')->addDays(30)->format('Y-m-d H:i:s.uP'),
+        'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
+    ]);
+}
+
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
 function siteCode(int $siteId): string
 {

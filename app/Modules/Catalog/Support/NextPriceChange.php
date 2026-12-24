@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Support;
+
+use App\Modules\Catalog\Models\Product;
+use Carbon\CarbonImmutable;
+
+/**
+ * The next moment a price printed in this response changes by itself: the start or the end of a
+ * sale, with no write to purge the edge. The edge keeps the page no longer than that
+ * (Storefront's PageEndTime). Scoped per request (Octane).
+ */
+final class NextPriceChange
+{
+    private ?CarbonImmutable $at = null;
+
+    /** Count a product whose price is being shown. */
+    public function note(Product $product): void
+    {
+        if ($product->price === null || $product->sale_price === null || $product->sale_price >= $product->price) {
+            return;
+        }
+        $now = CarbonImmutable::now();
+        // a sale already over changes nothing any more, and neither does its start
+        if ($product->sale_ends_at !== null && $product->sale_ends_at < $now) {
+            return;
+        }
+        foreach ([$product->sale_starts_at, $product->sale_ends_at] as $moment) {
+            if ($moment !== null && $moment > $now && ($this->at === null || $moment < $this->at)) {
+                $this->at = CarbonImmutable::instance($moment);
+            }
+        }
+    }
+
+    public function at(): ?CarbonImmutable
+    {
+        return $this->at;
+    }
+}
