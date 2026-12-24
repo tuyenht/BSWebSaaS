@@ -6,7 +6,6 @@ namespace App\Modules\Cms\Navigation;
 
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
-use Illuminate\Database\Eloquent\Collection;
 
 /**
  * What visitors stop seeing in the menus when categories go and nothing takes their links: the
@@ -32,19 +31,21 @@ final class MenuLoss
             ->whereIn('menu_id', MenuAssignment::query()->whereNotNull('menu_id')->select('menu_id'))
             ->select('menu_id');
 
-        $tree = MenuItem::query()
+        $tree = [];
+        foreach (MenuItem::query()
             ->whereIn('menu_id', $shownMenus)
-            ->get(['id', 'menu_id', 'parent_id', 'routable_type', 'routable_id', 'meta'])
-            ->groupBy(fn (MenuItem $item): int => $item->parent_id ?? 0);
+            ->get(['id', 'menu_id', 'parent_id', 'routable_type', 'routable_id', 'meta']) as $item) {
+            $tree[$item->parent_id ?? 0][] = $item;
+        }
 
         $loss = ['items' => 0, 'below' => 0];
-        $this->walk($tree->all(), array_flip($gone), 0, 0, false, $loss);
+        $this->walk($tree, array_flip($gone), 0, 0, false, $loss);
 
         return $loss;
     }
 
     /**
-     * @param  array<int, Collection<int, MenuItem>>  $tree  parent id (0 = top) → its items
+     * @param  array<int, list<MenuItem>>  $tree  parent id (0 = top) → its items
      * @param  array<int, int>  $gone  keyed by category id
      * @param  array{items: int, below: int}  $loss
      */
@@ -59,7 +60,7 @@ final class MenuLoss
                 continue;
             }
 
-            $points = $item->routable_type === 'taxonomy' && isset($gone[$item->routable_id]);
+            $points = $item->routable_type === 'taxonomy' && isset($gone[$item->routable_id ?? 0]);
             if ($points) {
                 $loss['items']++;
             } elseif ($underLost) {
