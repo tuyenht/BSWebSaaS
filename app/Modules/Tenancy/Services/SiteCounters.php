@@ -117,6 +117,33 @@ final readonly class SiteCounters
         }
     }
 
+    /**
+     * Set the current website's $metric to $value only when that is higher than what is stored (none
+     * counts as lower); true when it rose. One statement, so of two writers only one is told it rose.
+     * For a high-water mark, not for a running total.
+     */
+    public function raise(string $metric, int $value): bool
+    {
+        $rows = $this->bounded(fn (): array => DB::select(
+            'INSERT INTO site_counters (site_id, metric, subject_id, value, updated_at) VALUES (?, ?, 0, ?::bigint, now())
+            ON CONFLICT (site_id, metric, subject_id) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+                WHERE site_counters.value < EXCLUDED.value
+            RETURNING value',
+            [$this->current->id(), $metric, $value],
+        ));
+
+        return $rows !== [];
+    }
+
+    /** Set the current website's $metric down to $value when it stands higher; writes nothing otherwise. */
+    public function lower(string $metric, int $value): void
+    {
+        DB::update(
+            'UPDATE site_counters SET value = ?::bigint, updated_at = now() WHERE site_id = ? AND metric = ? AND subject_id = 0 AND value > ?::bigint',
+            [$value, $this->current->id(), $metric, $value],
+        );
+    }
+
     private function upsert(int $siteId, string $metric, int $delta, int $subject): void
     {
         DB::statement(

@@ -12,6 +12,7 @@ use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
+use App\Modules\Admin\Notifications\StorageNearLimitNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
@@ -78,6 +79,8 @@ function mptCases(): array
         'platform staff invitation' => [fn () => new PlatformStaffInvitationNotification(1, 'lan@anvinh.test', 'Hà', 'support', 'https://console.test/staff/invitations/abc', '24/12/2026'), ['https://console.test/staff/invitations/abc']],
         'reset password' => [fn () => new ResetPasswordLinkNotification('https://a.test/admin/reset/abc'), ['https://a.test/admin/reset/abc']],
         'site owner invitation' => [fn () => new SiteOwnerInvitationNotification('https://a.test/admin/set-password/abc', 'An Vinh', '24/12/2026'), ['https://a.test/admin/set-password/abc']],
+        'storage near its limit' => [fn () => new StorageNearLimitNotification(80, 80 * 1048576, 100 * 1048576, true), ['20 MB']],
+        'storage used up' => [fn () => new StorageNearLimitNotification(95, 100 * 1048576, 100 * 1048576, true), ['100 MB']],
         'support sign in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Hỗ trợ', '10:30 17/12/2026'), []],
         'tracking help' => [fn () => new TrackingHelpRequestNotification('An Vinh', 'G-ABC123', 'Lan', 'lan@anvinh.test'), []],
         'sign-in account linked' => [fn () => new SocialLinkedNotification('Google', '17/12/2026 10:30'), []],
