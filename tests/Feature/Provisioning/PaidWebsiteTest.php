@@ -648,7 +648,7 @@ it('pauses the extra website when its paid plan ends past the customer\'s limit,
     if (! $within) {
         // signing in does not open it, and it is no website «never paid for»; paying for it again opens it
         expect(app(ResumeIdleSite::class)->handle((int) $site?->id))->toBeFalse()
-            ->and(pwRefusal($this->owner))->not->toBeNull();
+            ->and(pwRefusal($this->owner, ['name' => 'Tên khác']))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
         $again = app(OpenCheckout::class)->plan($this->owner, (string) $site?->ulid, 'plan.biz', 'monthly', 'https://a.test/admin');
         pwPay($staff, $again->ulid);
         expect(pwSite()?->status)->toBe('active');
