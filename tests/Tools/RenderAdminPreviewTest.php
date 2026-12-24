@@ -2218,6 +2218,21 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $detail = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
     expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"', 'Lắp đặt dây chuyền gia công CNC');
     file_put_contents($dir.'/media-detail.html', $swap($html, $detail, $media));
+    // the same with «Dịch» on (the month's words and the button), and locked on a plan without AI words
+    $aiKey = config('ai.providers.anthropic.key');
+    config(['ai.providers.anthropic.key' => 'preview-only-not-a-key']);
+    $aiOn = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
+    expect($aiOn)->toContain('data-ai-quota', 'data-ai-translate');
+    file_put_contents($dir.'/media-detail-ai.html', $swap($html, $aiOn, $media));
+    $aiWords = config('bs-ai.words_monthly');
+    $upsellWas = app(UpgradeInvitation::class)->isOn();
+    config(['bs-ai.words_monthly' => 0]);
+    app(UpgradeInvitation::class)->set(true);
+    $aiLocked = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
+    expect($aiLocked)->toContain('data-ai-locked', 'data-plan-lock-cta');
+    file_put_contents($dir.'/media-detail-ai-lock.html', $swap($html, $aiLocked, $media));
+    app(UpgradeInvitation::class)->set($upsellWas);
+    config(['ai.providers.anthropic.key' => $aiKey, 'bs-ai.words_monthly' => $aiWords]);
     $trashed = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)
         ->call('setFolder', '~trash')->call('openDetail', $trashUlid)));
     expect($trashed)->toContain('wire:click="restoreDetail"');
@@ -2427,5 +2442,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 238);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 240);
 });
