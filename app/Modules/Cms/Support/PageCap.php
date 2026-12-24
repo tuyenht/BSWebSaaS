@@ -56,9 +56,11 @@ final readonly class PageCap
 
     /**
      * The plan's number of pages when the website has reached it, else null: what a screen shows before
-     * anyone writes. Takes no lock, so no write goes by it.
+     * anyone writes, and whether a legal text still fits beside it. Takes no lock, so no write goes by it.
+     *
+     * @return array{max: int, legal: bool}|null
      */
-    public function reached(): ?int
+    public function reached(): ?array
     {
         $max = $this->plan->pagesMax();
         if ($max === null) {
@@ -66,7 +68,7 @@ final readonly class PageCap
         }
         ['legal' => $legal, 'other' => $other] = $this->counts($max, null);
 
-        return max(0, $legal - self::LEGAL_FREE) + $other < $max ? null : $max;
+        return max(0, $legal - self::LEGAL_FREE) + $other < $max ? null : ['max' => $max, 'legal' => $legal < self::LEGAL_FREE];
     }
 
     /** What a member reads for fits()'s answer; null when it fits. */

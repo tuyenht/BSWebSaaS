@@ -5,8 +5,8 @@
      (Editor::updatedStatusTo), which checks it again; nothing moves until the save, and the line under the button
      says so («Chưa áp dụng…»), otherwise it says what the saved status means. Arrows, Home and End walk the list,
      Enter or Space picks, Esc closes; the focus comes back to the button.
-     In a section the plan does not give ($panel['now']) only leaving the website may be picked, and it applies at once.
-     Needs: $panel (Editor::statusPanel), $label, $glyph. --}}
+     In a section the plan does not give ($panel['now']) only leaving the website may be picked; it is asked first and applies at once.
+     Needs: $panel (Editor::statusPanel), $label, $glyph, $closed (that section's name). --}}
 @php
     use Illuminate\Support\Js;
 
@@ -45,7 +45,7 @@
         choose(key, why) {
             if (why) { this.$bsToast({ text: why, icon: {{ Js::from($lockMark) }}, stay: true, close: {{ Js::from(__('admin.close')) }} }); return; }
             this.close(true);
-            @if ($panel['now']) if (key === 'archived') { this.$wire.takeOffline(); } return; @endif
+            @if ($panel['now']) if (key === 'archived') { this.{{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed) }}.then((ok) => ok && this.$wire.takeOffline()); } return; @endif
 
             if (key !== this.$wire.statusTo) { this.$wire.set('statusTo', key); }
         },

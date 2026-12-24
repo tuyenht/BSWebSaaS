@@ -25,6 +25,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
@@ -889,6 +890,10 @@ trait EditsPendingChange
         $discard = $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back');
         $resolver = app(EntryWorkflowResolver::class);
         $moves = $workflow !== null ? $resolver->changeMovesFor($workflow, $entry, $change, $this->user()) : [];
+        $reviews = $moves !== [];
+        if ($readOnly && $workflow !== null) {
+            $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => app(SectionWrites::class)->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+        }
 
         $band = match (true) {
             $workflow === null && ! $this->mayPublish => ['tone' => 'info', 'icon' => 'ri-time',
@@ -902,13 +907,15 @@ trait EditsPendingChange
             ! $resolver->changeIsOpen($workflow, $change) => ['tone' => 'warning', 'icon' => 'ri-lock',
                 'head' => Cast::string(__('entries.chg.head_sent', ['noun' => $noun, 'by' => $by, 'at' => $at])),
                 'sub' => $old.' '.Cast::string(__('entries.chg.sub_locked')).$count,
-                'acts' => [...($moves !== [] ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
+                'acts' => [...($reviews ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
                     $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back', false, Cast::string(__('entries.change_err_change_pending')))]],
             default => $this->openBand($entry, $change, $noun, $by, $at, $old, [$compare, $discard]),
         };
 
         if ($readOnly) {
-            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => in_array($act['do'], ['diff', 'return', 'discard'], true)));
+            // nothing here says to edit on, to send or to update the website
+            $band['sub'] = $old.$count;
+            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => $act['do'] !== 'apply'));
         }
 
         $draftLangs = $this->localeNames($diff['drafts']);

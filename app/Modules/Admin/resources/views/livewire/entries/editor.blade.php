@@ -227,7 +227,7 @@
                         .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
                 @if ($closed !== null)
-                    <div class="sr-only">{{ $prose ? trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) : app(\App\Modules\Admin\Support\Entries\EntryBodyLines::class)->plain($blocks) }}</div>
+                    <div class="sr-only">{{ $prose ? trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) : app(\App\Modules\Admin\Support\Entries\EntryBodyLines::class)->words($blocks) }}</div>
                 @endif
                 <section @if ($closed !== null) inert @endif class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>

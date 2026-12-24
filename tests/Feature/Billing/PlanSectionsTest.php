@@ -5,6 +5,8 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Support\Entries\EntryBodyLines;
+use App\Modules\Admin\Support\Entries\LeaveWebsiteAsk;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
@@ -986,7 +988,7 @@ describe('the posts screens over a section the plan does not give', function ():
         pscIn(function () use ($live, $open, $writer): void {
             Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
             Livewire::withQueryParams(['locale' => 'en'])->actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
-            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
+            Livewire::withQueryParams([])->actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
             expect($live->fresh()->status)->toBe('published')->and($open->fresh()->status)->toBe('published');
         });
     });
@@ -1034,6 +1036,59 @@ describe('the posts screens over a section the plan does not give', function ():
         $form()->assertSeeHtml('data-change-band')->assertSee(__('entries.chg.sub_editing_wf', ['noun' => __('entries.chg.noun_post')]));
     });
 
+    it('offer of a waiting change only reading, giving back and dropping it, and say why', function (): void {
+        $mine = pscHeld($this->news, $this->member, sent: false);
+        $sent = pscHeld($this->news, $this->member);
+        $band = fn (Entry $post): array => pscIn(fn (): array => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->viewData('changeBand'));
+
+        expect(array_column($band($mine)['acts'], 'do'))->toBe(['diff', 'discard'])
+            ->and($band($mine)['sub'])->toStartWith(__('entries.chg.sub_old'))->not->toContain(__('entries.chg.btn_send'))
+            ->and(array_column($band($sent)['acts'], 'do'))->toBe(['diff', 'return', 'discard']);
+
+        $rows = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class));
+        $rows()->assertSee(pscWords())->assertSeeHtml('data-chg-view')->assertSeeHtml('data-chg-return')->assertDontSeeHtml('data-chg-approve')
+            ->call('openChange', $sent->ulid, 'view')->assertSeeHtml('data-chg-dlg-return')->assertDontSeeHtml('data-chg-dlg-approve');
+        config(['tenancy.writes_by_plan' => false]);
+        $rows()->assertDontSee(pscWords())->assertSeeHtml('data-chg-approve')->assertSeeHtml('data-chg-return');
+        expect(array_column($band($sent)['acts'], 'do'))->toContain('apply');
+    });
+
+    it('ask before a post leaves the website, which this plan cannot undo, and only there', function (): void {
+        $live = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        $ask = LeaveWebsiteAsk::js('Tin tức');
+        expect($ask)->toStartWith('$bsConfirm(')->and(__('entries.ro_off_text', ['section' => 'Tin tức']))->toContain('«Tin tức»');
+
+        pscIn(function () use ($live, $open, $ask): void {
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->assertSeeHtml(e($ask))->assertSeeHtml('title="'.e(__('entries.ro_open_title')).'"');
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->assertDontSee(__('entries.ro_off_title'))->assertDontSee(__('entries.ro_open_title'));
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->assertSeeHtml('this.'.e($ask));
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertDontSeeHtml('takeOffline()');
+        });
+    });
+
+    it('open no form from a name in the Trash or for a member who may not edit it', function (): void {
+        $gone = pscPost($this->news);
+        $live = pscPost($this->news, 'published');
+        $reader = pscMember(['entries.view', 'entries.create']);
+        pscIn(function () use ($gone, $live, $reader): void {
+            $gone->delete();
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->set('tab', 'trash')
+                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $gone->ulid]));
+            Livewire::actingAs($reader)->test(Index::class, ['section' => 'posts'])
+                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $live->ulid]))->assertDontSee(__('entries.ro_open_title'));
+        });
+    });
+
+    it('read a post made of blocks out in full', function (): void {
+        $long = trim(str_repeat('chữ dài ', 40)).' hết.';
+        $words = app(EntryBodyLines::class)->words([
+            ['type' => 'richtext_html', 'props' => ['html' => '<h2>Đầu</h2><p>Một &amp; hai</p>']],
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>'.$long.'</p>']],
+        ]);
+        expect($words)->toBe('Đầu Một & hai '.$long);
+    });
+
     it('lead to a higher plan only while the platform invites to one', function (): void {
         $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
         $list()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'));
@@ -1058,7 +1113,7 @@ describe('the posts screens over a section the plan does not give', function ():
     });
 });
 
-it('locks the add button of the pages list at the plan\'s number of pages, and only then', function (): void {
+it('offers only a legal page at the plan\'s number of pages, and locks the add button once those are used too', function (): void {
     $page = pscIn(function (): Entry {
         $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
         $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => []]]);
@@ -1071,11 +1126,32 @@ it('locks the add button of the pages list at the plan\'s number of pages, and o
         ->assertViewHas('pagesFull', 1)
         ->assertViewHas('closed', null)
         ->assertSee(__('entries.ro_pages_title', ['max' => 1]))
-        ->assertSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
+        ->assertSee(__('entries.ro_legal_too'))
+        ->assertSee(__('entries.ro_legal_add'))
+        ->assertSeeHtml('kind=legal')
+        ->assertDontSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
         ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['child'] === null && ! $rows[$page->ulid]['duplicate'])
         ->set('selected', [$page->ulid])
         ->assertViewHas('bulk', fn (array $bulk): bool => ! in_array('duplicate', array_column($bulk, 'key'), true))
         ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $page->ulid])));
+
+    // the form opens on that kind, and only for a page
+    pscIn(function (): void {
+        Livewire::withQueryParams(['kind' => 'legal'])->actingAs($this->member)->test(Editor::class)->assertSet('pageKind', 'legal')->assertSet('pageKindLoaded', 'standard')
+            ->set('title', 'Chính sách bảo mật')->call('save')->assertHasNoErrors();
+        expect(Entry::query()->where('page_kind', 'legal')->count())->toBe(1);
+        Livewire::withQueryParams(['kind' => 'home'])->actingAs($this->member)->test(Editor::class)->assertSet('pageKind', 'standard');
+        Livewire::withQueryParams([]);
+    });
+
+    pscIn(function (): void {
+        foreach (range(2, 10) as $n) {
+            Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'page_kind' => 'legal']);
+        }
+        Livewire::actingAs($this->member)->test(Index::class)->assertViewHas('pagesFull', 1)
+            ->assertSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
+            ->assertDontSee(__('entries.ro_legal_add'))->assertDontSee(__('entries.ro_legal_too'));
+    });
 
     config(['tenancy.writes_by_plan' => false]);
     pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)

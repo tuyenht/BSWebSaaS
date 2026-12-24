@@ -768,6 +768,10 @@ final class Editor extends Component
                 $this->presetParent($parent ?? request()->query('parent'));
                 $this->placePageOrder($this->parentUlid === null ? null : $this->findPage($this->parentUlid)?->id);
                 $this->loadPageKind(null);
+                // «Thêm trang pháp lý» of a list at its plan's number of pages (?kind=legal)
+                if (request()->query('kind') === PageKind::Legal->value && ! $this->sharedLocked()) {
+                    $this->pageKind = PageKind::Legal->value;
+                }
             }
             $this->slugFresh = true;
             $this->loadJobCard(null);
@@ -3384,13 +3388,10 @@ final class Editor extends Component
         $panel = $workflow !== null ? $this->workflowPanel($workflow, $row) : null;
         $band = $this->changeBand($workflow, $liveRow, $closed !== null);
         if ($closed !== null) {
-            // of the workflow's moves only those off the website; a pending change may be read and thrown away
+            // of the workflow's moves only those off the website
             if ($panel !== null) {
                 $live = $panel['is_live'];
                 $panel['actions'] = array_values(array_filter($panel['actions'], static fn (array $action): bool => $live && ! $action['to_published']));
-            }
-            if ($band !== null) {
-                $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => in_array($act['do'], ['diff', 'discard'], true)));
             }
         }
 

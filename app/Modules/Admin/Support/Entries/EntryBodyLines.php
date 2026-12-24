@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Dom\Element;
@@ -115,6 +116,28 @@ final readonly class EntryBodyLines
         }
 
         return implode(' ', array_column($this->lines($wellFormed), 't'));
+    }
+
+    /**
+     * Every word a visitor reads in the blocks, in order and uncut, as one line of plain text (the read-only
+     * editor's copy for a screen reader).
+     *
+     * @param  array<array-key, mixed>  $blocks
+     */
+    public function words(array $blocks): string
+    {
+        $words = [];
+        foreach (app(BlockLayoutTranslation::class)->segments(['blocks' => $blocks]) as $segment) {
+            $text = $segment['type'] === 'html'
+                ? html_entity_decode(strip_tags(str_replace('<', ' <', $segment['text'])), ENT_QUOTES | ENT_HTML5)
+                : $segment['text'];
+            $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+            if ($text !== '') {
+                $words[] = $text;
+            }
+        }
+
+        return implode(' ', $words);
     }
 
     /**

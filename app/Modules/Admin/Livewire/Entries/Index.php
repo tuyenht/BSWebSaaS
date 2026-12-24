@@ -3146,9 +3146,11 @@ final class Index extends Component
         $addLock = $type === 'page' && $canCreate && $scopes->isLimited($user)
             ? EntryRefusal::scopeWhy('page', $scopeRefusal ?? $scopes->refusal($user)) : null;
         $childLock = $addLock === null ? null : (preg_replace('/[.。]$/u', '', $addLock) ?? $addLock);
-        // the plan's number of pages is reached: the add button locked with the plan's words, no «Thêm trang con», no copy
-        $pagesFull = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
-        if ($pagesFull !== null) {
+        // the plan's number of pages is reached: no «Thêm trang con», no copy, and the add button makes a legal text
+        // while one still fits beside that number, else it is locked with the plan's words
+        $full = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
+        $pagesFull = $full['max'] ?? null;
+        if ($full !== null && ! $full['legal'] && $addLock === null) {
             $addLock = Cast::string(__('entries.err_pages_full', ['max' => $pagesFull, 'legal' => PageCap::LEGAL_FREE]));
         }
         $levels = $read['levels'];

@@ -13,7 +13,7 @@
     // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
     // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
     $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
-        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault])->render());
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'closed' => $closed])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -132,7 +132,7 @@
     // status group alone is not a filter: its empty line says the group has nothing); a section with nothing in
     // it yet, not even in the Trash, shows one card in place of the list, with the add button for who may add.
     $narrowing = $filterCount > 0 || trim($search) !== '';
-    $createOk = $canCreate && ! $addLock;
+    $createOk = $canCreate && ! $addLock && $pagesFull === null;
     $nothingYet = ! $narrowing && $pageUlids === [] && ($counts['all'] ?? 0) === 0 && ($counts['trash'] ?? 0) === 0;
     $chips = [];
     if (trim($search) !== '') {
@@ -178,6 +178,13 @@
                 :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-lock" class="size-4" />
             </x-bs-admin::button>
+        @elseif ($canCreate && $pagesFull !== null)
+            {{-- the plan's number of pages is reached, and a legal text still fits beside it --}}
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :title="__('entries.ro_legal_why')"
+                :href="route('admin.entries.create', ($sectionKey ? ['section' => $sectionKey] : []) + ['kind' => 'legal'])"
+                :label="__('entries.ro_legal_add')" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-scales-3" class="size-4" />
+            </x-bs-admin::button>
         @elseif ($canCreate)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
                 :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
@@ -197,7 +204,7 @@
     @if ($closed !== null)
         <x-bs-admin::read-only-strip :title="__('entries.ro_title', ['section' => $closed])" :text="__('entries.ro_text')" />
     @elseif ($pagesFull !== null)
-        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="__('entries.ro_pages_text')" />
+        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="__('entries.ro_pages_text').($addLock ? '' : ' '.__('entries.ro_legal_too'))" />
     @endif
     @if ($isPost)
         <div wire:ignore class="contents" data-guide-role-box>
@@ -535,7 +542,7 @@
                                     $nameHtml = $chain === [] ? e($title) : '<span><span class="list-anc">'.e(implode(' › ', $chain)).' › </span>'.e($title).'</span>';
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)
@@ -643,6 +650,7 @@
                                                         $moveCall = match (true) {
                                                             $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']])]).')',
                                                             $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['off'] && $closed !== null => \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed).'.then(ok => ok && '.$run.')',
                                                             $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
                                                             default => $run,
                                                         };
@@ -705,6 +713,7 @@
                                         $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {
                                             $opt === 'unsched' => 'unsched',
                                             $opt === 'sched' => $homeLive ? 'schedHome' : 'sched',
+                                            $closed !== null => 'optRo:'.$opt,
                                             default => ($homeLive ? 'optHome:' : 'opt:').$opt,
                                         }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp

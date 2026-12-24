@@ -142,6 +142,11 @@
                                 <x-bs-admin::button color="danger" variant="outline" x-on:click="open({{ \Illuminate\Support\Js::from($action['key']) }})" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
                                     <x-bs-admin::icon name="ri-arrow-go-back" class="size-4 shrink-0" />{{ $action['label'] }}
                                 </x-bs-admin::button>
+                            @elseif ($closed !== null && $workflow['is_live'])
+                                {{-- off the website in a section the plan does not give: asked first --}}
+                                <x-bs-admin::button color="light" x-on:click="{{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed) }}.then(ok => ok && $wire.applyTransition({{ \Illuminate\Support\Js::from($action['key']) }}))" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full" data-off-ask>
+                                    <x-bs-admin::icon name="ri-eye-off" class="size-4 shrink-0" />{{ $action['label'] }}
+                                </x-bs-admin::button>
                             @else
                                 <x-bs-admin::button color="light" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
                                     <x-bs-admin::icon name="ri-send-plane" class="size-4 shrink-0" />{{ $action['label'] }}
