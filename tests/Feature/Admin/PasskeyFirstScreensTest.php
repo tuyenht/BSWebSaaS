@@ -155,7 +155,7 @@ it('has every sentence in the four languages', function (): void {
         ARRAY_FILTER_USE_KEY,
     ), ['vi' => 'vi', 'en' => 'en', 'ja' => 'ja', 'zh' => 'zh']);
 
-    expect($texts['vi'])->toHaveCount(31);
+    expect($texts['vi'])->toHaveCount(32);
     foreach ($texts['vi'] as $key => $vi) {
         $all = array_column($texts, $key);
         expect(array_unique($all))->toHaveCount(4, $key);
