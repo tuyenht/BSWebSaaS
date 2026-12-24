@@ -271,6 +271,9 @@
                             {{ $card['title'] ?? '' }}
                         @endif
                     </h3>
+@if (! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'entry-grid__'])
+@endif
                     @if (! empty($card['sector']))
                         <span class="entry-grid__sector">{{ $card['sector'] }}</span>
                     @endif

@@ -1718,6 +1718,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Tên pháp lý đầy đủ (theo giấy phép)', 'wire:model.live.blur="form.legalName"');   // the values ride in the Livewire snapshot
     file_put_contents($dir.'/general.html', $html);
 
+    // "Sản phẩm" as a site that presents its products and as one that sells them (the fields differ); the
+    // mode goes back afterwards, the screens below read it.
+    foreach (['brochure' => 'settings-catalog', 'commerce' => 'settings-catalog-selling'] as $mode => $screen) {
+        $before = app(Tenancy::class)->enter(1, function () use ($mode): ?array {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->first();
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+
+            return $row?->value;
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/catalog')->assertOk()->getContent();
+        expect($html)->toContain(__('catalog.contact_label_label'), __($mode === 'commerce' ? 'catalog.out_of_stock_label' : 'catalog.reference_price_label'));
+        file_put_contents($dir.'/'.$screen.'.html', $html);
+        app(Tenancy::class)->enter(1, function () use ($before): void {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->firstOrFail();
+            $before === null ? $row->delete() : $row->update(['value' => $before]);
+        });
+    }
+
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => [
@@ -1921,6 +1940,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
     expect($html)->toContain('data-bs-lazy="bsCategories"', 'Gia công CNC', 'data-cover-filled', e(__('categories.ui_drop_cover_title')));
     file_put_contents($dir.'/categories.html', $html);
+    // the same with «Dịch» in the drawer (the month's words and the button), and locked on a plan without AI words
+    [$aiKey, $aiWords, $upsellWas] = [config('ai.providers.anthropic.key'), config('bs-ai.words_monthly'), app(UpgradeInvitation::class)->isOn()];
+    config(['ai.providers.anthropic.key' => 'preview-only-not-a-key']);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-quota', 'data-ai-translate');
+    file_put_contents($dir.'/categories-ai.html', $html);
+    config(['bs-ai.words_monthly' => 0]);
+    app(UpgradeInvitation::class)->set(true);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-locked', 'data-plan-lock-cta');
+    file_put_contents($dir.'/categories-ai-lock.html', $html);
+    app(UpgradeInvitation::class)->set($upsellWas);
+    config(['ai.providers.anthropic.key' => $aiKey, 'bs-ai.words_monthly' => $aiWords]);
     // «Sửa trong Trình dựng trang» on its band above the list: the category's own blocks in the builder.
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies/'.$company->ulid.'/bands/before_list')->assertOk()->getContent();
     expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));

@@ -22,8 +22,8 @@ use Throwable;
  * RouteResolver). The due rows are found by a partial index on (site_id, expires_at).
  *
  * The due rows are taken in keyset batches, each in its own short transaction. One entry that fails is
- * reported and stays due for the next run; a lock conflict rolls back that batch (Postgres has aborted
- * its transaction) and the site's rest is swept again the next minute. Any other fault outside one entry's
+ * reported and stays due for the next run; a lock conflict is no fault of that entry, so it rolls back
+ * the batch and the site's rest is swept again the next minute. Any other fault outside one entry's
  * work does the same, but is reported with the site's id and ends the run with a failure code, after the
  * sites that follow.
  */
@@ -115,7 +115,7 @@ final class UnpublishDueEntries extends Command
                     $counts[$outcome]++;
                 }
             } catch (Throwable $e) {
-                // the site's transaction is aborted: roll it back as one (caught per site above)
+                // a lock conflict: roll the site's batch back as one (caught per site above)
                 if (ConcurrencyError::is($e)) {
                     throw $e;
                 }

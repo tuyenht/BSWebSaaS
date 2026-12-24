@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
@@ -284,13 +285,16 @@ final readonly class ListPage
 
     /**
      * Product cards: the first photo (with its master width for srcset) and the primary category's
-     * name as the label.
+     * name as the label. `offer` (the price and stock the site shows, CatalogMode::offer) is there only
+     * when there is something to show; a caller that prints neither passes $offers false and need not
+     * read those columns.
      *
      * @param  iterable<Product>  $products
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string}>
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}}>
      */
-    public function productCards(iterable $products, string $locale): array
+    public function productCards(iterable $products, string $locale, bool $offers = true): array
     {
+        $mode = $offers ? app(CatalogMode::class) : null;
         $cards = [];
         foreach ($products as $product) {
             $translation = $product->translationFor($locale);
@@ -300,6 +304,7 @@ final readonly class ListPage
             $category = $product->primaryCategory();
             $media = $product->images->first()?->media;
             $key = $media?->storage_key;
+            $offer = $mode?->offer($product);
 
             $cards[] = [
                 'title' => $translation->name,
@@ -310,6 +315,7 @@ final readonly class ListPage
                 'date' => '',
                 'datetime' => '',
                 'label' => $category?->translationFor($locale)->name ?? '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         }
 

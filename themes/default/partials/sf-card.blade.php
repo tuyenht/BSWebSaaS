@@ -90,6 +90,9 @@
             <p class="sf-card__label">{{ $sfLabel }}</p>
 @endif
             <{{ $sfLevel }} class="sf-card__title">@if ($sfUrl !== null)<a class="sf-card__link" href="{{ $sfUrl }}">{{ $sfTitle }}</a>@else{{ $sfTitle }}@endif</{{ $sfLevel }}>
+@if (! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'sf-card__'])
+@endif
         </div>
     </div>
 @else
@@ -122,6 +125,9 @@
         <p class="sf-card__label">{{ $sfLabel }}</p>
 @endif
         <{{ $sfLevel }} class="sf-card__title">@if ($sfUrl !== null)<a class="sf-card__link" href="{{ $sfUrl }}">{{ $sfTitle }}</a>@else{{ $sfTitle }}@endif</{{ $sfLevel }}>
+@if ($sfKind === 'product' && ! empty($card['offer']))
+@include('theme::partials.sf-offer', ['offer' => $card['offer'], 'base' => 'sf-card__'])
+@endif
 @if ($sfKind !== 'product' && $sfExcerpt !== '' && ! $sfNoExcerpt)
         <p class="sf-card__text{{ $sfList && $sfKind === 'news' ? ' sf-card__row-hide' : '' }}">{{ $sfExcerpt }}</p>
 @endif
