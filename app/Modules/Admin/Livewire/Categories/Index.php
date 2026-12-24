@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Categories;
 
+use App\Modules\Admin\Livewire\Concerns\FillsFormWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Ai\AiFormTexts;
+use App\Modules\Admin\Support\Categories\CategoryAiTexts;
 use App\Modules\Admin\Support\Categories\CategoryBands;
 use App\Modules\Admin\Support\Categories\CategoryDeletePreview;
 use App\Modules\Admin\Support\Categories\CategoryMoveTargets;
 use App\Modules\Admin\Support\Categories\CategoryScreen;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
@@ -27,6 +31,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
@@ -72,10 +77,14 @@ use Livewire\Component;
  * the same section or in another one the person may see (section_invalid too). Every method that
  * changes the tree takes the tree lock (TaxonomyTree::lock) before it reads anything, so what it
  * checks and what it reports back (the old place of a move, the tree version) is what it changed.
+ *
+ * «Dịch» in the drawer (aiFill, FillsFormWithAi) hands the AI's names back to the browser and changes
+ * nothing: it asks for the rights save() would, and save() stores the names with the rest of the drawer.
  */
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
+    use FillsFormWithAi;
     use WithMediaLibraryPicker;
 
     /** The fields "save" accepts in its data, each a language → text map. */
@@ -86,6 +95,12 @@ final class Index extends Component
 
     /** The field "save" takes for the two bands around the list: slot → mode (CategoryBands). */
     private const string BANDS = 'bands';
+
+    /**
+     * The field "save" takes for the names that are still as the AI gave them: language → the name the
+     * drawer read when it opened ('' for none).
+     */
+    private const string AI_READ = 'aiRead';
 
     /** The section the page was opened on, for its title; every method names its own section. */
     #[Locked]
@@ -160,7 +175,9 @@ final class Index extends Component
      * drawer read when it opened; only the bands whose choice moved are sent. A band left out, or
      * already in that mode, keeps what it has — own blocks are only ever changed in «Trình dựng
      * trang» — and one changed elsewhere since the drawer read it refuses the whole save as
-     * version_stale). Returns the category's key and the new tree version.
+     * version_stale) and aiRead (AI_READ): a language whose name nobody touched since the AI gave it
+     * never takes the place of a name somebody stored meanwhile. Returns the category's key and the new
+     * tree version, with `kept` (a sentence) when such a name was kept.
      *
      * @return array<string, mixed>
      */
@@ -168,11 +185,13 @@ final class Index extends Component
     {
         $fields = $this->data($data);
         $bands = $this->bands($data);
-        if (($key !== null && ! $this->isUlid($key)) || ($parent !== null && ! $this->isUlid($parent)) || $fields === null || $bands === null) {
+        $aiRead = is_array($data) ? self::texts($data[self::AI_READ] ?? []) : null;
+        if (($key !== null && ! $this->isUlid($key)) || ($parent !== null && ! $this->isUlid($parent)) || $fields === null || $bands === null || $aiRead === null) {
             return $this->invalid();
         }
 
-        return $this->inSection($section, function (array $found) use ($key, $parent, $fields, $data, $bands): array {
+        return $this->inSection($section, function (array $found) use ($key, $parent, $fields, $data, $bands, $aiRead): array {
+            $theirs = [];
             if ($key === null) {
                 Gate::authorize('create', Taxonomy::class);
                 $under = $parent === null ? $this->root($found) : $this->place($found, $parent, 'parent_invalid');
@@ -180,11 +199,13 @@ final class Index extends Component
             } else {
                 $category = $this->category($found, $key);
                 $this->ensure('update', $category);
-                $saved = app(UpdateTaxonomy::class)->handle($category, $this->keepTemplates($fields, is_array($data) ? $data : [], $category));
+                [$fields, $theirs] = $this->withoutTheirs($fields, $aiRead, $category);
+                $saved = app(UpdateTaxonomy::class)->handle($category, $this->keepTemplates($fields, $data, $category));
             }
             $this->saveBands($saved, $bands);
 
-            return ['ok' => true, 'key' => $saved->ulid, 'version' => TaxonomyTree::version($found['vocabulary'])];
+            return ['ok' => true, 'key' => $saved->ulid, 'version' => TaxonomyTree::version($found['vocabulary']),
+                ...($theirs === [] ? [] : ['kept' => __('categories.ui_ai_theirs', ['names' => implode(', ', $theirs)])])];
         }, write: true);
     }
 
@@ -405,6 +426,8 @@ final class Index extends Component
             'bandUrl' => route('admin.taxonomies.band', ['ulid' => '__key__', 'slot' => '__slot__']),
             // support staff signed in for a member: everything reads, nothing changes (inSection refuses it too)
             'support' => app(SupportSession::class)->active(),
+            // «Dịch»: for who may change the categories, on a website in several languages
+            'ai' => $found !== null && count($locales->enabled()) > 1 && Gate::allows('manage', Taxonomy::class) ? $this->aiFormBar() : null,
         ]);
     }
 
@@ -428,6 +451,122 @@ final class Index extends Component
     protected function singlePickWords(): array
     {
         return ['insert' => Cast::string(__('media.picker_insert_one')), 'note' => Cast::string(__('media.picker_note_cover'))];
+    }
+
+    /** «Dịch» works on a category's names: the right every change of the categories asks. */
+    private function aiFormAuthorize(): void
+    {
+        Gate::authorize('manage', Taxonomy::class);
+    }
+
+    /**
+     * The names in the drawer, for a category this person could save now: $item is {section, key (null
+     * for a new category), parent (a new one's, null for the section's own place), names, read (the names
+     * the drawer read when it opened)}. Refused with the reason save() would give.
+     */
+    private function aiFormTexts(mixed $item): AiFormTexts|string
+    {
+        $item = is_array($item) ? $item : [];
+        $key = $item['key'] ?? null;
+        $parent = $item['parent'] ?? null;
+        $names = self::texts($item['names'] ?? null);
+        $read = self::texts($item['read'] ?? null);
+        if (($key !== null && ! $this->isUlid($key)) || ($parent !== null && ! $this->isUlid($parent)) || $names === null || $read === null) {
+            return $this->invalid()['message'];
+        }
+        if (app(SupportSession::class)->active()) {
+            return $this->refused('support_session')['message'];
+        }
+
+        $texts = null;
+        $answer = $this->inSection($item['section'] ?? null, function (array $found) use ($key, $parent, $names, $read, &$texts): array {
+            $category = null;
+            if ($key === null) {
+                Gate::authorize('create', Taxonomy::class);
+                app(CategoryLimitGuard::class)->create($found['vocabulary'], $parent === null ? $this->root($found) : $this->place($found, $parent, 'parent_invalid'));
+            } else {
+                $category = $this->category($found, $key);
+                $this->ensure('update', $category);
+                app(CategoryLimitGuard::class)->change($category);
+            }
+            $texts = new CategoryAiTexts(Cast::string($found['key']), $category, $this->actor()->id, app(SiteLocale::class)->default(), $names, $read);
+
+            return ['ok' => true];
+        });
+
+        return $texts ?? Cast::string($answer['message'] ?? '');
+    }
+
+    /**
+     * Nothing to keep here: the browser holds the drawer, and tells save() which names are still the AI's.
+     *
+     * @param  array<string, string>  $texts
+     */
+    private function aiFormFilled(string $code, array $texts): void {}
+
+    /**
+     * A language → text map as the browser sent it, or null when it is not one.
+     *
+     * @return array<string, string>|null
+     */
+    private static function texts(mixed $map): ?array
+    {
+        if (! is_array($map)) {
+            return null;
+        }
+        $texts = [];
+        foreach ($map as $locale => $text) {
+            if (! is_string($locale) || ! is_string($text)) {
+                return null;
+            }
+            $texts[$locale] = $text;
+        }
+
+        return $texts;
+    }
+
+    /**
+     * The drawer's fields without the AI's names ($aiRead) for languages somebody named since the drawer
+     * read them, and those languages' names. Such a language keeps its stored name and address, and its
+     * other texts where the drawer has none. Read under the tree lock.
+     *
+     * @param  array<string, string>  $aiRead
+     * @return array{TaxonomyData, list<string>}
+     */
+    private function withoutTheirs(TaxonomyData $fields, array $aiRead, Taxonomy $category): array
+    {
+        if ($aiRead === []) {
+            return [$fields, []];
+        }
+        $stored = TaxonomyTranslation::query()->where('taxonomy_id', $category->id)->whereIn('locale', array_keys($aiRead))->pluck('name', 'locale');
+        $theirs = array_filter($aiRead, static fn (string $read, string $locale): bool => CategoryAiTexts::filledSince(Cast::string($stored->get($locale)), $read), ARRAY_FILTER_USE_BOTH);
+        if ($theirs === []) {
+            return [$fields, []];
+        }
+
+        return [new TaxonomyData(
+            names: array_diff_key($fields->names, $theirs),
+            slugs: array_diff_key($fields->slugs, $theirs),
+            listTemplate: $fields->listTemplate,
+            detailTemplate: $fields->detailTemplate,
+            descriptions: self::withoutBlanks($fields->descriptions, $theirs),
+            seoTitles: self::withoutBlanks($fields->seoTitles, $theirs),
+            seoDescriptions: self::withoutBlanks($fields->seoDescriptions, $theirs),
+            cover: $fields->cover,
+            cardLabels: $fields->cardLabels,
+        ), array_map(LangBar::name(...), array_keys($theirs))];
+    }
+
+    /**
+     * Texts without the empty ones of these languages, so those keep what is stored.
+     *
+     * @param  array<string, string>  $texts
+     * @param  array<string, string>  $locales  by language
+     * @return array<string, string>
+     */
+    private static function withoutBlanks(array $texts, array $locales): array
+    {
+        return array_filter($texts, static fn (string $text, string $locale): bool => ! isset($locales[$locale]) || trim($text) !== '', ARRAY_FILTER_USE_BOTH);
     }
 
     /**
@@ -661,22 +800,16 @@ final class Index extends Component
      */
     private function data(mixed $data): ?TaxonomyData
     {
-        if (! is_array($data) || array_diff(array_keys($data), [...self::TEXT_MAPS, ...self::STRINGS, self::BANDS]) !== []) {
+        if (! is_array($data) || array_diff(array_keys($data), [...self::TEXT_MAPS, ...self::STRINGS, self::BANDS, self::AI_READ]) !== []) {
             return null;
         }
 
         $maps = [];
         foreach (self::TEXT_MAPS as $field) {
-            $value = $data[$field] ?? [];
-            if (! is_array($value)) {
+            $value = self::texts($data[$field] ?? []);
+            if ($value === null) {
                 return null;
             }
-            foreach ($value as $locale => $text) {
-                if (! is_string($locale) || ! is_string($text)) {
-                    return null;
-                }
-            }
-            /** @var array<string, string> $value */
             $maps[$field] = in_array($field, ['seoTitles', 'seoDescriptions'], true) ? array_map(SeoFields::singleLine(...), $value) : $value;
         }
         foreach (self::STRINGS as $field) {

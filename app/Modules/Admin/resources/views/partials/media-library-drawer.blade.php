@@ -19,7 +19,7 @@
     // «Dịch»: null when it is not offered; it can run only with the provider's key on a plan with AI words
     $aiOn = $d['ai'] !== null && $d['ai']['on'] && ! $d['ai']['locked'];
     $ai = $d['ai'] === null ? null : [
-        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'],
+        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'], 'lots' => $d['ai']['lots'],
         'w' => [
             'toMany' => __('entries.ai.to_many'),
             'toOne' => __('entries.ai.to_one'),
@@ -28,7 +28,8 @@
             'failed' => __('entries.ai.err_failed'),
             'quota' => __('entries.ai.quota'),
             'quotaOut' => __('entries.ai.quota_out'),
-            'quotaTip' => __($d['ai']['plan'] !== '' ? 'media.drw.ai_quota_tip' : 'media.drw.ai_quota_tip_no_plan', ['plan' => $d['ai']['plan']]),
+            // bought words carry over, so with any left the sentence no longer says «trong tháng»
+            'quotaTip' => __('media.drw.ai_quota_tip'.($d['ai']['lots'] > 0 ? '_lots' : '').($d['ai']['plan'] !== '' ? '' : '_no_plan'), ['plan' => $d['ai']['plan']]),
             'need' => __('media.drw.ai_need_source', ['name' => $names[$d['source']] ?? $d['source']]),
             'full' => __('media.drw.ai_none_empty'),
             'short' => __('admin.ai_form.short'),

@@ -182,9 +182,8 @@ it('never removes the newest revision, even with a keep of zero', function (): v
 
 /**
  * Make every $event on entry_revisions fail with a real serialization failure while $run runs. A
- * lock conflict inside a savepoint leaves the site's transaction aborted (Laravel rethrows it
- * without rolling the savepoint back), so the command must give that site up rather than count it as
- * one failed row and carry on into a COMMIT that silently rolls the site back.
+ * lock conflict is momentary, so the command must give that site up, for a rerun, rather than count
+ * it as one failed row.
  */
 function withRevisionLockConflict(string $event, Closure $run): void
 {

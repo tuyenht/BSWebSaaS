@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
@@ -245,7 +246,7 @@ final readonly class SitemapRoutes
         if (! app(PlanWrites::class)->productsShown()) {
             return [];
         }
-        $open = Product::query()
+        $open = app(CatalogMode::class)->listed(Product::query())
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
             ->select(['products.id', 'products.published_at', 'products.expires_at']);
@@ -603,7 +604,7 @@ final readonly class SitemapRoutes
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')'.$shown.'
                                 limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings, ...$shownBindings])))
-                    ->when($products, fn (Builder $query) => $query->orWhereIn('product_id', Product::query()
+                    ->when($products, fn (Builder $query) => $query->orWhereIn('product_id', app(CatalogMode::class)->listed(Product::query())
                         ->select('products.id')
                         ->where('status', 'published')
                         ->whereHas('translations', fn (Builder $translation) => $translation

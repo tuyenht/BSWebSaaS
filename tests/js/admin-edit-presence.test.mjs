@@ -81,6 +81,21 @@ test('beats on open and every 30 seconds, naming the item and carrying the form 
     assert.equal(touched.length, 6, 'every answer renewed the sign-in, so the session dialog hears of it');
 });
 
+test('hands on the mark of what is stored, and none for an answer without one or a refused beat', async () => {
+    const marks = [];
+    const answers = [{ others: [ANH], mark: 'm1' }, { others: [] }];
+    reply = async (n) => (n <= 2
+        ? { ok: true, status: 200, json: async () => answers[n - 1] }
+        : { ok: false, status: 404 });
+    open.push(editPresence({ beatUrl: '/b', leaveUrl: '/l', kind: 'entry', ulid: '01E1', onOthers: (others, mark) => marks.push([others.length, mark]) }));
+    await settle();
+    pass(BEAT_MS);
+    await settle();
+    pass(BEAT_MS);
+    await settle();
+    assert.deepEqual(marks, [[1, 'm1'], [0, null], [0, null]]);
+});
+
 test('falls silent ten minutes after the last action, so a forgotten tab lets the sign-in end', () => {
     openEditor();
     pass(IDLE_MS);

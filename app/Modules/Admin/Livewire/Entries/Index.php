@@ -2323,11 +2323,9 @@ final class Index extends Component
      * - The category totals the rows' changes move (trash, restore, purge) are gathered over the
      *   run and written once per category at its end (CategoryItemCounts::batch); a row whose
      *   savepoint rolled back drops its share.
-     * - A deadlock or serialization failure is different. PostgreSQL has aborted the transaction,
-     *   and Laravel rethrows it out of a nested transaction WITHOUT rolling back to the savepoint,
-     *   so not one more statement could run. The whole run is rolled back to the savepoint taken
-     *   before it — the request transaction is usable again (the list still renders) — the
-     *   selection is kept, and the person is asked to try again.
+     * - A deadlock or serialization failure is different: it is momentary, so it is not counted
+     *   against one row. The whole run is rolled back to the savepoint taken before it (the list
+     *   still renders), the selection is kept, and the person is asked to try again.
      *
      * The selection is cleared once the run is done; «Hoàn tác» passes its own rows and leaves the
      * selection as it is.
@@ -2652,7 +2650,7 @@ final class Index extends Component
             return 'entries.bulk_path_taken'; // its address, or a sub-page's it moves along, is another item's: rolled back
         } catch (Throwable $e) {
             if (ConcurrencyError::is($e)) {
-                throw $e;                     // the transaction is aborted: runBulk() abandons the run
+                throw $e;                     // a lock conflict: runBulk() abandons the run, to be tried again
             }
             // A database failure: its savepoint is rolled back, so report it and carry on — the
             // toast says how many rows failed.
