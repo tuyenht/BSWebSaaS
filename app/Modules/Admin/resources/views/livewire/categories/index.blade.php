@@ -669,8 +669,8 @@
                         <x-bs-admin::alert color="info">
                             <b>{{ $u('after') }}</b>
                             <ul id="cm-del-fx" tabindex="-1" class="ms-4 list-disc"><template x-for="f in delFx"><li x-text="f"></li></template></ul>
-                            <template x-if="delMenuChecking"><p role="status" class="mt-1.5 text-small">{{ $u('fx_menu_checking') }}</p></template>
-                            <template x-if="del && del.changed"><p role="status" class="mt-1.5 font-semibold">{{ $u('fx_menu_changed') }}</p></template>
+                            <template x-if="delMenuChecking"><p class="mt-1.5 text-small">{{ $u('fx_menu_checking') }}</p></template>
+                            <template x-if="del && del.changed"><p class="mt-1.5 font-semibold">{{ $u('fx_menu_changed') }}</p></template>
                             <span class="mt-1.5 block text-small">{{ $u('no_undo') }}</span>
                         </x-bs-admin::alert>
                         <template x-if="del.err"><x-bs-admin::alert color="danger"><span x-text="del.err"></span></x-bs-admin::alert></template>
