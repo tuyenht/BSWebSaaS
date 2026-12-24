@@ -6,6 +6,7 @@ use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\PublishScheduledEntry;
 use App\Modules\Cms\Actions\UnpublishExpiredEntry;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
@@ -65,6 +66,7 @@ class PublishDueEntries extends Command
         $taken = 0;
         $expired = 0;
         $incomplete = 0;
+        $blocked = 0;
         $closed = 0;
         $deferred = 0;
 
@@ -72,7 +74,7 @@ class PublishDueEntries extends Command
             try {
                 // Counted per site and added only once the site commits: a site rolled back by a
                 // lock conflict published nothing.
-                [$sitePublished, $siteSkipped, $siteFailed, $siteHeld, $siteTaken, $siteExpired, $siteIncomplete, $siteClosed] = $tenancy->enter($siteId, fn (): array => $this->sweepSite($publisher, $approved));
+                [$sitePublished, $siteSkipped, $siteFailed, $siteHeld, $siteTaken, $siteExpired, $siteIncomplete, $siteBlocked, $siteClosed] = $tenancy->enter($siteId, fn (): array => $this->sweepSite($publisher, $approved));
             } catch (Throwable $e) {
                 if (! ConcurrencyError::is($e)) {
                     throw $e;
@@ -91,11 +93,13 @@ class PublishDueEntries extends Command
             $taken += $siteTaken;
             $expired += $siteExpired;
             $incomplete += $siteIncomplete;
+            $blocked += $siteBlocked;
             $closed += $siteClosed;
         }
 
         $this->info("Published {$published} scheduled entr(y/ies), skipped {$skipped} governed by an approval workflow, {$failed} failed, {$deferred} site(s) left for the next run after a lock conflict. {$held} approved entr(y/ies) held back and waiting for review again.");
         $this->info("{$taken} entr(y/ies) not published because an address they need is already in use: taken off the schedule, their author and scheduler told.");
+        $this->info("{$blocked} entr(y/ies) not published because their content still holds a template's sample text, a placeholder or a reference that leads nowhere: taken off the schedule, their author and scheduler told.");
         $this->info("{$expired} entr(y/ies) past their end time before they went live: archived, never published.");
         $this->info("{$incomplete} official document(s) not published because facts they need are missing: taken off the schedule, their author and scheduler told.");
         $this->info("{$closed} post(s) not published because the plan does not include their section: taken off the schedule, their author and scheduler told.");
@@ -106,11 +110,11 @@ class PublishDueEntries extends Command
     /**
      * One site's due entries, inside its tenant transaction.
      *
-     * @return array{int, int, int, int, int, int, int, int} published, skipped, failed, held back, address taken, past their end time, facts missing, section not in the plan
+     * @return array{int, int, int, int, int, int, int, int, int} published, skipped, failed, held back, address taken, past their end time, facts missing, blocked by the checklist, section not in the plan
      */
     private function sweepSite(PublishScheduledEntry $publisher, ApproveEntryForLater $approved): array
     {
-        $counts = ['published' => 0, 'skipped' => 0, 'failed' => 0, 'held' => 0, 'taken' => 0, 'expired' => 0, 'incomplete' => 0, 'closed' => 0];
+        $counts = ['published' => 0, 'skipped' => 0, 'failed' => 0, 'held' => 0, 'taken' => 0, 'expired' => 0, 'incomplete' => 0, 'blocked' => 0, 'closed' => 0];
 
         $due = Entry::query()
             ->where('status', 'scheduled')
@@ -141,10 +145,10 @@ class PublishDueEntries extends Command
             }
         }
 
-        return [$counts['published'], $counts['skipped'], $counts['failed'], $counts['held'], $counts['taken'], $counts['expired'], $counts['incomplete'], $counts['closed']];
+        return [$counts['published'], $counts['skipped'], $counts['failed'], $counts['held'], $counts['taken'], $counts['expired'], $counts['incomplete'], $counts['blocked'], $counts['closed']];
     }
 
-    /** @return 'published'|'skipped'|'held'|'taken'|'expired'|'incomplete'|'closed'|'not_due' */
+    /** @return 'published'|'skipped'|'held'|'taken'|'expired'|'incomplete'|'blocked'|'closed'|'not_due' */
     private function sweepEntry(Entry $entry, PublishScheduledEntry $publisher, ApproveEntryForLater $approved): string
     {
         // its end time came before its publish run did: it never goes live, on either road
@@ -173,6 +177,10 @@ class PublishDueEntries extends Command
         } catch (IncompleteLegalDocumentException $refused) {
             // Permanent too, until someone fills in what is missing.
             return $approved->holdIncompleteDocument($entry, $refused) ? 'incomplete' : 'not_due';
+        } catch (PublishBlockedException $blocked) {
+            // Its content still holds an error of «Kiểm tra trước khi đăng»: it stays so until someone
+            // edits it, so out of the queue, told once — never tried again every minute.
+            return $approved->holdBlocked($entry, $blocked) ? 'blocked' : 'not_due';
         } catch (SectionReadOnlyException) {
             // Until the plan gives the section again: the post is kept there, only read.
             return $approved->holdClosedSection($entry) ? 'closed' : 'not_due';

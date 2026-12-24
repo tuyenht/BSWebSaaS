@@ -90,6 +90,7 @@ final class NotificationRows
                 'failed_right', 'failed_flow', 'failed_approver', 'failed_draft',
                 'failed_address', 'failed_address_draft', 'failed_address_review',
                 'failed_document', 'failed_document_draft', 'failed_document_review',
+                'failed_blocked', 'failed_blocked_draft', 'failed_blocked_review',
                 'failed_plan', 'failed_plan_draft', 'failed_plan_review' => ['ri-time', 'warn'],
                 default => ['ri-time', 'brand'],
             },
