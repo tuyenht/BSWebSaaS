@@ -88,7 +88,7 @@ function suNextRequest(): void
  * A member with the authenticator app on waits at the second step on site 1 and types a recovery code,
  * through the real page and the real Livewire endpoint; $after runs once the sign-in is done.
  *
- * @return array{0: User, 1: string, 2: TestResponse}
+ * @return array{0: User, 1: string, 2: TestResponse, 3: list<int|string|null>} the last: who was signed in when $after ran
  */
 function suRecoverySignIn(?Closure $after): array
 {
@@ -107,11 +107,16 @@ function suRecoverySignIn(?Closure $after): array
             'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [[...$call, 'metadata' => []]],
         ]]]);
     $chosen = $update(html_entity_decode($m[1]), ['pkSupported' => false], ['method' => 'useMethod', 'params' => ['recovery']])->assertOk();
+    $signedIn = [];
     if ($after !== null) {
-        on('dehydrate', $after);
+        on('dehydrate', function () use ($after, &$signedIn): void {
+            $signedIn[] = Auth::id();
+            $after();
+        });
     }
+    $response = $update($chosen->json('components.0.snapshot'), ['code' => $code], ['method' => 'verify', 'params' => []]);
 
-    return [$user, $code, $update($chosen->json('components.0.snapshot'), ['code' => $code], ['method' => 'verify', 'params' => []])];
+    return [$user, $code, $response, $signedIn];
 }
 
 it('signs in with a recovery code, uses it up and indexes the device when nothing fails', function (): void {
@@ -125,10 +130,11 @@ it('signs in with a recovery code, uses it up and indexes the device when nothin
 });
 
 it('leaves nobody signed in, the code unused and no device when the request fails after the sign-in', function (Closure $fault, int $status): void {
-    [$user, $code, $response] = suRecoverySignIn($fault);
+    [$user, $code, $response, $signedIn] = suRecoverySignIn($fault);
 
     $response->assertStatus($status);
-    expect(suSessionUser())->toBeNull()
+    expect($signedIn[0] ?? null)->toBe($user->id) // the sign-in was done when the fault came
+        ->and(suSessionUser())->toBeNull()
         ->and($user->refresh()->recoveryCodes())->toContain($code)
         ->and(suAudits())->not->toContain('auth.login.succeeded')
         ->and(Redis::zcard("signed_in_devices:{$user->id}"))->toBe(0);

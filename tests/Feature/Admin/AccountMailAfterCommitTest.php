@@ -151,6 +151,12 @@ it('sends every notice of a changed sign-in factor after the commit', function (
         ->toBe(substr_count($code, '->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user)'));
 })->with(['Modules/Admin/Livewire/Account.php', 'Modules/Admin/Support/AccountPasskeys.php']);
 
+it('sends the notice of a linked sign-in account after the commit', function (): void {
+    expect((string) file_get_contents(app_path('Modules/Admin/Http/Controllers/OAuthController.php')))
+        ->toContain('$notice->tellAfterCommit($user);')
+        ->not->toContain('->notify($notice)');
+});
+
 it('answers as usual, and puts it on record, when the notice of a saved change cannot be queued', function (): void {
     Exceptions::fake();
     $member = mailCommitMember('viewer');
