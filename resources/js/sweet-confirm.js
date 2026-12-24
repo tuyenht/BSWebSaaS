@@ -51,7 +51,9 @@ async function bsConfirm(opts = {}) {
     const result = await Swal.fire({
         // another dialog or a toast opened meanwhile takes this one's place without didClose
         ...(closed ? { didClose: gone, didDestroy: gone } : {}),
-        title: opts.title ?? '',
+        // The title and the button words may carry a name someone typed, and SweetAlert2 reads both as HTML:
+        // every caller passes plain text, so they are escaped here, once for all dialogs.
+        title: escapeHtml(opts.title ?? ''),
         // a note is a second line with its own icon, so the body is built as HTML from escaped text
         ...(opts.note
             ? { html: `<p class="bs-swal-text">${escapeHtml(opts.text ?? '')}</p><p class="bs-swal-note">${opts.noteIcon ?? ''}<span>${escapeHtml(opts.note)}</span></p>` }
@@ -61,8 +63,8 @@ async function bsConfirm(opts = {}) {
         iconHtml: isTrash ? BIN_SVG : (opts.icon === 'logout' ? LOGOUT_SVG : (opts.icon === 'publish' ? PUBLISH_SVG : undefined)),
         iconColor: opts.icon === 'publish' ? adminColor('--color-success-text') : undefined,
         showCancelButton: true,
-        confirmButtonText: opts.confirm ?? 'OK',
-        cancelButtonText: opts.cancel ?? 'Cancel',
+        confirmButtonText: escapeHtml(opts.confirm ?? 'OK'),
+        cancelButtonText: escapeHtml(opts.cancel ?? 'Cancel'),
         confirmButtonColor: danger ? adminColor('--color-danger-base', '#f06548') : adminColor('--color-primary'),
         cancelButtonColor: adminColor('--color-text-faint', '#adb5bd'),
         reverseButtons: true, // Cancel on the left, primary action on the right (platform norm)
@@ -71,7 +73,7 @@ async function bsConfirm(opts = {}) {
         // drops something in the danger colour (admin-builder.css)
         ...(opts.deny ? {
             showDenyButton: true,
-            denyButtonText: opts.deny,
+            denyButtonText: escapeHtml(opts.deny),
             cancelButtonColor: adminColor('--color-surface', '#fff'),
             denyButtonColor: adminColor('--color-surface', '#fff'),
             customClass: { actions: 'bs-swal-stack', cancelButton: 'bs-swal-out', denyButton: 'bs-swal-out bs-swal-out--danger' },
