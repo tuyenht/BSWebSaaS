@@ -40,6 +40,7 @@ use Throwable;
  * person came back: some screens ask again by themselves every few seconds, so a tab left open would undo the
  * pause at once, and take a place of the customer's trial limit, with nobody there. Its owner or an admin
  * opens the website by loading any page of its admin; the tab left open then works on as it was.
+ * An open editor's «I am here» (EditPresenceController), sent by a timer, is refused for the same reason.
  * A menu warm-up (KeepFlashOnNavWarm) neither opens nor judges a paused website: it is refused at once, an
  * answer the browser never uses.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
@@ -65,8 +66,9 @@ final readonly class ResumePausedSite
             return $next($request);
         }
 
-        // neither a tab left open nor the pointer resting on a menu link is a visit: only a page opened is judged
-        if (LivewireUpdate::beingServed() || $request->headers->get(KeepFlashOnNavWarm::HEADER) === '1') {
+        // neither a tab left open (its updates, an editor's «I am here») nor the pointer resting on a menu link
+        // is a visit: none of them opens the website
+        if (LivewireUpdate::beingServed() || $request->routeIs('admin.edit-presence.*') || $request->headers->get(KeepFlashOnNavWarm::HEADER) === '1') {
             throw new SiteNotActive('paused');
         }
 

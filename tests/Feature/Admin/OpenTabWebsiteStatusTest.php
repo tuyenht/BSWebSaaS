@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
@@ -185,6 +186,16 @@ it('refuses an open tab of a paused trial and leaves it paused, until a page loa
     expect(otStatusNow())->toBe($opens ? 'active' : 'paused');
     otSend($this, [$tab])->assertStatus($opens ? 200 : 403);
 })->with(['owner' => ['owner', true], 'admin' => ['admin', true], 'editor' => ['editor', false]]);
+
+it('leaves a paused trial paused when an editor left open says its member is still there', function (string $address): void {
+    $this->actingAs(otMember('owner'));
+    otStatus('paused');
+
+    $this->post("http://a.test/admin/{$address}", ['kind' => 'entry', 'ulid' => (string) Str::ulid()], ['Accept' => 'application/json'])->assertForbidden();
+
+    expect(otStatusNow())->toBe('paused')
+        ->and(AuditLog::query()->where('action', 'billing.site.resumed')->count())->toBe(0);
+})->with(['edit-presence', 'edit-presence/leave']);
 
 it('refuses an open tab of platform staff on a paused trial', function (): void {
     $this->actingAs(otStaff('super_admin'));
