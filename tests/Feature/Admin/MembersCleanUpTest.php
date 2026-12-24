@@ -270,6 +270,14 @@ it('follows the plan as it is at the click, for the owner and for the others', f
     });
 });
 
+it('opens the list whatever the address says about the roles and the page', function (): void {
+    $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
+    memberCleanUpUser('viewer', ['name' => 'Thành viên Một']);
+
+    $this->actingAs($owner)->get('http://a.test/admin/users?nhom[0][]=a&nhom[0][]=b&after=xx&before=1')
+        ->assertOk()->assertSee('Thành viên Một');
+});
+
 it('reads the members and the invitations page by page on a flat query budget', function (): void {
     $owner = memberCleanUpUser('owner', ['name' => 'Trần Chủ']);
     DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'users.max', 'value' => '100', 'created_at' => now(), 'updated_at' => now()]);
@@ -287,6 +295,16 @@ it('reads the members and the invitations page by page on a flat query budget', 
     $this->actingAs($owner)->get($url)->assertOk();   // changing a role empties the permission cache; this request fills it again
     $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
     expect($many)->toBeLessThanOrEqual($few + 1);
+
+    // a later page counts the rows before it: the same number of statements on the second page as on the third
+    [$second, $third] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $page = Livewire::actingAs($owner->fresh())->test(Index::class);
+        $second = $page->viewData('cleanUp')['older'];
+
+        return [$second, $page->call('older', $second)->viewData('cleanUp')['older']];
+    });
+    $later = fn (string $after): int => countQueries(fn () => $this->actingAs($owner)->get($url.'?after='.$after)->assertOk()->assertSee(' / 25'));
+    expect($later($third))->toBe($later($second));
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $page = Livewire::actingAs($owner->fresh())->test(Index::class);
