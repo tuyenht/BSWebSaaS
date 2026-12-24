@@ -7891,7 +7891,6 @@
     "admin.int.sec_only_on": "网站只运行已开启工具的代码。",
     "admin.int.sec_consent_on": "在进行营销跟踪前会征求访客同意。",
     "admin.int.sec_consent_off": "正在未经同意收集——请权衡法律风险。",
-    "admin.int.sec_consent_idle": "网站已关闭 Cookie 同意询问，因此已保存的广告代码不会对任何访客运行。",
     "admin.int.sec_keys": "服务商密钥在服务器上加密;客户数据按网站分开存放。",
     "admin.int.lock_note": "服务商密钥在服务器上加密,不会暴露给浏览器。每个网站都有自己的跟踪和受众——客户数据不会在网站之间共享。",
     "admin.int.help_title": "不懂技术？交给我们。",

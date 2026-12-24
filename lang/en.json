@@ -7891,7 +7891,6 @@
     "admin.int.sec_only_on": "The website only runs the code of the tools that are on.",
     "admin.int.sec_consent_on": "Visitors are asked before marketing tracking.",
     "admin.int.sec_consent_off": "Collecting without asking: weigh the legal risk.",
-    "admin.int.sec_consent_idle": "The website does not ask visitors for cookie consent, so the saved advertising tags do not run for anyone.",
     "admin.int.sec_keys": "Provider keys are encrypted on the server; visitor data is kept separate for each website.",
     "admin.int.lock_note": "Provider keys are encrypted on the server and never reach the browser. Each website has its own tracking and audiences: visitor data is never shared between websites.",
     "admin.int.help_title": "Not technical? Leave it to us.",

@@ -83,23 +83,12 @@ it('counts no weight and no data for a pixel nobody gets, and explains a consent
 
         expect([$board['kb'], $board['cats'], $board['marketingOn']])->toBe([0, [], false]);
         $page->assertSee('Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) và TikTok Pixel không chạy với khách nào. Bật hỏi đồng ý để dùng các mã này.')
-            ->assertSee(__('admin.int.sec_consent_idle'))->assertDontSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
-
-        // beside a marketing tool that does run, the page warns
-        $page->call('toggle', 'gads')->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_idle'));
-        $page->call('toggle', 'gads')->call('toggle', 'meta')->assertSee(__('admin.int.sec_consent_idle'));
-        $page->call('toggle', 'tiktok')->assertSee(__('admin.int.sec_consent_on'));
+            ->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
 
         $page->set('consentMode', 'mode')->assertDontSeeHtml('data-int-pixels-off');
         expect($page->viewData('board')['kb'])->toBeGreaterThan(30)
             ->and($page->viewData('board')['hint'])->toBe(__('admin.int.cwv_over_ads'));
     }, true, 'off');
-});
-
-it('warns of asking switched off when the server sends the events', function (): void {
-    ipsPage(function (Testable $page): void {
-        $page->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_idle'));
-    }, true, 'off', true);
 });
 
 it('counts a pixel in server mode and says it still loads in the browser', function (): void {
