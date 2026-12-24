@@ -143,6 +143,7 @@ class AiPostWriter extends Component
     {
         $user = $this->user();
         $this->shown = true;
+        $this->seoBack = false;
         $this->say('');
         $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
         if ($view !== null) {

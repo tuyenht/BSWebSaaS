@@ -32,10 +32,10 @@ use Throwable;
  *    charge, which ends the request with an error page (Tenancy::enter), or a caller that rolls it back)
  *    takes the charge back (DB::afterRollBack): the hold row is back and goes at once, and the paid call
  *    counts toward the pause. Only an answer lost on its way to the browser after the commit leaves a
- *    charge with no pair shown: at most `units` words, as with any call that costs money. A
- *    committed charge is final. The hold is one row settled once, and the slot (with the $job lock) goes
- *    only after the commit or the rollback, so a second request for the same item cannot charge beside
- *    one still open.
+ *    charge with no pair shown: at most `units` words, as with any call that costs money (the writing panel
+ *    shows it at the next press, SuggestsSeoInWriter). A committed charge is final. The hold is one row
+ *    settled once, and the slot (with the $job lock) goes only after the commit or the rollback, so a
+ *    second request for the same item cannot charge beside one still open.
  *  - A pair whose charge was refused (its hold ran out while the AI worked) is not shown.
  *
  * The caller authorizes first. Runs in the current site's tenant context. Holds no state.

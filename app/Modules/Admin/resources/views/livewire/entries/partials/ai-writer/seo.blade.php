@@ -4,7 +4,7 @@
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface-muted px-3 py-2">
         <h3 id="aw-l-pair" class="m-0 text-small font-semibold text-text-strong">{{ __('entries.write_ai.seo_part') }}</h3>
         <x-bs-admin::button variant="outline" color="neutral" size="sm" class="ms-auto" data-aw-seo-again x-on:click="askSeo()" :disabled="$seoWhy !== null" x-bind:aria-disabled="seoBusy ? 'true' : null"
-                            :title="$seoWhy ?? $seoTip" :aria-describedby="$seoWhy !== null ? 'aw-seo-off' : null">
+                            :title="$seoWhy ?? $seoTip" :aria-describedby="$seoWhy !== null && ! $seoOut ? 'aw-seo-off' : null">
             <x-bs-admin::icon name="ri-sparkling-2" class="size-(--icon-sm) shrink-0" />{{ __('entries.seo_ai.other') }}<span class="sr-only">. {{ $seoTip }}</span>
         </x-bs-admin::button>
     </div>
@@ -15,6 +15,6 @@
                 <span lang="{{ $locale }}" class="{{ $look }}">{{ $seo['pair'][$field] }}</span>
             </div>
         @endforeach
-        @if ($seoWhy !== null)<p id="aw-seo-off" class="m-0 text-caption text-text-muted">{{ $seoWhy }}</p>@endif
+        @if ($seoWhy !== null && ! $seoOut)<p id="aw-seo-off" class="m-0 text-caption text-text-muted">{{ $seoWhy }}</p>@endif
     </div>
 </section>

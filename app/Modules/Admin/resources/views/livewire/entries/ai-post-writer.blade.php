@@ -34,11 +34,13 @@
      toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google, or to the field named.
      askSeo() and useSeo(): the kind that writes only the title and description for Google asks the editor for its own
      suggestion, and puts it in; both name what was shown. One at a time; what the editor answers is said here
-     (hearSeo), or on the page once the panel is closed. landSeo(): a suggestion that came in takes the focus. --}}
+     (hearSeo), or on the page once the panel is closed. An answer that never came is said too, and askSeo() names its
+     press until it hears of a suggestion, so the next press shows one already charged for. What was said goes with the
+     kind and the step it was said at. landSeo(): a suggestion that came in takes the focus. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
          aimed: {}, by: '', since: null,
-         seoBusy: false, seoSaid: '', seoLand: null,
+         seoBusy: false, seoSaid: '', seoLand: null, seoPress: '',
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          from(by) {
              this.by = by;
@@ -67,8 +69,11 @@
          async askSeo() {
              if (this.seoBusy) return;
              const at = $wire.seo?.at ?? null;
-             const answer = await this.seoAnswer(() => $wire.$parent.suggestSeoInWriter(at));
-             if (! answer?.ok || ! $wire.shown) return;
+             this.seoPress = this.seoPress || Date.now().toString(36) + Math.random().toString(36).slice(2);
+             const answer = await this.seoAnswer(() => $wire.$parent.suggestSeoInWriter(at, this.seoPress));
+             if (! answer?.ok) return;
+             this.seoPress = '';
+             if (! $wire.shown) return;
              this.seoLand = at ?? '';
              if ($wire.seoBack) await $wire.$set('seoBack', false);
              setTimeout(() => this.landSeo());
@@ -83,7 +88,11 @@
              this.seoBusy = true;
              this.seoSaid = '';
              let answer = null;
-             try { answer = await ask(); } catch (e) {}
+             try {
+                 answer = await ask();
+             } catch (e) {
+                 if (! e?.status || e.status >= 500) answer = { ok: false, said: this.$root.dataset.lost };
+             }
              this.seoBusy = false;
              this.hearSeo(answer?.said ?? '');
              return answer;
@@ -125,8 +134,8 @@
              const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
-     }" data-ai-writer data-close="{{ __('admin.close') }}"
-     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); landSeo(); }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
+     }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}"
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
      x-effect="claim()"
      x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="land()"
      x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer"

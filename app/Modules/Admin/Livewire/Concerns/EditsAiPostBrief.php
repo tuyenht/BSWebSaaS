@@ -41,7 +41,10 @@ trait EditsAiPostBrief
     #[Locked]
     public bool $seoOnly = false;
 
-    /** The person stands at the brief though a suggestion is there. Only what is drawn turns on it. */
+    /**
+     * The person went back to the brief though a suggestion is there. Choosing the kind and opening the panel lead to
+     * the suggestion, which is paid for, before the button that asks for another. Only what is drawn turns on it.
+     */
     public bool $seoBack = false;
 
     /** One choice of the brief; a value that is not on its list leaves the kind's own. */
@@ -49,7 +52,7 @@ trait EditsAiPostBrief
     {
         if ($field === 'kind') {
             $this->seoOnly = $value === self::SEO_ONLY && $this->step === 'brief';
-            $this->seoBack = ($this->seo['pair'] ?? null) !== null;
+            $this->seoBack = false;
             if ($this->seoOnly) {
                 $this->say('');
 
@@ -148,7 +151,7 @@ trait EditsAiPostBrief
 
     /**
      * What the kind «Chỉ tiêu đề & mô tả SEO» shows; onPair: the suggestion is on screen, the second step of the
-     * kind. Its price is AiSeoRun's.
+     * kind; seoOut: no word is left and the card on top says so, so it is not said again. Its price is AiSeoRun's.
      *
      * @return array<string, mixed>
      */
@@ -160,6 +163,7 @@ trait EditsAiPostBrief
             'onPair' => ! $this->seoBack && ($this->seo['pair'] ?? null) !== null,
             'most' => $most,
             'least' => min(AiSeoRun::MIN_CHARGE, $most),
+            'seoOut' => $left < 1 && ($this->seo['why'] ?? null) === null,
             'seoWhy' => $this->seo['why'] ?? ($left < $most ? AiSeoRun::short($left).' '.Cast::string(__('entries.seo_ai.buy')) : null),
         ];
     }

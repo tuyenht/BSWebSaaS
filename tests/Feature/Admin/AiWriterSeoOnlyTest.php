@@ -5,11 +5,16 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\SeoPairAgent;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -241,16 +246,123 @@ it('puts the pair into the two fields with the way back, and keeps what was type
 it('shows the suggestion as text, one step on, with the way back to the brief and no new charge for looking', function (): void {
     $panel = awsPanel($this->user, ['pair' => ['title' => '<b>Thép</b>', 'description' => AWS_DESCRIPTION], 'at' => 'abc', 'saw' => 'def']);
 
-    // it was there before the kind was chosen: the brief stays, the suggestion is one step on
-    $panel->assertDontSeeHtml('data-aw-seo-pair="');
-    awsOn(fn () => $panel->call('goTo', 'draft'));
+    // it was there before the kind was chosen: it is shown before the button that asks for another
     $panel->assertSeeHtml('data-aw-seo-pair="abc"')->assertSeeHtml('&lt;b&gt;Thép&lt;/b&gt;')->assertDontSeeHtml('<b>Thép</b>')
         ->assertSee(__('entries.write_ai.seo_use_over'));
     expect(awsMain($panel))->toContain('useSeo()')->toContain(__('entries.seo_ai.accept'));
 
     awsOn(fn () => $panel->call('goTo', 'brief'));
     $panel->assertDontSeeHtml('data-aw-seo-pair="')->assertSeeHtml('data-aw-seo-only');
+
+    // the way forward, and the panel closed at the brief and opened again
+    awsOn(fn () => $panel->call('goTo', 'draft')->assertSeeHtml('data-aw-seo-pair="abc"')->call('goTo', 'brief')->call('shut')->call('open'));
+    $panel->assertSet('seoOnly', true)->assertSeeHtml('data-aw-seo-pair="abc"');
 });
+
+it('shows a suggestion whose answer was lost at the next press, with the words left now, and charges it once', function (): void {
+    awsFake();
+    $lost = awsEditor($this->user);
+    $here = awsOn(fn (): Testable => Livewire::actingAs($this->user)->test(Editor::class, ['type' => 'post', 'ulid' => $lost->get('ulid')])->call('openWriter'));
+    awsOn(fn () => $lost->call('suggestSeoInWriter', null, 'press-1'));
+    $charged = awsUsed();
+    expect($charged)->toBeGreaterThan(0);
+
+    // the page that never heard the answer stands as it did, and names the same press again
+    awsOn(fn () => $here->call('suggestSeoInWriter', null, 'press-1'))->assertReturned(['ok' => true, 'said' => '']);
+    expect($this->asked)->toBe(1)->and(awsUsed())->toBe($charged)
+        ->and(awsHanded($here)['pair'])->toBe(['title' => AWS_TITLE, 'description' => AWS_DESCRIPTION])
+        ->and($here->get('seoAiLeft'))->toBe(10_000 - $charged);
+
+    // another press is another suggestion
+    awsOn(fn () => $here->call('suggestSeoInWriter', awsHanded($here)['at'], 'press-2'));
+    expect($this->asked)->toBe(2)->and(awsUsed())->toBe($charged * 2);
+});
+
+it('keeps no suggestion for a press whose charge was taken back, and none for anybody else', function (): void {
+    awsFake();
+    $editor = awsEditor($this->user);
+    awsOn(function () use ($editor): void {
+        try {
+            DB::transaction(function () use ($editor): void {
+                $editor->call('suggestSeoInWriter', null, 'press-1');
+                throw new RuntimeException('roll the transaction back');
+            });
+        } catch (RuntimeException) {
+        }
+    });
+    expect($this->asked)->toBe(1)->and(awsUsed())->toBe(0);
+
+    $again = awsEditor($this->user);
+    awsOn(fn () => $again->call('suggestSeoInWriter', null, 'press-1'));
+    expect($this->asked)->toBe(2);
+
+    $other = awsEditor(awsMember(role: 'editor-aws-2'));
+    awsOn(fn () => $other->call('suggestSeoInWriter', null, 'press-1'));
+    expect($this->asked)->toBe(3);
+});
+
+it('says nothing of a new outline over a draft in this kind', function (): void {
+    Queue::fake();
+    $first = awsPanel($this->user);
+    awsOn(fn () => $first->set('form.topic', 'Chọn thép làm nhà xưởng')->call('choose', 'kind', 'guide')->call('start', null)->assertSet('step', 'outline'));
+
+    $panel = awsOn(fn (): Testable => Livewire::actingAs($this->user)
+        ->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Chọn thép', 'category' => null, 'filled' => [], 'seo' => ['why' => null, 'pair' => null, 'at' => null, 'saw' => '']])
+        ->call('open')->call('startOver'));
+    $panel->assertSeeHtml('data-aw-card="waiting_brief"');
+    awsOn(fn () => $panel->call('choose', 'kind', 'seo'));
+    $panel->assertSet('seoOnly', true)->assertDontSeeHtml('data-aw-card=')->assertDontSee(__('entries.write_ai.card_waiting_brief_text'));
+});
+
+it('says once that no word is left, beside the suggestion too', function (array $seo): void {
+    aiWordsPlan(0);
+    $panel = awsPanel($this->user, $seo);
+    $seen = strip_tags($panel->html());
+
+    $panel->assertSeeHtml('data-aw-card="out"');
+    expect($seen)->not->toContain(AiSeoRun::short(0));
+
+    // words that are only too few have no card: the row of the button says it
+    aiWordsPlan(30);
+    $few = awsPanel($this->user, $seo);
+    $few->assertDontSeeHtml('data-aw-card="out"');
+    expect(strip_tags($few->html()))->toContain(AiSeoRun::short(30));
+})->with(['no suggestion' => [[]], 'one that waits' => [['pair' => ['title' => 'Thép', 'description' => AWS_DESCRIPTION], 'at' => 'abc', 'saw' => '']]]);
+
+it('refuses both with the reason while the post takes no edit, asking and charging nothing', function (string $case): void {
+    awsFake();
+    $author = awsMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'], 'author-aws');
+    $editor = awsEditor($author);
+    awsOn(fn () => $editor->call('suggestSeoInWriter', null));
+    [$charged, $at, $saw, $pair] = [awsUsed(), awsHanded($editor)['at'], awsHanded($editor)['saw'], $editor->get('seoProposal')];
+    expect($charged)->toBeGreaterThan(0);
+
+    $why = awsOn(function () use ($case, $editor, $author): string {
+        $post = Entry::query()->where('ulid', $editor->get('ulid'))->firstOrFail();
+        if ($case === 'scheduled') {
+            $post->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay(), 'scheduled_by' => $author->id])->save();
+
+            return __('entries.err_approved_later');
+        }
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
+        ContentSection::query()->create(['key' => 'posts', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        $post->assignCategories([$category->id]);
+        $post->forceFill(['status' => 'published', 'published_at' => now()->subDay()])->save();
+        $post->translations()->update(['status' => 'published']);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $post = $post->fresh();
+        $change = app(SaveEntryDraft::class)->handle($post, $author, 'vi', ['title' => 'Tên chờ duyệt']);
+        app(ApplyEntryDraftTransition::class)->handle($post, 'vi', $author, 'submit', $change->version());
+
+        return __('entries.change_err_change_locked');
+    });
+
+    awsOn(fn () => $editor->call('acceptSeoInWriter', $saw))->assertReturned(['ok' => false, 'said' => $why]);
+    $editor->assertSet('seoTitle', '')->assertSet('seoDescription', '');
+    awsOn(fn () => $editor->call('suggestSeoInWriter', $at))->assertReturned(['ok' => false, 'said' => $why]);
+    expect($this->asked)->toBe(1)->and(awsUsed())->toBe($charged)->and($editor->get('seoProposal'))->toBe($pair);
+})->with(['scheduled', 'a change under review']);
 
 it('asks the right to edit again in both, and calls no AI without it', function (string $action): void {
     awsFake();

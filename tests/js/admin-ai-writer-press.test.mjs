@@ -175,16 +175,17 @@ test('no draft yet is a state too', () => {
 /** The panel at the kind that writes only the title and description for Google; the editor answers with $answer. */
 function seoPanel(answer, seo = { at: null, saw: '' }) {
     const asked = [];
+    const presses = [];
     const { $wire, data } = panel();
     Object.assign($wire, { shown: true, seoOnly: true, seoBack: false, seo, $parent: {
-        suggestSeoInWriter: (at) => { asked.push(['ask', at]); return answer(); },
+        suggestSeoInWriter: (at, press) => { asked.push(['ask', at]); presses.push(press); return answer(); },
         acceptSeoInWriter: (saw) => { asked.push(['use', saw]); return answer(); },
     } });
     const focused = [];
-    data.$root = { dataset: { close: 'x' }, pair: null, querySelector() { return this.pair; } };
+    data.$root = { dataset: { close: 'x', lost: 'no answer' }, pair: null, querySelector() { return this.pair; } };
     data.show = (at) => { data.$root.pair = { dataset: { awSeoPair: at }, focus: () => focused.push(at) }; };
 
-    return { $wire, data, asked, focused };
+    return { $wire, data, asked, presses, focused };
 }
 const settle = () => new Promise((done) => { setTimeout(done, 5); });
 
@@ -212,13 +213,49 @@ test('a suggestion takes the focus only once the new one is drawn', async () => 
     assert.deepEqual(focused, ['two']);
 });
 
-test('a refusal is said in the panel, and a fault leaves the button to be pressed again', async () => {
+test('a refusal is said in the panel, and so is an answer that never came, with the button free again', async () => {
     const { data } = seoPanel(async () => ({ ok: false, said: 'no words' }));
     await data.askSeo();
     assert.equal(data.seoSaid, 'no words');
-    const broken = seoPanel(async () => { throw new Error('gone'); });
-    await broken.data.askSeo();
-    assert.equal(broken.data.seoBusy, false);
+    for (const fault of [new Error('gone'), { status: null }, { status: 504 }]) {
+        for (const press of ['askSeo', 'useSeo']) {
+            const { data: broken } = seoPanel(async () => { throw fault; });
+            await broken[press]();
+            assert.deepEqual([broken.seoSaid, broken.seoBusy], ['no answer', false]);
+        }
+    }
+    // the server did answer: a right taken away is told by the page itself
+    const { data: denied } = seoPanel(async () => { throw { status: 403 }; });
+    await denied.askSeo();
+    assert.deepEqual([denied.seoSaid, denied.seoBusy], ['', false]);
+});
+
+test('a press goes by one name until a suggestion is heard of, closed panel or not', async () => {
+    const answers = [
+        () => { throw { status: null }; },
+        () => ({ ok: false, said: 'busy' }),
+        () => ({ ok: true, said: '' }),
+        () => { $wire.shown = false; return { ok: true, said: '' }; },
+        () => ({ ok: true, said: '' }),
+    ];
+    const { $wire, data, presses } = seoPanel(async () => answers.shift()());
+    while (answers.length) await data.askSeo();
+    assert.ok(presses.every((press) => typeof press === 'string' && press !== ''));
+    assert.equal(presses[1], presses[0]);
+    assert.equal(presses[2], presses[0]);
+    assert.equal(new Set(presses.slice(2)).size, 3);
+});
+
+test('what was said goes with the kind and the step it was said at', () => {
+    const start = root.match(/x-init="(.*?)@if/)[1];
+    const watched = {};
+    const $wire = { $hook() {}, $watch: (at, then) => { watched[at] = then; } };
+    for (const at of ['seoOnly', 'seoBack']) {
+        const scope = { $wire, seoSaid: 'busy' };
+        new Function('scope', `with (scope) { ${start} }`)(scope);
+        watched[at]();
+        assert.equal(scope.seoSaid, '');
+    }
 });
 
 test('a refusal that comes after the panel closed is said on the page', async (t) => {
