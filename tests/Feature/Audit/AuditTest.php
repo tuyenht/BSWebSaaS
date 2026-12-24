@@ -124,6 +124,7 @@ it('adds and removes the impersonator columns reversibly', function (): void {
     $original = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
+        auditSiteView()->down();
         $monthly->down();
         $migration->down();
         $dropped = ! Schema::hasColumns('audit_logs', $columns);
@@ -132,6 +133,7 @@ it('adds and removes the impersonator columns reversibly', function (): void {
     } finally {
         rebuildAuditFilterIndexes();
         $monthly->up();
+        auditSiteView()->up();
         DB::setDefaultConnection($original);
     }
 
@@ -152,6 +154,7 @@ it('adds and removes the support session column reversibly', function (): void {
     $original = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
+        auditSiteView()->down();
         $monthly->down();
         $migration->down();
         $dropped = ! Schema::hasColumn('audit_logs', 'support_session_ulid');
@@ -160,6 +163,7 @@ it('adds and removes the support session column reversibly', function (): void {
         $migration->up();   // re-runnable after a mid-run failure
         rebuildAuditFilterIndexes();
         $monthly->up();
+        auditSiteView()->up();
         DB::setDefaultConnection($original);
     }
 
@@ -186,6 +190,7 @@ it('keeps the not-null time reversible and re-runnable', function (): void {
     $original = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
+        auditSiteView()->down();
         $monthly->down();
         $migration->down();
         $before = $nullable();
@@ -193,6 +198,7 @@ it('keeps the not-null time reversible and re-runnable', function (): void {
         $migration->up();
         $migration->up();
         $monthly->up();
+        auditSiteView()->up();
         DB::setDefaultConnection($original);
     }
 
@@ -278,6 +284,15 @@ function rebuildAuditFilterIndexes(): void
     /** @var Migration $indexes */
     $indexes = require database_path('migrations/2038_01_01_000000_add_filter_indexes_to_audit_logs.php');
     $indexes->up();
+}
+
+/** The websites' view over the log: rolled back before the log's own migrations, put back after them. */
+function auditSiteView(): Migration
+{
+    /** @var Migration $view */
+    $view = require database_path('migrations/2170_01_01_000000_create_site_activity_view.php');
+
+    return $view;
 }
 
 /** The migration that splits the audit log by month: older audit migrations act on the plain table. */
