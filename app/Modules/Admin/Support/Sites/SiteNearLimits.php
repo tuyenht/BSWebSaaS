@@ -27,7 +27,7 @@ final readonly class SiteNearLimits
     /** «Gần chạm hạn mức»: from this share of the limit, in percent. */
     public const int NEAR_PERCENT = 80;
 
-    /** The platform_settings row that keeps when every website was last measured: `{"at": ISO 8601}`. */
+    /** The platform_settings row that keeps when the websites were last measured: `{"at": ISO 8601}`. */
     public const string MEASURED_GROUP = 'site_limits';
 
     public const string MEASURED_KEY = 'measured';

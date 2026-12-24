@@ -21,7 +21,8 @@ use Throwable;
  * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
  * and the command then exits non-zero. Safe to run again at any time.
  * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
- * Only a run that measured every website, none failing, records its end as the time of measuring.
+ * The end of a run that measured any website is kept as the time of measuring. The very first one counts
+ * only once it has been to every website: before that nobody can say none of the others is near a limit.
  */
 final class MeasureSiteLimits extends Command
 {
@@ -57,14 +58,14 @@ final class MeasureSiteLimits extends Command
         }
 
         $this->info("Measured {$sites} site(s); {$near} near a limit.".$turns->note());
+        $kept = $platform->get(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY) !== null;
+        if ($sites > $failed && ($kept || ! $turns->stoppedEarly())) {
+            $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
+        }
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 
             return self::FAILURE;
-        }
-
-        if (! $turns->stoppedEarly()) {
-            $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
         }
 
         return self::SUCCESS;

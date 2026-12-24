@@ -64,10 +64,10 @@
         }
         $groups[] = ['key' => $state, 'label' => __('admin.overview.g_'.$state), 'icon' => $icon, 'tone' => $tone, 'n' => $found['n'], 'rows' => $rows, 'meta' => $more($state, $rows, $found['n'])];
     }
-    // the websites near a limit are listed only once a measuring of them all has finished
+    // the websites near a limit are always listed, with the time of measuring once there is one
     $measuredAt = $near['data']['measured_at'] ?? null;
-    if ($measuredAt !== null && $near['data']['rows'] !== []) {
-        $meta = implode(' ', array_filter([__('admin.overview.measured_at', ['time' => $measuredAt->format('H:i, d/m/Y')]), $more('near', $near['data']['rows'], $near['data']['n'])]));
+    if (($near['data']['rows'] ?? []) !== []) {
+        $meta = implode(' ', array_filter([$measuredAt === null ? '' : __('admin.overview.measured_at', ['time' => $measuredAt->format('H:i, d/m/Y')]), $more('near', $near['data']['rows'], $near['data']['n'])]));
         $groups[] = ['key' => 'near', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'warning', 'n' => $near['data']['n'], 'meta' => $meta, 'rows' => array_map(function (array $row) use ($canSites, $line): array {
             $limit = __('admin.overview.near_limit', ['name' => PlanFeatureText::name($row['feature']),
                 'used' => SiteFeatureRows::usedText(['key' => $row['feature'], 'used' => $row['used']]), 'limit' => PlanChangePreview::format($row['feature'], $row['limit'])]);
@@ -85,7 +85,7 @@
     }
     $tasks = array_sum(array_column($groups, 'n'));
     // never measured: said to who may open the websites, beside what else there is to do, and counted as none of it
-    $unmeasured = ($near['ok'] ?? false) && $measuredAt === null;
+    $unmeasured = ($near['ok'] ?? false) && $measuredAt === null && $near['data']['rows'] === [];
     if ($unmeasured && $canSites && $tasks > 0) {
         $groups[] = ['key' => 'near-never', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'info', 'count' => __('admin.overview.near_never_n'), 'rows' => [
             ['key' => 'near-never', 'name' => __('admin.overview.near_never'), 'sub' => __('admin.overview.near_never_sub'), 'url' => null, 'lock' => null],

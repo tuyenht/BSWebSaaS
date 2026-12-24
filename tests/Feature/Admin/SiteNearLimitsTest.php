@@ -59,7 +59,7 @@ function nearLocales(int $site, array $locales): void
     }
 }
 
-/** When the platform last recorded that every website was measured. */
+/** The time of measuring the platform keeps. */
 function nearMeasuredAt(): ?string
 {
     return app(PlatformSettings::class)->get('site_limits', 'measured')['at'] ?? null;
@@ -203,7 +203,8 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     $at = nearMeasuredAt();
     $this->travel(1)->days();
     $this->artisan('sites:measure-limits')->expectsOutputToContain('Failed on 1 site(s)')->assertFailed();
-    expect($at)->not->toBeNull()->and(nearMeasuredAt())->toBe($at);
+    // the others were measured: the time moves on
+    expect($at)->not->toBeNull()->and(nearMeasuredAt())->not->toBe($at);
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [900, 1000]], 2 => ['media.storage_mb' => [850, 1000]]]);
 
     $broken = false;
@@ -305,12 +306,17 @@ it('stops on time and goes on with the next website the next run', function (): 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1])
         ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1)
-        // a run cut short records no time of measuring
+        // the first measuring is not over: no time yet
         ->and(nearMeasuredAt())->toBeNull();
 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1, 2])
         ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(2);
+
+    // once the time is kept, a run cut short moves it on too
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => '2026-01-01T00:00:00+00:00']);
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
+    expect(nearMeasuredAt())->not->toBe('2026-01-01T00:00:00+00:00');
 });
 
 it('costs the same few statements for every website', function (): void {

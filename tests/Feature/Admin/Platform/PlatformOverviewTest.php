@@ -94,7 +94,7 @@ function platOverviewNear(int $site, string $key, int $used, int $limit): void
     DB::connection('pgsql_admin')->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
 }
 
-/** Every website was last measured at $at. */
+/** The websites were last measured at $at. */
 function platOverviewMeasured(string $at = '2026-12-23 19:00:00+00'): void
 {
     app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => $at]);
@@ -382,9 +382,14 @@ it('costs the same few statements whatever the number of websites, and none for 
         ->and(platOverviewText($dom, '[data-ov-group="near"]'))->toContain($rows.' mục');
 });
 
-it('says when every website was last measured, in the console\'s clock', function (): void {
+it('says when the websites were last measured, in the console\'s clock', function (): void {
     app()->setLocale('vi');
     platOverviewNear(1, 'locales.max', 4, 5);
+    // a first measuring still under way: what it found is listed, with no time yet
+    $dom = platOverviewPage($this, platOverviewAs('super_admin'));
+    expect(platOverviewNames($dom, 'data-ov-group'))->toContain('near')->not->toContain('near-never')
+        ->and($dom->querySelector('[data-ov-group="near"] [data-ov-meta]'))->toBeNull();
+    platOverviewForget();
     // 02:00 on 24/12 in Vietnam
     platOverviewMeasured('2026-12-23 19:00:00+00');
 
@@ -395,8 +400,6 @@ it('says when every website was last measured, in the console\'s clock', functio
 it('says the limits were never measured, counting it as nothing to do and never as all checked', function (): void {
     app()->setLocale('vi');
     platOverviewMail();
-    // rows of a measuring that never finished are not listed
-    platOverviewNear(1, 'locales.max', 5, 5);
 
     $dom = platOverviewPage($this, platOverviewAs('super_admin'));
     expect(platOverviewNames($dom, 'data-ov-group'))->toBe([])

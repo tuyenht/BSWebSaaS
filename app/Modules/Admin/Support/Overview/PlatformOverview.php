@@ -150,8 +150,8 @@ final readonly class PlatformOverview
      * The open websites that had used 80 % or more of a limit of their plan when they were last measured
      * (`sites:measure-limits`, every night; a use of one is never near), each once with its most used limit:
      * the LISTED most used ones, and how many there are. `host` is the name the website list shows, or the
-     * website's code without one. `measured_at` is when every website was last measured, in the console's
-     * clock; null when no measuring has ever finished, whatever rows there are.
+     * website's code without one. `measured_at` is when the websites were last measured, in the console's
+     * clock; null before the first measuring of them all, whatever rows there are.
      *
      * @return array{n: int, rows: list<NearRow>, measured_at: CarbonImmutable|null}
      */
