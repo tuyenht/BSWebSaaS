@@ -705,6 +705,7 @@ export function builder(cfg) {
             e.preventDefault();
             this.track();
             this.count = this.liveCount();
+            this.itemReset(); // a group brings several blocks, a template another layout: no press waits, no item stays open
             if (at === null) {
                 this.sel = null;
 
@@ -1896,6 +1897,7 @@ export function builder(cfg) {
             }
             this.track();
             this.count = this.liveCount();
+            this.itemFollow((k) => (k >= at ? k + 1 : k));
             this.sel = at;
             this.toast = { text: this.say('pv_added'), tone: 'success', seq: ++this.toastSeq };
             this.$nextTick(async () => {

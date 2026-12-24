@@ -261,6 +261,7 @@ for (const [what, act, want] of [
     ['a block copied above it', (b) => b.dup(0), ['features:BACD features:BACD faq:1234', 'duplicateBlock(0)']],
     ['a block pasted above it', (b) => b.paste(), ['cta: features:BACD faq:1234', 'pasteBlock()']],
     ['a block added above it', (b) => b.add('cta'), ['cta: features:BACD faq:1234', 'addBlock(cta)']],
+    ['a block put in from «Chọn khối để chèn»', async (b) => b.placed({ detail: { at: await b.$wire.addBlock('cta', 0) }, preventDefault: () => {} }), ['cta: features:BACD faq:1234', 'addBlock(cta)']],
 ]) {
     test(`a press waiting behind another is dropped after ${what}: no other item is removed`, async (t) => {
         const { b, calls, show } = slow(t, [letters('features', 'ABCD'), letters('faq', '1234')]);

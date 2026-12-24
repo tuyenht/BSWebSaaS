@@ -171,13 +171,13 @@ export function panelParts() {
         },
 
         // one change of a list at a time, in the order they were pressed; none is dropped for being quick.
-        // An undo or a change of the blocks on its way (`busy`) lands first: only then is it known whether
-        // the press still means the same item
+        // An undo or a change of the blocks on its way (`busy`; `pending`: also one sent by a dialog, as
+        // «Chọn khối để chèn» does) lands first: only then is it known whether the press still means the same item
         itemTurn(job, run) {
             waiting.push(job);
             const turn = last.then(async () => {
                 try {
-                    while (this.busy && !job.gone) {
+                    while ((this.busy || this.pending > 0) && !job.gone) {
                         await new Promise((done) => setTimeout(done, 30));
                     }
                     if (!job.gone) {
