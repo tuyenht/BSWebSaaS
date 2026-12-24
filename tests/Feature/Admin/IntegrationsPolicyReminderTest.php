@@ -130,6 +130,9 @@ it('finds the sentence as a visitor reads it, marks and all', function (string $
     'bold in the editor' => ['Website <strong>không dùng</strong> công cụ theo dõi.'],
     'bold in a plain text block' => ['Website **không** dùng công cụ theo dõi.'],
     'spaces that do not break' => ["Website không\u{a0}dùng công cụ&nbsp;theo dõi."],
+    'a line break in the editor' => ['Website không dùng<br>công cụ theo dõi.'],
+    'a line break in a plain text block' => ["Website không dùng\ncông cụ theo dõi."],
+    'after a sign that is no mark' => ['Với đơn < 5 sản phẩm, website không dùng công cụ theo dõi -> xem thêm.'],
 ]);
 
 it('leaves the model page\'s words of today alone', function (): void {
@@ -159,6 +162,7 @@ it('asks about the page and the words a Vietnamese reader is given, whatever the
     expect(pprNote($user))->toBeNull();
 });
 
+// the sentence in the page found, whether this member may edit it, and the page's name in the cookie notice panel's list
 it('costs the screen at most three statements when there is a page to correct', function (): void {
     pprTool();
     $user = pprMember(['entries.edit.any']);

@@ -22,8 +22,10 @@ final class PrivacyPageReminder
     /** The part of the sentence that is untrue once a tool is on. */
     public const string OLD_SENTENCE = 'không dùng công cụ theo dõi';
 
-    /** The page's text as it is read: bold and link marks left out, any run of spaces as one. */
-    private const string TEXT_READ = "regexp_replace(regexp_replace(body::text, '<[^>]*>|\\*', '', 'g'), '(\\s|\\u00a0|&nbsp;)+', ' ', 'g')";
+    /** The page's text as it is read: a line break is a space, bold and link marks are left out, any run of spaces is one. */
+    private const string TEXT_READ = <<<'SQL'
+        regexp_replace(regexp_replace(regexp_replace(body::text, '<br[^>]*>|\\[nrt]', ' ', 'gi'), '</?[a-z][^>]*>|\*', '', 'gi'), '(\s|\u00a0|&nbsp;)+', ' ', 'g')
+        SQL;
 
     public function __construct(
         private readonly PrivacyPolicyLink $privacy,
