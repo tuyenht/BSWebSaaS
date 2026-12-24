@@ -19,12 +19,14 @@ use Throwable;
 /**
  * The figures of the console's «Tổng quan». `tenants`, `sites` and `domains` are platform-wide tables (D6,
  * no RLS): the console reads across every customer by design, behind its own permissions, and never enters
- * a tenant context. Three statements at most, whatever the number of customers and websites, each kept in
+ * a tenant context. The websites near a limit are kept in a tenant table, read through the one database
+ * function that may look across it (sites_near_limit()). Four statements at most, whatever the number of customers and websites, each kept in
  * the cache for SECONDS and shared by everyone who may see it; a change shows at the latest that much later.
  *
  * The caller checks who may see which figure: nothing here is filtered by permission.
  *
  * @phpstan-type Row array{ulid: string, site: string, customer: string, host: string, since: int}
+ * @phpstan-type NearRow array{ulid: string, site: string, host: string, customer: string, customer_ulid: string, feature: string, used: int, limit: int}
  */
 final readonly class PlatformOverview
 {
@@ -138,6 +140,47 @@ final readonly class PlatformOverview
         }
 
         return $out;
+    }
+
+    /**
+     * The open websites that had used 80 % or more of a limit of their plan when they were last measured
+     * (`sites:measure-limits`, every night), each once with its most used limit: the LISTED most used ones,
+     * and how many there are. `host` is the name the website list shows, or the website's code without one.
+     *
+     * @return array{n: int, rows: list<NearRow>}
+     */
+    public function nearLimits(): array
+    {
+        $read = $this->kept('near:v1', fn (): array => array_map(fn (mixed $row): array => (array) $row, DB::select(<<<'SQL'
+            select n.total, n.feature_key, n.used, n.limit_value, s.ulid, s.name as site, coalesce(d.hostname::text, s.code) as host,
+                coalesce(t.name, '') as customer, coalesce(t.ulid, '') as customer_ulid
+            from public.sites_near_limit(?::integer) with ordinality as n (site_id, feature_key, used, limit_value, total, place)
+            join sites as s on s.id = n.site_id
+            left join tenants as t on t.id = s.tenant_id
+            left join lateral (
+                select hostname from domains where domains.site_id = s.id order by domains.is_primary desc, domains.id limit 1
+            ) as d on true
+            order by n.place
+            SQL, [self::LISTED])));
+
+        $total = 0;
+        $rows = [];
+        foreach ($read as $row) {
+            $row = Cast::arr($row);
+            $total = Cast::int($row['total'] ?? 0);
+            $rows[] = [
+                'ulid' => Cast::string($row['ulid'] ?? ''),
+                'site' => Cast::string($row['site'] ?? ''),
+                'host' => Cast::string($row['host'] ?? ''),
+                'customer' => Cast::string($row['customer'] ?? ''),
+                'customer_ulid' => Cast::string($row['customer_ulid'] ?? ''),
+                'feature' => Cast::string($row['feature_key'] ?? ''),
+                'used' => Cast::int($row['used'] ?? 0),
+                'limit' => Cast::int($row['limit_value'] ?? 0),
+            ];
+        }
+
+        return ['n' => $total, 'rows' => $rows];
     }
 
     /**

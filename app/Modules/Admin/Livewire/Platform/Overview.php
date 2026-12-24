@@ -24,8 +24,10 @@ use Livewire\Component;
  *
  * For the platform's staff only, asked again on every later request (livewire/update skips the route's own
  * middleware order). A figure, a line and a button show only to staff who may open the screen it leads to,
- * by the permission that screen itself asks. Two are for all of the staff: «Website mới», which leads to none,
- * and a system email that cannot send (only a platform admin gets its button, the others read who sets it up).
+ * by the permission that screen itself asks. A website near a limit shows to staff who may open the websites
+ * or the customers, and leads to the one they may open. Two are for all of the staff: «Website mới», which
+ * leads to none, and a system email that cannot send (only a platform admin gets its button, the others read
+ * who sets it up).
  * Each part is read on its own: when one cannot be read the screen says so and keeps the rest.
  */
 #[Layout('admin::layouts.platform')]
@@ -63,9 +65,10 @@ final class Overview extends Component
         $empty = $customers !== null && $customers['data'] !== null && $customers['data']['all'] === 0;
         $websites = $empty ? null : $this->read($overview->websites(...));
         $domains = $canSites && ! $empty ? $this->read($overview->domains(...)) : null;
+        $near = ($canSites || $canCustomers) && ! $empty ? $this->read($overview->nearLimits(...)) : null;
         $mail = ! $empty ? $this->read(fn (): array => ['ready' => $mailer->canSendWith(null)]) : null;
 
-        $failed = array_filter([$customers, $websites, $domains, $mail], fn (?array $part): bool => $part !== null && ! $part['ok']) !== [];
+        $failed = array_filter([$customers, $websites, $domains, $near, $mail], fn (?array $part): bool => $part !== null && ! $part['ok']) !== [];
         if ($this->retried && ! $failed) {
             // «Thử lại» is gone with the message it stood in: the focus goes to the screen's name
             $this->dispatch('overview-focus');
@@ -79,6 +82,7 @@ final class Overview extends Component
             'customers' => $customers,
             'websites' => $websites,
             'domains' => $domains,
+            'near' => $near,
             'mail' => $mail,
             'newSince' => $overview->newSince(),
         ]);

@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Console;
+
+use App\Modules\Admin\Support\Sites\SiteNearLimits;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Support\SiteTurns;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * Count what each website uses of its plan's limits and keep the ones it has used 80 % or more of
+ * (SiteNearLimits), for the console's «Tổng quan». Writes figures only: it tells nobody and stops nothing.
+ *
+ * Website by website inside its tenant context, one transaction each, the same few statements for every
+ * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
+ * and the command then exits non-zero. Safe to run again at any time.
+ * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
+ */
+final class MeasureSiteLimits extends Command
+{
+    #[\Override]
+    protected $signature = 'sites:measure-limits
+        {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
+
+    #[\Override]
+    protected $description = 'Find the websites that have used 80 % or more of a limit of their plan (safe to re-run)';
+
+    public function handle(Tenancy $tenancy): int
+    {
+        $minutes = SiteTurns::minutes($this->option('minutes'));
+        if ($minutes === false) {
+            $this->error('--minutes must be a whole number of minutes, 1 or more.');
+
+            return self::INVALID;
+        }
+        $turns = new SiteTurns($tenancy, 'sites:measure-limits', $minutes);
+        $sites = 0;
+        $near = 0;
+        $failed = 0;
+
+        foreach ($turns->walk() as $siteId) {
+            $sites++;
+            try {
+                $near += $tenancy->enter($siteId, fn (): int => app(SiteNearLimits::class)->refresh($siteId)) > 0 ? 1 : 0;
+            } catch (Throwable $e) {
+                $failed++;
+                Log::error('The limits of a site could not be measured', ['site_id' => $siteId, 'exception' => $e]);
+                $this->error("Site {$siteId}: {$e->getMessage()}");
+            }
+        }
+
+        $this->info("Measured {$sites} site(s); {$near} near a limit.".$turns->note());
+        if ($failed > 0) {
+            $this->error("Failed on {$failed} site(s); see the log.");
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
+    }
+}

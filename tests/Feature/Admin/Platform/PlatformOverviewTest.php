@@ -5,11 +5,13 @@ use App\Modules\Admin\Support\Overview\PlatformOverview;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
 use Carbon\CarbonImmutable;
 use Dom\Element;
 use Dom\HTMLDocument;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +42,7 @@ function platOverviewForget(): void
 {
     Cache::forget('admin:customers:base-counts:v1');
     Cache::forget('admin:overview:domains:v1');
+    Cache::forget('admin:overview:near:v1');
     Cache::forget('admin:overview:websites:v1:'.app(PlatformOverview::class)->newSince()->format('Ymd'));
 }
 
@@ -83,6 +86,12 @@ function platOverviewName(int $site, string $host, ?string $verified, ?string $f
 {
     DB::connection('pgsql_admin')->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => $redirect,
         'verified_at' => $verified, 'failing_since' => $failing, 'created_at' => $created ?? now(), 'updated_at' => now()]);
+}
+
+/** A limit a website was near to when it was last measured. */
+function platOverviewNear(int $site, string $key, int $used, int $limit): void
+{
+    DB::connection('pgsql_admin')->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
 }
 
 function platOverviewMail(): void
@@ -151,7 +160,7 @@ it('shows each role only the parts whose screen it may open', function (): void 
         ->and(platOverviewText($support, '[data-ov-group="mail"] li'))->toContain(__('admin.overview.mail_locked'))
         ->and($support->querySelector('main a[href="'.route('platform.settings.email').'"]'))->toBeNull();
 
-    // billing opens the customers, not the websites: no website's name, address or link
+    // billing opens the customers, not the websites: no website's domain name or link
     $billing = platOverviewPage($this, platOverviewAs('billing'));
     expect(platOverviewNames($billing, 'data-ov-stat'))->toBe(['customers', 'new'])
         ->and(platOverviewNames($billing, 'data-ov-group'))->toBe(['mail'])
@@ -222,6 +231,50 @@ it('lists a website once under its most urgent name, with its customer, its days
         ->and(platOverviewText($dom, '[data-ov-group="stopped"] li'))->toContain(__('admin.overview.stopped_why'));
 });
 
+it('lists the websites near a limit between the domain names and the system email, each role with the way it may go', function (): void {
+    app()->setLocale('vi');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['ulid' => 'TENANTNEAR0000000000000001']);
+    platOverviewName(1, 'ngung-a.example', null, now()->subDays(31)->toDateTimeString());
+    platOverviewNear(1, 'locales.max', 4, 5);
+    platOverviewNear(2, 'media.storage_mb', 1650, 2000);
+    platOverviewNear(2, 'locales.max', 4, 5);
+
+    foreach (['super_admin', 'support'] as $role) {
+        $dom = platOverviewPage($this, platOverviewAs($role));
+        $rows = iterator_to_array($dom->querySelectorAll('[data-ov-group="near"] li'));
+        expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['stopped', 'near', 'mail'])
+            ->and(platOverviewText($dom, '[data-ov-group="near"]'))->toContain('Website gần chạm hạn mức 2 mục')
+            ->and($rows)->toHaveCount(2)
+            // the most used first; each website once, with its most used limit
+            ->and(platOverviewText($dom, '[data-ov-group="near"] li:first-child'))->toContain('B b.test · T1 · Dung lượng lưu trữ: 1.650 MB / 2.000 MB')->toContain('Mở tab Tính năng')
+            ->and(platOverviewText($dom, '[data-ov-group="near"] li:last-child'))->toContain('A a.test · T1 · ')->toContain(': 4 ngôn ngữ / 5')
+            ->and($dom->querySelector('[data-ov-group="near"] li:first-child a')?->getAttribute('href'))->toBe(route('platform.sites.show', ['ulid' => 'SITEB000000000000000000001', 'tab' => 'tinh-nang']))
+            ->and(platOverviewText($dom, '[data-ov-tasks]'))->toBe('4 việc');
+    }
+
+    // billing reads whose website it is and goes to the customer: no address, no way to the website
+    $billing = platOverviewPage($this, platOverviewAs('billing'));
+    expect(platOverviewNames($billing, 'data-ov-group'))->toBe(['near', 'mail'])
+        ->and(platOverviewText($billing, '[data-ov-group="near"] li:first-child'))->toContain('B T1 · Dung lượng lưu trữ: 1.650 MB / 2.000 MB')->toContain('Xem khách hàng')
+        ->and($billing->querySelector('[data-ov-group="near"] li a')?->getAttribute('href'))->toBe(route('platform.tenants.show', ['ulid' => 'TENANTNEAR0000000000000001']))
+        ->and($billing->querySelector('main a[href*="/sites"]'))->toBeNull()
+        ->and($billing->querySelector('[data-ov-tasks]'))->toBeNull()
+        ->and((string) $billing->saveHtml())->not->toContain('b.test');
+});
+
+it('neither reads nor shows the websites near a limit to staff who may open neither the websites nor the customers', function (): void {
+    platOverviewNear(1, 'locales.max', 5, 5);
+    $billing = platOverviewAs('billing');
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('billing')->revokePermissionTo('platform.tenants.view'));
+    $asked = 0;
+    DB::listen(function (QueryExecuted $query) use (&$asked): void {
+        $asked += (int) str_contains($query->sql, 'sites_near_limit');
+    });
+
+    $dom = platOverviewPage($this, $billing->fresh());
+    expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['mail'])->and($asked)->toBe(0);
+});
+
 it('sends a console link pressed after the session ended to the sign-in, not to the intro', function (): void {
     $this->get(platOverviewUrl(), ['X-Livewire-Navigate' => '1'])->assertRedirect(route('platform.login'));
 });
@@ -252,7 +305,7 @@ it('shows a platform with no customer the first step, its button only for who ma
 
 it('keeps the parts it could read, says the rest could not be loaded, and reads again on «Thử lại»', function (): void {
     $super = platOverviewAs('super_admin');
-    // the reads run in order: customers, websites, domain names, system email
+    // the reads run in order: customers, websites, domain names, websites near a limit, system email
     platOverviewBreak([2, 3]);
     $dom = platOverviewPage($this, $super);
     expect(platOverviewNames($dom, 'data-ov-stat'))->toBe(['customers'])
@@ -262,7 +315,18 @@ it('keeps the parts it could read, says the rest could not be loaded, and reads 
         ->and($dom->querySelector('[data-ov-tasks]'))->toBeNull()
         ->and((string) $dom->querySelector('main')?->textContent)->not->toContain(__('admin.overview.all_ok'));
 
-    platOverviewBreak([1, 2, 3, 4]);
+    // the websites near a limit alone: the rest stays, and the count goes, as it would not be the whole one
+    platOverviewNear(1, 'locales.max', 5, 5);
+    platOverviewName(2, 'cho.example', null, null);
+    platOverviewForget();
+    platOverviewBreak([4]);
+    $dom = platOverviewPage($this, $super);
+    expect(platOverviewNames($dom, 'data-ov-stat'))->toBe(['customers', 'sites', 'new'])
+        ->and(platOverviewNames($dom, 'data-ov-group'))->toBe(['wait', 'mail'])
+        ->and($dom->querySelector('main [data-ov-error]'))->not->toBeNull()
+        ->and($dom->querySelector('[data-ov-tasks]'))->toBeNull();
+
+    platOverviewBreak([1, 2, 3, 4, 5]);
     $page = Livewire::actingAs($super)->test(Overview::class)->assertOk()
         ->assertSee(__('admin.overview.error_title'))->assertDontSee('data-ov-stat', false)->assertDontSee(__('admin.overview.all_ok'))
         ->assertDontSee(__('admin.overview.empty_title'));
@@ -293,15 +357,18 @@ it('costs the same few statements whatever the number of websites, and none for 
     for ($i = 1; $i <= $rows; $i++) {
         $id = $admin->table('sites')->insertGetId(['ulid' => sprintf('OV%024d', $i), 'tenant_id' => 1, 'code' => sprintf('zv%04d', $i), 'name' => 'Site '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
         platOverviewName($id, "cho-{$i}.example", null, null);
+        platOverviewNear($id, 'media.storage_mb', 900 + $i, 1000);
     }
     platOverviewForget();
     $many = $count();
     $kept = $count();
 
-    // three figures' reads, spared while they are kept
-    expect($many)->toBe($few)->and($few - $kept)->toBe(3)->and($few)->toBeLessThanOrEqual(11);
+    // four figures' reads, spared while they are kept
+    expect($many)->toBe($few)->and($few - $kept)->toBe(4)->and($few)->toBeLessThanOrEqual(13);
 
     $dom = platOverviewPage($this, $super);
     expect($dom->querySelectorAll('[data-ov-group="wait"] li'))->toHaveCount(PlatformOverview::LISTED)
-        ->and(platOverviewText($dom, '[data-ov-group="wait"]'))->toContain($rows.' mục');
+        ->and(platOverviewText($dom, '[data-ov-group="wait"]'))->toContain($rows.' mục')
+        ->and($dom->querySelectorAll('[data-ov-group="near"] li'))->toHaveCount(PlatformOverview::LISTED)
+        ->and(platOverviewText($dom, '[data-ov-group="near"]'))->toContain($rows.' mục');
 });

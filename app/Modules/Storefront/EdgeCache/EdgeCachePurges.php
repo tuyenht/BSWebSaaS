@@ -52,6 +52,8 @@ final class EdgeCachePurges
         'contact_click_daily',
         // who has what open in an editor, renewed every half minute: read by the admin's editors
         'edit_sessions',
+        // the limits it has nearly used up: measured at night, read by the platform's console
+        'site_near_limits',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations

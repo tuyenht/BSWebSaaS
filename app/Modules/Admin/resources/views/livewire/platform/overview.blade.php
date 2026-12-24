@@ -4,7 +4,10 @@
     the board's error card, the others stay. The container (@container/ov) sets the columns, as the board's does.
 --}}
 @php
+    use App\Modules\Admin\Support\Customers\PlanChangePreview;
     use App\Modules\Admin\Support\Overview\PlatformOverview;
+    use App\Modules\Admin\Support\Plans\PlanFeatureText;
+    use App\Modules\Admin\Support\Sites\SiteFeatureRows;
     use App\Modules\Tenancy\Domains\DomainHealth;
     use Illuminate\Support\Number;
 
@@ -40,7 +43,8 @@
         'new' => $websites !== null && ! $websites['ok'] ? ['ri-add-box', __('admin.overview.new')] : null,
     ]);
 
-    // «Cần chú ý»: the names of the websites this member may open, and the system email for all of the staff
+    // «Cần chú ý»: the domain names of the websites this member may open, the websites near a limit for who may
+    // open the websites or the customers, and the system email for all of the staff
     $groupLook = ['wait' => ['ri-time', 'warning'], 'broken' => ['ri-error-warning', 'danger'], 'stopped' => ['ri-close-circle', 'danger']];
     $groups = [];
     foreach ($domains['data'] ?? [] as $state => $found) {
@@ -57,6 +61,16 @@
         }
         $groups[] = ['key' => $state, 'label' => __('admin.overview.g_'.$state), 'icon' => $icon, 'tone' => $tone, 'n' => $found['n'], 'rows' => $rows];
     }
+    if (($near['data']['rows'] ?? []) !== []) {
+        $groups[] = ['key' => 'near', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'warning', 'n' => $near['data']['n'], 'rows' => array_map(function (array $row) use ($canSites, $line): array {
+            $limit = __('admin.overview.near_limit', ['name' => PlanFeatureText::name($row['feature']),
+                'used' => SiteFeatureRows::usedText(['key' => $row['feature'], 'used' => $row['used']]), 'limit' => PlanChangePreview::format($row['feature'], $row['limit'])]);
+
+            return ['key' => 'near-'.$row['ulid'], 'name' => $row['site']] + ($canSites
+                ? ['sub' => $line([$row['host'], $row['customer'], $limit]), 'go' => __('admin.overview.open_features'), 'url' => route('platform.sites.show', ['ulid' => $row['ulid'], 'tab' => 'tinh-nang'])]
+                : ['sub' => $line([$row['customer'], $limit]), 'go' => __('admin.overview.open_customer'), 'url' => route('platform.tenants.show', ['ulid' => $row['customer_ulid']])]);
+        }, $near['data']['rows'])];
+    }
     if (($mail['data']['ready'] ?? null) === false) {
         $groups[] = ['key' => 'mail', 'label' => __('admin.overview.g_mail'), 'icon' => 'ri-mail-close', 'tone' => 'danger', 'n' => 1, 'rows' => [
             ['key' => 'mail', 'name' => __('admin.overview.mail_name'), 'sub' => __('admin.overview.mail_sub'), 'go' => __('admin.overview.open_mail'),
@@ -66,7 +80,7 @@
     $tasks = array_sum(array_column($groups, 'n'));
     // the count and «nothing to do» only for who sees every part, once every one was read: the others get what there is
     $attention = ! $empty && $domains !== null;
-    $attentionRead = $attention && $domains['ok'] && ($mail['ok'] ?? false);
+    $attentionRead = $attention && $domains['ok'] && ($near['ok'] ?? false) && ($mail['ok'] ?? false);
     $attentionShown = $attentionRead || $groups !== [];
 
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
