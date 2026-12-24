@@ -152,13 +152,14 @@ class ReopenDialog extends Component
             $outcome = app(ResumeIdleSite::class)->reopenForStaff($siteId, $staff, $this->reason);
         } catch (Throwable $e) {
             report($e);
-            // what follows the commit (the caches, the queue) may fail once the website is open: its status says which.
-            // Who opened it is not known here, so the toast says only that it is paused no more
-            if ($this->isNowOpen()) {
-                $this->finish($this->nothingToOpen(false));
-            } else {
-                $this->failure = 'failed';
-            }
+            // what follows the commit (the caches, the queue) may fail once the website is open, and somebody else may
+            // have opened, suspended or removed it meanwhile: its status says which. Who did is not known here, so
+            // the toast says only that it is paused no more
+            match ($this->statusNow()) {
+                'paused' => $this->failure = 'failed',
+                null => $this->finish(Cast::string(__('admin.psites.notfound_title'))),
+                default => $this->finish($this->nothingToOpen(false)),
+            };
 
             return;
         }
@@ -203,13 +204,15 @@ class ReopenDialog extends Component
         return $max < 1 ? null : $max;
     }
 
-    /** The website's status read again after a fault; false when it cannot be read. */
-    private function isNowOpen(): bool
+    /** The website's status read again after a fault: null when it is there no more, «paused» still when it cannot be read. */
+    private function statusNow(): ?string
     {
         try {
-            return Site::query()->where('ulid', $this->siteUlid)->value('status') === 'active';
+            $site = Site::query()->where('ulid', $this->siteUlid)->first(['id', 'status']);
+
+            return $site === null ? null : Cast::string($site->getAttribute('status'));
         } catch (Throwable) {
-            return false;
+            return 'paused';
         }
     }
 

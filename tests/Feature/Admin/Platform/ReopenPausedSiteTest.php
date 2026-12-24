@@ -415,6 +415,25 @@ it('says the same when somebody else opened it while its own try failed', functi
     expect(rpResumed())->toHaveCount(1);
 });
 
+it('says what became of the website when it changed while the try failed', function (array $change, string $said): void {
+    rpPause();
+    $dialog = Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))->set('reason', 'Khách gọi');
+    app()->bind(ResumeIdleSite::class, function () use ($change): never {
+        rpSet($change);
+
+        throw new RuntimeException('connection lost');
+    });
+
+    $dialog->call('submit')->assertSet('isOpen', false)->assertSet('failure', '')
+        ->assertDispatched('bs-toast', text: __($said, ['name' => 'Tiệm bánh An']))->assertDispatched(ReopenDialog::CHANGED);
+
+    expect(rpResumed())->toBe([]);
+})->with([
+    'suspended' => [['status' => 'suspended'], 'admin.psites.reopen_not_paused'],
+    'archived' => [['status' => 'archived'], 'admin.psites.reopen_not_paused'],
+    'removed' => [['deleted_at' => '2026-12-24 00:00:00+00'], 'admin.psites.notfound_title'],
+]);
+
 it('takes no reason without a word in it, and says so', function (string $spaces): void {
     rpPause();
     Livewire::actingAs(rpStaff())->test(ReopenDialog::class)->call('open', rpSite('ulid'))
