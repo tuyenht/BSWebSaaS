@@ -376,15 +376,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // the same page with the builder open: «Soạn thảo»'s cards are drawn only then (scripts: browser checks)
     file_put_contents($dir.'/editor-prose.html', $open);
     $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    // the paths the repeated icons of that answer point at (CompactListHtml) go with each part taken from it
+    preg_match_all('/<svg\b[^>]*wire:key="lmi-[^"]*"[^>]*>.*?<\/svg>/s', (string) $open, $iconPaths);
+    $iconPaths = implode('', $iconPaths[0]);
+    expect($iconPaths)->toContain('id="lmi-');
     $picker = $openDoc->querySelector('[data-tpl-picker]');
     expect($picker)->not->toBeNull()
         ->and($html)->toContain('data-tpl-open');
-    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).$iconPaths.'</body>', $html));
     // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
     $insert = $openDoc->querySelector('[data-ins-picker]');
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
-    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).$iconPaths.'</body>', $html));
     // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
     // script shows; the same way, so axe reads its items and the count on the tab.
     $preflight = $openDoc->querySelector('.pb-pf');
@@ -392,7 +396,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($preflight)->not->toBeNull()
         ->and($badge)->not->toBeNull()
         ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
-    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div>'.$iconPaths.'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.

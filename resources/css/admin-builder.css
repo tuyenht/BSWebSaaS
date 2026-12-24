@@ -600,7 +600,9 @@ html.pb-lock body {
     }
 }
 
-.pb-grp {
+/* the head of a group in the block list: chevron, name, how many (its own name: `.pb-grp` is the panel's
+   field group) */
+.pb-libgrp {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -618,7 +620,7 @@ html.pb-lock body {
     color: var(--color-text-muted);
     cursor: pointer;
 
-    & .pb-grp__n {
+    & .pb-libgrp__n {
         margin-inline-start: auto;
         font-weight: 600;
         letter-spacing: 0;
