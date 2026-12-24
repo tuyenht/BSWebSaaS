@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\ConsentNoticeSettings;
+use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
@@ -449,7 +450,7 @@ it('marks the words as few at a fifth of what the month had, the paid ones count
     'a plan with no AI words, the lot nearly spent' => [0, 497, 497, 3, true],
 ]);
 
-it('names the paid words in the tooltip only while some are left, on the language bar and on the Google card', function (int $lot, string $tip): void {
+it('names the paid words in the tooltip only while some are left, on the language bar, the Google card and the mail templates', function (int $lot, string $tip): void {
     aiWordsPlan(200);
     apwMonth(100);
     if ($lot > 0) {
@@ -470,6 +471,8 @@ it('names the paid words in the tooltip only while some are left, on the languag
         apwEnglish();
         $c = $open();
         expect($c->get('aiBar')['quotaTip'])->toBe($tip)->and($chip($c))->toBe($tip);
+
+        Livewire::actingAs($this->member)->test(EmailTemplates::class)->assertSeeHtml('title="'.$tip.'"');
     });
 })->with([
     'paid words left' => [500, 'Gói tháng: 200 từ · đã dùng 100 · từ mua thêm còn 500'],
