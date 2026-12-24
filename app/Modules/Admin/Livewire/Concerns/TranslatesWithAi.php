@@ -333,6 +333,7 @@ trait TranslatesWithAi
                 'unitOne' => 'entries.ai.job_unit_one',
                 'note' => $replace ? 'entries.ai.job_note_again' : 'entries.ai.job_note',
                 'cancel' => 'admin.cancel',
+                'close' => 'admin.close',
                 'startMany' => 'entries.ai.start_many',
                 'startOne' => 'entries.ai.start_one',
                 'cancelSome' => 'entries.ai.cancel_some',

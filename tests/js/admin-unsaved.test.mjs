@@ -308,18 +308,28 @@ test('a round trip that draws nothing leaves the typed text unsaved: leaving sti
     c.stay();
 });
 
-test('saving or dropping the draft on the way out tells the page first; staying does not', async () => {
-    let told = 0;
-    const tell = () => told++;
-    window.addEventListener('bs-unsaved-leaving', tell);
-    for (const [press, by] of [['stay', 0], ['saveGo', 1], ['discardGo', 1]]) {
-        told = 0;
-        const { c } = page(1);
+test('the page hears that leaving is asked for before the typed text is sent, then how it ended', async () => {
+    const heard = [];
+    const hear = (e) => heard.push(e.detail);
+    window.addEventListener('bs-unsaved-question', hear);
+    const refused = { save: () => {} }; // the count stays: nothing was saved
+    for (const [wire, press, ended] of [[{}, 'stay', 'stay'], [{}, 'saveGo', 'leave'], [refused, 'saveGo', 'stay'], [{}, 'discardGo', 'leave']]) {
+        heard.length = 0;
+        const { c } = page(1, wire);
         await navigate('/admin/posts');
+        assert.deepEqual(heard, ['ask']);
         await c[press]();
-        assert.equal(told, by, press);
+        assert.deepEqual(heard, ['ask', ended], press);
     }
-    window.removeEventListener('bs-unsaved-leaving', tell);
+    // typed text that turns out to be nothing new: heard before it is sent, and nothing is asked
+    heard.length = 0;
+    const { calls } = page(0, { commit: () => calls.push('heard ' + heard.join()) });
+    document.getElementById('f').dispatchEvent(new window.Event('input', { bubbles: true }));
+    await navigate('/admin/posts');
+    await tick();
+    assert.deepEqual(calls, ['$commit', 'heard ask']);
+    assert.deepEqual(heard, ['ask', 'leave']);
+    window.removeEventListener('bs-unsaved-question', hear);
 });
 
 test('a round trip that sends the focused field\'s text (Enter pressed "Lưu" in it) clears it too', () => {

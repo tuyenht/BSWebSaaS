@@ -165,23 +165,52 @@ test('a language somebody filled meanwhile is said and passed over; the next one
     assert.deepEqual(toasts, [{ text: 'did 1 for 5 en has words', stay: true, close: 'close' }]);
 });
 
-test('once the person chose to save or drop the form on the way out, no further language is asked', async () => {
+test('while the person is asked whether to leave, no further language is asked; staying goes on, leaving ends the run', async () => {
+    const wait = () => new Promise((r) => setTimeout(r, 0));
+    const question = (detail) => window.dispatchEvent(new window.CustomEvent('bs-unsaved-question', { detail }));
     let go;
-    const { part, calls, box } = drawer(source, () => new Promise((r) => { go = r; }));
-    const run = part.aiRun();
-    await new Promise((r) => setTimeout(r, 0));
-    window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
-    go(gives('en'));
-    await run;
-    // what was already asked still lands in the form, so a save takes it along
-    assert.deepEqual([calls.length, box('en', 'alt').value, toasts.length, part.aiBusy], [1, 'en alt', 0, false]);
-    assert.equal(part.aiHeld('ja'), false);
-    // the save was refused and the form stays: a new run works
-    const again = part.aiRun();
-    await new Promise((r) => setTimeout(r, 0));
+    const start = async () => {
+        const d = drawer(source, () => new Promise((r) => { go = r; }));
+        const run = d.part.aiRun();
+        await wait();
+        question('ask');
+        go(gives('en'));
+        await wait();
+        // what was already asked still lands in the form, so a save takes it along
+        assert.deepEqual([d.calls.length, d.box('en', 'alt').value, d.part.aiBusy], [1, 'en alt', true]);
+
+        return { ...d, run };
+    };
+
+    const stays = await start();
+    question('stay');
+    await wait();
+    assert.equal(stays.calls.length, 2);
+    go(gives('ja'));
+    await stays.run;
+    assert.deepEqual(toasts, [{ text: 'did 2 for 10' }]);
+
+    const leaves = await start();
+    question('leave');
+    await leaves.run;
+    assert.deepEqual([leaves.calls.length, toasts.length, leaves.part.aiBusy, leaves.part.aiHeld('ja')], [1, 0, false, false]);
+    // the form is still there (the way out failed): a new run works
+    const again = leaves.part.aiRun();
+    await wait();
     go(gives('ja'));
     await again;
-    assert.equal(box('ja', 'alt').value, 'ja alt');
+    assert.equal(leaves.box('ja', 'alt').value, 'ja alt');
+
+    const gone = await start();
+    gone.part.destroy();
+    await gone.run;
+    assert.deepEqual([gone.calls.length, toasts.length], [1, 0]);
+});
+
+test('a run in which every language was filled by others is not said as done', async () => {
+    const { part } = drawer(source, (code) => ({ ok: false, tone: 'warn', message: code + ' has words', texts: {} }));
+    await part.aiRun();
+    assert.deepEqual(toasts, [{ text: 'en has words ja has words', icon: 'error', stay: true, close: 'close' }]);
 });
 
 test('closing the drawer stops the run: nothing more is asked or said', async () => {

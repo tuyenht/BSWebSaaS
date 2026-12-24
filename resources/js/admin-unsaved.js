@@ -7,8 +7,9 @@
 //    when the save left no field in error and nothing unsaved; otherwise the dialog closes, the
 //    page shows its errors and the typed text stays. "Ở lại" (also Escape and the backdrop) keeps
 //    the page and puts the focus back. "Bỏ thay đổi và <đi>" drops the draft through the page's
-//    discard method, then goes. Both tell the page first ('bs-unsaved-leaving'), so work of the page
-//    that goes on by itself stops;
+//    discard method, then goes;
+//  - the page hears where the question stands ('bs-unsaved-question': 'ask' as soon as leaving is asked
+//    for, then 'stay' or 'leave'), so work of the page that goes on by itself waits, goes on, or ends;
 //  - a link to another settings section says "sang mục khác", any other link "rời đi"; a link to
 //    the section already open does nothing. Back and forward through the history pass;
 //  - a link that carries its own words (data-ud-body, data-ud-save, data-ud-discard: the language
@@ -212,6 +213,7 @@ export function unsavedDialog(cfg) {
             typedField = null;
         }
     };
+    const tell = (state) => window.dispatchEvent(new window.CustomEvent('bs-unsaved-question', { detail: state }));
     let overflow = '';
     const lock = () => {
         overflow = document.body.style.overflow;
@@ -301,6 +303,7 @@ export function unsavedDialog(cfg) {
                 return; // the section already open: nothing to change
             }
             const from = document.activeElement;
+            tell('ask');
             if (this.count() === 0) {
                 // Only typed text the server has not seen: send it, then let the count decide. A
                 // send that fails (no network, an expired session) asks instead: the text stays.
@@ -309,6 +312,7 @@ export function unsavedDialog(cfg) {
                 asking = false;
                 if (sent && this.count() === 0) {
                     setTyped(false);
+                    tell('leave');
                     goOn();
 
                     return;
@@ -389,6 +393,7 @@ export function unsavedDialog(cfg) {
         stay() {
             if (!this.busy) {
                 this.close(true);
+                tell('stay');
             }
         },
 
@@ -397,7 +402,6 @@ export function unsavedDialog(cfg) {
                 return;
             }
             this.busy = true;
-            window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
             let sent = true;
             try {
                 await this.$wire[cfg.save]();
@@ -410,6 +414,7 @@ export function unsavedDialog(cfg) {
             if (sent && this.count() === 0 && !page.querySelector('[aria-invalid="true"]')) {
                 setTyped(false);
                 this.close(false);
+                tell('leave');
                 if (goOn) {
                     goOn();
                 }
@@ -419,6 +424,7 @@ export function unsavedDialog(cfg) {
             // Not saved: stay, the page shows its errors; take the focus to the first field in
             // error (the page may already have), the typed text untouched.
             this.close(false);
+            tell('stay');
             window.requestAnimationFrame(() => {
                 const a = document.activeElement;
                 if (a && a.getAttribute && a.getAttribute('aria-invalid') === 'true') {
@@ -438,7 +444,6 @@ export function unsavedDialog(cfg) {
                 return;
             }
             this.busy = true;
-            window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
             try {
                 await this.$wire[cfg.discard]();
             } catch {
@@ -448,6 +453,7 @@ export function unsavedDialog(cfg) {
             setTyped(false);
             const goOn = go;
             this.close(false);
+            tell('leave');
             if (goOn) {
                 goOn();
             }

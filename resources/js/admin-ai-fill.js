@@ -7,8 +7,8 @@
 // goes only into boxes still empty, as if typed (an `input` event), so the form, its counters and «Lưu»
 // follow. While a run lasts, the source's boxes and those still to come are read-only (aiHeld), so what
 // is charged is what lands in the form. Nothing is saved here. A language somebody else filled meanwhile is
-// said and passed over; any other refusal ends the run. Once the person chose to leave the form
-// ('bs-unsaved-leaving' of the shared dialog) no further language is asked.
+// said and passed over; any other refusal ends the run. While the person is asked whether to leave the form
+// ('bs-unsaved-question' of the shared dialog) no further language is asked; staying goes on, leaving ends it.
 //
 // The host has `lang`, `source`, `names` (by code) and `filled` (by code, a new object at each reading
 // of the fields, which is what makes the estimate follow what is typed).
@@ -47,8 +47,12 @@ export function aiFill(ai) {
     let wire = null; // the page's own: $wire finds nothing once this part is off the page
     let gone = false;
     let leaving = false;
-    const leave = () => {
-        leaving = true;
+    let asked = false;
+    let wake = () => {};
+    const question = (e) => {
+        asked = e.detail === 'ask';
+        leaving = leaving || e.detail === 'leave';
+        wake();
     };
     const toast = (text, more = {}) => document.dispatchEvent(new window.CustomEvent('bs-toast', { detail: { text, ...more } }));
 
@@ -62,12 +66,13 @@ export function aiFill(ai) {
 
         aiStart() {
             wire = ai ? window.Livewire.find(this.$wire.$id) : null;
-            window.addEventListener('bs-unsaved-leaving', leave);
+            window.addEventListener('bs-unsaved-question', question);
         },
 
         aiEnd() {
             gone = true;
-            window.removeEventListener('bs-unsaved-leaving', leave);
+            window.removeEventListener('bs-unsaved-question', question);
+            wake();
         },
 
         /** The boxes of a language by key. */
@@ -169,6 +174,15 @@ export function aiFill(ai) {
             leaving = false;
             this.aiWorking(true);
             while (queue.length && !error && !leaving) {
+                if (asked) {
+                    await new Promise((go) => {
+                        wake = go;
+                    });
+                    if (gone) {
+                        return;
+                    }
+                    continue;
+                }
                 this.aiWait = [...queue];
                 const code = queue.shift();
                 let answer = null;
@@ -200,7 +214,7 @@ export function aiFill(ai) {
             const said = [...(done ? [put(ai.w.done, { count: done, words: num(words) })] : []), ...notes, ...(error ? [error] : [])].join(' ');
             // something to read again or to do stays until it is closed
             const stay = { stay: true, close: ai.w.close };
-            toast(said, error ? { icon: 'error', ...stay } : notes.length ? stay : {});
+            toast(said, error ? { icon: 'error', ...stay } : !notes.length ? {} : done ? stay : { icon: 'error', ...stay });
         },
 
         aiWorking(on) {
