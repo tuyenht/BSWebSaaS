@@ -67,6 +67,8 @@ use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept as StaffAccept;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as StaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
 use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
@@ -151,6 +153,13 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
 
+        // The mailed invitation to the platform's staff, open to guests and to someone signed in: the page
+        // decides the road. The token is 64 random characters.
+        Route::get('/staff/invitations/{token}', StaffAccept::class)
+            ->where('token', '[A-Za-z0-9]{64}')
+            ->middleware('throttle:30,1,staff-accept')   // a count of its own: an unnamed one is shared
+            ->name('platform.staff.accept');
+
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
         Route::get('/email/verify/{id}/{hash}', function (Request $request, string $id, string $hash) {
@@ -232,6 +241,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
         // controller asks platform.audit.view and "not a support session" itself.
         Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
+        // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
+        // component on every request, actions included).
+        Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
