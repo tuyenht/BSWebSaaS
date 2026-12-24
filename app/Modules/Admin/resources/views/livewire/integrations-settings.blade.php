@@ -216,8 +216,8 @@
                                                         <a href="{{ $p['learn'] }}" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
                                                     </div>
                                                 </div>
-                                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $isOn ? 'true' : 'false' }}" wire:click="toggle('{{ $key }}')"
-                                                        aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}"></button>
+                                                <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')"
+                                                    aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
                                             </div>
 
                                             @if ($isOn)
@@ -386,8 +386,8 @@
                                     </div>
                                     <p class="mt-1 text-caption leading-normal text-text-muted">{{ __('admin.int.server_desc') }}</p>
                                 </div>
-                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $serverSide ? 'true' : 'false' }}" wire:click="toggleServerSide"
-                                        aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}"></button>
+                                <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide"
+                                    aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}" />
                             </div>
                             <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>
                         </div>
