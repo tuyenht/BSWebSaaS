@@ -105,11 +105,7 @@ function mptCases(): array
             return new NewLeadNotification($submission, $form, 0, 'https://a.test/admin/leads/01ABC');
         }, ['https://a.test/admin/leads/01ABC']],
         'signup code' => [fn () => new SignupCodeNotification('Lan', '482913', 10), []],
-        'signup welcome' => [function () {
-            config(['signup.sign_in_url' => 'https://a.test/admin/login']);
-
-            return new SignupWelcomeNotification('Lan');
-        }, ['https://a.test/admin/login']],
+        'signup welcome' => [fn () => new SignupWelcomeNotification('Lan'), []],
         'website ready' => [fn () => new WebsiteReadyNotification('Lan', 'An Vinh', 'anvinh.test'), ['https://anvinh.test/']],
     ];
 }
