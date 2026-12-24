@@ -11,6 +11,10 @@
     'cancelLabel' => null,
     'okIcon' => 'ri-delete-bin',
     'changeIcon' => null,
+    'busy' => null,
+    'off' => null,
+    'offWhy' => null,
+    'wide' => false,
 ])
 @php
     // A question before a change (design 21 .tm-dlg.sm, role=alertdialog): an icon box, the
@@ -24,14 +28,28 @@
     // way through (buttons between Hủy and the change). `cancel-label` renames Hủy where the
     // question itself is about cancelling something ("Giữ lời mời"). `ok` false = there is nothing to go on to:
     // the dialog only says why, with its one button to close it. `ok-icon` names the danger
-    // button's icon when the change is not a delete ("Kết thúc phiên": ri-logout-box-r).
+    // button's icon when the change is not a delete ("Kết thúc phiên": ri-logout-box-r). `wide`: 520px,
+    // for three buttons with long words on one line.
     //
     // A screen that keeps its state in the browser passes `state` instead of `model`: an Alpine
     // expression for its question object { title, ok, danger } — the dialog is open while it is set
     // and draws its title, its change button and its danger look from it; `confirm` and `cancel`
     // are then Alpine calls ("askOk()"); `warning` tints its icon box, and `change-icon` draws an icon
     // on the change's plain button ("Chọn tệp thay thế": ri-upload-2). Focus goes back to where it was when the dialog closes.
+    // `busy` (Alpine only, optional) is an expression that holds while the host's answer is on its
+    // way: Hủy and the change are then aria-busy and aria-disabled (faded, still focusable), so a press
+    // or Escape that has to wait for it shows why (the host's `alt` buttons bind the same themselves).
+    // `off` (Alpine only, optional) holds while the change cannot be made at all: its button is then
+    // aria-disabled (faded, still focusable: the focus is not lost when it turns off under it), the host's
+    // `confirm` does nothing, and the slot says why, in the element whose id is `off-why`.
     $alpine = $state !== null;
+    $busyBind = $alpine && $busy !== null
+        ? ['x-bind:aria-busy' => "({$busy}) ? 'true' : 'false'", 'x-bind:aria-disabled' => "({$busy}) ? 'true' : 'false'"]
+        : [];
+    $changeBind = $alpine && $off !== null
+        ? ['x-bind:aria-disabled' => '('.($busy !== null ? "({$busy}) || " : '')."({$off})) ? 'true' : 'false'"] + $busyBind
+            + ($offWhy !== null ? ['x-bind:aria-describedby' => "({$off}) ? '{$offWhy}' : null"] : [])
+        : $busyBind;
     $seed = substr(md5((string) ($model ?? $state)), 0, 8);
     $tid = 'confirm-title-'.$seed;
     $did = 'confirm-lines-'.$seed;
@@ -41,10 +59,12 @@
     // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
     // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
     $cancelCall = $alpine ? $cancel : 'dismiss()';
+    // taken out of the page while it is open: the page behind scrolls again
+    $leave = 'destroy() { if (this.up) { document.body.style.overflow = ``; } }';
     $data = $alpine
-        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; } }'
+        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; }, '.$leave.' }'
         : "{ open: \$wire.entangle('".$model."').live, shut: false, get up() { return !! this.open && ! this.shut; },"
-            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); } }';
+            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$leave.' }';
 @endphp
 <div x-data="{{ $data }}"
      x-effect="document.body.style.overflow = up ? 'hidden' : ''"
@@ -54,7 +74,7 @@
 
         <div x-show="up" x-transition x-trap="up"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
-             class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-120 min-[600px]:rounded-md">
+             @class(['relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:rounded-md', $wide ? 'min-[600px]:max-w-130' : 'min-[600px]:max-w-120'])>
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">
                 <div class="flex items-center gap-3">
                     @if ($alpine)
@@ -79,14 +99,14 @@
             </div>
             <div class="flex flex-wrap justify-end gap-2 border-t border-border bg-surface-muted px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">
                 @if ($alpine)
-                    <x-bs-admin::button variant="outline" color="secondary" autofocus x-on:click="{{ $cancel }}">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" autofocus x-on:click="{{ $cancel }}" :attributes="new \Illuminate\View\ComponentAttributeBag($busyBind)">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
                     {{ $alt ?? '' }}
                     {{-- two buttons, so a danger confirm keeps the danger colours for hover and press too --}}
-                    <x-bs-admin::button x-show="!({{ $state }})?.danger" x-on:click="{{ $confirm }}">
+                    <x-bs-admin::button x-show="!({{ $state }})?.danger" x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($changeBind)">
                         @if ($changeIcon)<x-bs-admin::icon :name="$changeIcon" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
-                    <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}">
+                    <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}" :attributes="new \Illuminate\View\ComponentAttributeBag($changeBind)">
                         <x-bs-admin::icon :name="$okIcon" class="size-ic" />
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
