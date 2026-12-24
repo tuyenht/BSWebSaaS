@@ -199,15 +199,17 @@ it('leaves the first counted day of a range of days out of the average once a wh
     'counted after the range' => ['2026-12-20', '2026-12-21', '2026-12-30', [], [0.0, false, false]],
 ]);
 
-it('knows a website created after counting began from one that was there before', function (?string $started, ?string $created, ?string $since, bool $new): void {
+it('knows a website created on the day counting began or later from one that was there before', function (?string $started, ?string $created, bool $new): void {
     $at = fn (?string $utc): ?CarbonImmutable => $utc === null ? null : CarbonImmutable::parse($utc, 'UTC');
 
-    expect(ViewsChart::bornCounted($at($started), $at($created), $since, viewsToday()))->toBe($new);
+    expect(ViewsChart::bornCounted($at($started), $at($created), viewsToday()))->toBe($new);
 })->with([
-    'created later, on the website\'s calendar' => ['2026-12-24 05:00', '2026-12-28 17:30', '2026-12-29', true],
-    'there before counting began' => ['2026-12-24 05:00', '2026-03-01 05:00', '2026-12-24', false],
-    'a view older than the creation decides' => ['2026-12-24 05:00', '2026-12-28 05:00', '2026-12-27', false],
-    'the start is not written down' => [null, '2026-12-28 05:00', '2026-12-28', false],
+    'created days later' => ['2026-12-24 05:00', '2026-12-28 17:30', true],
+    'created hours before counting began, the same day' => ['2026-12-24 05:00', '2026-12-24 02:00', true],
+    'the same day on the website\'s calendar only' => ['2026-12-24 05:00', '2026-12-23 18:00', true],
+    'the day before on the website\'s calendar' => ['2026-12-24 05:00', '2026-12-23 16:00', false],
+    'there long before counting began' => ['2026-12-24 05:00', '2026-03-01 05:00', false],
+    'the start is not written down' => [null, '2026-12-28 05:00', false],
 ]);
 
 it('knows whether the column of today can show its stripes', function (array $views, bool $striped): void {

@@ -68,7 +68,7 @@
                         aria-pressed="{{ $vRange->key === 'custom' ? 'true' : 'false' }}" class="{{ $vRange->key === 'custom' ? $vChipOn : $vChipOff }}">
                     <x-bs-admin::icon name="ri-calendar-2" class="size-ic" />{{ __('dash.ch_pick') }}
                 </button>
-                <div x-ref="pop" x-show="open" x-cloak x-trap.noreturn="open && !away" x-on:keydown.escape.window="open && close()" x-on:pointerdown.outside="open && (away = true)" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
+                <div x-ref="pop" x-show="open" x-cloak x-trap.noreturn="open && !away" x-on:keydown.escape.window="open && close()" x-on:pointerdown.outside="open && $event.button === 0 && (away = true)" x-on:pointercancel.outside="away = false" x-on:contextmenu.outside="away = false" x-on:focusin="away = false" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
                      data-from="{{ $viewsFrom !== '' ? $viewsFrom : max($vMin, $vRange->from->toDateString()) }}" data-to="{{ $viewsTo !== '' ? $viewsTo : $vRange->to->toDateString() }}"
                      data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}" data-close="{{ __('admin.close') }}"
                      class="absolute right-4 top-[calc(100%-4px)] z-30 flex w-[min(300px,calc(100cqw-32px))] flex-col gap-3 rounded-md border border-border-strong bg-surface p-3.5 shadow-[0_10px_30px_rgb(20_22_30/.16)]">

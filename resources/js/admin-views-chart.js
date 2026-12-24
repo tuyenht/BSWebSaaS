@@ -3,7 +3,7 @@
 // the widths on screen, whether every column shows its figure and which days are written under them, and
 // decides again when the card or the text size changes. bsViewsDays is the «Chọn ngày» box: a missing
 // day or the wrong order is said at once, and the server checks the days again and answers with the hint
-// to show. It also says so when a range button or «Thử lại» of the card gets no answer.
+// to show. It also says so when a range button, «Thử lại» or «Áp dụng» of the card gets no answer.
 
 /** Every figure fits over its own column (34px at most) with a hair to spare. */
 export function figuresFit(widths, column) {
@@ -40,6 +40,7 @@ export function keepInside(left, width, plot) {
 
 export function bsViewsChart() {
     return {
+        watch: null,
         init() {
             const root = this.$el;
             const plot = root.querySelector('[data-plot]');
@@ -82,12 +83,17 @@ export function bsViewsDays() {
         err: '',
         // pressed outside: the box lets go of the focus before the press moves it
         away: false,
+        stop: null,
         init() {
             this.stop = this.$wire.$intercept(({ action, onError, onFailure }) => {
-                if (action.name !== 'setViewsRange' && !(action.name === 'retry' && action.params?.[0] === 'chart')) {
+                const days = action.name === 'applyViewsDays';
+                if (!days && action.name !== 'setViewsRange' && !(action.name === 'retry' && action.params?.[0] === 'chart')) {
                     return;
                 }
                 const say = () => {
+                    if (days && this.open) {
+                        return; // the box is there to say it: apply() does
+                    }
                     const { lost, close } = this.$refs.pop.dataset;
                     window.bsToast?.({ text: lost, icon: 'error', stay: true, close });
                 };

@@ -286,7 +286,10 @@ it('counts a website created later from its own first day', function (): void {
         ->assertDontSee('không phải website không có khách')
         ->assertSee('title="08/01/2027: chưa đếm"', false)->assertSee('title="09/01/2027: 0 lượt"', false)
         // a year from the month before it was created
-        ->call('setViewsRange', 'year')->assertSee('Website được tạo ngày 09/01/2027,'));
+        ->call('setViewsRange', 'year')->assertSee('Website được tạo ngày 09/01/2027,')
+        // a range from its first day has no day before it to speak of
+        ->call('applyViewsDays', '2027-01-09', '2027-01-11')
+        ->assertSee('Website được tạo ngày 09/01/2027, lượt xem được đếm từ ngày đó.</li>', false)->assertDontSee('website chưa được tạo'));
 });
 
 it('leaves the partly counted first month of a year out of the average, and always says since when it counts', function (string $today, bool $dashed): void {
@@ -360,7 +363,12 @@ it('takes a range only through its two actions', function (string $property): vo
 it('closes the box of days on a press outside it, and tells it what to say without the server', function (): void {
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
         ->assertSee('x-on:click.outside="leave($event)"', false)->assertSee('x-ref="btn"', false)
-        ->assertSee('x-trap.noreturn="open && !away"', false)->assertSee('data-close="'.e(__('admin.close')).'"', false)
+        ->assertSee('x-trap.noreturn="open && !away"', false)
+        // only a press that may end in a click lets go of the focus; one that turns into a scroll or a menu,
+        // and coming back into the box, take it up again
+        ->assertSee('x-on:pointerdown.outside="open && $event.button === 0 && (away = true)"', false)
+        ->assertSee('x-on:pointercancel.outside="away = false"', false)->assertSee('x-on:contextmenu.outside="away = false"', false)
+        ->assertSee('x-on:focusin="away = false"', false)->assertSee('data-close="'.e(__('admin.close')).'"', false)
         ->assertSee('data-both="'.e(__('dash.ch_err_both')).'"', false)->assertSee('data-order="'.e(__('dash.ch_err_order')).'"', false)
         ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false));
 });

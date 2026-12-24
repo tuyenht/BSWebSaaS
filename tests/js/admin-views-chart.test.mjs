@@ -2,7 +2,7 @@
 // screen, and the «Chọn ngày» box. `node --test tests/js/admin-views-chart.test.mjs`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bsViewsDays, daysShown, figuresFit, keepInside } from '../../resources/js/admin-views-chart.js';
+import { bsViewsChart, bsViewsDays, daysShown, figuresFit, keepInside } from '../../resources/js/admin-views-chart.js';
 
 test('every column shows its figure only when the widest fits its column, 34px at most', () => {
     assert.equal(figuresFit([20, 28], 60), true);
@@ -109,16 +109,17 @@ test('closing from the box itself, or applying its days, gives the focus back to
     assert.equal(one.$refs.btn.pressed, 2);
 });
 
-test('a lost request of a range button or «Thử lại» says so, and nothing else does', () => {
+/** The box with Livewire's `$intercept` wired up; `lose` ends one request of an action without an answer
+ *  (`status` null) or with a failed one, and tells whether Livewire's own error page was held back. */
+const listening = () => {
     const said = [];
     globalThis.window = { bsToast: (toast) => said.push(toast) };
     let intercept;
-    let stopped = false;
     const one = box('');
-    one.$wire.$intercept = (callback) => { intercept = callback; return () => { stopped = true; }; };
+    one.stopped = false;
+    one.$wire.$intercept = (callback) => { intercept = callback; return () => { one.stopped = true; }; };
     one.init();
 
-    /** One request of an action, ending without an answer (`status` null) or with a failed one. */
     const lose = (name, params, status) => {
         const on = {};
         let prevented = false;
@@ -131,17 +132,48 @@ test('a lost request of a range button or «Thử lại» says so, and nothing e
         return prevented;
     };
 
+    return { one, said, lose };
+};
+
+const toast = { text: 'Mất kết nối', icon: 'error', stay: true, close: 'Đóng' };
+
+test('a lost request of a range button or «Thử lại» says so, and another action says nothing', () => {
+    const { one, said, lose } = listening();
+
     assert.equal(lose('setViewsRange', ['year'], null), false);
     assert.equal(lose('retry', ['chart'], 503), true);
-    assert.deepEqual(said, Array(2).fill({ text: 'Mất kết nối', icon: 'error', stay: true, close: 'Đóng' }));
+    assert.deepEqual(said, [toast, toast]);
     assert.equal(lose('setViewsRange', ['30d'], 419), false);
     lose('retry', ['todo'], null);
-    lose('applyViewsDays', [], null);
     assert.equal(said.length, 2);
 
     one.destroy();
-    assert.equal(stopped, true);
+    assert.equal(one.stopped, true);
     delete globalThis.window;
+});
+
+test('lost days are said once: in the box while it is open, by the toast after it closed', () => {
+    const { one, said, lose } = listening();
+
+    one.toggle();
+    assert.equal(lose('applyViewsDays', [], null), false);
+    // no error page over a box that says it itself
+    assert.equal(lose('applyViewsDays', [], 503), true);
+    assert.deepEqual(said, []);
+
+    one.leave({ target: {} });
+    lose('applyViewsDays', [], null);
+    assert.equal(lose('applyViewsDays', [], 500), true);
+    assert.deepEqual(said, [toast, toast]);
+    // a refusal stays Livewire's
+    assert.equal(lose('applyViewsDays', [], 403), false);
+    assert.equal(said.length, 2);
+    delete globalThis.window;
+});
+
+test('what a part keeps is declared in its own data, not written on the screen around it', () => {
+    assert.ok('stop' in bsViewsDays());
+    assert.ok('watch' in bsViewsChart());
 });
 
 test('a box closed while its days are on their way stays closed', async () => {
