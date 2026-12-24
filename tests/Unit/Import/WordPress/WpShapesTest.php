@@ -123,6 +123,12 @@ it('fetches the original before a size that a parameter asks for', function (str
     'a script, whose parameters nobody knows' => ['anh.php?w=300', ['anh.php?w=300']],
 ]);
 
+it('says whether the address as written has parameters the others were asked without', function (string $written, bool $cut): void {
+    expect(WpPicture::of('https://cu.example/'.$written)?->cut)->toBe($cut);
+})->with([
+    ['may.jpg?w=300', true], ['may-300x200.jpg?w=300&s=abc', true], ['may-300x200.jpg', false], ['may.jpg?s=abc', false], ['may.jpg#anh', false], ['anh.php?w=300', false],
+]);
+
 it('keeps two pictures whose names end like sizes apart', function (): void {
     $small = array_values(wpShapesCandidates('https://cu.example/plate-600x1200.jpg'));
     $large = array_values(wpShapesCandidates('https://cu.example/plate-1200x2400.jpg'));

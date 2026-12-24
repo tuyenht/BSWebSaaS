@@ -12,7 +12,8 @@ use App\Modules\Import\Support\SourceAddress;
  * to fetch, best first: the original; the name as written without such parameters (a real name may end like a
  * size); the address as written. Each has the key of its own address without the parameters, and the key to
  * remember a picture by is the one of the candidate that was fetched: `plate-600x1200.jpg` and
- * `plate-1200x2400.jpg` may be two sizes of `plate.jpg`, or two pictures of which no `plate.jpg` exists.
+ * `plate-1200x2400.jpg` may be two sizes of `plate.jpg`, or two pictures of which no `plate.jpg` exists. `cut`
+ * says that the address as written, then the last candidate, has parameters the others were asked without.
  */
 final readonly class WpPicture
 {
@@ -24,6 +25,7 @@ final readonly class WpPicture
     /** @param list<array{url: string, key: string}> $candidates */
     private function __construct(
         public array $candidates,
+        public bool $cut,
     ) {}
 
     /** Null when it is not a full or protocol-relative http or https address. */
@@ -46,7 +48,7 @@ final readonly class WpPicture
             }
         }
 
-        return $candidates === [] ? null : new self(array_values($candidates));
+        return $candidates === [] ? null : new self(array_values($candidates), self::address($address)?->url !== $address);
     }
 
     /** What a picture is remembered by: its address without the parameters that only choose a copy. */

@@ -16,6 +16,9 @@ final class PictureRefusal
     /** Statuses by which a website says that it has no such file. */
     private const array GONE = [404, 410];
 
+    /** Statuses by which it says that this address is not for everyone: one it signed, without the signed part. */
+    private const array DENIED = [401, 403];
+
     public static function of(MediaRejectedException $refused): DraftRefusal
     {
         return match ($refused->reason) {
@@ -28,6 +31,12 @@ final class PictureRefusal
                 ? new DraftRefusal(ImportProblem::NotFound, (string) __('import.picture_not_found'))
                 : new DraftRefusal(ImportProblem::FetchFailed, (string) __('import.picture_fetch_failed')),
         };
+    }
+
+    /** Whether the old website keeps this address from who asked, so that a fuller one may be let through. */
+    public static function denied(MediaRejectedException $refused): bool
+    {
+        return in_array($refused->status(), self::DENIED, true);
     }
 
     public static function storageFull(): DraftRefusal

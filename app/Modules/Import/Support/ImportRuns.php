@@ -64,9 +64,9 @@ final readonly class ImportRuns
     }
 
     /** @param  list<ImportItemResult>  $items */
-    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items, ?string $connection = null, int $withoutAlt = 0): ImportReport
+    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items, ?string $connection = null, int $withoutAlt = 0, ?bool $goesOn = null): ImportReport
     {
-        $report = new ImportReport($run === null, $run?->ulid, $items, $withoutAlt);
+        $report = new ImportReport($run === null, $run?->ulid, $items, $withoutAlt, $goesOn);
         if ($run === null) {
             return $report;
         }

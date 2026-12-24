@@ -100,8 +100,7 @@ final readonly class ImportLedger
      */
     public function importedPictures(array $keys): array
     {
-        $rows = ImportItem::query()->where('item_kind', 'media')->where('locale', '')->whereIn('source_key', array_map(self::bytes(...), $keys))
-            ->where('status', 'created')->orderBy('source_key')->lockForUpdate()
+        $rows = $this->pictures($keys)->where('status', 'created')->orderBy('source_key')->lockForUpdate()
             ->select(['id', 'ulid', 'media_id', 'status'])->selectRaw("encode(source_key, 'hex') as key_hex")
             ->get();
         $found = [];
@@ -114,7 +113,8 @@ final readonly class ImportLedger
 
     /**
      * The addresses among these that the last import of them could not bring a picture in from, each with
-     * its place, from 1: the one tried longest ago first. Nothing is held.
+     * its place, from 1: the one tried longest ago first. Among them a picture brought in once and deleted
+     * for good since, when it failed after that. Nothing is held.
      *
      * @param  list<string>  $keys  SourceAddress keys
      * @return array<string, int>
@@ -122,7 +122,9 @@ final readonly class ImportLedger
     public function failedPictures(array $keys): array
     {
         $places = [];
-        foreach ($this->failed($keys)->orderBy('updated_at')->orderBy('id')->selectRaw("encode(source_key, 'hex') as key_hex")->toBase()->get() as $row) {
+        $failed = $this->pictures($keys)->where(static fn (Builder $row): Builder => $row->where('status', 'failed')
+            ->orWhere(static fn (Builder $gone): Builder => $gone->where('status', 'created')->whereNull('media_id')->whereNotNull('problem')));
+        foreach ($failed->orderBy('updated_at')->orderBy('id')->selectRaw("encode(source_key, 'hex') as key_hex")->toBase()->get() as $row) {
             $places[Cast::string($row->key_hex)] = count($places) + 1;
         }
 
@@ -138,7 +140,7 @@ final readonly class ImportLedger
     public function passOver(int $runId, array $keys): void
     {
         if ($keys !== []) {
-            $this->failed($keys)->update(['status' => 'skipped', 'problem' => null, 'last_run_id' => $runId]);
+            $this->pictures($keys)->where('status', 'failed')->update(['status' => 'skipped', 'problem' => null, 'last_run_id' => $runId]);
         }
     }
 
@@ -146,10 +148,9 @@ final readonly class ImportLedger
      * @param  list<string>  $keys
      * @return Builder<ImportItem>
      */
-    private function failed(array $keys): Builder
+    private function pictures(array $keys): Builder
     {
-        return ImportItem::query()->where('item_kind', 'media')->where('locale', '')->whereIn('source_key', array_map(self::bytes(...), $keys))
-            ->where('status', 'failed');
+        return ImportItem::query()->where('item_kind', 'media')->where('locale', '')->whereIn('source_key', array_map(self::bytes(...), $keys));
     }
 
     /** Whether the old text is still the one that was imported. */
@@ -160,7 +161,8 @@ final readonly class ImportLedger
 
     /**
      * Write what came of claimed rows, in one statement. A row whose item was imported before stays
-     * `created`, with the reason this import left it alone. `entryId`, `mediaId` and `hash` are given only
+     * `created`, with the reason this import left it alone; a picture has a reason beside `created` only when
+     * its file is gone and could not be brought in again. `entryId`, `mediaId` and `hash` are given only
      * for an item written now; what a row already holds is kept otherwise.
      *
      * @param  list<array{id: int, status: 'created'|'skipped'|'failed', problem: string|null, entryId?: int, mediaId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows

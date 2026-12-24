@@ -47,8 +47,9 @@ use Throwable;
  * file is held at a time, on disk between its download and its storing.
  *
  *  - Which file: the original first, whatever size the address names, and the address as given only when
- *    the old website has no such original (WpPicture). The row is kept under the address that was fetched,
- *    so every size of one picture finds the same file. A failure is kept under the original's.
+ *    the old website has no such original (WpPicture), or refuses it without the size parameters it was
+ *    written with, as a service that signs its addresses does. The row is kept under the address that was
+ *    fetched, so every size of one picture finds the same file. A failure is kept under the original's.
  *  - Which order: pictures that failed in an earlier call are taken last, the one tried longest ago first,
  *    so that a few which fail every time never use up each call before the others had their turn. The
  *    answers stay in the caller's order. An address that failed is not downloaded again in the same call.
@@ -62,9 +63,13 @@ use Throwable;
  *  - A picture's address may be on any public host (many websites keep pictures elsewhere), on the default
  *    port of http or https, without a user name, at every redirect too.
  *  - Limits: SECONDS for one picture, all its requests together; no download is begun once the batch's
- *    `stopAt` has passed or when it could take the call past MAX_BYTES. The rest is answered as not
- *    reached, and the same call goes on. A name lookup cannot be cut short (SafeHttp), so a call may
- *    outlast stopAt by one picture and its lookups.
+ *    `stopAt` has passed or when it could take the call past MAX_BYTES, whatever became of what was
+ *    downloaded. The rest is answered as not reached. A name lookup cannot be cut short (SafeHttp), so a
+ *    call may outlast stopAt by one picture and its lookups.
+ *  - Whether to send the same call again: the report's `goesOn`, true when a limit ended this call, this
+ *    call brought in or tried for the first time at least one picture, and one it did not reach was never
+ *    tried. The next call takes that one before any that failed. So a caller who sends the call again as
+ *    long as `goesOn` is true comes to an end, however many pictures fail each time.
  *  - No room left, the member's right taken away meanwhile, the website closed or the database connection
  *    lost ends the call: nothing more is downloaded.
  *  - A refusal is kept on the picture's row (status `failed`) with its sentence. No row is written for what
@@ -129,8 +134,10 @@ final readonly class ImportImages
             $stopped = ImportProblem::NotReached;
         }
 
-        $results = [];
+        $results = $left = [];
         $taken = 0;
+        // whether a limit ended the call; whether the call got further than the ones before it
+        $limit = $further = false;
         foreach (self::order($pictures, $failed) as $index) {
             $item = $batch->items[$index];
             $position = $index + 1;
@@ -142,9 +149,12 @@ final readonly class ImportImages
 
                 continue;
             }
-            $stopped ??= $batch->timeIsUp() || $taken + self::MAX_FILE_BYTES > self::MAX_BYTES ? ImportProblem::NotReached : null;
+            if ($stopped === null && ($batch->timeIsUp() || self::shareTaken($taken))) {
+                $stopped = ImportProblem::NotReached;
+                $limit = true;
+            }
             if ($stopped !== null) {
-                $results[$index] = self::notReached($position, $item, $stopped);
+                $left[$index] = $stopped;
 
                 continue;
             }
@@ -163,8 +173,16 @@ final readonly class ImportImages
             $address = $picture->candidates[0];
             $got = null;
             try {
-                ['address' => $address, 'got' => $got, 'taken' => $bytes] = $this->fetch($picture, $refused);
-                $taken += $bytes;
+                ['address' => $address, 'got' => $got] = $this->fetch($picture, $refused, $taken);
+                if ($got === null) {
+                    $left[$index] = $stopped = ImportProblem::NotReached;
+                    $limit = true;
+
+                    continue;
+                }
+                if (is_array($got)) {
+                    $got = self::onDisk($got['bytes'], $got['filename'], $got['ext']);
+                }
                 $result = $this->context->asMember($siteId, $actor, fn (): ImportItemResult => $this->bring($position, $item, $picture, $address, $got, $actor, $run->id));
             } catch (Throwable $e) {
                 [$result, $stopped] = $this->ended($e, $siteId, $position, $item, $run)
@@ -177,19 +195,29 @@ final readonly class ImportImages
             $results[$index] = $result;
             if ($result->code === null || in_array($result->code, [ImportProblem::AlreadyHere, ImportProblem::FileInTrash], true)) {
                 $here[$address['key']] = $result;
+                $further = true;
             } else {
                 // a fault or a refusal of the library; what the old website answered is kept by fetch()
-                $refused[$address['url']] ??= new DraftRefusal($result->code, (string) $result->problem);
+                $refused[$address['url']] ??= ['why' => new DraftRefusal($result->code, (string) $result->problem), 'denied' => false];
+                // only a failure that was written down is known to the next call
+                if ($result->itemUlid !== null) {
+                    $further = $further || self::place($picture, $failed) === 0;
+                    $failed[$address['key']] = 1;
+                }
             }
             if ($result->code === ImportProblem::StorageFull || $result->code === ImportProblem::Forbidden) {
                 $stopped = ImportProblem::NotReached;
             }
         }
 
+        $goesOn = $limit && $further && array_any(array_keys($left), static fn (int $index): bool => self::place($pictures[$index], $failed) === 0);
+        foreach ($left as $index => $code) {
+            $results[$index] = self::notReached($index + 1, $batch->items[$index], $code, $goesOn);
+        }
         ksort($results);
         $withoutAlt = count(array_filter($batch->items, static fn (ImportedPicture $item): bool => ! $item->hasAlt()));
 
-        return $this->runs->finish($siteId, $run, $actor, array_values($results), $batch->connection, $withoutAlt);
+        return $this->runs->finish($siteId, $run, $actor, array_values($results), $batch->connection, $withoutAlt, $goesOn);
     }
 
     /**
@@ -202,13 +230,26 @@ final readonly class ImportImages
      */
     private static function order(array $pictures, array $failed): array
     {
-        $places = array_map(static fn (?WpPicture $picture): int => max([0, ...array_map(
-            static fn (array $address): int => $failed[$address['key']] ?? 0,
-            $picture->candidates ?? [],
-        )]), $pictures);
+        $places = array_map(static fn (?WpPicture $picture): int => self::place($picture, $failed), $pictures);
         asort($places);
 
         return array_keys($places);
+    }
+
+    /**
+     * The picture's place among those that failed, 0 when it never did.
+     *
+     * @param  array<string, int>  $failed  place by key
+     */
+    private static function place(?WpPicture $picture, array $failed): int
+    {
+        return max([0, ...array_map(static fn (array $address): int => $failed[$address['key']] ?? 0, $picture->candidates ?? [])]);
+    }
+
+    /** Whether one more download could take the call past what it may take, after $taken bytes. */
+    private static function shareTaken(int $taken): bool
+    {
+        return $taken + self::MAX_FILE_BYTES > self::MAX_BYTES;
     }
 
     /**
@@ -242,7 +283,7 @@ final readonly class ImportImages
             $known = self::imported(0, '', $row, $files[$row->media_id ?? 0] ?? null, $actor);
             if ($known !== null) {
                 $here[$key] = $known;
-                $settled[] = ['id' => $row->id, 'status' => 'created', 'problem' => $known->problem];
+                $settled[] = ['id' => $row->id, 'status' => 'created', 'problem' => null];
             }
         }
         $this->ledger->settle($runId, $settled);
@@ -255,48 +296,50 @@ final readonly class ImportImages
     }
 
     /**
-     * Download the picture: the first of its addresses the old website has a file at. `got` is a temporary
-     * file the caller deletes, or why there is none; `address` is where it came from. A failure is told of
-     * the original: that is the picture's one row. $refused holds why each address of this call gave no
-     * file, by url: one in it is not asked again.
+     * Download the picture: the first of its addresses the old website has a file at, and after one that is
+     * denied the address as written, where that one says more. `got` is the file, or why there is none, or
+     * null when the call's share ran out between two addresses; `address` is where it came from. A failure
+     * is told of the original: that is the picture's one row. $refused holds why each address of this call
+     * gave no file, by url: one in it is not asked again. $taken grows by every byte downloaded.
      *
-     * @param  array<string, DraftRefusal>  $refused
-     * @return array{address: array{url: string, key: string}, got: UploadedFile|DraftRefusal, taken: int}
+     * @param  array<string, array{why: DraftRefusal, denied: bool}>  $refused
+     * @return array{address: array{url: string, key: string}, got: array{bytes: string, url: string, filename: string, mime: string, ext: string}|DraftRefusal|null}
      */
-    private function fetch(WpPicture $picture, array &$refused): array
+    private function fetch(WpPicture $picture, array &$refused, int &$taken): array
     {
         $ends = hrtime(true) + self::SECONDS * 1_000_000_000;
-        $taken = 0;
         $why = PictureRefusal::of(new MediaRejectedException('fetch_unreachable'));
-        foreach ($picture->candidates as $address) {
-            if (isset($refused[$address['url']])) {
-                $why = $refused[$address['url']];
-                if ($why->code === ImportProblem::NotFound) {
-                    continue;
-                }
+        $next = $picture->candidates;
+        while (($address = array_shift($next)) !== null) {
+            if (! isset($refused[$address['url']])) {
+                $left = ($ends - hrtime(true)) / 1_000_000_000;
+                if ($left <= 0) {
+                    $why = PictureRefusal::of(new MediaRejectedException('fetch_unreachable'));
 
-                break;
-            }
-            $left = ($ends - hrtime(true)) / 1_000_000_000;
-            if ($left <= 0) {
-                $why = PictureRefusal::of(new MediaRejectedException('fetch_unreachable'));
-
-                break;
-            }
-            try {
-                $file = $this->fetcher->fetch($address['url'], $left, plain: true);
-
-                return ['address' => $address, 'got' => self::onDisk($file['bytes'], $file['filename'], $file['ext']), 'taken' => $taken + strlen($file['bytes'])];
-            } catch (MediaRejectedException $e) {
-                $why = $refused[$address['url']] = PictureRefusal::of($e);
-                $taken += $e->taken;
-                if ($why->code !== ImportProblem::NotFound) {
                     break;
                 }
+                if (self::shareTaken($taken)) {
+                    return ['address' => $address, 'got' => null];
+                }
+                try {
+                    $file = $this->fetcher->fetch($address['url'], $left, plain: true);
+                    $taken += strlen($file['bytes']);
+
+                    return ['address' => $address, 'got' => $file];
+                } catch (MediaRejectedException $e) {
+                    $taken += $e->taken;
+                    $refused[$address['url']] = ['why' => PictureRefusal::of($e), 'denied' => PictureRefusal::denied($e)];
+                }
             }
+            ['why' => $why, 'denied' => $denied] = $refused[$address['url']];
+            $next = match (true) {
+                $why->code === ImportProblem::NotFound => $next,
+                $denied && $picture->cut => array_slice($next, -1),
+                default => [],
+            };
         }
 
-        return ['address' => $picture->candidates[0], 'got' => $why, 'taken' => $taken];
+        return ['address' => $picture->candidates[0], 'got' => $why];
     }
 
     /** The picture as an upload of that name, ending as its real type does; a name nobody could read is replaced. */
@@ -331,7 +374,7 @@ final readonly class ImportImages
         $known = self::imported($position, $item->sourceUrl, $row, $file, $actor);
         if ($known !== null) {
             // another call brought it in while this one downloaded it
-            $this->ledger->settle($runId, [['id' => $row->id, 'status' => 'created', 'problem' => $known->problem]]);
+            $this->ledger->settle($runId, [['id' => $row->id, 'status' => 'created', 'problem' => null]]);
 
             return $known;
         }
@@ -353,7 +396,7 @@ final readonly class ImportImages
             : self::found($position, $item->sourceUrl, $row, $file, $actor, 'import.picture_same_file');
         // a file in the Trash is what the picture became, too: once restored, it is used
         $this->ledger->settle($runId, [[
-            'id' => $row->id, 'status' => 'created', 'problem' => $result->problem, 'mediaId' => Cast::int($file->getKey()), 'address' => $address,
+            'id' => $row->id, 'status' => 'created', 'problem' => null, 'mediaId' => Cast::int($file->getKey()), 'address' => $address,
         ]]);
         $this->ledger->passOver($runId, array_values(array_diff(array_column($picture->candidates, 'key'), [$from['key']])));
 
@@ -366,7 +409,10 @@ final readonly class ImportImages
         return Media::onlyTrashed()->where('collection', 'library')->where('hash', (string) hash_file('sha256', $file->getPathname()))->first();
     }
 
-    /** Keep the refusal on the picture's row; one brought in before (and deleted since) stays known as such. */
+    /**
+     * Keep the refusal on the picture's row; one brought in before (and deleted since) stays known as such,
+     * and the refusal beside it says that it failed since (ImportLedger::failedPictures).
+     */
     private function refuse(int $position, ImportedPicture $item, DraftRefusal $refusal, ImportItem $row, SourceAddress $address, int $runId): ImportItemResult
     {
         $this->ledger->settle($runId, [[
@@ -406,7 +452,7 @@ final readonly class ImportImages
     private function ended(Throwable $e, int $siteId, int $position, ImportedPicture $item, ImportRun $run): ?array
     {
         if ($e instanceof SiteNotActive) {
-            return [self::notReached($position, $item, ImportProblem::WebsiteClosed), ImportProblem::WebsiteClosed];
+            return [self::notReached($position, $item, ImportProblem::WebsiteClosed, false), ImportProblem::WebsiteClosed];
         }
 
         return $this->context->fault($e, self::about($siteId, $run, $position))
@@ -532,10 +578,14 @@ final readonly class ImportImages
         return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::Failed, $refusal->sentence, $itemUlid, code: $refusal->code);
     }
 
-    private static function notReached(int $position, ImportedPicture $item, ImportProblem $code): ImportItemResult
+    /** $goesOn: whether the same call sent again gets further; the sentence says the same as the report. */
+    private static function notReached(int $position, ImportedPicture $item, ImportProblem $code, bool $goesOn): ImportItemResult
     {
-        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::NotReached,
-            (string) __($code === ImportProblem::WebsiteClosed ? 'import.website_closed' : 'import.not_reached'), code: $code);
+        return new ImportItemResult($position, $item->sourceUrl, ImportOutcome::NotReached, (string) __(match (true) {
+            $code === ImportProblem::WebsiteClosed => 'import.website_closed',
+            $goesOn => 'import.not_reached',
+            default => 'import.picture_not_reached',
+        }), code: $code);
     }
 
     /** @return array<string, int|string|null> */
