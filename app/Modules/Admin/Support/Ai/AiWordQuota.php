@@ -7,7 +7,6 @@ namespace App\Modules\Admin\Support\Ai;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,9 +19,10 @@ use Illuminate\Support\Facades\DB;
  * owner decision 9). A word is a source word sent to the AI provider.
  *
  *  - state(): the month's pooled use, the limit and the customer's live credit lots (words bought once,
- *    spent after the allowance) in ONE statement (the limit read in SQL beside the use). What is left is
- *    the room the ledger holds against: what the allowance has not paid yet, plus the lots. The units a
- *    running part holds are not «used» here: AiGateway::reserve() checks them.
+ *    spent after the allowance) in ONE statement (AiBookMeter, which «Gói & mức dùng» reads too: the
+ *    limit in SQL beside the use). What is left is the room the ledger holds against: what the allowance
+ *    has not paid yet, plus the lots. The units a running part holds are not «used» here:
+ *    AiGateway::reserve() checks them.
  *  - words(): how many words a list of texts counts.
  *  - charge() / refund(): the P0 per-website book (`ai_word_usage`), kept for its tests until the
  *    contract step drops that table. Nothing charges it any more: the translate gateway holds and
@@ -60,24 +60,7 @@ final readonly class AiWordQuota
      */
     public function state(?string $period = null): array
     {
-        $entitlement = app(Entitlement::class);
-        [$limitSql, $limitBindings] = $entitlement->featureValueExpression(self::FEATURE);
-        $row = (array) DB::selectOne(
-            "SELECT ({$limitSql}) AS lim, p.used, p.from_lots, p.lots_left FROM public.ai_usage_pool(?::date, 'words') AS p",
-            [...$limitBindings, $period ?? $this->period()],
-        );
-        $used = Cast::int($row['used'] ?? 0);
-        $fromLots = Cast::int($row['from_lots'] ?? 0);
-        $lotsLeft = Cast::int($row['lots_left'] ?? 0);
-        $limit = max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, self::FEATURE)));
-
-        return [
-            'used' => $used,
-            'limit' => $limit,
-            'left' => max(0, $limit - ($used - $fromLots)) + $lotsLeft,
-            'from_lots' => $fromLots,
-            'lots_left' => $lotsLeft,
-        ];
+        return app(AiBookMeter::class)->pool('words', $period);
     }
 
     /**
@@ -110,7 +93,7 @@ final readonly class AiWordQuota
         return [
             'used' => $used,
             'limit' => $state['limit'],
-            'left' => max(0, $state['limit'] - ($used - $fromLots)) + $lotsLeft,
+            'left' => AiBookMeter::left($state['limit'], $used, $fromLots, $lotsLeft),
             'from_lots' => $fromLots,
             'lots_left' => $lotsLeft,
         ];
