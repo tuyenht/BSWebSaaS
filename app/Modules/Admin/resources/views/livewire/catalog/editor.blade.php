@@ -356,8 +356,8 @@
                                 <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $glyph }}" /><span>{{ __('catalog.ed.video_stored_no_image') }}</span>
                             </p>
                         @endif
-                        @error('imageMediaIds') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
-                        @error('imageMediaIds.*') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds.*') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 
@@ -479,7 +479,7 @@
                                 @endif
                             </div>
                         @endif
-                        @error('description') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('description') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 

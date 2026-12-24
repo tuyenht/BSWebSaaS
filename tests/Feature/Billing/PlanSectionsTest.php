@@ -869,6 +869,7 @@ describe('the categories screen', function (): void {
         });
 
         // product categories: in the products' words, and with no other section to be moved to
+        enableCatalog(1);   // the website has a shop, its plan no longer gives products
         $seller = pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']);
         pscIn(function () use ($seller): void {
             $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
