@@ -145,6 +145,33 @@ it('ends what a code gave when the code comes back, and keeps the connection', f
     mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->assertOk();
 });
 
+it('ends what the application held before when the code of a new consent is traded', function (): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    // somebody else renews with the first refresh token; its owner comes second and is refused
+    $elsewhere = mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk()->json();
+    mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
+    $other = mcpRegistered();
+    mcpExchange(mcpCodeForm($other, mcpCode($this->user, $other)))->assertOk();
+
+    $code = mcpCode($this->user, $this->mcp);
+    expect(mcpLive($this->mcp))->toBe(['tokens' => 1, 'refresh' => 1]);
+    $again = mcpExchange(mcpCodeForm($this->mcp, $code))->assertOk()->json();
+
+    expect(mcpLive($this->mcp))->toBe(['tokens' => 1, 'refresh' => 1])
+        ->and(mcpLive($other))->toBe(['tokens' => 1, 'refresh' => 1]);
+    mcpCall($elsewhere['access_token'])->assertUnauthorized();
+    mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $elsewhere['refresh_token'])), 'invalid_grant');
+    mcpCall($again['access_token'])->assertOk();
+    mcpExchange(mcpRefreshForm($this->mcp, $again['refresh_token']))->assertOk();
+});
+
+it('ends nothing for a code that is refused', function (): void {
+    mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->assertOk();
+
+    mcpRefused(mcpExchange([...mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)), 'code_verifier' => strrev(MCP_VERIFIER)]), 'invalid_grant');
+    expect(mcpLive($this->mcp))->toBe(['tokens' => 1, 'refresh' => 1]);
+});
+
 it('ends nothing when a used code is shown for another website', function (string $ulid): void {
     $form = mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp));
     mcpExchange($form)->assertOk();
@@ -181,6 +208,20 @@ it('treats a used refresh token whose row was purged as used', function (): void
 
     mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
     expect(mcpLive($this->mcp))->toBe(['tokens' => 0, 'refresh' => 0])->and(mcpReuseLines())->toBe(1);
+});
+
+it('names nobody as the one who used a code again, only whose connection it is', function (): void {
+    $form = mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp));
+    // the application sends this by itself: nobody is signed in
+    app('auth')->forgetGuards();
+    mcpExchange($form)->assertOk();
+    mcpExchange($form);
+    $line = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'mcp.connection.token_reused')->sole();
+    $grant = mcpGrant($this->mcp);
+
+    expect($line->actor_id)->toBeNull()->and($line->actor_label)->toBeNull()
+        ->and(json_decode($line->meta, true))->toEqual(['connection' => $grant->ulid, 'member' => 'Nguyễn Thu Hà'])
+        ->and($line->auditable_id)->toBe($grant->id);
 });
 
 it('writes neither token, code nor address into the line about a reuse', function (): void {

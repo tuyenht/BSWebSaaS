@@ -103,6 +103,7 @@ use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\PriceFloor;
@@ -167,6 +168,8 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
+        // Mcp asks the same rule for the applications connected to a website, through Shared.
+        $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
 
         // What TenantMailer::apply() set up for the mail about to leave: per request / per job.
         $this->app->scoped(MailSendContext::class);

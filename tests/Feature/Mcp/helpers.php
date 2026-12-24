@@ -1,14 +1,18 @@
 <?php
 
+use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\RegisterApplication;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
@@ -222,4 +226,27 @@ function mcpCall(?string $token, string $ulid = MCP_SITE_A, string $method = 'in
         ...($token === null ? [] : ['HTTP_AUTHORIZATION' => 'Bearer '.$token]),
         ...$server,
     ], (string) json_encode($message));
+}
+
+/**
+ * The website lets its admin be opened from $addresses only, as its own settings screen stores it; null lifts the limit.
+ *
+ * @param  list<string>|null  $addresses
+ */
+function mcpAdminOnlyFrom(?array $addresses, int $site = 1): void
+{
+    app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY],
+        ['value' => ['on' => $addresses !== null, 'entries' => array_map(static fn (string $one): array => ['address' => $one, 'note' => ''], $addresses ?? [])]],
+    ));
+}
+
+/** What the account page and the reset link both do: the new password and its event in one transaction. $user keeps the old one. */
+function mcpNewPassword(User $user): void
+{
+    DB::transaction(function () use ($user): void {
+        $fresh = User::query()->findOrFail($user->id);
+        $fresh->forceFill(['password' => Hash::make('a-new-password-456')])->save();
+        event(new PasswordChanged($fresh));
+    });
 }

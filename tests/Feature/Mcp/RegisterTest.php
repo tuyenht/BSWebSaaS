@@ -122,24 +122,48 @@ it('lets only the port differ from what was registered', function (string $asked
     ['https://localhost:3118/callback?a=1', false],
 ]);
 
-it('stops an address after ten applications in a minute and fifty in an hour', function (): void {
+it('stops an address after ten applications in a minute, twenty in an hour and forty in a day', function (): void {
     foreach (range(1, 10) as $_) {
         mcpRegister()->assertCreated();
     }
     mcpRegister()->assertStatus(429)->assertHeader('Retry-After');
     expect(DB::table('oauth_clients')->count())->toBe(10);
 
-    foreach (range(1, 4) as $_) {
+    $ten = function (): void {
         $this->travel(61)->seconds();
-        foreach (range(1, 10) as $__) {
+        foreach (range(1, 10) as $_) {
             mcpRegister()->assertCreated();
         }
-    }
+    };
+    $ten();
     $this->travel(61)->seconds();
     mcpRegister()->assertStatus(429);
+
+    $this->travel(1)->hours();
+    $ten();
+    $ten();
+    $this->travel(2)->hours();
+    expect((int) mcpRegister()->assertStatus(429)->headers->get('Retry-After'))->toBeGreaterThan(3600 * 20);
+
+    // one address is far from what the platform takes in a day: the others go on
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9']);
+    mcpRegister()->assertCreated();
 });
 
-it('stops at two hundred applications a day over all addresses, and says so in the log', function (): void {
+it('counts the address the proxy hands over, a whole IPv6 network as one', function (): void {
+    $from = fn (string $address) => $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.5', 'HTTP_X_FORWARDED_FOR' => $address]);
+    foreach (range(1, 10) as $i) {
+        $from('2001:db8:1:2::'.$i);
+        mcpRegister()->assertCreated();
+    }
+
+    $from('2001:db8:1:2:ffff::1');
+    mcpRegister()->assertStatus(429);
+    $from('2001:db8:1:3::1');
+    mcpRegister()->assertCreated();
+});
+
+it('stops at five hundred applications a day over all addresses, and says so in the log', function (): void {
     foreach (range(1, RegisterApplication::PER_DAY - 1) as $_) {
         RateLimiter::hit(RegisterApplication::DAY_KEY, 86400);
     }

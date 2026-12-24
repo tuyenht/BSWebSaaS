@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\Providers;
 
 use App\Modules\Identity\Events\PasswordChanged;
+use App\Modules\Mcp\Actions\EndTokens;
 use App\Modules\Mcp\Console\PruneApplications;
 use App\Modules\Mcp\Console\RevokeConnection;
 use App\Modules\Mcp\Listeners\StopConnectionsOfFormerMember;
@@ -70,7 +71,7 @@ final class McpServiceProvider extends ServiceProvider
                 new TokenResponse,
             );
 
-            $code = new S256AuthCodeGrant($app->make(AuthCodeRepository::class), $app->make(RefreshTokenRepository::class), new DateInterval(self::CODE_LIFE));
+            $code = new S256AuthCodeGrant($app->make(AuthCodeRepository::class), $app->make(RefreshTokenRepository::class), new DateInterval(self::CODE_LIFE), $app->make(EndTokens::class));
             $code->setRefreshTokenTTL(new DateInterval(self::REFRESH_LIFE));
             $server->enableGrantType($code, new DateInterval(self::TOKEN_LIFE));
 
@@ -110,7 +111,9 @@ final class McpServiceProvider extends ServiceProvider
         RateLimiter::for(self::METADATA_LIMITER, static fn (): Limit => Limit::perMinute(120)->by('mcp-metadata:'.ClientAddress::current()));
         RateLimiter::for(self::REGISTER_LIMITER, static fn (): array => [
             Limit::perMinute(10)->by('mcp-register-minute:'.ClientAddress::current()),
-            Limit::perHour(50)->by('mcp-register-hour:'.ClientAddress::current()),
+            Limit::perHour(20)->by('mcp-register-hour:'.ClientAddress::current()),
+            // far below what the platform takes in a day (RegisterApplication::PER_DAY), so one address cannot use that up
+            Limit::perDay(40)->by('mcp-register-day:'.ClientAddress::current()),
         ]);
         RateLimiter::for(self::TOKEN_LIMITER, static fn (): Limit => Limit::perMinute(60)->by('mcp-token:'.ClientAddress::current()));
         RateLimiter::for(self::CALL_LIMITER, static fn (): Limit => Limit::perMinute(120)->by('mcp-call:'.ClientAddress::current()));

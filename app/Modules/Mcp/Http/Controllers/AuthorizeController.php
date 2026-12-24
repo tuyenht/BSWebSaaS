@@ -35,7 +35,7 @@ final readonly class AuthorizeController
             return $this->stopped(StopScreen::Expired);
         }
 
-        $refusal = $tenancy->enter($site['id'], static fn (): ?StopScreen => $rules->refusal($asked, $site['id'], $user));
+        $refusal = $tenancy->enter($site['id'], static fn (): ?StopScreen => $rules->refusal($asked, $site['id'], $user, $request));
 
         return $refusal !== null
             ? $this->stopped($refusal, $site)
@@ -61,7 +61,7 @@ final readonly class AuthorizeController
         }
 
         try {
-            $answer = $allow->handle($asked, $claimed['site'], $user);
+            $answer = $allow->handle($asked, $claimed['site'], $user, $request);
         } catch (Throwable $failed) {
             report($failed);
             $this->pending->release($key);

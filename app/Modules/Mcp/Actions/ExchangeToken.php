@@ -6,6 +6,7 @@ namespace App\Modules\Mcp\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Mcp\Exceptions\OAuthRefusal;
 use App\Modules\Mcp\Exceptions\TokenReused;
 use App\Modules\Mcp\Models\McpGrant;
@@ -24,7 +25,12 @@ use Psr\Http\Message\ResponseInterface;
  * An application trades its one-time code, or its refresh token, for an access token. The whole exchange is
  * one transaction in the context of the website the request names (`resource`), and gives a token only while
  * the connection is live there. A code or refresh token that comes back a second time may be in somebody
- * else's hands: the application's tokens end, and the person has to allow it again.
+ * else's hands: the application's tokens end, and the person has to allow it again. The code of that new
+ * consent ends whatever the application still held (S256AuthCodeGrant).
+ *
+ * Rows are locked in one order everywhere in this module: the person, then the application, then its code
+ * and tokens. An exchange needs no lock on the person: a password change stops the application, so it waits
+ * for a running exchange and ends what that gave, or the exchange waits and finds the application stopped.
  */
 final readonly class ExchangeToken
 {
@@ -116,13 +122,13 @@ final readonly class ExchangeToken
             return;
         }
 
+        // nobody signed in to send this, so the line names no actor: only whose connection it is
+        $person = User::query()->whereKey($grant->user_id)->first(['id', 'name']);
         Audit::recordOrFail('mcp.connection.token_reused', [
             'site_id' => $siteId,
-            'actor_id' => $grant->user_id,
-            'actor_label' => User::query()->whereKey($grant->user_id)->value('email'),
             'auditable_type' => McpGrant::class,
             'auditable_id' => $grant->id,
-            'meta' => ['connection' => $grant->ulid],
+            'meta' => ['connection' => $grant->ulid, ...($person === null ? [] : ['member' => SupportSession::staffLabel($person)])],
         ]);
     }
 }

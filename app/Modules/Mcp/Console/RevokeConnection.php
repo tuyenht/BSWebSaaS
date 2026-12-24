@@ -132,7 +132,7 @@ final class RevokeConnection extends Command
             return self::FAILURE;
         }
 
-        $stopped = $tenancy->enter($site['id'], static fn (): int => $live()->orderBy('id')->get(['id'])
+        $stopped = $tenancy->enter($site['id'], static fn (): int => $live()->orderBy('oauth_client_id')->get(['id'])
             ->filter(static fn (McpGrant $grant): bool => $stop->handle($grant->id, null, StopReason::Command))->count());
         $this->info("Đã thu hồi {$stopped} kết nối của {$email}. Mã truy cập mất hiệu lực ngay.");
 

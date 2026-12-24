@@ -10,9 +10,10 @@ use Symfony\Component\Process\Process;
 require_once __DIR__.'/../Feature/Mcp/helpers.php';
 
 /*
- * The same refresh token, or the same one-time code, exchanged twice at the same moment. The rival, a PHP
- * process of its own, makes the exchange and holds its transaction open just before the commit until Postgres
- * shows ours waiting on it; ours then reads what it committed. One exchange gives a token, never both.
+ * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, and a
+ * password change beside a consent or an exchange. The rival, a PHP process of its own, does one of them and
+ * holds its transaction open just before the commit until Postgres shows ours waiting on it; ours then reads
+ * what it committed. A rival nobody waited on fails, so each test also proves the lock.
  */
 
 const MCP_RACE_MARK = 7_204_911;
@@ -21,7 +22,8 @@ const MCP_RIVAL = <<<'PHP'
     require $argv[1].'/vendor/autoload.php';
     $app = require $argv[1].'/bootstrap/app.php';
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-    [, , $keys, $form, $platformHost, $mark] = $argv;
+    [, , $keys, $act, $with, $platformHost, $mark] = $argv;
+    $with = json_decode($with, true);
     config(['mcp.connections.enabled' => true, 'tenancy.platform_host' => $platformHost]);
     Laravel\Passport\Passport::loadKeysFrom($keys);
     $held = false;
@@ -45,7 +47,19 @@ const MCP_RIVAL = <<<'PHP'
             END $$
             SQL);
     });
-    echo app(App\Modules\Mcp\Actions\ExchangeToken::class)->handle(json_decode($form, true))->getStatusCode();
+    $user = fn () => App\Modules\Identity\Models\User::query()->findOrFail($with['user']);
+    echo match ($act) {
+        'exchange' => app(App\Modules\Mcp\Actions\ExchangeToken::class)->handle($with)->getStatusCode(),
+        'consent' => app(App\Modules\Mcp\Actions\AllowConnection::class)->handle(
+            App\Modules\Mcp\Support\ConsentRequest::fromQuery($with['query']), 1, $user(), Illuminate\Http\Request::create('/')),
+        'password' => Illuminate\Support\Facades\DB::transaction(function () use ($user): string {
+            $person = $user();
+            $person->forceFill(['password' => 'a-new-password-456'])->save();
+            event(new App\Modules\Identity\Events\PasswordChanged($person));
+
+            return 'changed';
+        }),
+    };
     PHP;
 
 beforeEach(function (): void {
@@ -58,13 +72,15 @@ afterEach(function (): void {
     mcpWebsites();
 });
 
-it('gives one token for one refresh token or code, however close two exchanges are', function (string $kind, int $live): void {
-    $client = mcpRegistered();
-    $code = mcpCodeForm($client, mcpCode(mcpStaff(1), $client));
-    $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
-
+/**
+ * Starts the rival and returns once it stands just before its commit.
+ *
+ * @param  array<string, mixed>  $with
+ */
+function mcpRival(string $act, array $with): Process
+{
     $rival = new Process(
-        [PHP_BINARY, '-r', MCP_RIVAL, '--', base_path(), (string) Passport::$keyPath, (string) json_encode($form), (string) config('tenancy.platform_host'), (string) MCP_RACE_MARK],
+        [PHP_BINARY, '-r', MCP_RIVAL, '--', base_path(), (string) Passport::$keyPath, $act, (string) json_encode($with), (string) config('tenancy.platform_host'), (string) MCP_RACE_MARK],
         env: ['APP_KEY' => (string) config('app.key')],
     );
     $rival->setTimeout(60);
@@ -87,10 +103,33 @@ it('gives one token for one refresh token or code, however close two exchanges a
 
         throw new RuntimeException('The rival never came to its commit: '.$rival->getOutput().$rival->getErrorOutput(), 0, $e);
     }
-    $ours = mcpExchange($form);
+
+    return $rival;
+}
+
+/** What the rival's part ended with, once it is done. */
+function mcpRivalSaid(Process $rival): string
+{
     $rival->wait();
 
-    expect($rival->getOutput())->toBe('200', $rival->getErrorOutput())
+    return $rival->getOutput().$rival->getErrorOutput();
+}
+
+function mcpLiveTokens(string $client): int
+{
+    return DB::table('oauth_access_tokens')->where('client_id', $client)->where('revoked', false)->count()
+        + DB::table('oauth_refresh_tokens')->whereIn('access_token_id', DB::table('oauth_access_tokens')->where('client_id', $client)->select('id'))->where('revoked', false)->count();
+}
+
+it('gives one token for one refresh token or code, however close two exchanges are', function (string $kind, int $live): void {
+    $client = mcpRegistered();
+    $code = mcpCodeForm($client, mcpCode(mcpStaff(1), $client));
+    $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
+
+    $rival = mcpRival('exchange', $form);
+    $ours = mcpExchange($form);
+
+    expect(mcpRivalSaid($rival))->toBe('200')
         ->and($ours->getStatusCode())->toBe(400)
         ->and($ours->json('error'))->toBe('invalid_grant')
         ->and(DB::table('oauth_access_tokens')->where('client_id', $client)->where('revoked', false)->count())->toBe($live);
@@ -98,3 +137,60 @@ it('gives one token for one refresh token or code, however close two exchanges a
     'two windows renewing together keep the new token' => ['refresh token', 1],
     'a code sent twice ends what it gave' => ['code', 0],
 ]);
+
+it('refuses a consent that meets a password change on its way', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
+
+    $rival = mcpRival('password', ['user' => $user->id]);
+    $ours = mcpDecide($key);
+
+    expect(mcpRivalSaid($rival))->toBe('changed')
+        ->and($ours->getStatusCode())->toBe(400)
+        ->and(mcpGrant($client))->toBeNull()
+        ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
+it('ends a consent that a password change meets on its way', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+
+    $rival = mcpRival('consent', ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)]);
+    mcpNewPassword($user);
+    $address = mcpRivalSaid($rival);
+    parse_str((string) parse_url($address, PHP_URL_QUERY), $answer);
+
+    expect($address)->toStartWith(MCP_CALLBACK.'?code=');
+    mcpExchange(mcpCodeForm($client, $answer['code']))->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    expect(mcpLiveTokens($client))->toBe(0);
+});
+
+it('gives nothing for a code or refresh token that meets a password change on its way', function (string $kind): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $code = mcpCodeForm($client, mcpCode($user, $client));
+    $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
+
+    $rival = mcpRival('password', ['user' => $user->id]);
+    $ours = mcpExchange($form);
+
+    expect(mcpRivalSaid($rival))->toBe('changed')
+        ->and($ours->getStatusCode())->toBe(401)
+        ->and($ours->json('error'))->toBe('invalid_client')
+        ->and(mcpLiveTokens($client))->toBe(0);
+})->with(['code', 'refresh token']);
+
+it('ends what an exchange gave when a password change meets it on its way', function (string $kind): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $code = mcpCodeForm($client, mcpCode($user, $client));
+    $form = $kind === 'code' ? $code : mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token'));
+
+    $rival = mcpRival('exchange', $form);
+    mcpNewPassword($user);
+
+    expect(mcpRivalSaid($rival))->toBe('200')
+        ->and(DB::table('oauth_access_tokens')->where('client_id', $client)->count())->toBe($kind === 'code' ? 1 : 2)
+        ->and(mcpLiveTokens($client))->toBe(0);
+})->with(['code', 'refresh token']);

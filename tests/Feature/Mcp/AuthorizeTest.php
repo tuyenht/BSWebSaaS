@@ -187,6 +187,46 @@ it('refuses someone who is not platform staff', function (): void {
     $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertForbidden();
 });
 
+it('refuses staff who have not turned the authenticator app on', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client))->assertOk());
+    $user->forceFill(['two_factor_confirmed_at' => null])->save();
+
+    $this->get(mcpConsentUrl($client))->assertRedirect(route('platform.account', ['tab' => 'security']));
+    mcpDecide($key)->assertForbidden();
+    expect(mcpGrant($client))->toBeNull()
+        ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
+it('connects nothing from an address the website\'s admin is closed to, on the screen and at the choice', function (): void {
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff(1, 2));
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->get(mcpConsentUrl($client))->assertOk());
+    mcpAdminOnlyFrom(['203.0.113.0/24']);
+
+    mcpStopped(mcpDecide($key), 'not_member', 403);
+    mcpStopped($this->get(mcpConsentUrl($client)), 'not_member', 403);
+    expect(mcpGrant($client))->toBeNull()->and(mcpAudited())->toBe([]);
+
+    // another website of the same person, and a listed address, are not in question
+    $this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)]))->assertOk();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9']);
+    mcpDecide(mcpKeyOn($this->get(mcpConsentUrl($client))->assertOk()))->assertOk();
+    expect(mcpGrant($client))->not->toBeNull();
+});
+
+it('takes no choice signed in with a password that was changed since', function (): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
+    // the request has read the person already when the new password is saved
+    mcpNewPassword($user);
+
+    mcpStopped(mcpDecide($key), 'expired', 400);
+    expect(mcpGrant($client))->toBeNull()->and(mcpAudited())->toBe([]);
+});
+
 it('keeps an application to one website, without naming the other', function (): void {
     $user = mcpStaff(1, 2);
     $client = mcpRegistered();

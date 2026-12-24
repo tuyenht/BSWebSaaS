@@ -17,7 +17,8 @@ use Throwable;
  * trang quản trị»): while it is on, every request to the website's admin (/admin…, its sign-in
  * pages and Livewire updates) must come from one of the listed network addresses, the owner's own
  * included; anything else gets the plain «Không vào được trang quản trị từ nơi này» page
- * (RestrictAdminAddress). Stored in site_settings group `admin_access`, key `ip_limit`:
+ * (RestrictAdminAddress). The calls of an application connected to the website keep to it too
+ * (Shared\Contracts\AdminAddressRule). Stored in site_settings group `admin_access`, key `ip_limit`:
  *
  *   {"on": bool, "entries": [{"address": "203.0.113.0/24", "note": "Văn phòng Đà Nẵng"}, …]}
  *

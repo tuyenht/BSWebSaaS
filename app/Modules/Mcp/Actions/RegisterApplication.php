@@ -28,7 +28,7 @@ final readonly class RegisterApplication
     public const array GRANT_TYPES = ['authorization_code', 'refresh_token'];
 
     /** New applications a day over all addresses. */
-    public const int PER_DAY = 200;
+    public const int PER_DAY = 500;
 
     public const string DAY_KEY = 'mcp-register-day';
 

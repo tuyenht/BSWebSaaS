@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Mcp\Http\Middleware\AuthenticateConnection;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\Support\Connection;
@@ -195,6 +196,42 @@ it('serves a website being set up or paused', function (string $status): void {
     mcpCall($this->token)->assertOk();
 })->with(['provisioning', 'paused']);
 
+it('serves a connection only from where the website lets its admin be opened, and ends nothing elsewhere', function (): void {
+    mcpAdminOnlyFrom(['203.0.113.0/24']);
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8']);
+    $answer = mcpCall($this->token)->assertForbidden();
+
+    expect($answer->json('error'))->toBe('address_not_allowed')
+        ->and($answer->json('error_description'))->toContain('limits the network addresses')->toContain('Nothing was ended')->not->toContain('203.0.113')
+        ->and($answer->headers->get('WWW-Authenticate'))->toBeNull()
+        ->and(mcpGrant($this->mcp)->last_used_at)->toBeNull();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9']);
+    mcpCall($this->token)->assertOk();
+
+    mcpAdminOnlyFrom(null);
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8']);
+    mcpCall($this->token)->assertOk();
+});
+
+it('says that a website limits addresses only to its own live connection', function (): void {
+    mcpAdminOnlyFrom(['203.0.113.0/24']);
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8']);
+    app(Tenancy::class)->enter(1, fn () => DB::table('mcp_grants')->where('oauth_client_id', $this->mcp)->update(['revoked_at' => now()]));
+
+    expect(mcpSaid(mcpCall($this->token), MCP_SITE_A))->toBe(mcpSaid(mcpCall(null, MCP_NO_SITE), MCP_NO_SITE));
+});
+
+it('takes the address the proxy hands over, never one the caller writes', function (string $remote, string $forwarded, int $status): void {
+    mcpAdminOnlyFrom(['203.0.113.0/24']);
+
+    mcpCall($this->token, server: ['REMOTE_ADDR' => $remote, 'HTTP_X_FORWARDED_FOR' => $forwarded])->assertStatus($status);
+})->with([
+    'a listed caller behind the proxy' => ['10.0.0.5', '203.0.113.24', 200],
+    'a listed address written ahead of the real one' => ['10.0.0.5', '203.0.113.24, 198.51.100.9', 403],
+    'a public address that writes a listed one' => ['198.51.100.9', '203.0.113.24', 403],
+]);
+
 it('allows no more than both the token and the connection say', function (): void {
     $token = mcpToken($this->user, $this->mcp, change: ['scope' => 'mcp:read mcp:import']);
     DB::connection('pgsql_admin')->table('oauth_access_tokens')->where('id', mcpTokenOf($token))->update(['scopes' => json_encode(['mcp:use', '*', 'mcp:import', 'mcp:read'])]);
@@ -257,11 +294,14 @@ it('knows no server at an address that is no website\'s', function (string $ulid
     expect(mcpCall($this->token, $ulid)->getStatusCode())->toBe($this->postJson(mcpUrl('/no/such/address'))->getStatusCode())->toBeIn([404, 405]);
 })->with(['too short' => ['01JZZ'], 'small letters' => [strtolower(MCP_SITE_A)]]);
 
-it('checks a call with nine statements, one more when it writes down the use', function (): void {
+it('checks a call with nine statements, one more when it writes down the use or reads where the admin may be opened from', function (): void {
     config(['tenancy.assert' => 'strict']);
 
     expect(mcpQueries($this->token))->toHaveCount(10)
         ->and(mcpQueries($this->token))->toHaveCount(9);
+    // the website's address limit is kept in the shared cache for a minute
+    app(AdminAddressLimit::class)->forget(1);
+    expect(mcpQueries($this->token))->toHaveCount(10);
 });
 
 it('asks the database nothing for a call that carries no token of ours', function (): void {

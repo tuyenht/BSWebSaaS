@@ -11,6 +11,7 @@ use App\Modules\Mcp\OAuth\IssuedTokens;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\ConsentRules;
 use App\Modules\Mcp\Support\ResourceAddress;
+use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -39,7 +40,7 @@ final readonly class AuthenticateConnection
     /** Holds no connection: a website that does not exist is checked like one the caller has none in. */
     private const int NO_WEBSITE = 0;
 
-    public function __construct(private IssuedTokens $tokens, private SiteDirectory $sites, private Tenancy $tenancy, private CheckConnection $connections) {}
+    public function __construct(private IssuedTokens $tokens, private SiteDirectory $sites, private Tenancy $tenancy, private CheckConnection $connections, private AdminAddressRule $addresses) {}
 
     /**
      * @param  Closure(Request): Response  $next
@@ -51,7 +52,7 @@ final readonly class AuthenticateConnection
         $ulid = Cast::string($request->route('ulid'));
 
         try {
-            $connection = $this->connection($this->tokens->find($request->bearerToken()) ?? throw $this->unproved(), $ulid);
+            $connection = $this->connection($this->tokens->find($request->bearerToken()) ?? throw $this->unproved(), $ulid, $request);
         } catch (OAuthRefusal $refused) {
             return $this->answer($refused, $ulid);
         }
@@ -67,17 +68,20 @@ final readonly class AuthenticateConnection
     }
 
     /** @throws OAuthRefusal */
-    private function connection(Token $token, string $ulid): Connection
+    private function connection(Token $token, string $ulid, Request $request): Connection
     {
         $site = $this->sites->connectable($ulid);
 
-        return $this->tenancy->enter($site === null ? self::NO_WEBSITE : $site['id'], function () use ($token, $site): Connection {
+        return $this->tenancy->enter($site === null ? self::NO_WEBSITE : $site['id'], function () use ($token, $site, $request): Connection {
             $connection = $this->connections->live(Cast::string($token->getAttribute('client_id')), Cast::int($token->getAttribute('user_id')));
             if ($connection === null || $site === null) {
                 throw $this->unproved();
             }
             if (! in_array($site['status'], ConsentRules::OPEN, true)) {
                 throw new OAuthRefusal('website_closed', 'This website is suspended or archived. The connection works again once it is open.', 403);
+            }
+            if (! $this->addresses->admits($request)) {
+                throw new OAuthRefusal('address_not_allowed', 'This website limits the network addresses it may be worked in from, and this address is not one of them. Nothing was ended or revoked: the connection works again from an allowed address.', 403);
             }
 
             $connection = $connection->within(Cast::strings($token->getAttribute('scopes')));
