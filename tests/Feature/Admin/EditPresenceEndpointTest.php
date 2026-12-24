@@ -3,7 +3,12 @@
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EditPresence;
 use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Identity\Models\User;
@@ -13,6 +18,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -70,6 +76,49 @@ function epeMember(string $name, array $permissions = ['entries.view', 'entries.
 function epePage(int $site = 1, ?User $author = null): Entry
 {
     return app(Tenancy::class)->enter($site, fn (): Entry => Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'author_id' => $author?->id]));
+}
+
+function epeProducts(int $site = 1): void
+{
+    app(Tenancy::class)->enter($site, fn () => SiteModule::query()->create(['module_key' => 'catalog', 'enabled' => true]));
+}
+
+/** A page, a post or a product, a post or a product filed under $category when one is given. */
+function epeItem(string $what, int $site = 1, ?Taxonomy $category = null): Entry|Product
+{
+    return app(Tenancy::class)->enter($site, function () use ($what, $category): Entry|Product {
+        $item = $what === 'product'
+            ? Product::query()->create(['status' => 'draft'])
+            : Entry::query()->create(['type' => $what, 'status' => 'draft', 'meta' => []]);
+        if ($category !== null) {
+            $item->assignCategories([$category->id]);
+        }
+
+        return $item->fresh() ?? $item;
+    });
+}
+
+function epeCategory(string $vocabulary, string $name, ?Taxonomy $parent = null): Taxonomy
+{
+    return app(Tenancy::class)->enter(1, fn (): Taxonomy => app(CreateTaxonomy::class)->handle($vocabulary, $parent, new TaxonomyData(names: ['vi' => $name])));
+}
+
+/** From now on $user may change only what is filed under $category or below it. */
+function epeLimit(User $user, Taxonomy $category): void
+{
+    app(Tenancy::class)->enter(1, fn () => MemberCategoryScope::query()->create(['user_id' => $user->id, 'taxonomy_id' => $category->id]));
+}
+
+/** What the browser calls the item's kind. */
+function epeKind(Entry|Product $item): string
+{
+    return $item instanceof Product ? 'product' : 'entry';
+}
+
+/** Somebody who may change every page, post and product of website $site. */
+function epeEditorOfAll(string $name, int $site = 1): User
+{
+    return epeMember($name, ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage'], $site);
 }
 
 /** @param  array<string, mixed>  $fields */
@@ -170,16 +219,10 @@ it('stops naming a member removed from the website at once, and lets none of the
 });
 
 it('answers one same empty 404 for an item it does not find', function (Closure $fields): void {
-    epeRefused(epeSend('beat', epeMember('Lê Hoa', ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']), $fields()));
+    epeProducts();
+    epeRefused(epeSend('beat', epeEditorOfAll('Lê Hoa'), $fields()));
     expect(epePeople())->toBe([]);
 })->with([
-    'a page of another website' => [fn (): array => ['kind' => 'entry', 'ulid' => epePage(2)->ulid]],
-    'a page in the Trash' => [function (): array {
-        $page = epePage();
-        app(Tenancy::class)->enter(1, fn () => $page->delete());
-
-        return ['kind' => 'entry', 'ulid' => $page->ulid];
-    }],
     'a page said to be a product' => [fn (): array => ['kind' => 'product', 'ulid' => epePage()->ulid]],
     'a ulid nobody has' => [fn (): array => ['kind' => 'entry', 'ulid' => (string) Str::ulid()]],
     'a number' => [fn (): array => ['kind' => 'entry', 'ulid' => (string) epePage()->id]],
@@ -189,6 +232,128 @@ it('answers one same empty 404 for an item it does not find', function (Closure 
     'a list for a kind' => [fn (): array => ['kind' => ['entry'], 'ulid' => epePage()->ulid]],
     'nothing' => [fn (): array => []],
 ]);
+
+it('stops counting the editors of an item in the Trash, each at their own next beat or leave', function (string $what): void {
+    epeProducts();
+    [$hoa, $minh, $ha] = [epeEditorOfAll('Lê Hoa'), epeEditorOfAll('Trần Minh'), epeEditorOfAll('Vũ Hà')];
+    $item = epeItem($what);
+    foreach ([$hoa, $minh, $ha] as $user) {
+        epeBeat($user, $item->ulid, epeKind($item))->assertOk();
+    }
+    app(Tenancy::class)->enter(1, fn () => $item->delete());
+
+    epeRefused(epeBeat($hoa, $item->ulid, epeKind($item)));
+    expect(epePeople())->toBe([$minh->id, $ha->id]);
+    epeSend('leave', $minh, ['kind' => epeKind($item), 'ulid' => $item->ulid])->assertNoContent();
+    expect(epePeople())->toBe([$ha->id]);
+
+    // taken back out of it, the item can be worked on again
+    app(Tenancy::class)->enter(1, fn () => $item->restore());
+    epeBeat($hoa, $item->ulid, epeKind($item))->assertExactJson(['others' => [['name' => 'Vũ Hà', 'since' => '2026-12-24T10:42:00+07:00']]]);
+})->with(['page', 'post', 'product']);
+
+it('refuses an item of another website, and leaves the caller\'s own row there alone', function (string $what, bool $trashed): void {
+    epeProducts();
+    $hoa = epeEditorOfAll('Lê Hoa');
+    app(Tenancy::class)->enter(2, fn () => grantRole($hoa, 'editor-there', ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']));
+    $item = epeItem($what, 2);
+    app(Tenancy::class)->enter(2, function () use ($item, $hoa, $trashed): void {
+        app(EditPresence::class)->touch($item instanceof Product ? EditTargetKind::Product : EditTargetKind::Entry, $item->id, $hoa);
+        if ($trashed) {
+            $item->delete();
+        }
+    });
+
+    epeRefused(epeBeat($hoa, $item->ulid, epeKind($item)));
+    epeSend('leave', $hoa, ['kind' => epeKind($item), 'ulid' => $item->ulid])->assertNoContent();
+    expect(epePeople())->toBe([$hoa->id]);
+})->with(['page', 'post', 'product'])->with(['there' => false, 'in the Trash there' => true]);
+
+it('counts a member limited to some categories only on what is filed inside them', function (string $what, string $vocabulary): void {
+    epeProducts();
+    $inside = epeCategory($vocabulary, 'Khuôn');
+    $below = epeCategory($vocabulary, 'Khuôn nhỏ', $inside);
+    $outside = epeCategory($vocabulary, 'Đồ gá');
+    $hoa = epeEditorOfAll('Lê Hoa');
+    epeLimit($hoa, $inside);
+
+    foreach ([$outside, null] as $category) {
+        epeRefused(epeBeat($hoa, epeItem($what, category: $category)->ulid, $what === 'product' ? 'product' : 'entry'));
+    }
+    expect(epePeople())->toBe([]);
+
+    $item = epeItem($what, category: $below);
+    epeBeat($hoa, $item->ulid, epeKind($item))->assertOk();
+    expect(epePeople())->toBe([$hoa->id]);
+
+    // filed elsewhere by a colleague while it is open
+    app(Tenancy::class)->enter(1, fn () => $item->assignCategories([$outside->id]));
+    epeRefused(epeBeat($hoa, $item->ulid, epeKind($item)));
+    expect(epePeople())->toBe([]);
+})->with(['posts' => ['post', CategoryScopes::POSTS], 'products' => ['product', CategoryScopes::PRODUCTS]]);
+
+it('refuses a page to a member limited to some categories: a page is filed under none', function (): void {
+    $hoa = epeEditorOfAll('Lê Hoa');
+    epeLimit($hoa, epeCategory(CategoryScopes::POSTS, 'Tin tức'));
+
+    epeRefused(epeBeat($hoa, epeItem('page')->ulid));
+});
+
+it('judges the right to edit by nothing it has not read', function (string $what, string $vocabulary, array $rights): void {
+    epeProducts();
+    $category = epeCategory($vocabulary, 'Khuôn');
+    $hoa = epeMember('Lê Hoa', $rights);
+    epeLimit($hoa, $category);
+    $item = epeItem($what, category: $category);
+    if ($item instanceof Entry) {
+        app(Tenancy::class)->enter(1, fn () => $item->update(['author_id' => $hoa->id]));
+    }
+
+    // a column the beat does not read is null to the policies: none of them may ask for one
+    $unread = [];
+    Model::preventAccessingMissingAttributes();
+    Model::handleMissingAttributeViolationUsing(function (Model $model, string $key) use (&$unread): mixed {
+        if ($model instanceof Entry || $model instanceof Product) {
+            $unread[] = $key;
+        }
+
+        return null;
+    });
+    try {
+        epeBeat($hoa, $item->ulid, epeKind($item))->assertOk();
+    } finally {
+        Model::preventAccessingMissingAttributes(false);
+        Model::handleMissingAttributeViolationUsing(null);
+    }
+    expect($unread)->toBe([]);
+})->with([
+    'their own post' => ['post', CategoryScopes::POSTS, ['entries.view', 'entries.edit.own']],
+    'a product' => ['product', CategoryScopes::PRODUCTS, ['catalog.view', 'catalog.manage']],
+]);
+
+it('costs a flat number of queries, however many people have the item open', function (string $what, string $vocabulary, int $most): void {
+    epeProducts();
+    $category = epeCategory($vocabulary, 'Khuôn');
+    $hoa = epeEditorOfAll('Lê Hoa');
+    epeLimit($hoa, $category);      // the longest way: the item's category and the member's limits are read too
+    $item = epeItem($what, category: $category);
+    $beat = function () use ($hoa, $item): int {
+        epeFresh();
+        $this->actingAs($hoa->fresh() ?? $hoa);
+
+        return countQueries(fn () => $this->post('http://a.test/admin/edit-presence', ['kind' => epeKind($item), 'ulid' => $item->ulid], ['Accept' => 'application/json'])->assertOk());
+    };
+    $beat();    // the day's first visit is noted once
+    epeBeat(epeEditorOfAll('Trần Minh'), $item->ulid, epeKind($item))->assertOk();
+    $withOne = $beat();
+
+    foreach (['Vũ Hà', 'Bùi An', 'Đỗ Lan'] as $name) {
+        epeBeat(epeEditorOfAll($name), $item->ulid, epeKind($item))->assertOk();
+    }
+
+    expect($beat())->toBe($withOne)
+        ->and($withOne)->toBeLessThanOrEqual($most);
+})->with(['a post' => ['post', CategoryScopes::POSTS, 22], 'a product' => ['product', CategoryScopes::PRODUCTS, 24]]);
 
 it('counts the editors of a product for whoever manages products, while the plan has them', function (): void {
     [$hoa, $minh] = [epeMember('Lê Hoa', ['catalog.view', 'catalog.manage']), epeMember('Trần Minh', ['catalog.view', 'catalog.manage'])];

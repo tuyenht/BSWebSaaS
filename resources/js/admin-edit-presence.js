@@ -110,6 +110,7 @@ export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {
         hold();
         request?.abort();
         request = null;
+        lastBeat = -Infinity; // the goodbye takes the person away, so a return is told at once
         if (here) {
             here = false;
             navigator.sendBeacon?.(leaveUrl, body());
@@ -129,10 +130,10 @@ export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {
         }
     }
 
-    // the page came back whole from the browser's back-forward cache: opened again
+    // the page came back whole from the browser's back-forward cache: opened again. The browser says
+    // visibilitychange first, so after a short absence that has already sent the beat.
     function onPageShow(event) {
         if (event.persisted) {
-            lastBeat = -Infinity;
             onAction();
         }
     }

@@ -25,7 +25,10 @@ use Illuminate\Support\Facades\DB;
  * A new, empty table: its indexes are built with it. Adding the foreign keys takes a brief SHARE ROW
  * EXCLUSIVE lock on sites, entries, products and users; lock_timeout keeps it from queueing every
  * write behind a long transaction (the migration fails after 5 s and is run again). No column of an
- * existing table changes. down() drops the table; nothing else refers to it.
+ * existing table changes. down() drops the table, to which nothing refers; removing its foreign keys
+ * takes an ACCESS EXCLUSIVE lock on those same four tables until it commits, so while it waited behind a
+ * long transaction every read and write of them, on every website, would queue behind it: it gives up
+ * after 5 s too.
  */
 return new class extends Migration
 {
@@ -74,6 +77,7 @@ return new class extends Migration
 
     public function down(): void
     {
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::statement('DROP TABLE IF EXISTS edit_sessions');
     }
 };

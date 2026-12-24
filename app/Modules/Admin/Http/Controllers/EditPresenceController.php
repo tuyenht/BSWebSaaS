@@ -22,10 +22,10 @@ use Illuminate\Support\Facades\Gate;
  * browser sends the kind and the ulid of the item, never a website or a person: the website is the
  * address's own, the person is whoever is signed in.
  *
- *  - beat: the item is found inside the website and the right to change it is asked every time, so a
- *    member who loses it (or a category, or the item goes to the Trash) stops counting as an editor at
- *    the next beat. The answer is who else is there. Anything refused is one same empty 404, so a
- *    guessed ulid learns nothing; a refused beat also takes the caller's own row away.
+ *  - beat: the item is found inside the website and the right to change it is asked every time. A
+ *    member who loses that right (or the item's category), or whose item is now in the Trash, stops
+ *    counting as an editor at the next beat: it takes their own row away. The answer is who else is
+ *    there. Anything refused is one same empty 404, so a guessed ulid learns nothing.
  *  - leave: takes only the caller's own row away, so no right is asked: somebody who has just lost
  *    theirs may still close the editor. Always 204, whatever was sent.
  *
@@ -60,7 +60,7 @@ final readonly class EditPresenceController
             return response()->noContent(404);
         }
 
-        if (! $this->mayEdit($kind, $target)) {
+        if ($target->trashed() || ! $this->mayEdit($kind, $target)) {
             // answered, not thrown: an exception would roll this back with the request's transaction
             $this->presence->leave($kind, $target->id, $user);
 
@@ -108,7 +108,14 @@ final readonly class EditPresenceController
         return is_string($kind) ? EditTargetKind::tryFrom($kind) : null;
     }
 
-    /** The item of this website with this ulid, or null: another website's, in the Trash, or no ulid at all. */
+    /**
+     * The item of this website with this ulid, or null: another website's, or no ulid at all. One in the
+     * Trash is found too, so that the row of whoever had it open can go.
+     *
+     * Read on every beat, so only the columns the right to change it is judged by (EntryPolicy,
+     * CatalogPolicy, CategoryScopes): the id also finds its main category. One left out would read as
+     * null there.
+     */
     private function target(EditTargetKind $kind, mixed $ulid): Entry|Product|null
     {
         if (! is_string($ulid) || preg_match('/^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/D', $ulid) !== 1) {
@@ -116,8 +123,8 @@ final readonly class EditPresenceController
         }
 
         return match ($kind) {
-            EditTargetKind::Entry => Entry::query()->where('ulid', $ulid)->first(),
-            EditTargetKind::Product => Product::query()->where('ulid', $ulid)->first(),
+            EditTargetKind::Entry => Entry::withTrashed()->where('ulid', $ulid)->first(['id', 'type', 'author_id', 'deleted_at']),
+            EditTargetKind::Product => Product::withTrashed()->where('ulid', $ulid)->first(['id', 'deleted_at']),
         };
     }
 

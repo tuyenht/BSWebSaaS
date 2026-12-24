@@ -367,7 +367,11 @@ it('builds a table a website keeps to itself, and takes it down and up again', f
             ->and($shape['grants'])->toBe(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
 
         foreach ([1, 2] as $_) {    // twice is harmless
-            DB::transaction(fn () => $migration->down());
+            DB::transaction(function () use ($migration): void {
+                $migration->down();
+                // dropping it locks the four tables it refers to, reads included: never for a long wait
+                expect(DB::scalar("select current_setting('lock_timeout')"))->toBe('5s');
+            });
         }
         expect(DB::scalar("select to_regclass('public.edit_sessions') is null"))->toBeTrue();
         foreach ([1, 2] as $_) {

@@ -184,16 +184,44 @@ test('leaving the page says goodbye once, with the form token in the body, and d
     assert.equal(sent.length, 1);
 });
 
-test('a page brought back by the Back button is an editor opened again', () => {
+// what the browser says, in its order, when it keeps the page whole and when it brings it back
+const leavePage = () => {
+    page('pagehide', true);
+    show('hidden');
+};
+const comeBack = () => {
+    show('visible');
+    page('pageshow', true);
+};
+
+test('a page brought back by the Back button is an editor opened again: one beat at once, the next in 30 seconds', () => {
     openEditor();
-    page('pagehide');
-    pass(5000);
     page('pageshow', false);
     assert.equal(sent.length, 1, 'the first showing of a page is not a return');
-    page('pageshow', true);
+    pass(5000);
+    leavePage();
+    assert.equal(goodbyes.length, 1);
+    pass(5000);
+    assert.equal(sent.length, 1);
+
+    comeBack();
+    assert.equal(sent.length, 2, 'the last beat is 10 seconds old, but the goodbye has taken the person away');
+    pass(BEAT_MS - 1000);
     assert.equal(sent.length, 2);
-    page('pagehide');
+    pass(1000);
+    assert.equal(sent.length, 3);
+    leavePage();
     assert.equal(goodbyes.length, 2);
+});
+
+test('a page brought back after more than ten minutes is opened again too', () => {
+    openEditor();
+    leavePage();
+    pass(11 * MINUTE);
+    comeBack();
+    assert.equal(sent.length, 2);
+    pass(BEAT_MS);
+    assert.equal(sent.length, 3);
 });
 
 test('stop() says goodbye and listens to nothing any more', () => {
