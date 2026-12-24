@@ -576,6 +576,9 @@ final readonly class SignupController
             if ($this->signups->proved($token) === null || $this->signups->holdsProof($token, $session->getId())) {
                 $this->signups->forget($token);
             }
+        } elseif (self::text($request, self::FORM_KEY) !== '' && $this->cards->current($session) !== null) {
+            // the sign-up this form was drawn for is over, and Google has answered for a new one since
+            return $start;
         }
         $this->cards->drop($session);
         $this->drop($session);

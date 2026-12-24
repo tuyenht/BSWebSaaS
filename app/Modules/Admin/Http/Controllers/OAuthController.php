@@ -301,7 +301,12 @@ final readonly class OAuthController
     private function completeSignup(Request $request, string $verifier, string $nonceHash): RedirectResponse
     {
         $code = $request->query('code');
-        if ($request->query('error') !== null || ! is_string($code)) {
+        $error = $request->query('error');
+        // only a person who closed the window or said no is told so; any other error is Google's own
+        if ($error !== null && $error !== 'access_denied') {
+            return $this->signup->noAnswer();
+        }
+        if ($error !== null || ! is_string($code)) {
             return $this->signup->failed();
         }
         $app = $this->signup->credentials();

@@ -413,6 +413,24 @@ it('leads back when Google does not answer, and when the state is spent or too o
     $this->travelBack();
 });
 
+it('says Google cannot be used now when the error is its own, or its app is gone meanwhile', function (string $query, bool $appGone): void {
+    sgGoogle();
+    $state = sgBegin();
+    if ($appGone) {
+        config(['oauth.providers.google.supports' => []]);
+    }
+    $back = sgCallback($state, $query);
+    expect($back)->toBe('https://signup.test/dang-ky/google/tro-ve?error=unavailable');
+    Http::assertNothingSent();
+    sgSend('GET', $back)->assertRedirect('https://signup.test/dang-ky');
+    expect(sgText(sgPage()))->toContain(__('signup.page.google.unready'))->not->toContain(__('signup.page.google.failed'))
+        ->and(sgAt(GoogleCards::KEY))->toBeNull();
+})->with([
+    'busy' => ['error=temporarily_unavailable', false],
+    'its own fault' => ['error=server_error', false],
+    'the app is gone' => ['code=c-1', true],
+]);
+
 it('takes the sign-up origin for a sign-up alone, and no other origin for one', function (string $purpose, string $origin): void {
     sgGoogle();
     cache()->put('oauth-state:forged', ['origin' => $origin, 'provider' => 'google', 'purpose' => $purpose, 'verifier' => 'v', 'user_id' => null, 'nonce' => 'n'], 600);
@@ -699,6 +717,19 @@ it('drops a card still open in the session on «Đăng ký lại từ đầu»',
     sgSession(fn (Session $session) => $session->put(GoogleCards::KEY, $card));
     sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
     expect(sgAt(SignupController::VERIFIED))->toBeNull();
+});
+
+it('keeps a newer card when «Đăng ký lại từ đầu» comes from the page of a sign-up already over', function (): void {
+    sgReturn(['email' => 'an@cokhitanphat.vn']);
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    $old = sgKey();
+    sgSend('POST', '/dang-ky/lam-lai', $old);
+
+    sgReturn();
+    $card = sgAt(GoogleCards::KEY);
+    sgSend('POST', '/dang-ky/lam-lai', $old)->assertStatus(303)->assertRedirect('https://signup.test/dang-ky');
+    expect(sgAt(GoogleCards::KEY))->toBe($card)->not->toBeNull()
+        ->and(sgText(sgPage()))->toContain(__('signup.page.google.title'), 'an.nguyen@gmail.com');
 });
 
 it('drops Google\'s answer on «Dùng email khác» and when the typed form is sent instead', function (): void {
