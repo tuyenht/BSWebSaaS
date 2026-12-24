@@ -2,7 +2,7 @@
 // browser: where the website sends taps to its measuring tools (the link names its kind), a click on a contact
 // link announces `bs:contact-click` at once (before the link leaves the page), naming the channel, place,
 // device, page path and kind of link — never the number or the address; a tap is counted with its beacon
-// either way; the "Liên hệ" button counts only its opening and sends no beacon, "Mua hàng"
+// either way; the "Liên hệ" button, which only opens the list, does neither; "Mua hàng"
 // does; the "Chép số" code is fetched at idle on a computer only; a first "Chép số" click before that code
 // arrived still copies, and if the code never comes the number is selected. `node --test tests/js/sf-floating-contact.test.mjs`.
 import assert from 'node:assert/strict';
