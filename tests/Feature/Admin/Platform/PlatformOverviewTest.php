@@ -207,7 +207,7 @@ it('lists a website once under its most urgent name, with its customer, its days
     DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
     platOverviewForget();
     $dom = platOverviewPage($this, platOverviewAs('support'));
-    expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['stopped'])
+    expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['stopped', 'mail'])
         ->and(platOverviewText($dom, '[data-ov-group="stopped"] li'))->toContain(__('admin.overview.stopped_why'));
 });
 
