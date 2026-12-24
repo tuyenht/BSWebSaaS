@@ -30,7 +30,8 @@ use stdClass;
  *    order of services takes (ConfirmPayment). None for a change of a running plan (`late_until` = `pay_until`):
  *    only money the bank received in time pays it (ApplyPaidCheckout::changeStillFits), and it waits as long for
  *    staff to confirm such money. For a first plan never past the moment ExpireBilling may end it
- *    (FirstPayment::deadline). A renewal still waiting after it takes money with no date to promise;
+ *    (FirstPayment::deadline). None either for a renewal: it is paid as long as its plan waits, with no date to
+ *    promise;
  *  - each list goes newest first and grows by PAGE rows at a time, to PAGES_MAX pages, never by an offset; what
  *    an order buys, the customer and the website's address come with a fixed number of queries;
  *  - counts stop at COUNT_MAX;
@@ -323,14 +324,17 @@ final readonly class PaymentDesk
             // a first plan's order takes no money past the moment its plan may be ended, late days included
             $first = $r->purpose === 'new' && $r->plan_made !== null;
             $until = $first ? FirstPayment::deadline($r->expires_at, $r->plan_made) : $own;
-            $late = self::lateUntil($r->expires_at);
 
             return [
                 'ulid' => Cast::string($r->ulid), 'code' => Cast::string($r->code), 'subject' => $subject['title'], 'term' => $subject['term'],
                 'customer' => Cast::string($r->customer), 'website' => Cast::stringOrNull($r->website), 'status' => Cast::string($r->status),
                 'amount_vnd' => Cast::int($r->amount_vnd), 'received_vnd' => $r->received_vnd === null ? null : Cast::int($r->received_vnd),
                 'reference' => Cast::stringOrNull($r->gateway_ref), 'pay_until' => $until,
-                'late_until' => in_array($r->purpose, ApplyPaidCheckout::CHANGES, true) ? $until : ($first ? FirstPayment::deadline($late, $r->plan_made) : $late),
+                'late_until' => match (true) {
+                    $r->purpose === 'renew', in_array($r->purpose, ApplyPaidCheckout::CHANGES, true) => $until,
+                    $first => FirstPayment::deadline($r->expires_at, $r->plan_made, ExpireBilling::LATE_DAYS),
+                    default => self::lateUntil($r->expires_at),
+                },
                 'paid_at' => $r->paid_at === null ? null : CarbonImmutable::parse(Cast::string($r->paid_at)),
             ];
         }, $rows);

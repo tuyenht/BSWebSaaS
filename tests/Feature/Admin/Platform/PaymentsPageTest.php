@@ -338,7 +338,10 @@ it('keeps a renewal among those waiting, overdue, after its late days, and its m
     $desk = app(PaymentDesk::class);
     $row = $desk->order($staff, $renewal['ulid']);
     expect(DB::table('subscriptions')->value('status'))->toBe('past_due')
-        ->and($row['late_until']->isPast())->toBeTrue()
+        ->and($row['late_until'])->toEqual($row['pay_until'])
+        // overdue from its first day on: no last day is named, for it is paid as long as the plan waits
+        ->and(Index::due($row, PaymentDesk::WAITING, $row['pay_until']->addDay()))
+        ->toMatchArray(['badge' => __('admin.payments.badge_overdue'), 'note' => __('admin.payments.due_over')])
         ->and(array_column($desk->orders($staff, PaymentDesk::WAITING)['rows'], 'ulid'))->toBe([$renewal['ulid']])
         ->and($desk->orders($staff, PaymentDesk::CLOSED)['rows'])->toBe([])
         ->and($desk->counts($staff)['waiting'])->toBe(1)
@@ -389,7 +392,7 @@ it('tells the second of two people that the same transfer was just recorded', fu
     $first = payTyped(payStaff(), $ulid);
     $second = payTyped(payStaff(), $ulid);
     $first->call('record');
-    $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_lead'));
+    $second->call('record')->assertSet('recording', false)->assertSee([__('admin.payments.result_already_lead'), __('admin.payments.result_already')]);
     expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(0);
 });
 
@@ -576,7 +579,7 @@ it('keeps the same transfer for a cancelled order once, however often it is reco
     app(CancelCheckout::class)->handle($staff, $gone);
     $second = payTyped(payStaff(), $gone);
     payTyped($staff, $gone)->call('record')->assertSee(__('admin.payments.result_review_lead'));
-    $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_lead'));
+    $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_waiting'));
     expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });
 

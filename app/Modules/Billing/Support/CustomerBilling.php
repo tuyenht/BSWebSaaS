@@ -222,12 +222,13 @@ final readonly class CustomerBilling
     /**
      * Whether a transfer sent now for the waiting order $row would be applied to it, by the rules
      * ConfirmPayment applies it with. Of the orders on no subscription only one of services is applied
-     * (ApplyPaidCheckout).
+     * (ApplyPaidCheckout), and to the end of its late days.
      */
     private static function stillBuys(object $row): bool
     {
         if (($row->subscription_id ?? null) === null) {
-            return ($row->purpose ?? null) === 'service';
+            return ($row->purpose ?? null) === 'service'
+                && CarbonImmutable::now()->lessThanOrEqualTo(PaymentDesk::lateUntil($row->expires_at ?? null));
         }
         $checkoutId = Cast::int($row->id ?? null);
         $subscriptionId = Cast::int($row->subscription_id);

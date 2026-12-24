@@ -409,6 +409,7 @@ it('finds no payment for an order of another website or customer, nor for one a 
         'paid' => fn () => fppOrder(order: fppPaid(now()), plan: $running),
         'cancelled' => fn () => fppOrder(order: ['status' => 'cancelled']),
         'through another gateway' => fn () => fppOrder(order: ['gateway' => 'whmcs']),
+        'services, their late days over' => fn () => fppOrder(order: ['created_at' => now()->subDays(15), 'expires_at' => now()->subDays(7)->subMinute()], plan: null),
         'a top-up, which no payment applies' => fn () => fppOrder(order: ['purpose' => 'topup'], plan: null),
         'its plan ended' => fn () => fppOrder(order: $over, plan: ['status' => 'expired']),
         'its plan runs already' => fn () => fppOrder(plan: $running),
@@ -426,7 +427,8 @@ it('finds no payment for an order of another website or customer, nor for one a 
     // past its time to pay, its plan still waiting: a late transfer starts it
     expect($payment(fppOrder(order: $over))['late'])->toBeTrue()
         // an order of services has no plan to wait on
-        ->and($payment(fppOrder(plan: null))['late'])->toBeFalse();
+        ->and($payment(fppOrder(plan: null))['late'])->toBeFalse()
+        ->and($payment(fppOrder(order: ['created_at' => now()->subDays(14), 'expires_at' => now()->subDays(7)->addMinute()], plan: null))['late'])->toBeTrue();
 
     // the renewal of the very next period, of a plan older than a first plan may wait: its own time to pay
     $renewal = fppOrder(order: ['purpose' => 'renew', 'composition' => fppRenewal($end = now()->addDays(5)->startOfSecond())], plan: [...$running, 'created_at' => now()->subDays(60), 'current_period_end' => $end]);

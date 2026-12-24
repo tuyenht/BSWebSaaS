@@ -320,8 +320,8 @@ final class Index extends Component
     /**
      * How an order's time to pay reads on $now's day in Vietnam: the badge's colour and words, and the line
      * under the date. An order still waiting past its `late_until` is overdue, and nothing is said about a late
-     * transfer: a change of a running plan from the minute its time is over (it takes no late money), a renewal
-     * once its late days are over (it is paid as long as its plan waits, with no date to promise).
+     * transfer: from the minute its time is over for a change of a running plan (it takes no late money) and for a
+     * renewal (it is paid as long as its plan waits, with no date to promise).
      *
      * @param  array{status: string, pay_until: CarbonImmutable, late_until: CarbonImmutable}  $order
      * @return array{color: string, badge: string, date: string, note: string}
@@ -351,8 +351,12 @@ final class Index extends Component
      */
     private static function outcome(ConfirmedPayment $done, array $order, int $amount, CarbonImmutable $received): array
     {
-        if ($done->result === ConfirmedPayment::ALREADY_APPLIED || $done->result === ConfirmedPayment::ALREADY_RECORDED) {
+        if ($done->result === ConfirmedPayment::ALREADY_APPLIED) {
             return [self::line('info', 'ri-user-follow', 'already')];
+        }
+        if ($done->result === ConfirmedPayment::ALREADY_RECORDED) {
+            // the order is not paid by it: the transfer waits for staff
+            return [['text' => __('admin.payments.result_already_waiting')] + self::line('info', 'ri-user-follow', 'already')];
         }
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
