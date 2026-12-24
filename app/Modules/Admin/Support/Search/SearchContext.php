@@ -122,7 +122,8 @@ final class SearchContext
             [$entries, $entryBindings] = self::entryWordCount($needle, $site, $this->locales);
             $select[] = "{$entries} as e{$i}";
             $bindings = [...$bindings, ...$entryBindings];
-            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} limit ?) as bounded) as p{$i}";
+            // in the order of its primary key (site_id, word, product_id), for the same reason as entryWordCount()
+            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} order by word limit ?) as bounded) as p{$i}";
             $bindings = [...$bindings, $site, ...$values, self::GATHER + 1];
         }
 
