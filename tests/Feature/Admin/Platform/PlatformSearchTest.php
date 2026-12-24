@@ -393,9 +393,10 @@ it('answers the quick results on a flat query budget, whatever the number of mat
     // super_admin check every gate shares (memoized for the request), one statement each for the customers
     // and the websites; the screens come from the menu, which reads nothing more
     expect($many)->toBe($few)->and($few)->toBeLessThanOrEqual(4)
-        // the results page's search: measured 5, the super_admin check and, for each of the
+        // the results page's search: measured 6, the operator check of the menu's «Tổng quan» (in a real
+        // request EnsurePlatformAccess has already made it), the super_admin check and, for each of the
         // two groups, its rows and its count bounded at the cap
-        ->and($manyPage)->toBe($fewPage)->and($fewPage)->toBeLessThanOrEqual(5);
+        ->and($manyPage)->toBe($fewPage)->and($fewPage)->toBeLessThanOrEqual(6);
 });
 
 it('never returns a customer or a website in the trash', function (): void {

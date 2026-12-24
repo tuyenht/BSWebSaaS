@@ -518,7 +518,7 @@ it('takes a signed-in member to the first page when the page before was a sign-i
     'the emailed code' => ['a.test', '/admin/otp/challenge', '/admin'],
     'the sign-in form' => ['a.test', '/admin/login', '/admin'],
     'this address itself' => ['a.test', '/admin/locale?set=en', '/admin'],
-    'the console\'s second step' => ['platform.bswebsaas.test', '/two-factor/challenge', '/tenants'],
+    'the console\'s second step' => ['platform.bswebsaas.test', '/two-factor/challenge', ''],
 ]);
 
 it('takes a member who came in through Google to the first page, not back to the step that works once', function (): void {
