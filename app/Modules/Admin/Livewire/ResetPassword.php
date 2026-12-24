@@ -13,6 +13,8 @@ use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
+use DateTimeInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Support\Facades\Password;
@@ -59,7 +61,7 @@ use LogicException;
  *
  * A reset ends on this page: it is done, and which sign-in accounts (Google, Facebook…) stay linked,
  * as a reset unlinks none. The list is read once, for the account whose token was just spent, and
- * holds the providers' names only; it lives in this page alone, so opening the link again shows a
+ * holds each provider's name and the month it was linked, no address and no id; it lives in this page alone, so opening the link again shows a
  * dead link and no list.
  */
 #[Layout('admin::layouts.auth')]
@@ -106,9 +108,10 @@ final class ResetPassword extends Component
     public bool $done = false;
 
     /**
-     * After a reset: the providers still linked to the account (their config keys, nothing else of the links).
+     * After a reset: the providers still linked to the account (config key => the month it was linked,
+     * «02/2026»; nothing else of the links).
      *
-     * @var list<string>
+     * @var array<string, string>
      */
     #[Locked]
     public array $stillLinked = [];
@@ -289,15 +292,20 @@ final class ResetPassword extends Component
 
     /**
      * Which providers stay linked to the account whose token the broker just took: those the «Tài khoản
-     * liên kết» tab lists. Called for no other account.
+     * liên kết» tab lists, each with its month in the time zone that tab uses. Called for no other account.
      */
     private function noteStillLinked(User $user): void
     {
-        $linked = $user->socialIdentities()->pluck('provider')->all();
-        $this->stillLinked = array_values(array_filter(
-            array_keys(self::linkableProviders()),
-            static fn (string $key): bool => in_array($key, $linked, true),
-        ));
+        $links = $user->socialIdentities()->get(['provider', 'created_at'])->keyBy('provider');
+        $time = app(SiteTime::class);
+        $this->stillLinked = [];
+        foreach (array_keys(self::linkableProviders()) as $key) {
+            $link = $links->get($key);
+            if ($link !== null) {
+                $created = $link->getAttribute('created_at');
+                $this->stillLinked[$key] = $created instanceof DateTimeInterface ? (string) $time->forDisplay($created)?->format('m/Y') : '';
+            }
+        }
         // by the account, not the host: the console's reset page serves every account
         $this->staff = app(PlatformAccess::class)->isOperator($user);
     }
@@ -428,7 +436,7 @@ final class ResetPassword extends Component
             'minutes' => app(ResetLinks::class)->minutes(),
             'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
-            'providers' => array_intersect_key(self::linkableProviders(), array_flip($this->stillLinked)),
+            'providers' => array_intersect_key(self::linkableProviders(), $this->stillLinked),
         ]);
         $view->title($title);
 

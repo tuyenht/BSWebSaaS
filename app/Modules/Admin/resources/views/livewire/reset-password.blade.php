@@ -83,7 +83,7 @@
                         @foreach ($providers as $key => $name)
                             <li class="rp-prov">
                                 <x-bs-admin::icon :name="$icons[$key][0] ?? 'ri-links'" style="color:{{ ($icons[$key][1] ?? '') ?: 'inherit' }}" />
-                                <span>{{ $name }}</span>
+                                <span>{{ $name }}@if (($stillLinked[$key] ?? '') !== '')<small>{{ __('auth.reset_links_since', ['since' => $stillLinked[$key]]) }}</small>@endif</span>
                             </li>
                         @endforeach
                     </ul>

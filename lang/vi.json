@@ -835,6 +835,7 @@
     "auth.reset_links_one": "Tài khoản này vẫn đăng nhập được vào tài khoản của bạn:",
     "auth.reset_links_many": "Các tài khoản này vẫn đăng nhập được vào tài khoản của bạn:",
     "auth.reset_links_staff": "Tài khoản vẫn liên kết với:",
+    "auth.reset_links_since": "Liên kết từ :since",
     "auth.reset_links_tip": "Đặt lại mật khẩu không gỡ liên kết. Nếu bạn đặt lại vì nghi người khác đã vào tài khoản, hãy đăng nhập rồi ngắt liên kết không phải của bạn ở :path.",
     "auth.reset_links_tip_staff": "Đặt lại mật khẩu không gỡ liên kết. Muốn bỏ, đăng nhập rồi vào :path.",
     "auth.reset_failed": "Liên kết đặt lại không hợp lệ hoặc đã hết hạn.",

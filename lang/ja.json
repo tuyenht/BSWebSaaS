@@ -835,6 +835,7 @@
     "auth.reset_links_one": "次のアカウントでは、引き続きあなたのアカウントにログインできます。",
     "auth.reset_links_many": "次の各アカウントでは、引き続きあなたのアカウントにログインできます。",
     "auth.reset_links_staff": "アカウントは引き続き次と連携しています。",
+    "auth.reset_links_since": ":since から連携",
     "auth.reset_links_tip": "パスワードを再設定しても連携は解除されません。ほかの人がアカウントに入った疑いがあって再設定した場合は、ログインして :path で自分のものではない連携を解除してください。",
     "auth.reset_links_tip_staff": "パスワードを再設定しても連携は解除されません。解除するには、ログインして :path を開いてください。",
     "auth.reset_failed": "このリセットリンクは無効か期限切れです。",

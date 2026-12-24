@@ -1472,6 +1472,12 @@ label.text-base {
   flex: none;
 }
 
+.rp-prov small {
+  display: block;
+  color: #475569;
+  font-size: 13px;
+}
+
 .rp-path {
   font-weight: 600;
   color: #0f172a;

@@ -364,7 +364,7 @@ it('lets the browser change none of what the link fixed, and refuses it as a 419
     'the invitation mark' => ['invite', true],
     'the sent mark' => ['sent', true],
     'the finished mark' => ['done', true],
-    'the linked providers' => ['stillLinked', ['google']],
+    'the linked providers' => ['stillLinked', ['google' => '01/2020']],
     'the staff mark' => ['staff', true],
     'the wait' => ['resendWait', 0],
     'the reason' => ['deadReason', 'expired'],
@@ -385,10 +385,11 @@ it('cleans the address again on submit, so a broken one never reaches the lookup
         ->and($component->email)->toBe('');
 });
 
-/** $user's link to a provider, with an address and an id the reset page must never show. */
+/** $user's link to a provider, made on 01/02/2026 at 01:00 in Vietnam, with an address and an id the reset page must never show. */
 function rnLinked(User $user, string $provider): void
 {
-    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => $provider, 'sub' => 'sub-'.$provider.'-'.$user->ulid, 'email' => $provider.'-rieng@hop-thu.test']);
+    SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => $provider, 'sub' => 'sub-'.$provider.'-'.$user->ulid, 'email' => $provider.'-rieng@hop-thu.test'])
+        ->forceFill(['created_at' => '2026-01-31 18:00:00'])->save();
 }
 
 /** The reset page of $user after a new password was set on it. */
@@ -408,14 +409,14 @@ it('ends a reset on «Đã đặt mật khẩu mới», with the providers still
     rnLinked(rnMember('nguoikhac'), 'microsoft');
 
     $page = rnReset($member)->assertHasNoErrors()->assertNoRedirect()->assertSet('done', true)
-        ->assertSet('stillLinked', $linked)
+        ->assertSet('stillLinked', array_fill_keys($linked, '02/2026'))
         ->assertSeeHtml('id="rp-h" tabindex="-1"')->assertSee('Đã đặt mật khẩu mới')->assertDispatched('auth-focus', field: 'rp-h')
         ->assertSee('Mật khẩu đã được đặt lại.')->assertSee('Vui lòng đăng nhập.')
         ->assertSeeHtml('href="'.route('admin.login').'" class="auth-submit"')
         ->assertDontSeeHtml('id="password"')->assertDontSee('Microsoft')->assertDontSeeHtml('class="rp-sub"');
 
     foreach (['google' => 'Google', 'facebook' => 'Facebook'] as $key => $name) {
-        expect(substr_count($page->html(), '<span>'.$name.'</span>'))->toBe(in_array($key, $linked, true) ? 1 : 0);
+        expect(substr_count($page->html(), '<span>'.$name.'<small>Liên kết từ 02/2026</small></span>'))->toBe(in_array($key, $linked, true) ? 1 : 0);
     }
     if ($head === null) {
         $page->assertDontSeeHtml('class="rp-box"')->assertDontSee('Đặt lại mật khẩu không gỡ liên kết');
@@ -424,9 +425,9 @@ it('ends a reset on «Đã đặt mật khẩu mới», with the providers still
             ->assertSeeHtml('<span class="rp-path">Tài khoản của tôi › Tài khoản liên kết</span>.');
     }
 
-    // no address or id of a link, and nothing of the spent link or the password, in the page or its state
+    // no day, address or id of a link, and nothing of the spent link or the password, in the page or its state
     $state = json_encode($page->snapshot, JSON_THROW_ON_ERROR);
-    foreach (['hop-thu.test', 'sub-', 'mat-khau-moi-2026', $member->email] as $secret) {
+    foreach (['2026-01-31', '2026-02-01', '01/02/2026', 'hop-thu.test', 'sub-', 'mat-khau-moi-2026', $member->email] as $secret) {
         expect($page->html())->not->toContain($secret)->and($state)->not->toContain($secret);
     }
     $page->assertSet('token', '')->assertSet('email', '');
@@ -436,6 +437,13 @@ it('ends a reset on «Đã đặt mật khẩu mới», with the providers still
     'one' => [['google'], 'Tài khoản này vẫn đăng nhập được vào tài khoản của bạn:'],
     'two' => [['google', 'facebook'], 'Các tài khoản này vẫn đăng nhập được vào tài khoản của bạn:'],
 ]);
+
+it('words the month of a link in the language of the page', function (string $locale, string $line): void {
+    $member = rnMember();
+    rnLinked($member, 'google');
+    app()->setLocale($locale);
+    rnReset($member)->assertSet('done', true)->assertSee($line);
+})->with([['vi', 'Liên kết từ 02/2026'], ['en', 'Linked since 02/2026'], ['ja', '02/2026 から連携'], ['zh', '自 02/2026 起关联']]);
 
 it('says nothing of signing in by a linked account to platform staff', function (): void {
     $staff = rnMember();
@@ -469,7 +477,7 @@ it('shows the linked providers once: not on opening the link again, nor before t
     $early = rnOpen($link)->assertSet('stillLinked', [])->assertDontSee('Google');
     $late = rnOpen($link);
     app(Tenancy::class)->enter(1, fn () => $early->set('password', 'mat-khau-moi-2026')->set('password_confirmation', 'mat-khau-moi-2026')->call('resetPassword'));
-    $early->assertSet('stillLinked', ['google'])->assertSee('Google');
+    $early->assertSet('stillLinked', ['google' => '02/2026'])->assertSee('Google');
 
     // another tab with the same link, and the link opened again: spent, so no list
     app(Tenancy::class)->enter(1, fn () => $late->set('password', 'mat-khau-khac-2026')->set('password_confirmation', 'mat-khau-khac-2026')->call('resetPassword'));

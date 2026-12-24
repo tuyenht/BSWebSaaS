@@ -835,6 +835,7 @@
     "auth.reset_links_one": "此账户仍可登录您的账户：",
     "auth.reset_links_many": "这些账户仍可登录您的账户：",
     "auth.reset_links_staff": "您的账户仍关联着：",
+    "auth.reset_links_since": "自 :since 起关联",
     "auth.reset_links_tip": "重置密码不会取消关联。如果您是因为怀疑他人进入了账户而重置，请登录后在 :path 中取消不属于您的关联。",
     "auth.reset_links_tip_staff": "重置密码不会取消关联。如需取消，请登录后打开 :path。",
     "auth.reset_failed": "该重置链接无效或已过期。",
