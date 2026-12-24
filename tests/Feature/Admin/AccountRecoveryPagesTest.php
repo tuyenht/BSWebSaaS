@@ -543,6 +543,33 @@ it('withdraws an invitation the account sent, on a closed website and from a ref
     expect($withdraw($store->getId(), $second))->toContain('Chưa hủy được lời mời này')->and($pending())->toBe(1);
 });
 
+it('shows the page again when that browser reloads it, in the same session and stored nowhere, and calls the link dead in any other', function (): void {
+    $member = rpPerson('quan');
+    $ulid = app(Tenancy::class)->enter(1, fn (): string => Invitation::query()->create([
+        'email' => 'ngoc@khach.example.com', 'token_hash' => hash('sha256', 'ngoc'), 'invited_by' => $member->id, 'sent_at' => now(), 'expires_at' => now()->addDay(),
+    ])->ulid);
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+    rpPerson('quan');   // the earlier address is somebody else's by now
+    $sid = Str::random(40);
+    $pressed = rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'block');
+    expect(rpState($pressed))->toBe('address_taken');
+    $mine = rpNextSid($pressed);
+
+    foreach (range(1, 2) as $time) {
+        $page = rpGet($this, $mine, $url)->assertOk()->assertSee('Đã chặn tài khoản')->assertSee('qu***@recovery.example.com')
+            ->assertSee('Tài khoản này có 1 lời mời thành viên đang chờ')->assertSee('ng***@khach.example.com');
+        expect(rpNextSid($page))->toBe($mine)
+            ->and((string) $page->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+    }
+    rpGet($this, Str::random(40), $url)->assertOk()->assertSee('Liên kết này không còn dùng được')
+        ->assertDontSee('lời mời thành viên')->assertDontSee('recovery.example.com');
+
+    // the reloaded page is as good as the first one
+    expect((string) rpPress($this, $mine, $page, $url, 'withdrawInvitation', params: [$ulid])->assertOk()->json('components.0.effects.html'))
+        ->toContain('Đã hủy lời mời gửi tới ng***@khach.example.com');
+    rpGet($this, $mine, $url)->assertSee('Đã chặn tài khoản')->assertDontSee('lời mời thành viên');
+});
+
 it('mails a new reset link from a refused address and on a closed website: to a member only, within the hourly caps, with one answer', function (Closure $close): void {
     $member = rpPerson('quan');
     $outsider = User::factory()->create(['email' => 'ngoai@recovery.example.com']);

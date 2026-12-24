@@ -80,9 +80,7 @@
                 <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
             @endif
         </form>
-        @if ($invitations !== [])
-            @include('admin::livewire.partials.sent-invitations', ['back' => null])
-        @endif
+        @include('admin::livewire.partials.sent-invitations', ['back' => null])
     @elseif ($state === 'done')
         @php
             $icons = ['google' => ['ri-google-fill', '#ea4335'], 'facebook' => ['ri-facebook-fill', '#1877f2'], 'microsoft' => ['ri-microsoft', '']];

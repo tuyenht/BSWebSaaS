@@ -40,9 +40,10 @@ final readonly class WithdrawSentInvitation
 
     /**
      * Withdrawn when the link of the invitation $ulid lets nobody in any more: withdrawn now, or withdrawn
-     * or run out before (then nothing is written). Joined when it is one open() allowed until somebody
-     * accepted it, and that person is still a member of the website. Failed otherwise: it still waits and
-     * is not one open() allows, or it was accepted and one of the two no longer holds.
+     * or run out before (then nothing is written). One open() allowed until somebody accepted it is Joined
+     * while that person is a member of the website; when they are not (any more), its used link lets nobody
+     * in either, so it is Withdrawn like the others, and nothing says that somebody had accepted. Failed
+     * otherwise: it still waits, or was accepted, and is not one open() allows.
      *
      * $senderLabel names the sender on the audit row, where nobody is signed in to be named.
      */
@@ -56,7 +57,7 @@ final readonly class WithdrawSentInvitation
         if (! $withdrawn || $invitation === null) {
             return match (true) {
                 $invitation === null => SentInvitationOutcome::Withdrawn,
-                $invitation->accepted_at !== null => $this->letIn($sender, $ulid, $since) ? SentInvitationOutcome::Joined : SentInvitationOutcome::Failed,
+                $invitation->accepted_at !== null => $this->answered($sender, $ulid, $since),
                 default => $invitation->isPending() ? SentInvitationOutcome::Failed : SentInvitationOutcome::Withdrawn,
             };
         }
@@ -72,15 +73,18 @@ final readonly class WithdrawSentInvitation
         return SentInvitationOutcome::Withdrawn;
     }
 
-    /** Whether the invitation $ulid, sent by $sender as in open(), let somebody in who is still a member. */
-    private function letIn(User $sender, string $ulid, CarbonInterface $since): bool
+    /** What to say of the invitation $ulid, which somebody accepted. */
+    private function answered(User $sender, string $ulid, CarbonInterface $since): SentInvitationOutcome
     {
-        return $this->sent($sender, $since)
-            ->where('ulid', $ulid)
-            ->whereNotNull('accepted_at')
-            ->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
-                ->whereColumn('model_has_roles.model_id', 'invitations.accepted_user_id'))
+        $own = $this->sent($sender, $since)->where('ulid', $ulid)->whereNotNull('accepted_at');
+        if (! $own->clone()->exists()) {
+            return SentInvitationOutcome::Failed;
+        }
+        $member = $own->whereExists(fn (QueryBuilder $held): QueryBuilder => $this->roleHeld($held, $sender->getMorphClass())
+            ->whereColumn('model_has_roles.model_id', 'invitations.accepted_user_id'))
             ->exists();
+
+        return $member ? SentInvitationOutcome::Joined : SentInvitationOutcome::Withdrawn;
     }
 
     /**

@@ -43,7 +43,8 @@ use Throwable;
  * Cost of list(): one statement for the account, one for its websites, one to return to the page's own
  * website; then per website two (the context and its invitations), and two more (their groups and the
  * website's time zone) only where there are any. At most SITES websites are read, those where the
- * account's role is highest first, and at most ROWS invitations are listed, the last sent first.
+ * account's role is highest first (list() says when there are more), and at most ROWS invitations are
+ * listed, the last sent first.
  * withdraw() enters the one website the invitation is on.
  *
  * Holds no request state (Octane).
@@ -61,6 +62,9 @@ final readonly class SentInvitations
 
     /** Invitations listed at most; once some are withdrawn, opening the page again lists the next. */
     public const int ROWS = 100;
+
+    /** What list() gives when it has nothing to say. */
+    private const array NOTHING = ['rows' => [], 'more' => false, 'moreSites' => false];
 
     public function __construct(
         private Tenancy $tenancy,
@@ -106,24 +110,26 @@ final readonly class SentInvitations
     }
 
     /**
-     * What the account sent that still waits for an answer, last sent first, and whether there is more than
-     * is listed (one row past ROWS is read to know). No rows without the right, or when it is over another
+     * What the account sent that still waits for an answer, last sent first; whether there is more than is
+     * listed (one row past ROWS is read to know); and whether the account is on more websites than the SITES
+     * read, so that rows and more speak of those alone. Nothing without the right, or when it is over another
      * account than the one signing in with $email (null: whichever it is). A failed read is reported and
      * lists nothing: it must not stop the person from setting a password.
      *
-     * @return array{rows: list<array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}>, more: bool}
+     * @return array{rows: list<array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}>, more: bool, moreSites: bool}
      */
     public function list(?string $email = null): array
     {
         $account = $this->account();
         if ($account === null || ($email !== null && Str::lower($account['user']->email) !== Str::lower($email))) {
-            return ['rows' => [], 'more' => false];
+            return self::NOTHING;
         }
 
-        $found = $this->reported(null, fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
-        if ($found === null) {
-            return ['rows' => [], 'more' => false];   // what an earlier page of this browser lists stays withdrawable
+        $read = $this->reported(null, fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
+        if ($read === null) {
+            return self::NOTHING;   // what an earlier page of this browser lists stays withdrawable
         }
+        $found = $read['found'];
         usort($found, static fn (array $a, array $b): int => [$b['sent'], $b['row']['ulid']] <=> [$a['sent'], $a['row']['ulid']]);
         $more = count($found) > self::ROWS;
         if ($more) {
@@ -138,7 +144,7 @@ final readonly class SentInvitations
         // with those an earlier page of this browser lists, so its rows still answer; each press asks anew
         session()->put(self::GRANT.'.listed', $listed + $account['listed']);
 
-        return ['rows' => array_column($found, 'row'), 'more' => $more];
+        return ['rows' => array_column($found, 'row'), 'more' => $more, 'moreSites' => $read['moreSites']];
     }
 
     /**
@@ -190,24 +196,26 @@ final readonly class SentInvitations
     }
 
     /**
-     * @return list<array{sent: int, site: int, row: array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}}>
+     * @return array{found: list<array{sent: int, site: int, row: array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}}>, moreSites: bool}
      */
     private function sentBy(User $user, CarbonImmutable $since): array
     {
         $found = [];
-        foreach ($this->sitesOf($user) as $siteId => $name) {
+        ['read' => $sites, 'more' => $moreSites] = $this->sitesOf($user);
+        foreach ($sites as $siteId => $name) {
             foreach ($this->tenancy->enter($siteId, fn (): array => $this->sentOn($siteId, $name, $user, $since)) as $one) {
                 $found[] = $one;
             }
         }
 
-        return $found;
+        return ['found' => $found, 'moreSites' => $moreSites];
     }
 
     /**
-     * The websites $user holds a role on, highest role first: id => name.
+     * The websites $user holds a role on, highest role first: id => name of the first SITES, and whether
+     * there are more.
      *
-     * @return array<int, string>
+     * @return array{read: array<int, string>, more: bool}
      */
     private function sitesOf(User $user): array
     {
@@ -222,7 +230,8 @@ final readonly class SentInvitations
             ->orderByRaw('max(r.level) desc, s.id')
             ->limit(self::SITES + 1)
             ->get(['s.id', 's.name']);
-        if ($rows->count() > self::SITES) {
+        $more = $rows->count() > self::SITES;
+        if ($more) {
             Log::notice('An account taken back is on more websites than are searched for the invitations it sent.', ['user_id' => $user->id, 'searched' => self::SITES]);
         }
 
@@ -231,7 +240,7 @@ final readonly class SentInvitations
             $sites[Cast::int($row->id)] = Cast::string($row->name);
         }
 
-        return $sites;
+        return ['read' => $sites, 'more' => $more];
     }
 
     /**

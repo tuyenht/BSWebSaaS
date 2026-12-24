@@ -311,7 +311,7 @@ final class ResetPassword extends Component
 
         if ($status === Password::PASSWORD_RESET) {
             SentInvitations::close();
-            $this->invitations = [];
+            $this->dropInvitations();
             $this->done = true;
             $this->takenBack = false;
             if ($member instanceof User) {
@@ -408,7 +408,7 @@ final class ResetPassword extends Component
     {
         $this->linkValid = false;
         $this->takenBack = false;
-        $this->invitations = [];
+        $this->dropInvitations();
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;

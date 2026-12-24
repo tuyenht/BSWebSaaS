@@ -2,10 +2,14 @@
      three rows, then «Xem thêm» opens the rest in place. A row keeps its place once withdrawn, or once it
      turns out the person accepted first. The button is busy, never disabled, while it works: a disabled one
      would drop the focus.
-     $invitations, $moreInvitations: SentInvitations::list() · $back: the sign-in address, for the pages that end here. --}}
+     With nothing to list there is no box; an account on more websites than were read still gets the line
+     that says so, as the page cannot tell what was sent on the others.
+     $invitations, $moreInvitations, $moreSites: SentInvitations::list() · $back: the sign-in address, for the pages that end here. --}}
 @php
     $total = count($invitations);
+    $sitesLine = $moreSites ? __('auth.not_me_inv_sites', ['n' => \App\Modules\Admin\Support\SentInvitations::SITES]) : null;
 @endphp
+@if ($total > 0)
 <section class="rp-inv" aria-labelledby="rp-inv-h" x-data="{ all: false }" wire:key="rp-inv">
     <b id="rp-inv-h"><x-bs-admin::icon name="ri-user-shared" /><span>{{ match (true) {
         $moreInvitations => __('auth.not_me_inv_over', ['n' => $total]),
@@ -46,7 +50,10 @@
         @endforeach
     </ul>
     @if ($moreInvitations)
-        <p class="rp-hint">{{ __('auth.not_me_inv_cut', ['n' => $total]) }}</p>
+        <p class="rp-hint">{{ __('auth.not_me_inv_cut', ['n' => $total, 'minutes' => \App\Modules\Admin\Support\SentInvitations::MINUTES]) }}</p>
+    @endif
+    @if ($sitesLine !== null)
+        <p class="rp-hint">{{ $sitesLine }}</p>
     @endif
     @if ($total > 3)
         <button type="button" class="rp-alt" aria-expanded="false" x-show="!all"
@@ -58,3 +65,6 @@
         </div>
     @endif
 </section>
+@elseif ($sitesLine !== null)
+    <p class="rp-hint" wire:key="rp-inv-sites">{{ $sitesLine }}</p>
+@endif

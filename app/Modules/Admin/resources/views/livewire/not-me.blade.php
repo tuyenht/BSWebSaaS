@@ -38,9 +38,7 @@
         <x-bs-admin::auth-alert tone="success" icon="ri-checkbox-circle" :head="__('auth.not_me_kept_head')">{{ __('auth.not_me_kept_text') }}</x-bs-admin::auth-alert>
     @elseif ($state === 'set_elsewhere')
         <x-bs-admin::auth-alert tone="success" icon="ri-shield-check" :head="__('auth.not_me_done_head')">{{ __('auth.not_me_elsewhere_text', ['email' => $oldAddress]) }}</x-bs-admin::auth-alert>
-        @if ($invitations !== [])
-            @include('admin::livewire.partials.sent-invitations', ['back' => null])
-        @endif
+        @include('admin::livewire.partials.sent-invitations', ['back' => null])
     @elseif ($state === 'dead')
         @php([$before, $after] = [...explode(':old', __('auth.not_me_dead_step_forgot'), 2), ''])
         <x-bs-admin::auth-alert tone="warn" icon="ri-link-unlink-m" :head="__('auth.not_me_dead_head')">{{ __('auth.not_me_dead_text', ['hours' => $hours]) }}</x-bs-admin::auth-alert>
@@ -86,12 +84,11 @@
             </ul>
         </div>
         @php($toLogin = $closed === null ? \App\Modules\Admin\Support\AdminPlane::route('login') : null)
-        @if ($invitations !== [])
-            @include('admin::livewire.partials.sent-invitations', ['back' => $toLogin])
-        @elseif ($toLogin !== null)
+        @if ($invitations === [] && $toLogin !== null)
             <div class="rp-acts">
                 <a href="{{ $toLogin }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
             </div>
         @endif
+        @include('admin::livewire.partials.sent-invitations', ['back' => $toLogin])
     @endif
 </div>

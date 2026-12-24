@@ -34,11 +34,23 @@ trait WithdrawsSentInvitations
     #[Locked]
     public bool $moreInvitations = false;
 
+    /** The account is on more websites than were read, so there may be invitations the page cannot list. */
+    #[Locked]
+    public bool $moreSites = false;
+
     private function listInvitations(?string $email = null): void
     {
         $sent = app(SentInvitations::class)->list($email);
         $this->invitations = $sent['rows'];
         $this->moreInvitations = $sent['more'];
+        $this->moreSites = $sent['moreSites'];
+    }
+
+    private function dropInvitations(): void
+    {
+        $this->invitations = [];
+        $this->moreInvitations = false;
+        $this->moreSites = false;
     }
 
     /** «Hủy lời mời» and «Thử lại» of one row. */
