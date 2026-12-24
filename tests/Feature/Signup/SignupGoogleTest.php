@@ -465,7 +465,7 @@ it('opens a card for a sign-up\'s own answer alone, whatever else the browser br
     sgBegin();
     $token = OAuthRoundTrip::hold([
         'purpose' => $purpose, 'origin' => $origin, 'nonce' => hash('sha256', (string) $GLOBALS['sgJar'][SG_NONCE]),
-        'answer' => ['sub' => 'g-100', 'email' => 'an.nguyen@gmail.com', 'name' => 'An', 'vouched' => true],
+        'answer' => ['sub' => 'g-100', 'email' => 'an.nguyen@gmail.com', 'name' => 'An', 'vouched' => true, 'at' => now()->getTimestamp()],
     ]);
     sgSend('GET', '/dang-ky/google/tro-ve?token='.$token)->assertRedirect('https://signup.test/dang-ky');
 
@@ -905,7 +905,7 @@ it('never signs in with an empty password', function (): void {
 it('makes no account and no sign-up without one way to sign in', function (): void {
     expect(fn () => DB::transaction(fn () => app(CreateSignupCustomer::class)->handle('An', 'a@gmail.com', '', null, '1', false, CarbonImmutable::now(), CarbonImmutable::now())))->toThrow(LogicException::class)
         ->and(fn () => app(PendingSignups::class)->start('An', 'a@gmail.com', null, '', null, null, '1', false, SP_IP))->toThrow(LogicException::class)
-        ->and(fn () => app(PendingSignups::class)->start('An', 'a@gmail.com', null, 'mat-khau-dai-1', null, null, '1', false, SP_IP, google: new GoogleAccount('g', 'a@gmail.com', true)))->toThrow(LogicException::class)
+        ->and(fn () => app(PendingSignups::class)->start('An', 'a@gmail.com', null, 'mat-khau-dai-1', null, null, '1', false, SP_IP, google: new GoogleAccount('g', 'a@gmail.com', true, now()->getTimestamp())))->toThrow(LogicException::class)
         ->and(User::query()->count())->toBe(0);
 });
 
@@ -914,14 +914,41 @@ it('proves nothing without a code for a password, for an address Google does not
     $start = fn (string $email, ?GoogleAccount $google) => $signups->start('An', $email, null, $google === null ? 'mat-khau-dai-1' : null, null, null, '1', false, SP_IP, 's', $google);
 
     expect($signups->proveByGoogle((string) $start('a@gmail.com', null), 's'))->toBeFalse()
-        ->and($signups->proveByGoogle((string) $start('a@cokhitanphat.vn', new GoogleAccount('g', 'a@cokhitanphat.vn', false)), 's'))->toBeFalse()
-        ->and($signups->proveByGoogle((string) $start('b@cokhitanphat.vn', new GoogleAccount('g', 'a@gmail.com', true)), 's'))->toBeFalse();
+        ->and($signups->proveByGoogle((string) $start('a@cokhitanphat.vn', new GoogleAccount('g', 'a@cokhitanphat.vn', false, now()->getTimestamp())), 's'))->toBeFalse()
+        ->and($signups->proveByGoogle((string) $start('b@cokhitanphat.vn', new GoogleAccount('g', 'a@gmail.com', true, now()->getTimestamp())), 's'))->toBeFalse();
 
-    $token = (string) $start('a@gmail.com', new GoogleAccount('g', 'a@gmail.com', true));
+    $token = (string) $start('a@gmail.com', new GoogleAccount('g', 'a@gmail.com', true, now()->getTimestamp()));
     expect($signups->proveByGoogle($token, 's'))->toBeTrue()
         ->and($signups->proveByGoogle($token, 't'))->toBeFalse()
         ->and($signups->holdsProof($token, 's'))->toBeTrue()
         ->and($signups->holdsProof($token, 't'))->toBeFalse();
+});
+
+it('proves the email as of Google\'s answer, however late the card is finished', function (): void {
+    $this->freezeSecond();
+    $answered = now()->getTimestamp();
+    sgReturn();
+    $this->travel(10)->minutes();
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    sgWebsite()->assertRedirect(route('signup.progress'));
+
+    expect(User::query()->sole()->email_verified_at?->getTimestamp())->toBe($answered);
+});
+
+it('changes nothing for a card opened before the email was proved in another browser', function (): void {
+    sgReturn();
+    $this->travel(5)->minutes();
+    expect(spComplete(spProved('an.nguyen@gmail.com'))->ok())->toBeTrue();
+    $before = (array) DB::table('users')->first();
+    $this->travel(1)->minutes();
+
+    sgSend('POST', '/dang-ky/google/hoan-tat', SG_CARD);
+    expect(sgAt(SignupController::VERIFIED))->not->toBeNull();
+    sgWebsite()->assertStatus(303)->assertRedirect(route('signup.start'));
+
+    expect((array) DB::table('users')->first())->toBe($before)
+        ->and(SocialIdentity::query()->count())->toBe(0)
+        ->and(Auth::validate(['email' => 'an.nguyen@gmail.com', 'password' => SP_PASSWORD]))->toBeTrue();
 });
 
 it('opens the new website\'s admin from step 4 for a person without a password', function (): void {

@@ -982,9 +982,10 @@ it('keeps a password reset by «Quên mật khẩu» from a sign-up proved befor
 
     $link = ['token' => Password::createToken($user), 'email' => $email];
     $reset = now()->getTimestamp();
-    app(Tenancy::class)->enter((int) DB::connection('pgsql_admin')->table('sites')->min('id'), fn () => Livewire::withQueryParams($link)->test(ResetPassword::class)
+    // on the console's page: no website is entered, and the account is no member of another customer's
+    Livewire::withQueryParams($link)->test(ResetPassword::class)
         ->set('password', SB_NEW_PASSWORD)->set('password_confirmation', SB_NEW_PASSWORD)
-        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true));
+        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true);
     $dated = $user->refresh()->email_verified_at?->getTimestamp();
     if ($verified === null) {
         expect($dated)->toBeNull();   // a reset says nothing of an email nobody proved
