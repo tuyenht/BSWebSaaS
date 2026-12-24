@@ -55,14 +55,14 @@
             localStorage.setItem('bs-admin-theme-pending', JSON.stringify(pending));
         } catch (e) { /* storage blocked or corrupt → nothing is handed over */ }
     })();
-    // A choice not saved yet shows over what the server rendered, before paint. app.js calls it again
-    // after wire:navigate, which brings the server's attributes back.
+    {{-- A choice not saved yet shows over what the server rendered, before paint. app.js calls it again
+         after wire:navigate, which brings the server's attributes back. --}}
     window.__adminPendingLook = function () {
         try {
             var pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null');
             if (!pending || typeof pending !== 'object') return;
             var axes = window.__adminTheme.axes;
-            // an unsaved scheme pick decides alone: "follow the device" turns the flag on, light or dark off
+            {{-- an unsaved scheme pick decides alone: "follow the device" turns the flag on, light or dark off --}}
             if (['auto', 'light', 'dark'].indexOf(pending.scheme) !== -1) {
                 document.documentElement.toggleAttribute('data-scheme-auto', pending.scheme === 'auto');
             }

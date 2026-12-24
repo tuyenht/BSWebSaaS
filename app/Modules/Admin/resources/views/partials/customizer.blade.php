@@ -36,15 +36,14 @@
                 <p id="ct-fs-d" class="mb-2 mt-0.5 text-caption text-text-muted">{{ __('admin.theme_text_size_desc') }}</p>
                 <div class="seg" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
                      x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
-                    @foreach (['md' => '0.875rem', 'lg' => '1rem', 'xl' => '1.125rem', 'xxl' => '1.25rem'] as $size => $font)
-                        <button type="button" role="radio" style="font-size: {{ $font }}" data-size="{{ $size }}" aria-checked="false"
-                                :aria-checked="$store.adminTheme.state.text_size === '{{ $size }}' ? 'true' : 'false'"
-                                :tabindex="$store.adminTheme.state.text_size === '{{ $size }}' ? 0 : -1"
-                                @click="$store.adminTheme.set('text_size', '{{ $size }}')">
-                            {{ __('admin.account.fs_'.$size) }}<span class="whitespace-nowrap" x-cloak
-                                x-show="! $store.adminTheme.ownTextSize && $store.adminTheme.state.text_size === '{{ $size }}'">&nbsp;{{ __('admin.account.fs_site') }}</span>
-                        </button>
-                    @endforeach
+                    {{-- one row for the four sizes, as the choices below: this panel is on every admin page --}}
+                    <template x-for="opt in @js([['md', '0.875rem', __('admin.account.fs_md')], ['lg', '1rem', __('admin.account.fs_lg')], ['xl', '1.125rem', __('admin.account.fs_xl')], ['xxl', '1.25rem', __('admin.account.fs_xxl')]])" :key="opt[0]">
+                        <button type="button" role="radio" :data-size="opt[0]" :style="{ fontSize: opt[1] }"
+                                :aria-checked="$store.adminTheme.state.text_size === opt[0] ? 'true' : 'false'"
+                                :tabindex="$store.adminTheme.state.text_size === opt[0] ? 0 : -1"
+                                @click="$store.adminTheme.set('text_size', opt[0])"
+                                x-text="opt[2] + ($store.adminTheme.ownTextSize || $store.adminTheme.state.text_size !== opt[0] ? '' : @js("\u{00A0}".__('admin.account.fs_site')))"></button>
+                    </template>
                 </div>
                 {{-- The button leaves with the member's own size: focus goes to the size now chosen, not out of the panel. --}}
                 <div x-show="$store.adminTheme.ownTextSize" x-cloak class="mt-2"
