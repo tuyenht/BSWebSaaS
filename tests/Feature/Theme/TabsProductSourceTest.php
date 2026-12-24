@@ -391,6 +391,22 @@ describe('product source', function (): void {
         });
     });
 
+    it('leaves sold-out products out of a picked list and a category while the website hides them', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $cat = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 1]);
+            $left = sourceProduct('con', when: '2026-01-01 00:00:00', category: $cat->id);
+            $gone = sourceProduct('het', when: '2026-02-01 00:00:00', category: $cat->id);
+            $left->update(['stock' => 3]);
+            $gone->update(['stock' => 0]);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'mode', 'value' => ['value' => CatalogMode::COMMERCE]]);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => CatalogMode::DISPLAY, 'value' => ['out_of_stock' => CatalogMode::OUT_HIDE]]);
+            app()->forgetScopedInstances();
+
+            expect(sourceTitles(['source' => 'picked', 'product_keys' => [$gone->ulid, $left->ulid]]))->toBe(['Ấ con Ế'])
+                ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(['Ấ con Ế']);
+        });
+    });
+
     it('uses at most 24 picked products when a longer list is forced past the save check', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $keys = [];
