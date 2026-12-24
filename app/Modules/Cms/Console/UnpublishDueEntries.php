@@ -115,7 +115,7 @@ final class UnpublishDueEntries extends Command
                     $counts[$outcome]++;
                 }
             } catch (Throwable $e) {
-                // the site's transaction is aborted: roll it back as one (caught per site above)
+                // a lock conflict: roll the site's batch back as one (caught per site above)
                 if (ConcurrencyError::is($e)) {
                     throw $e;
                 }

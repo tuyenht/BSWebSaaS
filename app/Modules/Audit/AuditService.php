@@ -24,11 +24,13 @@ use Throwable;
  * and a failed statement aborts it — swallowing the error alone would leave the caller's next
  * query failing, or its COMMIT silently rolling back everything the request wrote.
  *
- * The one failure it does not swallow is a concurrency error (deadlock, serialization failure, a
- * transaction already aborted — Shared\Support\ConcurrencyError). Laravel rethrows one raised in
- * the savepoint without rolling back to it, so the caller's transaction is aborted and cannot be
- * rescued here: hiding it would let the caller report success while its COMMIT rolls everything
- * back. It is rethrown so the owner of the transaction rolls back and retries or defers.
+ * The one failure it does not swallow inside a transaction is a concurrency error (deadlock,
+ * serialization failure, a transaction already aborted — Shared\Support\ConcurrencyError). A lock
+ * conflict on the insert is rolled back to the savepoint, so the caller's transaction could go on,
+ * but it is momentary: rethrown, the owner of the transaction can run the whole unit again and write
+ * the change together with its row, where swallowing would keep the change with no row. An aborted
+ * transaction was aborted before the insert, and hiding that would let the caller report success
+ * with nothing to commit.
  *
  * A row about something done goes with the request when that is rolled back. A row about something
  * refused (REFUSALS) stays: the refusal happened, whatever the rest of the request came to.
@@ -89,9 +91,9 @@ final class AuditService
             }
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
-            // Inside a transaction a lock conflict has already aborted it (Laravel rethrows without
-            // rolling back to the savepoint), so the caller must hear about it. At level 0 Laravel
-            // rolled the insert back in full and nothing is left aborted: stay best-effort there.
+            // Inside a transaction its owner hears of a lock conflict, to run the change and its row
+            // again together, and of a transaction already aborted. At level 0 there is nothing to
+            // run again with the insert: stay best-effort there.
             if (ConcurrencyError::is($e) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
                 throw $e;
             }

@@ -12,22 +12,24 @@ use PDOException;
 use Throwable;
 
 /**
- * Tells whether a failure means the surrounding PostgreSQL transaction can no longer be used, so it
- * must reach whoever owns that transaction instead of being caught and carried on from.
+ * Tells whether a failure is a lock conflict (or its aftermath), which best-effort code and per-row
+ * loops hand to whoever owns the transaction instead of counting it as one failed item: the conflict
+ * is momentary, and the whole unit can be run again.
  *
  * Every tenant request and per-site sweep runs in one transaction (Tenancy::enter), and work inside
  * it runs in savepoints (DB::transaction at level > 1). On a deadlock or serialization failure
- * Laravel rethrows it out of a savepoint as DeadlockException WITHOUT rolling back to that
- * savepoint, so the transaction stays aborted: a catch that reports and carries on leaves every
- * later statement failing and the final COMMIT silently rolling back everything the request or
- * site wrote. Best-effort code (audit, per-row loops) must therefore rethrow anything matched here.
+ * Laravel rolls back to the savepoint and then throws DeadlockException, so the outer transaction can
+ * still be used; what the savepoint wrote and locked is gone. Carrying on after it is possible, and
+ * rethrowing it is the caller's choice. A statement refused with no savepoint around it is different:
+ * PostgreSQL has aborted the whole transaction, and a catch that carries on leaves every later
+ * statement failing and nothing to commit.
  */
 final class ConcurrencyError
 {
     /**
      * 40001 serialization failure, 40P01 deadlock, and 25P02 "current transaction is aborted":
-     * the last is not a conflict itself but the sign that an earlier failure already aborted the
-     * transaction, so nothing more can run in it — carrying on is exactly as wrong.
+     * the last is not a conflict itself but the sign that an earlier failure aborted the transaction:
+     * nothing more runs in it until it is rolled back, to a savepoint taken before that failure or whole.
      */
     private const array SQLSTATES = ['40001', '40P01', '25P02'];
 

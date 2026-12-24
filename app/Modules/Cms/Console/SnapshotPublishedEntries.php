@@ -88,7 +88,7 @@ final class SnapshotPublishedEntries extends Command
                         $recorded += $new ? 1 : 0;
                     } catch (Throwable $e) {
                         if (ConcurrencyError::is($e)) {
-                            throw $e;   // the site's transaction is aborted: nothing more can run in it
+                            throw $e;   // a lock conflict: the site is given up as one, for a rerun
                         }
                         report($e);
                         $failed++;

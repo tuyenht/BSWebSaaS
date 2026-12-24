@@ -25,8 +25,8 @@ use Throwable;
  * minute so a page goes live within a minute of its slot.
  *
  * A lock conflict (deadlock, serialization failure, or a statement refused because one already
- * aborted the transaction — Shared\Support\ConcurrencyError) ends that site's batch: Postgres has
- * aborted the site's whole transaction by then, so nothing more can run in it. The site is rolled back as
+ * aborted the transaction — Shared\Support\ConcurrencyError) ends that site's batch: it is momentary,
+ * so it is not counted against one entry. The site is rolled back as
  * one and its entries stay due, so the next minute's run publishes them; the sites after it are
  * swept as usual. Any other fault outside one entry's work (the read of the due rows, the commit, a step
  * after it) costs that site only too, but is a failure: reported with the site's id, and the run ends with
@@ -142,8 +142,8 @@ class PublishDueEntries extends Command
                     $counts[$outcome]++;
                 }
             } catch (Throwable $e) {
-                // Postgres has aborted the site's transaction: rethrow so it rolls back as one
-                // (caught per site in handle()) instead of running more rows in it.
+                // a lock conflict: the site rolls back as one and waits for the next run
+                // (caught per site in handle())
                 if (ConcurrencyError::is($e)) {
                     throw $e;
                 }

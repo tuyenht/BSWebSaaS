@@ -1151,9 +1151,8 @@ final class Index extends Component
 
     /**
      * Run a bulk change as one unit inside the request's transaction, with the category totals it moves
-     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back
-     * (the transaction is aborted, nothing more could run in it), keeps the selection and asks the member
-     * to try again; any other failure goes on up. Returns whether the unit ran.
+     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back,
+     * keeps the selection and asks the member to try again; any other failure goes on up. Returns whether the unit ran.
      *
      * @param  Closure(): void  $work
      */

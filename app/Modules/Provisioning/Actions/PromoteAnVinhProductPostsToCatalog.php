@@ -258,7 +258,7 @@ final readonly class PromoteAnVinhProductPostsToCatalog
             });
         } catch (Throwable $e) {
             if (ConcurrencyError::is($e)) {
-                throw $e;   // the transaction is aborted: nothing more can run in it
+                throw $e;   // a lock conflict: the whole run goes back, to be run again
             }
 
             return [
