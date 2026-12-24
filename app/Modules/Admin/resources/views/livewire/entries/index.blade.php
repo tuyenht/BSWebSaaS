@@ -10,10 +10,13 @@
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
+    // in a section the plan does not give: what taking a post off the website means, asked once for the whole list
+    $leaveAsk = $closed !== null ? \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed, $offer) : '';
+    $leaveText = $closed !== null ? \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer) : null;
     // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
     // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
     $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
-        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'closed' => $closed])->render());
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'leaveAsk' => $leaveAsk])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -202,9 +205,9 @@
         @include('admin::livewire.entries.partials.role-card', ['note' => $roleNote, 'copy' => false])
     @endif
     @if ($closed !== null)
-        <x-bs-admin::read-only-strip :title="__('entries.ro_title', ['section' => $closed])" :text="__('entries.ro_text')" />
+        <x-bs-admin::read-only-strip :title="__('entries.ro_title', ['section' => $closed])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_text', $offer)" :offer="$offer" />
     @elseif ($pagesFull !== null)
-        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="__('entries.ro_pages_text').($addLock ? '' : ' '.__('entries.ro_legal_too'))" />
+        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_pages_text', $offer).($addLock ? '' : ' '.__('entries.ro_legal_too'))" :offer="$offer" />
     @endif
     @if ($isPost)
         <div wire:ignore class="contents" data-guide-role-box>
@@ -648,16 +651,16 @@
                                                     @php
                                                         $run = '$wire.applyTransition('.$Js::from($entry->ulid).', '.$Js::from($move['key']).')';
                                                         $moveCall = match (true) {
-                                                            $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']])]).')',
+                                                            $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']]), 'warn' => $move['off'] ? $leaveText : null]).')',
                                                             $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
-                                                            $move['off'] && $closed !== null => \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed).'.then(ok => ok && '.$run.')',
+                                                            $move['off'] && $closed !== null => $leaveAsk.'.then(ok => ok && '.$run.')',
                                                             $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
                                                             default => $run,
                                                         };
                                                         $moveFlag = match (true) {
                                                             $move['first'] => ' data-first',
-                                                            $move['off'] => ' data-off',
                                                             $move['note'] => ' data-note',
+                                                            $move['off'] => ' data-off',
                                                             default => '',
                                                         };
                                                     @endphp
@@ -980,6 +983,8 @@
             x-on:entries-wf-note.window="ask($event.detail)">
             <x-bs-admin::modal state="wfNote" close="wfNote = null" :close-label="__('admin.close')">
                 <x-slot:heading><span x-text="wfNote ? wfNote.title : ''"></span></x-slot:heading>
+                {{-- off the website in a section the plan does not give: what that means, before the reason --}}
+                <p x-cloak x-show="wfNote && wfNote.warn" x-text="wfNote ? wfNote.warn : ''" class="m-0 rounded bg-warning/15 px-3 py-2.5 text-small leading-relaxed text-warning-text [overflow-wrap:anywhere]" data-off-warn></p>
                 <p class="m-0 text-small text-text-muted">{{ __('entries.wf_note_hint') }}</p>
                 <div class="flex flex-col gap-1.5">
                     <label for="entries-wf-note" class="text-small font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>

@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
+use App\Modules\Workflow\Models\WorkflowTransition;
 
 /**
  * Whether a post may be written in its content section: a section the website's plan does not give
@@ -87,6 +88,19 @@ final readonly class SectionWrites
     {
         return $to === null
             || (! $to->is_published && ($to->is_initial || (! $ofChange && in_array($entry->status, ['published', 'scheduled'], true))));
+    }
+
+    /**
+     * Of the moves of $entry's pending change, those its section still takes: every one, unless the plan does not
+     * give the section.
+     *
+     * @param  list<WorkflowTransition>  $moves
+     * @return list<WorkflowTransition>
+     */
+    public function changeMovesTaken(Entry $entry, Workflow $workflow, array $moves): array
+    {
+        return $moves === [] || $this->closedNameOf($entry) === null ? $moves
+            : array_values(array_filter($moves, fn (WorkflowTransition $move): bool => $this->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
     }
 
     /**

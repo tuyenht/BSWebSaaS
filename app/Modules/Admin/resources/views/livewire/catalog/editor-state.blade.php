@@ -4,12 +4,13 @@
      for who may restore it). The trail and the screen's name stay above the card at every width — on a
      phone the admin's top bar is gone on this screen, and the trail is the way back. --}}
 @php
+    $offer = $screen === 'ronew' && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
     $cards = [
         'plan' => ['icon' => 'ri-lock-2', 'role' => 'status', 'title' => __('catalog.plan_title'), 'text' => __('catalog.plan_text')],
         'noperm' => ['icon' => 'ri-lock-2', 'role' => 'status',
             'title' => __($ulid === null ? 'catalog.ed.noperm_title_new' : 'catalog.ed.noperm_title'),
             'text' => $role !== null ? __('catalog.ed.noperm_text', ['role' => $role]) : __('catalog.ed.noperm_text_plain')],
-        'ronew' => ['icon' => 'ri-eye', 'role' => 'status', 'title' => __('catalog.ro_title'), 'text' => __('catalog.ro_text')],
+        'ronew' => ['icon' => 'ri-eye', 'role' => 'status', 'title' => __('catalog.ro_title'), 'text' => \App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $offer)],
         'error' => ['icon' => 'ri-wifi-off', 'role' => 'alert', 'title' => __('catalog.ed.error_title'), 'text' => __('catalog.ed.error_text')],
         'trash' => ['icon' => 'ri-delete-bin', 'role' => 'status', 'title' => __('catalog.ed.trash_title'),
             'text' => __(! $mayRestore ? 'catalog.ed.trash_text_view' : (! $readOnly ? 'catalog.ed.trash_text_manage' : ($late ? 'catalog.ed.ro_trash_late' : 'catalog.ed.ro_trash_fresh')))],
@@ -37,7 +38,7 @@
                     <x-bs-admin::button color="primary" wire:click="restore" wire:loading.attr="disabled" wire:target="restore,undoLast">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
                     </x-bs-admin::button>
-                @elseif ($screen === 'ronew' && $supportMail !== '' && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn())
+                @elseif ($screen === 'ronew' && $supportMail !== '' && $offer)
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
                         <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>

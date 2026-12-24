@@ -173,7 +173,7 @@ final class ReviewChanges extends Component
         $move = match ($mode) {
             'view' => null,
             'approve' => $this->publishMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
-            'return' => $this->noteMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
+            'return' => $this->noteMove($workflow, app(SectionWrites::class)->changeMovesTaken($entry, $workflow, $this->movesOf($workflow, $entry, $change)), $key),
             default => false,
         };
         if ($move === false || ($mode !== 'view' && $move === null)) {

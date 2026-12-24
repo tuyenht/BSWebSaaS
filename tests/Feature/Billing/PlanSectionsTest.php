@@ -66,6 +66,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -1058,7 +1059,7 @@ describe('the posts screens over a section the plan does not give', function ():
     it('ask before a post leaves the website, which this plan cannot undo, and only there', function (): void {
         $live = pscPost($this->news, 'published');
         $open = pscPost($this->services, 'published');
-        $ask = LeaveWebsiteAsk::js('Tin tức');
+        $ask = LeaveWebsiteAsk::js('Tin tức', false);
         expect($ask)->toStartWith('$bsConfirm(')->and(__('entries.ro_off_text', ['section' => 'Tin tức']))->toContain('«Tin tức»');
 
         pscIn(function () use ($live, $open, $ask): void {
@@ -1067,6 +1068,74 @@ describe('the posts screens over a section the plan does not give', function ():
             Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->assertSeeHtml('this.'.e($ask));
             Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertDontSeeHtml('takeOffline()');
         });
+    });
+
+    it('ask it safely whatever the section is called', function (): void {
+        $name = 'Tin "mới" <b>&\\ của \'mình\'';
+        $js = LeaveWebsiteAsk::js($name, false);
+        expect(preg_match("/^\\\$bsConfirm\\(JSON\\.parse\\('(.*)'\\)\\)$/s", $js, $in))->toBe(1)
+            ->and($in[1])->not->toContain('<')->not->toContain('&')->not->toContain("'")->not->toContain('"')
+            ->and(json_decode((string) json_decode('"'.$in[1].'"'), true)['text'])->toBe(__('entries.ro_off_text', ['section' => $name]));
+    });
+
+    it('ask once for the ticked posts, about those visitors see now', function (): void {
+        $live = [pscPost($this->news, 'published'), pscPost($this->news, 'published')];
+        $draft = pscPost($this->news);
+        $unpublish = fn (array $bulk): ?array => collect($bulk)->firstWhere('key', 'unpublish');
+
+        pscIn(function () use ($live, $draft, $unpublish): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->set('selected', [$live[0]->ulid, $live[1]->ulid, $draft->ulid]);
+            expect(array_column($list->viewData('bulk'), 'key'))->toBe(['unpublish', 'trash'])
+                ->and($unpublish($list->viewData('bulk')))->toMatchArray(['ok' => 2, 'confirm' => LeaveWebsiteAsk::ask('Tin tức', false, 2)]);
+            $list->call('bulkUnpublish')
+                ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_starts_with($params['text'], __('entries.ro_toast_off_bulk', ['count' => 2])));
+            expect($live[0]->fresh()->status)->toBe('archived')->and($live[1]->fresh()->status)->toBe('archived')->and($draft->fresh()->status)->toBe('draft');
+        });
+
+        // one post: in the words of one; elsewhere the plan gives the section, so nothing is asked
+        $one = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        pscIn(function () use ($one, $open, $unpublish): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->set('selected', [$one->ulid]);
+            expect($unpublish($list->viewData('bulk'))['confirm']['title'])->toBe(__('entries.ro_off_title'));
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->set('selected', [$open->ulid]);
+            expect($unpublish($list->viewData('bulk'))['confirm'])->toBeNull();
+        });
+    });
+
+    it('say it too where a workflow asks for the reason a live post comes down', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
+        $words = LeaveWebsiteAsk::text('Tin tức', false);
+        $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
+        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+
+        $list()->assertSeeHtml('data-wf="retract" data-row="'.$live->ulid.'" data-note')->assertSeeHtml('data-off-warn')
+            ->assertSeeHtml(e(substr((string) Js::from(['warn' => $words]), strlen("JSON.parse('{"), -strlen("}')"))))
+            ->assertSeeHtml('data-wf="archive" data-row="'.$live->ulid.'" data-off')->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', false)));
+        $form()->assertSee($words)->assertDontSee(__('admin.wfb.modal_retract'))->assertSeeHtml('data-off-ask');
+        config(['tenancy.writes_by_plan' => false]);
+        $list()->assertDontSee($words);
+        $form()->assertDontSee($words)->assertSee(__('admin.wfb.modal_retract'))->assertDontSeeHtml('data-off-ask');
+    });
+
+    it('give a waiting change back by the step that leads to its writer, in a flow with two ways back', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $sent = pscHeld($this->news, $this->member);
+        $second = pscHeld($this->news, $this->member);
+        pscIn(function (): void {
+            $flow = Workflow::query()->firstOrFail();
+            $flow->states()->create(['key' => 'recheck', 'label' => 'Xem lại', 'sort_order' => 9]);
+            $back = $flow->transitions()->where('from_state', 'pending')->where('requires_note', true)->firstOrFail();
+            $flow->transitions()->create(['key' => 'give_back', 'label' => 'Trả người viết', 'from_state' => 'pending', 'to_state' => $back->to_state, 'required_permission' => $back->required_permission, 'requires_note' => true]);
+            $back->update(['to_state' => 'recheck']);
+        });
+        pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class)->call('openChange', $sent->ulid, 'return')
+            ->assertHasNoErrors()->assertSet('moveKey', 'give_back'));
+        pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $second->ulid])
+            ->set('changeNote', 'Sai số liệu')->call('returnChange')->assertHasNoErrors());
+        pscIn(fn () => expect(EntryDraft::query()->where('entry_id', $second->id)->firstOrFail()->workflow_state)->toBe('draft'));
     });
 
     it('open no form from a name in the Trash or for a member who may not edit it', function (): void {
@@ -1093,9 +1162,19 @@ describe('the posts screens over a section the plan does not give', function ():
 
     it('lead to a higher plan only while the platform invites to one', function (): void {
         $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
-        $list()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'));
+        $live = pscPost($this->news, 'published');
+        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+        $tree = fn () => pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($this->member)->test(CategoriesScreen::class));
+        foreach ([$list, $form, $tree] as $screen) {
+            $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
+        }
+        expect(pscWords())->not->toContain('âng gói');   // a refusal says what the plan lacks, never an offer
+
         app(UpgradeInvitation::class)->set(true);
-        $list()->assertSee(__('admin.ro_strip.cta'));
+        $list()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $form()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $tree()->assertSee(__('admin.ro_strip.cta'))->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
+        Livewire::withQueryParams([]);
     });
 
     it('keep approving for publishing out of the inbox, and keep giving a post back', function (): void {

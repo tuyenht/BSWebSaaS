@@ -72,7 +72,7 @@
             </div>
         @endif
         @if ($closed !== null)
-            <x-bs-admin::read-only-strip id="entry-ro" :title="__('entries.ro_title', ['section' => $closed])" :text="__('entries.ro_text')" />
+            <x-bs-admin::read-only-strip id="entry-ro" :title="__('entries.ro_title', ['section' => $closed])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_text', $offer)" :offer="$offer" />
         @endif
         @if ($scheduleBand !== null)
             {{-- A scheduled entry (board 07's band, the list's «Hủy hẹn giờ»): when it goes live, and the way back to a

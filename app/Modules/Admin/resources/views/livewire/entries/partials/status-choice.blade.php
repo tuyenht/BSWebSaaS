@@ -45,7 +45,7 @@
         choose(key, why) {
             if (why) { this.$bsToast({ text: why, icon: {{ Js::from($lockMark) }}, stay: true, close: {{ Js::from(__('admin.close')) }} }); return; }
             this.close(true);
-            @if ($panel['now']) if (key === 'archived') { this.{{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed) }}.then((ok) => ok && this.$wire.takeOffline()); } return; @endif
+            @if ($panel['now']) if (key === 'archived') { this.{{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed, $offer) }}.then((ok) => ok && this.$wire.takeOffline()); } return; @endif
 
             if (key !== this.$wire.statusTo) { this.$wire.set('statusTo', key); }
         },

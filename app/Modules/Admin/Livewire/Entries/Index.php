@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\LeaveWebsiteAsk;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
 use App\Modules\Admin\Support\Entries\PageKindNames;
@@ -18,6 +19,7 @@ use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\DuplicateEntry;
@@ -360,6 +362,9 @@ final class Index extends Component
 
     /** closedSection()'s answer, asked once a request; false until then. */
     private false|string|null $shut = false;
+
+    /** offer()'s answer, asked once a request; null until then. */
+    private ?bool $offer = null;
 
     /**
      * Every later request of this screen — each action and each live property change, through the
@@ -2198,7 +2203,10 @@ final class Index extends Component
     private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = []): string
     {
         $tally = $run['tally'];
-        $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
+        // off the website in a section the plan does not give: the posts are kept, said as for one row
+        $done = $doneKey === 'entries.bulk_unpublished' && $tally[$doneKey] > 0 && $this->closedSection() !== null
+            ? ($tally[$doneKey] === 1 ? 'entries.ro_toast_off' : 'entries.ro_toast_off_bulk') : $doneKey;
+        $parts = [Cast::string(__($done, ['count' => $tally[$doneKey]] + $replace))];
         foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
@@ -2271,6 +2279,12 @@ final class Index extends Component
             $message = Cast::string(__('entries.ro_trashed_late', ['message' => preg_replace('/[.。]$/u', '', $message), 'section' => $closed]));
         }
         $this->say($message, $all);
+    }
+
+    /** Whether the platform invites to a higher plan (UpgradeInvitation): asked only where a lock of the plan is drawn. */
+    private function offer(): bool
+    {
+        return $this->offer ??= app(UpgradeInvitation::class)->isOn();
     }
 
     /** The name of the section this list shows when the website's plan does not give it (SectionWrites), or null. */
@@ -2586,7 +2600,7 @@ final class Index extends Component
                     'label' => $move->label,
                     'note' => $move->requires_note,
                     'first' => ! $move->requires_note && $live && $entry->status !== EntryStatus::Published->value,
-                    'off' => ! $move->requires_note && ! $live && $entry->status === EntryStatus::Published->value,
+                    'off' => ! $live && $entry->status === EntryStatus::Published->value,
                     'icon' => match (true) {
                         $move->requires_note => 'ri-arrow-go-back',
                         $live => 'ri-check-double',
@@ -3151,7 +3165,7 @@ final class Index extends Component
         $full = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
         $pagesFull = $full['max'] ?? null;
         if ($full !== null && ! $full['legal'] && $addLock === null) {
-            $addLock = Cast::string(__('entries.err_pages_full', ['max' => $pagesFull, 'legal' => PageCap::LEGAL_FREE]));
+            $addLock = UpgradeInvitation::words('entries.err_pages_full', $this->offer(), ['max' => (int) $pagesFull, 'legal' => PageCap::LEGAL_FREE]);
         }
         $levels = $read['levels'];
         $pageUlids = [];
@@ -3385,6 +3399,7 @@ final class Index extends Component
             'scopeRefusal' => $scopeRefusal,
             'addLock' => $addLock,
             'closed' => $closed,
+            'offer' => ($closed !== null || $pagesFull !== null) && $this->offer(),
             'pagesFull' => $pagesFull,
             'counts' => $counts,
             'facets' => $read['facets'],
@@ -3516,7 +3531,8 @@ final class Index extends Component
         }
 
         // a section the plan does not give: of the status buttons only those that take off the website, no copy
-        if ($this->tab !== 'trash' && $this->closedSection() !== null) {
+        $shut = $this->tab !== 'trash' ? $this->closedSection() : null;
+        if ($shut !== null) {
             $specs = array_values(array_filter($specs, static fn (array $spec): bool => in_array($spec[0], ['unpublish', 'trash'], true)
                 || (isset($spec[6]) && $flow !== null && self::offMove($flow, $spec[6]))));
         }
@@ -3584,14 +3600,14 @@ final class Index extends Component
                     'ok' => Cast::string($ok === 1 ? __('entries.action_destroy') : __('entries.destroy_ask_ok', ['count' => $ok, 'noun' => $noun])),
                     'icon' => 'trash-danger',
                     'cancel' => Cast::string(__('admin.cancel')),
-                ] : ($offMove && $live > 0 ? [
+                ] : ($shut !== null && $live > 0 && ($offMove || $key === 'unpublish') ? LeaveWebsiteAsk::ask($shut, $this->offer(), $live) : ($offMove && $live > 0 ? [
                     // a move that takes live posts off the website cannot be undone from the list: ask first, as the row does
                     'title' => Cast::string(__('entries.wf_off_bulk_title', ['count' => $live, 'noun' => $noun])),
                     'text' => Cast::string(__('entries.wf_off_text')),
                     'ok' => Cast::string(__('entries.wf_off_ok')),
                     'icon' => 'warning',
                     'cancel' => Cast::string(__('entries.wf_off_cancel')),
-                ] : null),
+                ] : null)),
             ];
             if ($skip === null && $bad !== []) {
                 $skip = Cast::string(__('entries.bulk_skip_line', ['label' => $name, 'count' => $skipped, 'noun' => $noun, 'why' => $reasons]));

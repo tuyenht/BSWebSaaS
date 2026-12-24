@@ -141,7 +141,7 @@
         @if ($homeLive)
             <button type="button" role="menuitem" aria-disabled="true" data-home-locked="{{ $opt }}" x-on:click="$bsToast({{ $lockToast(__('entries.home_trash_why')) }})" class="list-mi rounded">
         @else
-            <button type="button" role="menuitem" @if ($opt === 'archived') data-archive @endif x-on:click="@if ($how === 'optRo'){{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed) }}.then(ok => ok && $wire.changeStatus(@js($v['u']), @js($opt)))@else$wire.changeStatus(@js($v['u']), @js($opt))@endif" class="list-mi rounded">
+            <button type="button" role="menuitem" @if ($opt === 'archived') data-archive @endif x-on:click="@if ($how === 'optRo'){{ $leaveAsk }}.then(ok => ok && $wire.changeStatus(@js($v['u']), @js($opt)))@else$wire.changeStatus(@js($v['u']), @js($opt))@endif" class="list-mi rounded">
         @endif
             <x-bs-admin::status-pill dot :status="$opt" />
             <span class="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">

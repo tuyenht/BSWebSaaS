@@ -553,7 +553,7 @@ trait EditsPendingChange
         }
         [$workflow, $change] = $this->changeContext($entry);
         $back = $workflow !== null && $change !== null
-            ? collect(app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user()))
+            ? collect(app(SectionWrites::class)->changeMovesTaken($entry, $workflow, app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user())))
                 ->first(fn (WorkflowTransition $t): bool => $t->requires_note && ! $this->publishesAt($workflow, $t->to_state))
             : null;
         if (! $back instanceof WorkflowTransition) {

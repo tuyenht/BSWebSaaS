@@ -34,6 +34,7 @@ use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SeoFields;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ChangeEntryExpiry;
@@ -3423,6 +3424,7 @@ final class Editor extends Component
             'actions' => $actions,
             'leave' => $leave = $this->leaveWords($actions, $locked || $closed !== null),
             'closed' => $closed,
+            'offer' => $closed !== null && app(UpgradeInvitation::class)->isOn(),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,

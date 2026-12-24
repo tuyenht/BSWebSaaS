@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Shared\Support\Cast;
+
 /**
  * The platform switch "upgrade invitation" (owner 29/09; design.md §15.2). OFF by default: a
  * feature outside a website's plan stays hidden, or shows a neutral lock with no offer. ON — once
@@ -39,6 +41,17 @@ final readonly class UpgradeInvitation
     public static function isOnFrom(mixed $stored): bool
     {
         return $stored === true;
+    }
+
+    /**
+     * The words of a lock: "$key" says only what the plan lacks; "{$key}_up" also offers a higher plan, and is said
+     * only while the platform invites to one ($offer: isOn(), asked once by the screen).
+     *
+     * @param  array<string, string|int>  $replace
+     */
+    public static function words(string $key, bool $offer, array $replace = []): string
+    {
+        return Cast::string(__($offer ? $key.'_up' : $key, $replace));
     }
 
     public function set(bool $on): void

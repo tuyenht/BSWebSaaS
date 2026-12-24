@@ -9,7 +9,8 @@
     $u = fn (string $key, array $r = []): string => __('categories.ui_'.$key, $r);
     $supWhy = __('categories.reason_support_session');
     // the plan does not give the section: the reason its locked controls carry
-    $closedWhy = $closed ? __($products ? 'categories.reason_products_read_only' : 'categories.reason_section_read_only') : null;
+    $offer = $closed && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
+    $closedWhy = $closed ? \App\Modules\Admin\Support\UpgradeInvitation::words($products ? 'categories.reason_products_read_only' : 'categories.reason_section_read_only', $offer) : null;
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -98,7 +99,7 @@
         </x-bs-admin::screen-head>
 
         @if ($closed)
-            <x-bs-admin::read-only-strip :title="$products ? __('catalog.ro_title') : __('categories.ui_ro_title', ['section' => $label])" :text="$products ? __('categories.ui_ro_text_products') : __('categories.ui_ro_text')" />
+            <x-bs-admin::read-only-strip :title="$products ? __('catalog.ro_title') : __('categories.ui_ro_title', ['section' => $label])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words($products ? 'categories.ui_ro_text_products' : 'categories.ui_ro_text', $offer)" :offer="$offer" />
         @endif
 
         {{-- shown until the screen's part has started (one more download for this screen only); the

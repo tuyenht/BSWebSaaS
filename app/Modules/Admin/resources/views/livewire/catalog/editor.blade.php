@@ -18,6 +18,7 @@
     use App\Modules\Admin\Support\SeoFields;
     use Illuminate\Support\Js;
 
+    $offer = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
     $bandIcons = ['empty' => 'ri-edit', 'short' => 'ri-arrow-up', 'near' => 'ri-arrow-right-up', 'good' => 'ri-check', 'long' => 'ri-error-warning', 'over' => 'ri-close-circle'];
     // The name and summary meters are the shared part's (bsSeoFields): the name measured like a title, the summary like a short description.
     $infoConfig = SeoFields::clientConfig(['excerpt' => 'summary', 'title' => 'name', 'description' => null, 'pageTitle' => null, 'slug' => 'slug'], $address);
@@ -68,7 +69,7 @@
             </x-slot:menu>
         @endif
         @if ($readOnly)
-            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="__('catalog.ro_text')" />
+            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $offer)" :offer="$offer" />
         @endif
         {{-- the role's own «Chỉ được xem»: a member the plan alone stops reads the strip above instead --}}
         @if ($roRole !== null || (! $canEdit && ! $readOnly))

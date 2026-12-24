@@ -2,6 +2,7 @@
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
+    $offer = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
     // a list stops counting past the cap: such a count reads "hơn 10.000"
     $over = __('catalog.count_over');
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > $cap ? $over : Number::format($n, locale: app()->getLocale()));
@@ -201,7 +202,7 @@
     @endunless
 
     @if ($readOnly && ! $failed)
-        <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="__('catalog.ro_text')" />
+        <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $offer)" :offer="$offer" />
     @endif
 
     @if ($failed)
@@ -217,7 +218,7 @@
         <x-bs-admin::card flush role="status" data-state="empty" class="min-w-0 p-6 text-center">
             <x-bs-admin::icon name="ri-box-3" class="mx-auto size-8 text-text-muted" />
             <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('catalog.empty_title') }}</h2>
-            <p class="m-0 mt-1 text-body text-text-muted">{{ $canWrite ? __('catalog.empty_text_manage') : __($readOnly ? 'catalog.ro_empty_text' : 'catalog.empty_text_view') }}</p>
+            <p class="m-0 mt-1 text-body text-text-muted">{{ $canWrite ? __('catalog.empty_text_manage') : ($readOnly ? \App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_empty_text', $offer) : __('catalog.empty_text_view')) }}</p>
             @if ($canWrite)
                 <x-bs-admin::button color="primary" class="mt-4" :href="route('admin.catalog.create')">
                     <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('catalog.empty_add_first') }}

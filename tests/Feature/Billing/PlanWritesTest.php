@@ -506,12 +506,15 @@ describe('products in a plan without them', function (): void {
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)
             ->assertSet('screen', 'ronew')
             ->assertSee(__('catalog.ro_title'))
+            ->assertSee(__('catalog.ro_text'))
+            ->assertDontSee('âng gói')
             ->assertDontSee(__('admin.ro_strip.cta'))
             ->assertDontSeeHtml('id="catalog-name"'));
 
         // the way to a higher plan is shown only while the platform invites to one
         app(UpgradeInvitation::class)->set(true);
-        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta')));
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)->assertSee(__('catalog.ro_text_up'))->assertSee(__('catalog.ro_empty_text_up')));
     });
 
     it('shows the list to read: the strip, no control that writes, the move to the Trash kept', function (): void {
