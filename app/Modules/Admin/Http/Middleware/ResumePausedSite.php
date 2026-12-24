@@ -112,7 +112,7 @@ final readonly class ResumePausedSite
         $siteId = $this->current->id();
         try {
             return DB::transaction(function () use ($user, $siteId): string {
-                if ($this->ownerOrAdmin($user, $siteId)) {
+                if (self::mayReopen($user, $siteId)) {
                     $refusal = $this->resume->refusal($siteId);
                     if ($refusal !== null) {
                         return in_array($refusal, [ResumeOutcome::OverLimit, ResumeOutcome::TrialUsed], true) ? 'hold' : 'closed';
