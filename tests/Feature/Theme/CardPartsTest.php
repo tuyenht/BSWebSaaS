@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Theme\Components\ListDisplay;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\View;
+use Illuminate\View\Compilers\BladeCompiler;
 
 /*
  * «Hiện trên mỗi thẻ»: the ticks of a product grid and an article list. A block without the keys draws the
@@ -75,14 +77,18 @@ it('prints the reduction beside the price as text and mark-up, never a directive
     expect($draw(['off' => 21]))->toContain('<span class="sf-card__off">-21%</span></p>')->not->toContain('@')
         ->and($draw([]))->not->toContain('__off')->not->toContain('@')
         ->and($draw(['off' => 21, 'price' => '', 'was' => '']))->toContain('-21%');
+
+    // Livewire's own compile step hides a directive glued to the text before it, so ask Blade alone
+    $source = (string) file_get_contents(View::make('theme::partials.sf-offer')->getPath());
+    expect((new BladeCompiler(new Filesystem, storage_path('framework/views')))->compileString($source))
+        ->not->toMatch('/@(end)?(isset|if|unless|foreach)\b/');
 });
 
-it('writes a card\'s words on a dark ground in the tone made for it', function (): void {
+it('writes a card\'s words in white over a photo and in the tone made for it on a dark band', function (): void {
     $css = (string) file_get_contents(resource_path('css/sf-cards.css'));
 
-    foreach (['.sf-card--product-overlay .sf-card__label', '.sf-band--dark .sf-card--project .sf-card__more'] as $rule) {
-        expect($css)->toMatch('/'.preg_quote($rule, '/').' \{\s+color: var\(--color-primary-on-dark,/');
-    }
+    expect($css)->toMatch('/\.sf-card--product-overlay \.sf-card__label \{\s+color: #fff;/')
+        ->toMatch('/\.sf-band--dark \.sf-card--project \.sf-card__more \{\s+color: var\(--color-primary-on-dark,/');
 });
 
 it('offers each look the parts its cards can draw, in the order of the panel', function (): void {
