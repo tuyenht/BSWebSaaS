@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Livewire\Categories\Index as CategoriesScreen;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
@@ -20,6 +21,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
@@ -805,4 +807,82 @@ it('keeps the categories of the section as they are: none added, changed or take
     // the same write goes through while the plans decide nothing
     config(['tenancy.writes_by_plan' => false]);
     expect($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->news, $named('Mới nữa'))))->toBeNull();
+});
+
+it('keeps the product categories as they are while the plan takes no products: none added, changed or moved, and one may be merged or deleted', function (): void {
+    test()->actingAs(pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']));
+    [$one, $two, $three] = pscIn(fn (): array => array_map(function (string $slug): Taxonomy {
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => ucfirst($slug), 'slug' => $slug]);
+        app(TaxonomyPaths::class)->refreshBranch($category->id);
+
+        return $category->fresh();
+    }, ['dao', 'mui', 'khoan']));
+    $before = pscStored();
+    $refused = function (Closure $run): ?string {
+        try {
+            pscIn(fn (): mixed => DB::transaction($run));
+        } catch (TaxonomyChangeRejectedException $e) {
+            return $e->reason;
+        }
+
+        return null;
+    };
+    $named = fn (string $name): TaxonomyData => new TaxonomyData(names: ['vi' => $name]);
+    $writes = [
+        fn () => app(CreateTaxonomy::class)->handle('product_cat', null, $named('Mới')),
+        fn () => app(CreateTaxonomy::class)->handle('product_cat', $one, $named('Mới')),
+        fn () => app(UpdateTaxonomy::class)->handle($one, $named('Tên khác')),
+        fn () => app(MoveTaxonomy::class)->handle($one, null, 2, true),
+        fn () => app(MoveTaxonomy::class)->handle($one, $two, 0, true),
+    ];
+
+    expect(array_map($refused, $writes))->toBe(array_fill(0, 5, 'section_read_only'))
+        ->and(pscStored())->toBe($before)
+        ->and(pscRefusal(fn () => app(SectionWrites::class)->guardCategory($one)))->toBe(__('catalog.err_plan_read_only'));
+
+    expect($refused(fn () => app(MergeTaxonomy::class)->handle($three, $two, true)))->toBeNull()
+        ->and($refused(fn () => app(DeleteTaxonomy::class)->handle($two)))->toBeNull();
+
+    // the plan's sections say nothing about them, and the same writes go through with products in the plan
+    config(['tenancy.writes_by_plan' => false]);
+    expect($refused($writes[2]))->toBeNull()->and($refused($writes[0]))->toBeNull();
+});
+
+describe('the categories screen', function (): void {
+    it('locks adding and changing in a closed section only, and keeps moving out, merging and deleting', function (): void {
+        pscCategory('tin-con', $this->news);
+
+        pscIn(function (): void {
+            $open = fn (string $section) => Livewire::withQueryParams(['section' => $section])->actingAs($this->member)->test(CategoriesScreen::class);
+
+            $open('posts')
+                ->assertViewHas('closed', true)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertSee(__('categories.reason_section_read_only'))
+                ->assertSeeHtml('openMv(')
+                ->assertSeeHtml('openDel(');
+            $open('services')
+                ->assertViewHas('closed', false)
+                ->assertDontSeeHtml('data-read-only-strip')
+                ->assertDontSee(__('categories.reason_section_read_only'));
+        });
+
+        // product categories: in the products' words, and with no other section to be moved to
+        $seller = pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']);
+        pscIn(function () use ($seller): void {
+            $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+            $category->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá', 'slug' => 'do-ga']);
+            app(TaxonomyPaths::class)->refreshBranch($category->id);
+            Livewire::withQueryParams(['section' => 'catalog'])->actingAs($seller)->test(CategoriesScreen::class)
+                ->assertViewHas('closed', true)
+                ->assertSee(__('catalog.ro_title'))
+                ->assertSeeHtml('openDel(');
+        });
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($this->member)->test(CategoriesScreen::class)
+            ->assertViewHas('closed', false)
+            ->assertDontSeeHtml('data-read-only-strip'));
+    });
 });

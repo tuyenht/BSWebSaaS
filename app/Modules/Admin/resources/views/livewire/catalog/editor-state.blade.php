@@ -9,12 +9,13 @@
         'noperm' => ['icon' => 'ri-lock-2', 'role' => 'status',
             'title' => __($ulid === null ? 'catalog.ed.noperm_title_new' : 'catalog.ed.noperm_title'),
             'text' => $role !== null ? __('catalog.ed.noperm_text', ['role' => $role]) : __('catalog.ed.noperm_text_plain')],
+        'ronew' => ['icon' => 'ri-eye', 'role' => 'status', 'title' => __('catalog.ro_title'), 'text' => __('catalog.ro_text')],
         'error' => ['icon' => 'ri-wifi-off', 'role' => 'alert', 'title' => __('catalog.ed.error_title'), 'text' => __('catalog.ed.error_text')],
         'trash' => ['icon' => 'ri-delete-bin', 'role' => 'status', 'title' => __('catalog.ed.trash_title'),
-            'text' => __($mayRestore ? 'catalog.ed.trash_text_manage' : 'catalog.ed.trash_text_view')],
+            'text' => __(! $mayRestore ? 'catalog.ed.trash_text_view' : (! $readOnly ? 'catalog.ed.trash_text_manage' : ($late ? 'catalog.ed.ro_trash_late' : 'catalog.ed.ro_trash_fresh')))],
     ];
     $card = $cards[$screen];
-    $back = $screen === 'error' || $screen === 'trash' || ($screen === 'noperm' && $mayList);
+    $back = $screen === 'error' || $screen === 'trash' || $screen === 'ronew' || ($screen === 'noperm' && $mayList);
 @endphp
 <div class="catalog-editor @container" data-catalog-editor>
     <div class="mx-auto flex max-w-[80rem] min-w-0 flex-col gap-4 max-[599.98px]:pt-4 [@media(max-height:500px)]:pt-4">
@@ -32,9 +33,13 @@
                     <x-bs-admin::button color="primary" wire:click="retry" wire:loading.attr="disabled" wire:target="retry">
                         <x-bs-admin::icon name="ri-refresh" class="size-4" /> {{ __('catalog.error_retry') }}
                     </x-bs-admin::button>
-                @elseif ($screen === 'trash' && $mayRestore)
+                @elseif ($screen === 'trash' && $mayRestore && ! $late)
                     <x-bs-admin::button color="primary" wire:click="restore" wire:loading.attr="disabled" wire:target="restore,undoLast">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
+                    </x-bs-admin::button>
+                @elseif ($screen === 'ronew' && $supportMail !== '')
+                    <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
+                        <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>
                 @elseif ($screen === 'plan' && $supportMail !== '')
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">

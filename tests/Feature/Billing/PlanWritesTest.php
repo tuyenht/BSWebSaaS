@@ -375,25 +375,28 @@ describe('products in a plan without them', function (): void {
         // the message is gone: «Khôi phục» in the Trash and in the editor bring a slip back as it was too,
         // since nobody could publish a draft again
         plwIn(1, function () use ($list, $live, $all, $member): void {
-            $undone = __('catalog.toast_undone');
+            $undone = __('catalog.ro_restored', ['count' => 1]);
             $list()->call('trash', $all[0]);
             $list()->call('setTab', 'trash')->call('restore', $all[0])->assertSet('toastMsg', $undone);
             expect($live())->toBe($all);
             $list()->call('toggleSelect', [$all[1], $all[2]])->call('bulkTrash');
-            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[1], $all[2]])->call('bulkRestore')->assertSet('toastMsg', $undone);
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[1], $all[2]])->call('bulkRestore')->assertSet('toastMsg', __('catalog.ro_restored', ['count' => 2]));
             expect($live())->toBe($all);
             Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[0]])
-                ->call('trash')->call('restore')->assertDispatched('bs-toast', text: $undone)->assertSet('status', 'published');
+                ->call('trash')->call('restore')->assertDispatched('bs-toast', text: __('catalog.ed.ro_restored'))->assertSet('status', 'published');
             expect($live())->toBe($all);
         });
 
-        // one of the ticked products went there too long ago: none comes back, and the plan's words say why
+        // one of the ticked products went there too long ago: the other comes back, that one stays ticked,
+        // and alone it is refused in the plan's words
         plwIn(1, function () use ($list, $live, $all, $words): void {
             $list()->call('trash', $all[0]);
             $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
             $list()->call('trash', $all[1]);
-            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[0], $all[1]])->call('bulkRestore')->assertSet('toastMsg', $words);
-            expect($live())->toBe([$all[2]]);
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[0], $all[1]])->call('bulkRestore')
+                ->assertSet('toastMsg', __('catalog.ro_restored', ['count' => 1]))->assertSet('selected', [$all[0]])
+                ->call('bulkRestore')->assertSet('toastMsg', $words);
+            expect($live())->toBe([$all[1], $all[2]]);
             Product::onlyTrashed()->update(['deleted_at' => null]);
             $this->travelBack();
         });
@@ -500,9 +503,103 @@ describe('products in a plan without them', function (): void {
         $member = plwMember();
 
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)
-            ->assertSet('screen', 'plan')
-            ->assertSee(__('catalog.plan_title')));
+            ->assertSet('screen', 'ronew')
+            ->assertSee(__('catalog.ro_title'))
+            ->assertSee(__('admin.ro_strip.cta'))
+            ->assertDontSeeHtml('id="catalog-name"'));
     });
+
+    it('shows the list to read: the strip, no control that writes, the move to the Trash kept', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductIndex::class)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertSee(__('catalog.ro_title'))
+                ->assertDontSeeHtml(route('admin.catalog.create'))
+                ->assertDontSeeHtml('$wire.setStatus(')
+                ->assertDontSeeHtml('toggleFlag(')
+                ->assertDontSeeHtml("openCategory('")
+                ->assertDontSeeHtml('class="list-path list-slug-btn')
+                ->assertDontSeeHtml('data-name="Đồ gá"')
+                ->assertSeeHtml("trash('{$product->ulid}')")
+                ->assertSee(__('catalog.ro_menu_trash_hint'))
+                ->call('toggleSelect', [$product->ulid])
+                ->assertDontSeeHtml('$wire.bulkPublish()')
+                ->assertDontSeeHtml('$wire.openCategory()')
+                ->assertSeeHtml('$wire.bulkTrash()')
+                ->call('bulkTrash')
+                ->assertSet('toastMsg', __('catalog.toast_trashed', ['name' => 'Đồ gá']).' '.__('catalog.ro_trashed_late'));
+        });
+    });
+
+    it('says in an empty list that the plan takes no new product', function (): void {
+        $member = plwMember();
+
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)
+            ->assertSeeHtml('data-read-only-strip')
+            ->assertSee(__('catalog.ro_empty_text'))
+            ->assertDontSee(__('catalog.empty_add_first')));
+    });
+
+    it('offers «Khôi phục» in the Trash for the slips only', function (): void {
+        $member = plwMember();
+        [$late, $slip] = [plwProduct('Đồ gá cũ'), plwProduct('Đồ gá vừa bỏ')];
+        app(Tenancy::class)->enter(1, fn () => $late->delete());
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+        app(Tenancy::class)->enter(1, fn () => $slip->delete());
+
+        plwIn(1, function () use ($member, $late, $slip): void {
+            Livewire::actingAs($member)->test(ProductIndex::class)->call('setTab', 'trash')
+                ->assertSee(__('catalog.ro_trash_late'))
+                ->assertSeeHtml("restore('{$slip->ulid}')")
+                ->assertDontSeeHtml("restore('{$late->ulid}')")
+                ->assertSeeHtml("forceDelete('{$late->ulid}')")
+                ->call('toggleSelect', [$late->ulid, $slip->ulid])
+                ->assertSee(__('catalog.bulk_label_n', ['label' => __('catalog.bulk_restore'), 'count' => 1]))
+                ->assertSee(__('catalog.ro_trash_restore_title'));
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $slip->ulid])
+                ->assertSee(__('catalog.ed.ro_trash_fresh'))->assertSeeHtml('wire:click="restore"');
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $late->ulid])
+                ->assertSee(__('catalog.ed.ro_trash_late'))->assertDontSeeHtml('wire:click="restore"');
+        });
+    });
+
+    it('opens the editor to read: the strip, nothing to save or translate, the preview and the Trash kept', function (): void {
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+                ->assertSet('canEdit', false)->assertSet('mayTrash', true)->assertSet('aiBar', [])
+                ->assertViewHas('actions', fn (array $actions): bool => $actions['primary'] === null && $actions['secondary'] === null)
+                ->assertViewHas('frame', fn (array $frame): bool => $frame['preview']['url'] !== null && $frame['trash'] !== null)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertDontSeeHtml('data-state="readonly"')
+                ->assertSee(__('catalog.ro_menu_trash_hint'));
+        });
+    });
+
+    it('draws the screens as before while the plans decide nothing, or give products', function (bool $enforced): void {
+        config(['tenancy.writes_by_plan' => $enforced]);
+        if ($enforced) {
+            app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]));
+        }
+        $member = plwMember();
+        $product = plwProduct();
+
+        plwIn(1, function () use ($member, $product): void {
+            Livewire::actingAs($member)->test(ProductIndex::class)
+                ->assertDontSeeHtml('data-read-only-strip')
+                ->assertSeeHtml(route('admin.catalog.create'))
+                ->assertSeeHtml('toggleFlag(')
+                ->assertSeeHtml('data-name="Đồ gá"');
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid])
+                ->assertSet('canEdit', true)
+                ->assertDontSeeHtml('data-read-only-strip');
+        });
+    })->with(['off' => [false], 'given' => [true]]);
 
     it('still takes a product down at its end time, and deletes one for good', function (): void {
         $product = plwProduct(status: 'published');

@@ -2091,6 +2091,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/catalog/'.$filed.'/edit')->assertOk()->getContent();
     expect($html)->toContain('data-state="readonly"', 'ped-strip')->not->toContain('wire:click="publish"');
     file_put_contents($dir.'/product-editor-readonly.html', $html);
+    // The product list, the editor and the news section's categories on a plan that gives neither products
+    // nor the news section: the «Chỉ xem» strip, for the owner. The website's own values are put back.
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    config(['tenancy.writes_by_plan' => true]);
+    $features = ['module.catalog', 'sections.news'];
+    $before = app(Tenancy::class)->enter(1, fn (): array => SiteFeature::query()->whereIn('feature_key', $features)->pluck('value', 'feature_key')->all());
+    app(Tenancy::class)->enter(1, function () use ($features): void {
+        foreach ($features as $feature) {
+            SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => false]);
+        }
+    });
+    foreach (['product-list-plan' => '/admin/catalog', 'product-editor-plan' => '/admin/catalog/'.$filed.'/edit', 'categories-plan' => '/admin/taxonomies?section=posts'] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app(Tenancy::class)->enter(1, function () use ($features, $before): void {
+        foreach ($features as $feature) {
+            array_key_exists($feature, $before)
+                ? SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => $before[$feature]])
+                : SiteFeature::query()->where('feature_key', $feature)->delete();
+        }
+    });
+    config(['tenancy.writes_by_plan' => false]);
+    app()->forgetScopedInstances();
     app('auth')->forgetGuards();
     $this->flushSession();
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/session-expired')->assertOk()->getContent();
@@ -2465,5 +2492,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 242);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 245);
 });

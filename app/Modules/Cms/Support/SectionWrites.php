@@ -157,15 +157,28 @@ final readonly class SectionWrites
         return $sectionKey !== null && in_array($sectionKey, $this->plan->closedSections(), true);
     }
 
-    /** Whether $category lies in such a section. */
+    /** Whether the categories of products may only be read: the plan takes no products, and their categories go with them. */
+    public function productCategoriesClosed(): bool
+    {
+        return ! $this->plan->productsWritable();
+    }
+
+    /** Whether $category lies in such a section, or is a product category while the plan takes no products. */
     public function closedAt(Taxonomy $category): bool
     {
+        if ($category->vocabulary === CategoryScopes::PRODUCTS && $this->productCategoriesClosed()) {
+            return true;
+        }
+
         return $this->limits() && $this->closed($this->resolver->forCategory($category)['key'] ?? null);
     }
 
-    /** @throws SectionReadOnlyException $category lies in a closed section */
+    /** @throws SectionReadOnlyException $category lies in a closed section, or is of products the plan does not take */
     public function guardCategory(Taxonomy $category): void
     {
+        if ($category->vocabulary === CategoryScopes::PRODUCTS && $this->productCategoriesClosed()) {
+            self::refuse(Cast::string(__('catalog.err_plan_read_only')));
+        }
         if ($this->limits()) {
             self::refuse($this->say($this->resolver->forCategory($category)['key'] ?? null));
         }
