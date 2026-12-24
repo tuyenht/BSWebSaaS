@@ -759,8 +759,10 @@ describe('whether to send the same call again', function (): void {
         $names = array_map(static fn (int $n): string => $n.'.png', range(1, ImportImages::MAX_ITEMS));
         $writer = ipxMember();
         $isDown = true;
-        ipxOld(array_combine($names, array_map(static fn (string $name): Closure => function () use (&$isDown, $name): string|int {
-            return $isDown ? 503 : ipxSlow(ipxPng($name), 5)();
+        ipxOld(array_combine($names, array_map(static function (string $name) use (&$isDown): Closure {
+            return static function () use (&$isDown, $name): string|int {
+                return $isDown ? 503 : ipxSlow(ipxPng($name), 5)();
+            };
         }, $names)));
         $down = ipxImport($names, $writer);
         $isDown = false;
