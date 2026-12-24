@@ -32,6 +32,9 @@ final readonly class ScheduledSubPages
     /** What the right to publish and the page's name are read from: never the whole row. */
     private const array COLUMNS = ['id', 'site_id', 'type', 'status', 'parent_id', 'author_id', 'scheduled_by', 'deleted_at'];
 
+    /** The sentence said about scheduled content a member may not write to. */
+    public const string LOCKED = 'entries.err_scheduled_later';
+
     public function __construct(
         private SaveEntryDraft $changes,
         private PermalinkConfig $permalinks,
@@ -53,16 +56,16 @@ final readonly class ScheduledSubPages
     }
 
     /**
-     * The links the page has now, by language, that these would replace while a scheduled page under it
-     * holds that language: whoever may publish that page never approved the new address. For a write with
-     * no one to ask (EntryDraftFolder). A language the page has no link in yet is left out.
+     * The languages in which these links would change the address of a scheduled page under $page, with the
+     * link $page has now ('' where it has none yet): whoever may publish that page never approved the new
+     * address. For a write with no one to ask (EntryDraftFolder).
      *
      * @param  array<string, string|null>  $slugs  as heldBy()
      * @return array<string, string>
      */
-    public function linksToKeep(Entry $page, array $slugs): array
+    public function linksHeld(Entry $page, array $slugs): array
     {
-        $links = array_filter($this->changedLinks($page, $slugs), static fn (string $now): bool => trim($now) !== '');
+        $links = $this->changedLinks($page, $slugs);
         $scheduled = $this->scheduledIn($page, array_keys($links));
         if ($scheduled === null) {
             return [];
@@ -127,8 +130,9 @@ final readonly class ScheduledSubPages
     /**
      * The scheduled pages under each of these pages, in the Trash or not, that are locked for $actor (null:
      * no one acts, so every one): page id => those pages by id. A page with none is left out. One query for
-     * pages without sub-pages, one more per level below them, whatever their number. When the branches are
-     * too big to read, each scheduled page of the site counts as under every one of them.
+     * pages without sub-pages, one more per level below them, whatever their number; branches too big to
+     * read together are asked for in halves. A page whose own branch is too big to read counts every
+     * scheduled page of the site as under it.
      *
      * @param  iterable<Entry>  $pages  with the columns PageRules::under() reads
      * @return array<int, array<int, Entry>>
@@ -144,8 +148,29 @@ final readonly class ScheduledSubPages
         if ($asked === [] || ! $this->permalinks->pagesNested()) {
             return [];
         }
+        $locked = [];
 
+        return $this->lockedUnder($asked, $actor, $locked);
+    }
+
+    /**
+     * scheduledUnder() for these pages of a site that nests page addresses.
+     *
+     * @param  array<int, Entry>  $asked  by id
+     * @param  array<array-key, bool>  $locked  as isLocked()
+     * @return array<int, array<int, Entry>>
+     */
+    private function lockedUnder(array $asked, ?User $actor, array &$locked): array
+    {
         $levels = PageRules::under(array_keys($asked), PageRules::WALK_SIZE, withTrashed: true);
+        if ($levels === null && count($asked) > 1) {
+            $out = [];
+            foreach (array_chunk($asked, intdiv(count($asked) + 1, 2), preserve_keys: true) as $half) {
+                $out += $this->lockedUnder($half, $actor, $locked);
+            }
+
+            return $out;
+        }
         $branch = $asked;
         $below = $levels === null
             ? Entry::withTrashed()->where('type', 'page')->where('status', 'scheduled')->orderBy('id')->get(self::COLUMNS)->all()
@@ -155,7 +180,6 @@ final readonly class ScheduledSubPages
         }
 
         $out = [];
-        $locked = [];
         foreach ($branch as $sub) {
             if ($sub->status !== 'scheduled' || ($actor !== null && ! $this->isLocked($sub, $actor, $locked))) {
                 continue;
@@ -266,8 +290,8 @@ final readonly class ScheduledSubPages
     }
 
     /** Why the write is refused, in the current locale: the page that is locked, by its name, and its sentence. */
-    public static function sentence(string $title): string
+    public static function sentence(string $title, string $why = self::LOCKED): string
     {
-        return ($title !== '' ? '«'.$title.'»: ' : '').Cast::string(__('entries.err_scheduled_later'));
+        return ($title !== '' ? '«'.$title.'»: ' : '').Cast::string(__($why));
     }
 }

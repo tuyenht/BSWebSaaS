@@ -334,6 +334,9 @@ final class Index extends Component
     /** The most rows one bulk action takes: every one is locked and worked through in a single request. */
     private const int BULK_LIMIT = 200;
 
+    /** Why a scheduled page stays in the Trash while a page above it is there, and what brings it back. */
+    private const string HELD_BY_PARENT = 'entries.err_scheduled_parent';
+
     /** The longest reason a move from the list takes (the reason dialog stops there too). */
     private const int NOTE_MAX = 2000;
 
@@ -1286,7 +1289,7 @@ final class Index extends Component
 
         $back = count($run['done']);
         $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)]))];
-        $why = [...array_keys($this->capWords), ...($run['held'] === null ? [] : [$this->heldSentence($run['held']['row'])])];
+        $why = [...array_keys($this->capWords), ...($run['held'] === null ? [] : [$this->heldSentence($run['held']['row'], self::HELD_BY_PARENT)])];
         if ($why !== []) {
             // a section the plan does not give takes no post back, a scheduled page waits for the page above
             // it: why, after how many others came back
@@ -1765,7 +1768,7 @@ final class Index extends Component
             return;
         }
         if ($outcome === 'held') {
-            $this->refuse(Cast::string(__('entries.err_scheduled_later')));
+            $this->refuse(Cast::string(__(self::HELD_BY_PARENT)));
 
             return;
         }
@@ -1983,7 +1986,8 @@ final class Index extends Component
             first: $this->lockPageTree(...),
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
         );
-        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash', held: $run['held']['row'] ?? null);
+        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash',
+            held: isset($run['held']) ? $this->heldSentence($run['held']['row'], self::HELD_BY_PARENT) : null);
     }
 
     /**
@@ -2011,7 +2015,8 @@ final class Index extends Component
             },
             waits: fn (array $rows): array => $this->waitsToGo($rows, $user),
         );
-        $this->reportBulk($run, 'entries.bulk_destroyed', 'entries.bulk_skipped_trash', held: $run['held']['for'] ?? null);
+        $this->reportBulk($run, 'entries.bulk_destroyed', 'entries.bulk_skipped_trash',
+            held: isset($run['held']) ? $this->heldSentence($run['held']['for']) : null);
     }
 
     /*
@@ -2126,10 +2131,13 @@ final class Index extends Component
         return static fn (Entry $entry): ?string => $why($entry) ?? (array_diff($waits[$entry->id] ?? [], $go) === [] ? null : $reason);
     }
 
-    /** Why a page is held by a scheduled one (itself or one under it): that page's name and the sentence. */
-    private function heldSentence(int $scheduledId): string
+    /**
+     * Why a row stays: the scheduled page it is about, by name, and the sentence $why (HELD_BY_PARENT
+     * where that page itself waits in the Trash).
+     */
+    private function heldSentence(int $scheduledId, string $why = ScheduledSubPages::LOCKED): string
     {
-        return ScheduledSubPages::sentence(app(ScheduledSubPages::class)->nameOf($scheduledId));
+        return ScheduledSubPages::sentence(app(ScheduledSubPages::class)->nameOf($scheduledId), $why);
     }
 
     /**
@@ -2302,15 +2310,24 @@ final class Index extends Component
                         }
                     }
                 }
-                // a row that waits for another waiting row also waits for all that one waits for: fewest first is their order
+                // Fewest first is their order within a chunk: a row that waits for another waiting row also waits for all
+                // that one waits for. Rows of two chunks were asked about at different moments, so the rest is gone over
+                // again until a pass runs none of them.
                 usort($later, static fn (array $a, array $b): int => count($a[1]) <=> count($b[1]));
-                foreach ($later as [$entry, $for]) {
-                    $left = array_values(array_diff($for, $doneIds));
-                    if ($left === [] || ! $eligible($entry)) {
-                        $run($entry);
-
-                        continue;
+                do {
+                    $before = count($later);
+                    $still = [];
+                    foreach ($later as [$entry, $for]) {
+                        $left = array_values(array_diff($for, $doneIds));
+                        if ($left === [] || ! $eligible($entry)) {
+                            $run($entry);
+                        } else {
+                            $still[] = [$entry, $left];
+                        }
                     }
+                    $later = $still;
+                } while ($later !== [] && count($later) < $before);
+                foreach ($later as [$entry, $left]) {
                     $tally[$skippedKey]++;
                     $held ??= ['row' => $entry->id, 'for' => $left[0]];
                 }
@@ -2335,13 +2352,13 @@ final class Index extends Component
 
     /**
      * The one toast of a bulk run: what was done, then what was skipped, governed or failed, and
-     * why the Home page, a page with sub-pages, or a page held by a scheduled one ($held, that page's
-     * id) was left out when one was among the rows.
+     * why the Home page, a page with sub-pages, or a page held by a scheduled one ($held, the
+     * sentence) was left out when one was among the rows.
      *
      * @param  array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}  $run
      * @param  array<string, string>  $replace
      */
-    private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = [], ?int $held = null): string
+    private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = [], ?string $held = null): string
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
@@ -2361,7 +2378,7 @@ final class Index extends Component
             $parts[] = Cast::string(__('entries.skip_kids_note'));
         }
         if ($held !== null) {
-            $parts[] = $this->heldSentence($held);
+            $parts[] = $held;
         }
 
         return implode(' ', $parts);
@@ -2371,7 +2388,7 @@ final class Index extends Component
      * @param  array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}|null  $run
      * @param  array<string, string>  $replace  more words for the done line («Đã “Duyệt đăng” 3 bài viết»)
      */
-    private function reportBulk(?array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, array $replace = [], ?int $held = null): void
+    private function reportBulk(?array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, array $replace = [], ?string $held = null): void
     {
         if ($run !== null) {
             $this->toast($this->bulkMessage($run, $doneKey, $skippedKey, $homeAmong, replace: $replace, held: $held));

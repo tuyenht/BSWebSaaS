@@ -4565,6 +4565,7 @@
     "entries.sched_err_past": "Giờ này đã qua. Chọn một thời điểm sau bây giờ.",
     "entries.err_approved_later": "Đã duyệt, hẹn giờ đăng — khóa sửa tới giờ đăng. Muốn sửa thì bấm «Hủy hẹn giờ» trước.",
     "entries.err_scheduled_later": "Đã hẹn giờ đăng — khóa sửa tới giờ đăng. Muốn sửa thì nhờ người có quyền đăng bấm «Hủy hẹn giờ» trước.",
+    "entries.err_scheduled_parent": "Đã hẹn giờ đăng, mà trang cấp trên còn ở Thùng rác. Hãy khôi phục trang cấp trên trước, hoặc chọn cả hai rồi khôi phục cùng lúc.",
     "entries.move.done": "Đã chuyển sang :section · :category.",
     "entries.move.done_address": "Địa chỉ cũ tự chuyển sang địa chỉ mới.",
     "entries.move.done_pending": "Bài đang chờ duyệt.",

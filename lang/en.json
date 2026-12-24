@@ -4565,6 +4565,7 @@
     "entries.sched_err_past": "That time has passed. Choose a time after now.",
     "entries.err_approved_later": "Approved and scheduled — locked for editing until it goes live. To change it, press «Cancel schedule» first.",
     "entries.err_scheduled_later": "Scheduled — locked for editing until it goes live. To change it, ask someone who can publish to press «Cancel schedule» first.",
+    "entries.err_scheduled_parent": "Scheduled, but the page above it is still in the Trash. Restore the page above first, or select both and restore them together.",
     "entries.move.done": "Moved to :section · :category.",
     "entries.move.done_address": "The old address now leads to the new one.",
     "entries.move.done_pending": "The post is waiting for review.",

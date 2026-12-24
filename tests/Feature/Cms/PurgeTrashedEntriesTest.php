@@ -198,6 +198,41 @@ it('keeps a page whose scheduled sub-page is still in the Trash until that one i
     expect($left(1))->toBe([])->and($left(2))->toBe([]);
 });
 
+it('keeps a page for one more run when its scheduled sub-page is due but read in a later chunk, one that fails included', function (bool $fails): void {
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+    [$parentId, $subId] = app(Tenancy::class)->enter(1, function (): array {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $parent = ptEntry('Trang trên', now()->subDays(60), 'page');
+        $old = now()->subDays(60)->utc()->toDateTimeString().'+00';
+        DB::table('entries')->insert(array_map(fn (int $i): array => ['ulid' => (string) Str::ulid(), 'site_id' => 1, 'type' => 'post', 'status' => 'draft',
+            'meta' => '{}', 'created_at' => $old, 'updated_at' => $old, 'deleted_at' => $old], range(1, 200)));
+        $sub = ptEntry('Trang hẹn giờ', now()->subDays(60), 'page', $parent->id);
+        Entry::withTrashed()->whereKey($sub->id)->toBase()->update(['status' => 'scheduled', 'published_at' => now()->addDays(60)]);
+
+        return [$parent->id, $sub->id];
+    });
+    $stuck = $fails ? $subId : 0;
+    Entry::deleting(function (Entry $entry) use (&$stuck): void {
+        throw_if($entry->id === $stuck, RuntimeException::class, 'the scheduled page cannot go');
+    });
+    $left = fn (): array => DB::connection('pgsql_admin')->table('entries')->where('site_id', 1)->orderBy('id')->pluck('parent_id', 'id')->all();
+
+    // the first chunk is the parent and 199 posts, the second the last post and the scheduled page
+    $run = $this->artisan('entries:purge-trash');
+    if ($fails) {
+        $run->expectsOutputToContain('Purged 199 post(s) and page(s)')->assertFailed()->run();
+        expect($left())->toHaveCount(3)->toHaveKey($parentId)
+            ->and($left()[$subId])->toBe($parentId);   // restored now, it still asks for the page above it
+        $stuck = 0;
+    } else {
+        $run->expectsOutputToContain('Purged 201 post(s) and page(s)')->assertSuccessful()->run();
+        expect($left())->toBe([$parentId => null]);
+    }
+
+    $this->artisan('entries:purge-trash')->assertSuccessful()->run();
+    expect($left())->toBe([]);
+})->with(['the later chunk goes' => false, 'the later chunk fails' => true]);
+
 it('deletes nothing twice, and leaves an entry restored before the run', function (): void {
     $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
     [$restoredId, $goneId] = app(Tenancy::class)->enter(1, function (): array {

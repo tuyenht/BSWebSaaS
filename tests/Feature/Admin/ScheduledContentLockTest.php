@@ -27,6 +27,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryDraftAudit;
+use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -121,6 +122,14 @@ function sclStored(Entry $entry): array
     ];
 }
 
+/** $count draft pages without a text under $parent, written straight to the table. */
+function sclRows(int $count, Entry $parent, User $author): void
+{
+    $now = now();
+    DB::table('entries')->insert(array_map(fn (int $i): array => ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'draft', 'meta' => '{}',
+        'parent_id' => $parent->id, 'author_id' => $author->id, 'position' => $i, 'created_at' => $now, 'updated_at' => $now], range(1, $count)));
+}
+
 function sclEditor(User $member, Entry $entry): Testable
 {
     return Livewire::actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid]);
@@ -148,6 +157,12 @@ function sclPageAddresses(string $pattern): void
 function sclNamed(string $slug): string
 {
     return '«Bài '.$slug.'»: '.sclSentence();
+}
+
+/** Why a scheduled page stays in the Trash while a page above it is there, named ($slug) or not. */
+function sclBelowTrash(?string $slug = null): string
+{
+    return ($slug === null ? '' : '«Bài '.$slug.'»: ').__('entries.err_scheduled_parent');
 }
 
 it('puts a scheduled post live as it was scheduled, whatever its author without the right to publish sends meanwhile', function (): void {
@@ -178,7 +193,10 @@ it('puts a scheduled post live as it was scheduled, whatever its author without 
 
 it('says the sentence in every admin language', function (string $locale): void {
     expect(trans('entries.err_scheduled_later', [], $locale))->not->toBe('entries.err_scheduled_later')
-        ->toContain((string) trans('entries.unsched', [], $locale));
+        ->toContain((string) trans('entries.unsched', [], $locale))
+        // a row in the Trash has no such button: that sentence says what brings the page back
+        ->and(trans('entries.err_scheduled_parent', [], $locale))->not->toBe('entries.err_scheduled_parent')
+        ->not->toContain((string) trans('entries.unsched', [], $locale));
 })->with(['vi', 'en', 'zh', 'ja']);
 
 it('opens scheduled content locked for a member who may not publish it: the reason, no save and no «Hủy hẹn giờ»', function (string $type): void {
@@ -617,17 +635,36 @@ describe('the link of a page taken down above a scheduled one', function (): voi
             expect($page->status)->not->toBe('published')
                 ->and($page->translationFor('vi')->slug)->toBe('gioi-thieu')
                 ->and($page->translationFor('vi')->title)->toBe('Về chúng tôi')
-                // no version yet in English: there is no link to keep
+                // no version yet in English: there is no link to keep, so its own is written, and said
                 ->and($page->translationFor('en')->slug)->toBe('about-us')
                 ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
                 ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->latest('id')->firstOrFail()->meta)
-                ->toMatchArray(['locales' => ['en', 'vi'], 'proposed_links' => ['vi' => 'abc']]);
+                ->toMatchArray(['locales' => ['en', 'vi'], 'proposed_links' => [
+                    'en' => ['proposed' => 'about-us', 'kept' => null],
+                    'vi' => ['proposed' => 'abc', 'kept' => 'gioi-thieu'],
+                ]]);
 
             $this->travel(2)->days();
             app(PublishScheduledEntry::class)->handle($sub->fresh());
-            expect(SiteRoute::query()->where('entry_id', $sub->id)->where('locale', 'vi')->value('path'))->toBe('/gioi-thieu/doi-ngu');
+            expect(SiteRoute::query()->where('entry_id', $sub->id)->orderBy('locale')->pluck('path', 'locale')->all())
+                ->toBe(['en' => '/about-us/our-team', 'vi' => '/gioi-thieu/doi-ngu']);
         });
     })->with(['by hand', 'at its end time']);
+
+    it('names no link in a language the scheduled page under it is not in', function () use ($setUp): void {
+        $owner = sclMember(['entries.view', 'entries.edit.own', 'entries.publish']);
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($owner, $publisher, $setUp): void {
+            [$page, $sub] = $setUp($owner, $publisher);
+            $sub->translations()->where('locale', 'en')->delete();
+            app(TransitionEntryStatus::class)->handle($page, EntryStatus::Draft, $publisher);
+
+            expect($page->fresh()->translationFor('en')->slug)->toBe('about-us')
+                ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->latest('id')->firstOrFail()->meta['proposed_links'])
+                ->toEqual(['vi' => ['proposed' => 'abc', 'kept' => 'gioi-thieu']]);
+        });
+    });
 
     it('is folded in as before where no scheduled page’s address would change', function (string $case) use ($setUp): void {
         $owner = sclMember(['entries.view', 'entries.edit.own', 'entries.publish']);
@@ -677,7 +714,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
         app(Tenancy::class)->enter(1, function () use ($writer, $publisher, $trashed, $said): void {
             [$page, $sub] = $trashed($writer, $publisher);
             $list = Livewire::actingAs($writer)->test(Index::class);
-            $list->call('restore', $sub->ulid)->assertDispatched('bs-toast', $said(sclSentence()));
+            $list->call('restore', $sub->ulid)->assertDispatched('bs-toast', $said(sclBelowTrash()));
             expect($sub->fresh()->trashed())->toBeTrue();
 
             $list->call('restore', $page->ulid)->call('restore', $sub->ulid);
@@ -703,7 +740,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
                 $row->delete();
             }
 
-            Livewire::actingAs($writer)->test(Index::class)->call('restore', $sub->ulid)->assertDispatched('bs-toast', $said(sclSentence()));
+            Livewire::actingAs($writer)->test(Index::class)->call('restore', $sub->ulid)->assertDispatched('bs-toast', $said(sclBelowTrash()));
             expect($sub->fresh()->trashed())->toBeTrue();
         });
     });
@@ -723,7 +760,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
             $list->call('bulkRestore')
                 ->assertDispatched('bs-toast', $contains(__('entries.bulk_restored', ['count' => 1])))
                 ->assertDispatched('bs-toast', $contains(__('entries.bulk_skipped_trash', ['count' => 1])))
-                ->assertDispatched('bs-toast', $contains(sclNamed('doi-ngu')));
+                ->assertDispatched('bs-toast', $contains(sclBelowTrash('doi-ngu')));
             expect($sub->fresh()->trashed())->toBeTrue()->and($other->fresh()->trashed())->toBeFalse()->and($page->fresh()->trashed())->toBeTrue();
         });
     });
@@ -753,7 +790,7 @@ describe('the Trash of a website that nests page addresses', function (): void {
 
             $list = Livewire::actingAs($writer)->test(Index::class)->call('trash', $sub->ulid)->assertSet('trashUndo', [$sub->ulid]);
             $page->fresh()->delete();
-            $list->call('undoTrash')->assertDispatched('bs-toast', $contains(sclNamed('doi-ngu')));
+            $list->call('undoTrash')->assertDispatched('bs-toast', $contains(sclBelowTrash('doi-ngu')));
             expect($sub->fresh()->trashed())->toBeTrue();
 
             $page->fresh()->restore();
@@ -762,6 +799,50 @@ describe('the Trash of a website that nests page addresses', function (): void {
             expect($sub->fresh()->trashed())->toBeTrue();
             $list->call('undoTrash');
             expect($sub->fresh()->trashed())->toBeFalse()->and($page->fresh()->trashed())->toBeFalse();
+        });
+    });
+
+    it('brings back a branch of more rows than one read takes, a scheduled page read long after the scheduled one above it', function (): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('nested');
+            $top = sclDraft($writer, 'tren-cung', 'page');
+            $middle = sclDraft($writer, 'giua', 'page', $top);
+            $upper = sclScheduled($writer, $publisher, 'hen-tren', 'page', $middle);
+            sclRows(200, $top, $writer);
+            // the lowest page has the highest id, so it is read with the second 200 rows: by then only $upper is still above it
+            $lower = sclScheduled($writer, $publisher, 'hen-duoi', 'page', $upper);
+
+            $list = Livewire::actingAs($writer)->test(Index::class)->call('trash', $top->ulid, true);
+            expect(Entry::onlyTrashed()->count())->toBe(204)->and(count($list->get('trashUndo')))->toBe(204);
+            $list->call('undoTrash')
+                ->assertSet('toastMsg', __('entries.undo_trash_done', ['count' => 204, 'noun' => __('entries.noun_page')]));
+            expect(Entry::onlyTrashed()->count())->toBe(0)->and($lower->fresh()->parent_id)->toBe($upper->id);
+        });
+    });
+
+    it('holds a page only for a scheduled page really under it when the branches are too big to read together', function (): void {
+        $writer = sclDeleter();
+        $publisher = sclPublisher();
+
+        app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+            sclPageAddresses('nested');
+            [$one, $two, $three] = array_map(fn (string $slug): Entry => sclDraft($writer, $slug, 'page'), ['mot', 'hai', 'ba']);
+            $half = intdiv(PageRules::WALK_SIZE, 2) + 1;
+            sclRows($half, $one, $writer);
+            sclRows($half, $two, $writer);
+            $sub = sclScheduled($writer, $publisher, 'doi-ngu', 'page', $two);
+            $elsewhere = sclScheduled($writer, $publisher, 'noi-khac', 'page', sclDraft($writer, 'bon', 'page'));
+            $under = fn (): array => array_map(array_keys(...), app(ScheduledSubPages::class)->scheduledUnder([$one, $two, $three], $writer));
+
+            expect(PageRules::under([$one->id, $two->id, $three->id], PageRules::WALK_SIZE, withTrashed: true))->toBeNull()
+                ->and($under())->toBe([$two->id => [$sub->id]]);
+
+            // a branch too big by itself is not known page by page: every scheduled page may be under it, the others’ answer stays
+            sclRows($half, $one, $writer);
+            expect($under())->toBe([$one->id => [$sub->id, $elsewhere->id], $two->id => [$sub->id]]);
         });
     });
 

@@ -4565,6 +4565,7 @@
     "entries.sched_err_past": "该时间已过。请选择现在之后的时间。",
     "entries.err_approved_later": "已批准并定时发布 — 发布前锁定，不能编辑。如需修改，请先点击“取消定时”。",
     "entries.err_scheduled_later": "已定时发布 — 发布前锁定，不能编辑。如需修改，请先让有发布权限的人点击“取消定时”。",
+    "entries.err_scheduled_parent": "已定时发布，但上级页面仍在回收站中。请先恢复上级页面，或同时选中两者一起恢复。",
     "entries.move.done": "已移至 :section · :category。",
     "entries.move.done_address": "旧地址会自动跳转到新地址。",
     "entries.move.done_pending": "文章正在等待审核。",

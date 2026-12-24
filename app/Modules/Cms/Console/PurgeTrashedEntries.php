@@ -34,9 +34,10 @@ use Throwable;
  * row per chunk, committed with it.
  *
  * Where page addresses are nested, a page stays while a scheduled page under it is still in the Trash and
- * not due itself: without its parent that page could be restored and go live at an address nobody
- * approved (ScheduledSubPages::trashedAbove() asks for the pages above it). It leaves with the first run
- * after that page is restored or due.
+ * does not go in the same chunk: without its parent that page could be restored and go live at an address
+ * nobody approved (ScheduledSubPages::trashedAbove() asks for the pages above it). One that is due but in
+ * another chunk is waited for too, since that chunk may fail. The page leaves with the first run after the
+ * scheduled one is restored or gone, or together with it once one chunk holds both.
  *
  * A website that fails keeps the rest of its Trash for the next run and is reported; the websites after
  * it are still purged, and the command then exits non-zero so the scheduler's failure hooks see it.
@@ -104,8 +105,10 @@ final class PurgeTrashedEntries extends Command
         }
         $read = $chunk->count();
         $after = Cast::int($chunk->max('id'));
+        // a scheduled page of this chunk that has to stay needs no second look: what it waits for is under the pages above it too
+        $picked = $chunk->keyBy('id');
         $waitedFor = array_filter(app(ScheduledSubPages::class)->scheduledUnder($chunk, null), static fn (array $below): bool => array_any(
-            $below, static fn (Entry $sub): bool => $sub->deleted_at !== null && $sub->deleted_at >= $cutoff));
+            $below, static fn (Entry $sub): bool => $sub->deleted_at !== null && ! $picked->has($sub->id)));
         $chunk = $chunk->reject(static fn (Entry $entry): bool => isset($waitedFor[$entry->id]));
         if ($chunk->isEmpty()) {
             return [$read, 0, $after];

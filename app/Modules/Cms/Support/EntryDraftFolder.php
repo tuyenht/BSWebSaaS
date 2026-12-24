@@ -41,8 +41,11 @@ use LogicException;
  *
  * A scheduled sub-page goes live by itself, at the address its parent's stored link gives then. So where
  * page addresses are nested, a page keeps its stored link in each language a scheduled page under it
- * holds, whoever takes it down and at its end time alike; the rest of the change is folded in, and the
- * audit line names the link that was proposed.
+ * holds, whoever takes it down and at its end time alike; the rest of the change is folded in. In a
+ * language the page has no version in yet there is no link to keep, and leaving the version out would lose
+ * its text: it is written with its own link, which the scheduled page's address in that language then
+ * starts with. The audit line names both (`proposed_links`): by language, the link the change proposed and
+ * the one `kept` instead of it, null where the proposed one was written.
  */
 final readonly class EntryDraftFolder
 {
@@ -70,9 +73,13 @@ final readonly class EntryDraftFolder
 
         $proposed = array_filter(array_map(static fn (array $text): string => Cast::string($text['slug'] ?? null), $change->content['locales']),
             static fn (string $link): bool => $link !== '');
-        $keep = $this->scheduledSubPages->linksToKeep($entry, $proposed);
+        $held = $this->scheduledSubPages->linksHeld($entry, $proposed);
+        $keep = array_filter($held, static fn (string $now): bool => trim($now) !== '');
         $applied = $this->applier->apply($entry, $change, lenient: true, actor: $actor, keepLinks: $keep);
-        $left = array_intersect_key($proposed, $keep, array_flip($applied['locales']));
+        $links = [];
+        foreach (array_keys(array_intersect_key($held, array_flip($applied['locales']))) as $locale) {
+            $links[$locale] = ['proposed' => $proposed[$locale], 'kept' => $keep[$locale] ?? null];
+        }
         $change->delete();
         $this->followAddresses($entry);
 
@@ -81,7 +88,7 @@ final readonly class EntryDraftFolder
             'status' => $entry->status,
             'dropped_media' => $applied['dropped_media'],
         ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : [])
-            + ($left !== [] ? ['proposed_links' => $left] : []));
+            + ($links !== [] ? ['proposed_links' => $links] : []));
 
         return true;
     }
